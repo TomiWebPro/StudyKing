@@ -76,6 +76,37 @@ class _FixedClock implements Clock {
   DateTime now() => _now;
 }
 
+/// A five-day plan (yesterday-2 .. yesterday+2 relative to [restDay])
+/// whose middle day is a rest day.
+PersonalLearningPlan _planWithRestDay(DateTime restDay) {
+  return PersonalLearningPlan(
+    studentId: 'test-student',
+    generatedAt: restDay.subtract(const Duration(days: 2)),
+    dailyPlans: [
+      for (var i = -2; i <= 2; i++)
+        DailyPlan(
+          date: DateTime(restDay.year, restDay.month, restDay.day + i),
+          dayNumber: i + 3,
+          priorityTopics: const [],
+          reviewQuestionIds: const [],
+          stretchGoalQuestionIds: const [],
+          targetQuestions: i == 0 ? 0 : 15,
+          targetMinutes: i == 0 ? 0 : 60,
+          isRestDay: i == 0,
+        ),
+    ],
+    summary: PlanSummary(
+      totalQuestions: 0,
+      totalMinutes: 0,
+      newTopics: 0,
+      reviewTopics: 0,
+      estimatedCoverage: 0,
+      focusAreas: const [],
+    ),
+    recommendations: const [],
+  );
+}
+
 PersonalLearningPlan _planForToday({
   required String studentId,
   required int targetMinutes,
@@ -515,6 +546,150 @@ void main() {
       for (final score in data.weeklyTrend) {
         expect(score, closeTo(0.8, 0.0001));
       }
+    });
+
+    test('a rest day without a session does not break the streak', () async {
+      // Issue #520: the day in the middle is a planned rest day, so its
+      // missing record must not end the run (or resting would be
+      // punished while studying on a rest day was rewarded).
+      final today = DateTime(2026, 3, 12, 12);
+      final service = _FakePlannerService();
+      service.setPlan(_planWithRestDay(DateTime(2026, 3, 11)));
+      service.setAdherenceRecords([
+        PlanAdherenceModel(
+            id: 'a1',
+            studentId: 'test-student',
+            date: DateTime(2026, 3, 10, 10),
+            adherenceScore: 0.9),
+        PlanAdherenceModel(
+            id: 'a2',
+            studentId: 'test-student',
+            date: DateTime(2026, 3, 12, 10),
+            adherenceScore: 0.9),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(_FixedClock(today)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final data = await container.read(adherenceSummaryProvider('test-student').future);
+      expect(data.currentStreak, 2);
+      expect(data.bestStreak, 2);
+    });
+
+    test('a rest-day record does not raise the average or streak', () async {
+      // Issue #520: a legacy perfect record on a rest day must not count
+      // as an adherence day.
+      final today = DateTime(2026, 3, 12, 12);
+      final service = _FakePlannerService();
+      service.setPlan(_planWithRestDay(DateTime(2026, 3, 11)));
+      service.setAdherenceRecords([
+        PlanAdherenceModel(
+            id: 'a1',
+            studentId: 'test-student',
+            date: DateTime(2026, 3, 10, 10),
+            adherenceScore: 0.8),
+        PlanAdherenceModel(
+            id: 'a2',
+            studentId: 'test-student',
+            date: DateTime(2026, 3, 11, 10),
+            adherenceScore: 1.0),
+        PlanAdherenceModel(
+            id: 'a3',
+            studentId: 'test-student',
+            date: DateTime(2026, 3, 12, 10),
+            adherenceScore: 0.8),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(_FixedClock(today)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final data = await container.read(adherenceSummaryProvider('test-student').future);
+      expect(data.totalDays, 2);
+      expect(data.averageAdherence, closeTo(0.8, 0.0001));
+      expect(data.currentStreak, 2);
+      expect(data.bestStreak, 2);
+    });
+
+    test('surfaces a failed plan Result instead of recomputing without rest days',
+        () async {
+      // A failed read must not become "no rest days": the streak would
+      // then silently fall back to rest-day-breaking behaviour exactly
+      // when storage is unhealthy, with no error anywhere.
+      final service = _FakePlannerService();
+      service.setAdherenceRecords([
+        PlanAdherenceModel(
+            id: 'a1',
+            studentId: 'test-student',
+            date: DateTime(2026, 3, 12, 10),
+            adherenceScore: 0.9),
+      ]);
+      service.setFailOnPlan();
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(adherenceSummaryProvider('test-student').future),
+        throwsA(predicate(
+          (e) => e.toString().contains('plan storage failed'),
+        )),
+      );
+    });
+
+    test('rest days come from the requested student plan', () async {
+      final today = DateTime(2026, 3, 12, 12);
+      final service = _FakePlannerService();
+      // Only student-a has a rest day between the two good days.
+      service.setPlanFor('student-a', _planWithRestDay(DateTime(2026, 3, 11)));
+      service.setPlanFor('student-b', null);
+      final records = [
+        PlanAdherenceModel(
+            id: 'a1',
+            studentId: 'x',
+            date: DateTime(2026, 3, 10, 10),
+            adherenceScore: 0.9),
+        PlanAdherenceModel(
+            id: 'a2',
+            studentId: 'x',
+            date: DateTime(2026, 3, 12, 10),
+            adherenceScore: 0.9),
+      ];
+      service.setAdherenceRecordsFor('student-a', records);
+      service.setAdherenceRecordsFor('student-b', records);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(_FixedClock(today)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final a =
+          await container.read(adherenceSummaryProvider('student-a').future);
+      final b =
+          await container.read(adherenceSummaryProvider('student-b').future);
+
+      expect(a.currentStreak, 2, reason: 'student-a rest day is bridged');
+      expect(a.bestStreak, 2);
+      expect(b.currentStreak, 1, reason: 'student-b has no rest day');
+      expect(b.bestStreak, 1);
+      expect(service.requestedStudentIds,
+          containsAll(<String>['student-a', 'student-b']));
     });
   });
 

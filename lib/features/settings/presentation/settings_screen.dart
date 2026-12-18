@@ -28,7 +28,7 @@ import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/utils/share_outcome.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -156,12 +156,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             action: SnackBarAction(
               label: l10n.share,
               onPressed: () async {
-                await SharePlus.instance.share(
+                final shareResult = await ShareHelper.shareWithOutcome(
                   ShareParams(
                     files: [XFile(filePath)],
                     text: l10n.backupShareText(DateTime.now().toIso8601String().substring(0, 10)),
                   ),
                 );
+                if (!mounted || shareResult.isFailure) return;
+                final message = ShareHelper.outcomeMessage(l10n, shareResult.data!);
+                if (message != null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(message)),
+                  );
+                }
               },
             ),
           ),
@@ -943,12 +950,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       // XFile has no exists(); length() throws when the
                       // file is missing so the share is not attempted.
                       await lastBackupFile.length();
-                      await SharePlus.instance.share(
+                      final shareResult = await ShareHelper.shareWithOutcome(
                         ShareParams(
                           files: [lastBackupFile],
                           text: l10n.backupShareText(dateLabel),
                         ),
                       );
+                      final message = shareResult.when(
+                        success: (outcome) => ShareHelper.outcomeMessage(
+                          l10n,
+                          outcome,
+                          sharedMessage: l10n.backupExported,
+                        ),
+                        failure: (_) => failureText,
+                      );
+                      if (message != null) {
+                        messenger.showSnackBar(
+                          SnackBar(content: Text(message)),
+                        );
+                      }
                     } catch (e) {
                       _logger.w('Failed to share last backup', e);
                       messenger.showSnackBar(
@@ -1516,7 +1536,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // failed share keeps the file so the user can retry (#921).
         final shareResult = await backupService.shareBackupFileAndCleanup(
           filePath: filePath,
-          share: () => SharePlus.instance.share(
+          share: () => ShareHelper.shareWithOutcome(
             ShareParams(
               files: [XFile(filePath)],
               text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
@@ -1537,14 +1557,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           }
         } else if (mounted) {
           // A dismissed share sheet is not a completed backup (#1334).
-          final message = switch (shareResult.data!) {
-            ShareOutcome.shared => l10n.backupExported,
-            ShareOutcome.dismissed => l10n.exportCancelled,
-            ShareOutcome.unavailable => l10n.shareResultUnavailable,
-          };
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(message)),
+          final message = ShareHelper.outcomeMessage(
+            l10n,
+            shareResult.data!,
+            sharedMessage: l10n.backupExported,
           );
+          if (message != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(message)),
+            );
+          }
         }
       } else {
         if (mounted) {

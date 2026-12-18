@@ -10,6 +10,7 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 
 import '../../../helpers/hive_init_helper.dart';
 
@@ -343,10 +344,11 @@ class _FakePrepTool extends PrepTool {
       };
 
   @override
-  int get estimatedInputTokens => 1000;
-
-  @override
-  int get estimatedOutputTokens => 500;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) =>
+      const TokenEstimate(input: 1000, output: 500);
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;
@@ -1019,6 +1021,131 @@ void main() {
       // clamp that guards the already-yielded prefix.
       expect(' ${chunks.join()} '.split('Let me check.').length - 1, 1);
       expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
+    });
+
+    test('complete TOOL_CALL marker followed by a newline is never yielded', () async {
+      // Issue #2664: a marker whose tool name arrives on the next line must
+      // not leak to the caller while the name is still pending.
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['TOOL_CALL:', '\n'],
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hi',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(chunks, isEmpty);
+    });
+
+    test('text before a marker followed by a newline is yielded without the marker',
+        () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['Let me check.\nTOOL_CALL:', '\n'],
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hi',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
+      expect(chunks.join(), 'Let me check.\n');
+    });
+
+    test('marker with trailing blanks is held until the stream ends', () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['TOOL_CALL:  ', '  '],
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hi',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(chunks, isEmpty);
+    });
+
+    test('arguments JSON split across chunks with nested braces executes the tool',
+        () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        [
+          'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "math", "nested": {"x": ',
+          '[1, 2]}}',
+        ],
+        ['Done.'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <AgentToolCall>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call);
+        },
+      ).toList();
+
+      expect(calls, hasLength(1));
+      expect(calls.single.toolName, 'searchQuestions');
+      expect(calls.single.arguments, {
+        'topic': 'math',
+        'nested': {
+          'x': [1, 2],
+        },
+      });
+      expect(chunks.any((c) => c.contains('ARGUMENTS')), isFalse);
+      expect(chunks.join(), contains('Done.'));
+    });
+
+    test('text before an incomplete marker is kept and the rest is withheld',
+        () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['Let me check.\nTOOL_CALL:', '\nsearchQuestions'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, isEmpty);
+      expect(chunks.join(), 'Let me check.\n');
     });
 
     test('invokes onToolCall callback for each executed tool', () async {

@@ -198,11 +198,16 @@ class _ControllableStreamLlmService extends FakeLlmService {
 
 void main() {
   group('QuickGuideScreen', () {
-    testWidgets('renders empty state when no messages exist', (tester) async {
+    testWidgets('renders the message list for the seeded welcome message',
+        (tester) async {
       await tester.pumpWidget(buildTestApp());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
+      // The welcome message is always seeded, so the message list is what
+      // renders on first build; there is no separate empty-state branch
+      // that could never be reached (#2676).
+      expect(find.byType(MessageListWidget), findsOneWidget);
       expect(find.text('Quick Guide'), findsOneWidget);
       expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     });
@@ -592,6 +597,40 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+    });
+
+    testWidgets('stop control cancels a streaming answer and keeps the partial text',
+        (tester) async {
+      final llm = FakeLlmService();
+      llm.chunks.addAll(['First part. ', 'Second part.']);
+      llm.chunkDelay = const Duration(milliseconds: 100);
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Tell me a story');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.textContaining('First part.'), findsOneWidget);
+      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.stop_rounded));
+      await tester.pump();
+
+      // The partial answer is kept and the input re-enables.
+      expect(find.textContaining('First part.'), findsOneWidget);
+      expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+
+      // The cancelled stream never delivers the second chunk.
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('Second part.'), findsNothing);
     });
   });
 

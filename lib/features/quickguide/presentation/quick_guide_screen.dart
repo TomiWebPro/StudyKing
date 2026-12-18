@@ -14,7 +14,6 @@ import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProv
 import 'package:studyking/core/constants/app_constants.dart' show defaultModelForProvider, Timeouts;
 import 'package:studyking/core/providers/app_providers.dart' show llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/widgets/conversation_input.dart';
-import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/mode_navigation_widget.dart';
@@ -234,14 +233,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
     } catch (e) {
       _logger.w('QuickGuide error', e);
-      // Keep the partial answer instead of silently concatenating the
-      // canned fallback onto it; only use the fallback when nothing
-      // arrived (#2528).
-      if (buffer.isEmpty) {
-        buffer.write(_fallbackResponse(text, l10n));
-      } else {
-        buffer.write('\n\n${l10n.responseInterrupted}');
-      }
+      _appendStreamError(buffer, text, l10n);
     }
 
     var persisted = false;
@@ -272,6 +264,18 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       await _getMemory().addAssistantMessage(buffer.toString());
     }
     _scrollToBottom();
+  }
+
+  /// Appends the failure outcome for a stream that already produced
+  /// [buffer]: keep the partial answer instead of silently concatenating the
+  /// canned fallback onto it; only use the fallback when nothing arrived
+  /// (#2528).
+  void _appendStreamError(StringBuffer buffer, String text, AppLocalizations l10n) {
+    if (buffer.isEmpty) {
+      buffer.write(_fallbackResponse(text, l10n));
+    } else {
+      buffer.write('\n\n${l10n.responseInterrupted}');
+    }
   }
 
   String _fallbackResponse(String text, AppLocalizations l10n) {
@@ -460,13 +464,11 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
             if (_showSuggestions && !_hasInteracted && widget.showModeNavigation)
               const ModeNavigationWidget(),
             Expanded(
-              child: _messages.isEmpty
-                  ? _buildEmptyState(l10n)
-                  : MessageListWidget(
-                      messages: _messages,
-                      scrollController: _scrollController,
-                      reduceMotion: reduceMotion,
-                    ),
+              child: MessageListWidget(
+                messages: _messages,
+                scrollController: _scrollController,
+                reduceMotion: reduceMotion,
+              ),
             ),
             if (_showSuggestions && !_hasInteracted)
               Padding(
@@ -493,14 +495,6 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           ],
         ))),
       ),
-    );
-  }
-
-  Widget _buildEmptyState(AppLocalizations l10n) {
-    return EmptyStateWidget(
-      icon: Icons.auto_awesome,
-      title: l10n.quickGuide,
-      subtitle: l10n.askAnything,
     );
   }
 

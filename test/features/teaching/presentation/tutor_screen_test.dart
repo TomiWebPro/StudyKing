@@ -25,7 +25,7 @@ import 'package:studyking/features/teaching/services/conversation_manager.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider, studentIdServiceProvider, voiceServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider, studentIdServiceProvider, voiceServiceProvider;
 import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider;
 import 'package:studyking/core/services/student_id_service.dart';
@@ -1320,6 +1320,50 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
       expect(find.text('Go to Settings'), findsOneWidget);
     });
+
+    testWidgets(
+      'a failed student-id read never builds the tutor agent or starts a lesson (#2465)',
+      (tester) async {
+        final agentStudentIds = <String>[];
+        final tutorService = _FakeTutorService();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentIdValueProvider.overrideWith((ref) => ''),
+              studentIdProvider.overrideWith((ref) async => ''),
+              studentIdServiceProvider
+                  .overrideWithValue(_FakeStudentIdService()),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(_FakeSettingsRepository()),
+              ),
+              voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
+              llmAgentProvider.overrideWith((ref, studentId) {
+                agentStudentIds.add(studentId);
+                return null;
+              }),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: TutorScreen(
+                topicId: '',
+                topicTitle: 'Algebra',
+                subjectId: 'math',
+                tutorService: tutorService,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+
+        // The empty id is never used as the agent's identity, and no lesson
+        // is started with it: the screen surfaces the retryable error.
+        expect(agentStudentIds, isEmpty);
+        expect(tutorService.lastManager, isNull);
+        expect(find.text('Retry'), findsOneWidget);
+      },
+    );
 
     testWidgets(
       'retry after init failure re-initializes without LateInitializationError',

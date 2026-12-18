@@ -151,8 +151,25 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       _tutorService = ref.read(tutorServiceProvider);
     }
 
-    final studentId =
-        ref.read(studentIdServiceProvider).getStudentId().data ?? '';
+    // Resolve the identity once before building the agent or checking
+    // prerequisites: the id namespaces every memory key of `llmAgentProvider`
+    // and the prerequisite check needs real mastery data, so a failed read
+    // must never silently run the tutor identity-less (#2465).
+    var studentId = ref.read(studentIdValueProvider);
+    if (studentId.isEmpty) {
+      try {
+        studentId = await ref.read(studentIdProvider.future);
+      } catch (e) {
+        _logger.w('Failed to read student id', e);
+      }
+    }
+    if (studentId.isEmpty) {
+      _logger.w(
+        'Student id unavailable; skipping tutor agent and prerequisite check',
+      );
+      if (mounted) setState(() => _initError = true);
+      return;
+    }
     final agent = ref.read(llmAgentProvider(studentId));
     _tutorService.llmAgent = agent;
 
