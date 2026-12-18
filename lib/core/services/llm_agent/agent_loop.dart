@@ -83,6 +83,9 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    var emptyReplyRetried = false;
+    var emptyReplyPendingRetry = false;
+    var emptyReplyExhausted = false;
 
     try {
       while (iteration < _maxIterations) {
@@ -113,10 +116,26 @@ class AgentLoop {
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
+          if (response.trim().isEmpty) {
+            // An empty/whitespace-only reply is a failed turn, not a
+            // successful empty answer (#1036): retry once, then fail
+            // below instead of completing the task with empty content.
+            if (!emptyReplyRetried) {
+              emptyReplyRetried = true;
+              emptyReplyPendingRetry = true;
+              _logger.w('LLM returned an empty reply; retrying once');
+              continue;
+            }
+            emptyReplyExhausted = true;
+            finalContent = '';
+            break;
+          }
+          emptyReplyPendingRetry = false;
           finalContent = response;
           break;
         }
 
+        emptyReplyPendingRetry = false;
         final tool = _toolRegistry.get(parsed.toolName);
         if (tool == null) {
           finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
@@ -164,7 +183,7 @@ class AgentLoop {
           toolResult = {'error': e.toString()};
         }
 
-        var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+        var resultStr = _encodeToolResult(toolResult, parsed.toolName);
         var recordArguments = parsed.toolArguments;
         if (parsed.toolName == 'switch_provider') {
           // The new provider's key travels in this tool's arguments. It must
@@ -185,7 +204,22 @@ class AgentLoop {
         toolCalls.last.result = resultStr;
       }
 
-      if (iteration >= _maxIterations && finalContent.isEmpty) {
+      if (emptyReplyExhausted ||
+          emptyReplyPendingRetry ||
+          (finalContent.trim().isEmpty && iteration < _maxIterations)) {
+        // Never complete a task as success with an empty final reply
+        // (#1036): fail the turn and surface a non-empty fallback so
+        // callers never persist an empty assistant message.
+        _logger.w('LLM returned an empty reply after retry; failing turn');
+        _taskManager?.failTask(taskId, _emptyReplyError);
+        return AgentResponse(
+          content: _emptyReplyFallback,
+          toolCalls: toolCalls,
+          error: _emptyReplyError,
+        );
+      }
+
+      if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
         finalContent = 'I completed the required actions. Is there anything else you need help with?';
       }
 
@@ -270,6 +304,16 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    var emptyReplyRetried = false;
+    var emptyReplyPendingRetry = false;
+    var emptyReplyExhausted = false;
+
+    // Set once the agent-turn task has been completed or failed on the
+    // normal/error path. A consumer that cancels its subscription at a
+    // yield unwinds straight into [finally] without reaching that code,
+    // so the task must be finalised there instead of staying `running`
+    // forever (#399).
+    var taskFinalized = false;
 
     try {
       while (iteration < _maxIterations) {
@@ -338,9 +382,27 @@ class AgentLoop {
         }
 
         final response = buffer.toString();
-        final parsed = _parseResponse(response);
+        // #584 architect redirect (text-scraped-tool-call): inline-JSON calls
+        // are not executed in the streaming path - the fallback stays only in
+        // [run] until the native function-calling migration deletes it. Here
+        // the turn is treated as plain text.
+        final parsed = _parseResponse(response, allowInlineJson: false);
 
         if (parsed == null || parsed.toolName.isEmpty) {
+          if (response.trim().isEmpty) {
+            // Empty/whitespace-only streamed reply: retry once, then fail
+            // below with a fallback instead of completing as success
+            // with nothing yielded (#1036).
+            if (!emptyReplyRetried) {
+              emptyReplyRetried = true;
+              emptyReplyPendingRetry = true;
+              _logger.w('LLM returned an empty streamed reply; retrying once');
+              continue;
+            }
+            emptyReplyExhausted = true;
+            break;
+          }
+          emptyReplyPendingRetry = false;
           // No tool call in this turn — streaming is complete. Flush any
           // trailing text withheld by the partial-marker holdback (the stream
           // is over, so it cannot complete a marker). A partial marker, if
@@ -357,6 +419,7 @@ class AgentLoop {
           break;
         }
 
+        emptyReplyPendingRetry = false;
         final tool = _toolRegistry.get(parsed.toolName);
         if (tool == null) {
           finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
@@ -408,7 +471,7 @@ class AgentLoop {
           toolResult = {'error': e.toString()};
         }
 
-        var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+        var resultStr = _encodeToolResult(toolResult, parsed.toolName);
         var recordArguments = parsed.toolArguments;
         if (parsed.toolName == 'switch_provider') {
           // Same redaction as [run]: never echo the new provider's key to
@@ -431,7 +494,22 @@ class AgentLoop {
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
       }
 
-      if (iteration >= _maxIterations && finalContent.isEmpty) {
+      if (emptyReplyExhausted ||
+          emptyReplyPendingRetry ||
+          (finalContent.trim().isEmpty && iteration < _maxIterations)) {
+        // Never complete as success with an empty streamed reply
+        // (#1036): fail the task and yield a non-empty fallback so
+        // callers (e.g. MentorService) never persist an empty
+        // assistant message to conversation memory.
+        _logger.w('LLM returned an empty streamed reply after retry; failing turn');
+        if (_taskManager != null) {
+          _taskManager.failTask(taskId, _emptyReplyError);
+        }
+        yield _emptyReplyFallback;
+        return;
+      }
+
+      if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
         finalContent = 'I completed the required actions. Is there anything else you need help with?';
         yield finalContent;
       }
@@ -455,19 +533,65 @@ class AgentLoop {
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
       );
+      taskFinalized = true;
     } catch (e) {
       _logger.w('Agent loop stream error', e);
       if (_taskManager != null) {
         _taskManager.failTask(taskId, e.toString());
       }
-      yield 'An error occurred during processing.';
+      taskFinalized = true;
+      // Propagate the failure instead of yielding it as assistant text
+      // (issue #2169): callers already handle stream errors and show the
+      // error in the UI, while a yielded error string would be buffered and
+      // persisted as a genuine assistant reply (MentorService writes it to
+      // conversation memory and the session summary).
+      rethrow;
+    } finally {
+      if (!taskFinalized) {
+        // Reached only when the consumer cancelled the subscription at a
+        // yield (#399): the generator is unwound before completion, so the
+        // agent-turn task would otherwise be persisted as `running` forever.
+        _taskManager?.failTask(
+          taskId,
+          'Agent stream cancelled by the consumer before completion',
+        );
+      }
     }
   }
+
+  /// User-visible fallback when the model returns only empty/whitespace
+  /// replies even after one retry (#1036). The turn is failed, not
+  /// completed, and this non-empty text is what callers surface/persist.
+  static const String _emptyReplyFallback =
+      "I didn't receive a response. Please try again.";
+  static const String _emptyReplyError = 'Empty LLM reply';
 
   /// Message yielded to the student when a [PrepTool] is deferred to the
   /// [IdleExecutor] for off-period execution (Vision Next-Term §4.1–§4.2).
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
+
+  /// Encodes a tool result for the model observation.
+  ///
+  /// [AgentTool.execute] returns `dynamic` with no JSON-encodability
+  /// contract, so a tool can legitimately produce a value `jsonEncode`
+  /// rejects (e.g. `double.nan`, a `DateTime`, a model object). Encoding
+  /// must never abort the whole turn: the tool's side effects are already
+  /// committed and the model would never receive the observation (#1925).
+  /// Falls back to [Object.toString] and logs instead.
+  String _encodeToolResult(dynamic toolResult, String toolName) {
+    if (toolResult is String) return toolResult;
+    try {
+      return jsonEncode(toolResult);
+    } on JsonUnsupportedObjectError catch (e) {
+      _logger.w(
+        'Tool "$toolName" returned a non-encodable result; '
+        'falling back to toString()',
+        e,
+      );
+      return toolResult.toString();
+    }
+  }
 
   /// Bare tool-call marker. `chatStream` yields per-SSE-delta content, so a
   /// token-level split can deliver e.g. `"TOOL"` in one chunk and
@@ -666,7 +790,10 @@ class AgentLoop {
     return '$basePrompt\n\nYou have access to the following tools. When you need to use a tool, respond with exactly:\nTOOL_CALL: tool_name\nARGUMENTS: {"key": "value"}\n\nAvailable tools:\n$toolsJson\n\nIf no tool is needed, respond normally. You can call multiple tools sequentially.';
   }
 
-  _ParsedResponse? _parseResponse(String response) {
+  _ParsedResponse? _parseResponse(
+    String response, {
+    bool allowInlineJson = true,
+  }) {
     // Strict TOOL_CALL path: code fences / inline-code quotes are blanked
     // and the marker must be line-anchored with a decodable ARGUMENTS
     // object, so an illustrative TOOL_CALL in prose or a code fence is
@@ -679,6 +806,11 @@ class AgentLoop {
       _logger.w(
         'Ignoring line-anchored TOOL_CALL without a valid ARGUMENTS object',
       );
+      return null;
+    }
+    if (!allowInlineJson) {
+      // #584: the streaming path never executes inline-JSON calls; the
+      // turn is prose until the native function-calling migration lands.
       return null;
     }
 

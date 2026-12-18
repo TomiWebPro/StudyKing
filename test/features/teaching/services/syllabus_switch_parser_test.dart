@@ -101,22 +101,72 @@ void main() {
       expect(result.syllabusTitle, 'Math');
     });
 
-    test('matches structured phrasing "to <title>"', () {
+    test('matches switch verb phrasing "switch to <title>"', () {
       final result = SyllabusSwitchParser.parse(
-        'to Math',
+        'switch to Math',
         availableTitles: available,
       );
       expect(result.matched, isTrue);
       expect(result.syllabusTitle, 'Math');
     });
 
-    test('matches structured phrasing "with <title>"', () {
+    // A bare preposition before the title is a mention, not a switch
+    // intent (#1746): the old `to|with|for|about <title>` pattern matched
+    // these and swallowed the student's actual message.
+    test('does not match bare "to <title>" mention', () {
+      final result = SyllabusSwitchParser.parse(
+        'to Math',
+        availableTitles: available,
+      );
+      expect(result.matched, isFalse);
+    });
+
+    test('does not match bare "with <title>" mention', () {
       final result = SyllabusSwitchParser.parse(
         'with Science',
         availableTitles: available,
       );
-      expect(result.matched, isTrue);
-      expect(result.syllabusTitle, 'Science');
+      expect(result.matched, isFalse);
+    });
+
+    test('does not match "I have a question about Math homework" (#1746)', () {
+      final result = SyllabusSwitchParser.parse(
+        'I have a question about Math homework',
+        availableTitles: available,
+      );
+      expect(result.matched, isFalse);
+    });
+
+    test('does not match "I need help with Math" (#1746)', () {
+      final result = SyllabusSwitchParser.parse(
+        'I need help with Math',
+        availableTitles: available,
+      );
+      expect(result.matched, isFalse);
+    });
+
+    test('does not match negated "don\'t switch to Math" (#1746)', () {
+      final result = SyllabusSwitchParser.parse(
+        "don't switch to Math",
+        availableTitles: available,
+      );
+      expect(result.matched, isFalse);
+    });
+
+    test('does not match negated "do not switch to Math" (#1746)', () {
+      final result = SyllabusSwitchParser.parse(
+        'do not switch to Math',
+        availableTitles: available,
+      );
+      expect(result.matched, isFalse);
+    });
+
+    test('does not match "stop switching to Math" (#1746)', () {
+      final result = SyllabusSwitchParser.parse(
+        'stop switching to Math',
+        availableTitles: available,
+      );
+      expect(result.matched, isFalse);
     });
 
     test('matches structured phrasing "<title> syllabus"', () {

@@ -9,6 +9,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'settings_screen_test_helpers.dart';
 
 class _FailingSignOutBackup extends FakeDataBackupService {
@@ -18,7 +19,7 @@ class _FailingSignOutBackup extends FakeDataBackupService {
   Future<Result<String>> exportAllData({
     required Map<String, List<Map<String, dynamic>>> boxData,
     String? filename,
-    String? outputDir,
+    BackupDirectory outputDir = BackupDirectory.temporary,
     bool compress = true,
     String? encryptionPassword,
   }) async {
@@ -331,22 +332,25 @@ void main() {
 
     testWidgets('shows connection health tile with success', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(
-        lastConnectionTestMs: 1234567890,
+        lastConnectionTestMs: 120,
         lastLlmError: '',
       ));
 
       expect(find.text('Connection Health'), findsOneWidget);
-      expect(find.textContaining('Connection successful'), findsOneWidget);
+      // The stored latency is rendered, not a hard-coded 0 (#1372).
+      expect(find.text('Connection successful! Latency: 120ms'), findsOneWidget);
     });
 
     testWidgets('shows connection health tile with error state', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(
-        lastConnectionTestMs: 1234567890,
+        lastConnectionTestMs: 0,
         lastLlmError: 'Connection refused',
       ));
 
       expect(find.text('Connection Health'), findsOneWidget);
+      // A failed test is an error state even when no test ever succeeded.
       expect(find.textContaining('An error occurred'), findsOneWidget);
+      expect(find.textContaining('Connection successful'), findsNothing);
     });
 
     testWidgets('shows all break duration options', (tester) async {

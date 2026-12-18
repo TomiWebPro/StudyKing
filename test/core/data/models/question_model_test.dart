@@ -685,6 +685,26 @@ void main() {
         expect(copy.nextReview, now);
       });
 
+      test('clearDifficultyText clears the stored label (#2571)', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          difficulty: 1,
+          difficultyText: 'easy',
+          createdAt: now,
+          updatedAt: now,
+        );
+        final copy = question.copyWith(
+          difficulty: 3,
+          clearDifficultyText: true,
+        );
+        expect(copy.difficulty, 3);
+        expect(copy.difficultyText, isNull);
+      });
+
       test('updates updatedAt', () {
         final later = DateTime(2026, 6, 1);
         final question = Question(
@@ -713,6 +733,37 @@ void main() {
         );
         final copy = question.copyWith(nextReview: later);
         expect(copy.nextReview, later);
+      });
+
+      test('clearNextReview sets nextReview to null', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          createdAt: now,
+          updatedAt: now,
+          nextReview: DateTime(2026, 6, 1),
+        );
+        final copy = question.copyWith(clearNextReview: true);
+        expect(copy.nextReview, isNull);
+      });
+
+      test('preserves nextReview when clearNextReview is false', () {
+        final scheduled = DateTime(2026, 6, 1);
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          createdAt: now,
+          updatedAt: now,
+          nextReview: scheduled,
+        );
+        final copy = question.copyWith(clearNextReview: false);
+        expect(copy.nextReview, scheduled);
       });
 
       test('updates createdAt', () {

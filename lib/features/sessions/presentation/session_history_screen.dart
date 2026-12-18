@@ -9,11 +9,14 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/sessions/presentation/utils/session_utils.dart';
@@ -25,7 +28,37 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class SessionHistoryScreen extends StatefulWidget {
   final SessionRepository? sessionRepository;
 
-  const SessionHistoryScreen({super.key, this.sessionRepository});
+  /// The current student, overriding the shared [StudentIdService].
+  /// Test-only, same pattern as `SessionTrackerScreen.fixedStudentId`.
+  final String? fixedStudentId;
+  final StudentIdService? studentIdService;
+
+  /// Injectable collaborators for the comprehensive export. Production
+  /// leaves them null and the screen constructs the real services; tests
+  /// substitute hand-written fakes to exercise failure paths (#1498).
+  final AttemptRepository? attemptRepository;
+  final QuestionRepository? questionRepository;
+  final MasteryGraphService? masteryGraphService;
+
+  /// Injectable subject lookup used by the subject filter and the PDF
+  /// export; tests substitute an in-memory fake so no Hive box is read.
+  final SubjectRepository? subjectRepository;
+
+  /// Injectable badge lookup for the comprehensive export; tests
+  /// substitute a fake so no Hive box is opened.
+  final BadgeService? badgeService;
+
+  const SessionHistoryScreen({
+    super.key,
+    this.sessionRepository,
+    this.fixedStudentId,
+    this.studentIdService,
+    this.attemptRepository,
+    this.questionRepository,
+    this.masteryGraphService,
+    this.subjectRepository,
+    this.badgeService,
+  });
 
   @override
   State<SessionHistoryScreen> createState() => _SessionHistoryScreenState();
@@ -34,10 +67,12 @@ class SessionHistoryScreen extends StatefulWidget {
 class _SessionHistoryScreenState extends State<SessionHistoryScreen> with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('SessionHistoryScreen');
   late SessionRepository _sessionRepository;
+  late StudentIdService _studentIdService;
   List<Session> _allSessions = [];
   List<Session> _filteredSessions = [];
   DateTime? _selectedDate;
   String? _selectedSubject;
+  String? _selectedSubjectName;
   bool _isLoading = true;
   bool _hasError = false;
 
@@ -48,6 +83,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   void initState() {
     super.initState();
     _sessionRepository = widget.sessionRepository ?? SessionRepository();
+    _studentIdService = widget.studentIdService ?? StudentIdService.shared;
     _loadSessions();
   }
 
@@ -56,15 +92,49 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     super.dispose();
   }
 
+  /// The current student id, or a failure when it cannot be read.
+  ///
+  /// History and its exports are per-student (#1497): mixing every id in the
+  /// box would show another profile's sessions after a restored backup or a
+  /// `setStudentId`. An unreadable/empty id is a failure, never an empty
+  /// filter that silently falls back to all rows (#1498).
+  Future<Result<String>> _resolveStudentId() async {
+    final fixed = widget.fixedStudentId;
+    if (fixed != null && fixed.isNotEmpty) return Result.success(fixed);
+    try {
+      await _studentIdService.init();
+    } catch (e) {
+      _logger.w('Failed to initialize student id service', e);
+      return Result.failure(e.toString());
+    }
+    final result = _studentIdService.getStudentId();
+    if (result.isFailure) return Result.failure(result.error);
+    final id = result.data ?? '';
+    if (id.isEmpty) return Result.failure('Student id unavailable');
+    return Result.success(id);
+  }
+
   Future<void> _loadSessions() async {
     setState(() {
       _isLoading = true;
       _hasError = false;
     });
     try {
-      final sessionsResult = await _sessionRepository.getAll();
+      final studentIdResult = await _resolveStudentId();
+      if (studentIdResult.isFailure) {
+        _logger.w('Failed to resolve student id', studentIdResult.error);
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _hasError = true;
+          });
+        }
+        return;
+      }
+      final sessionsResult =
+          await _sessionRepository.getByStudent(studentIdResult.data!);
       if (sessionsResult.isFailure) {
-        // getAll() reports read failures as Result.failure (it does not
+        // getByStudent() reports read failures as Result.failure (it does not
         // throw), so without this check the failure would render as an
         // empty history and the error/retry state would be unreachable.
         _logger.w('Failed to load sessions', sessionsResult.error);
@@ -118,6 +188,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     setState(() {
       _selectedDate = null;
       _selectedSubject = null;
+      _selectedSubjectName = null;
     });
     _filterSessions();
   }
@@ -130,7 +201,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final subjectIds = sessions.map((s) => s.subjectId).nonNulls.toSet();
     if (subjectIds.isEmpty) return const {};
     try {
-      final subjectRepo = SubjectRepository();
+      final subjectRepo = widget.subjectRepository ?? SubjectRepository();
       await subjectRepo.init();
       final result = await subjectRepo.getAll();
       if (result.isFailure) {
@@ -151,6 +222,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   Future<void> _handleExport(String format) async {
     final l10n = AppLocalizations.of(context)!;
     final sessions = _filteredSessions;
+    final shareOrigin = _sharePositionOrigin();
 
     // Only the session-list formats need sessions. The comprehensive
     // formats export attempts/mastery/badges and never read this list,
@@ -169,12 +241,14 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       final filename = 'session_history_${DateTime.now().millisecondsSinceEpoch}';
       switch (format) {
         case 'csv':
-          final csvResult = await SessionExportService.shareCSV(sessions, filename, l10n: l10n);
+          final csvResult = await SessionExportService.shareCSV(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (csvResult.isSuccess) {
+            if (csvResult.isSuccess && csvResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedCsv)),
               );
+            } else if (csvResult.isSuccess) {
+              _showShareOutcome(l10n, csvResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -183,12 +257,14 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
           }
         case 'pdf':
           final subjectNames = await _loadSubjectNames(sessions);
-          final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames);
+          final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (pdfResult.isSuccess) {
+            if (pdfResult.isSuccess && pdfResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedPdf)),
               );
+            } else if (pdfResult.isSuccess) {
+              _showShareOutcome(l10n, pdfResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -196,12 +272,14 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             }
           }
         case 'json':
-          final jsonResult = await SessionExportService.shareJSON(sessions, filename, l10n: l10n);
+          final jsonResult = await SessionExportService.shareJSON(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (jsonResult.isSuccess) {
+            if (jsonResult.isSuccess && jsonResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedJson)),
               );
+            } else if (jsonResult.isSuccess) {
+              _showShareOutcome(l10n, jsonResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -212,39 +290,69 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         case 'comprehensive_pdf':
         case 'comprehensive_json':
           {
-            final attemptRepo = AttemptRepository();
-            await attemptRepo.init();
-            final questionRepo = QuestionRepository();
-            await questionRepo.init();
-            final masteryService = MasteryGraphService();
-            await masteryService.init();
+            final attemptRepo = widget.attemptRepository ?? AttemptRepository();
+            final attemptInit = await attemptRepo.init();
+            if (attemptInit.isFailure) {
+              _logger.w('Attempt repository init failed for comprehensive export',
+                  attemptInit.error);
+              _showExportFailure(l10n);
+              return;
+            }
+            final questionRepo = widget.questionRepository ?? QuestionRepository();
+            try {
+              await questionRepo.init();
+            } catch (e) {
+              _logger.w('Question repository init failed for comprehensive export', e);
+              _showExportFailure(l10n);
+              return;
+            }
+            final masteryService = widget.masteryGraphService ?? MasteryGraphService();
+            final masteryInit = await masteryService.init();
+            if (masteryInit.isFailure) {
+              _logger.w('Mastery service init failed for comprehensive export',
+                  masteryInit.error);
+              _showExportFailure(l10n);
+              return;
+            }
+            // A failed or empty id read must abort: exporting anyway would
+            // produce a report with no identity while reporting success.
+            final studentIdResult = await _resolveStudentId();
+            if (studentIdResult.isFailure) {
+              _logger.w('Student id unavailable for comprehensive export',
+                  studentIdResult.error);
+              _showExportFailure(l10n);
+              return;
+            }
+            final studentId = studentIdResult.data!;
             final tracker = StudyProgressTracker(
               attemptRepo: attemptRepo,
               questionRepo: questionRepo,
+              badgeService: widget.badgeService,
               l10n: l10n,
             );
             final exportService = ProgressExportService(
               attemptRepo: attemptRepo,
               masteryService: masteryService,
               tracker: tracker,
+              topicRepository: TopicRepository(),
             );
-            final sidService = StudentIdService.shared;
-            final studentId = sidService.getStudentId().data ?? '';
             final compFilename = 'comprehensive_report_${DateTime.now().millisecondsSinceEpoch}';
             final compResult = switch (format) {
               'comprehensive' =>
-                await exportService.shareComprehensiveCSV(studentId, compFilename, l10n),
+                await exportService.shareComprehensiveCSV(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
               'comprehensive_pdf' =>
-                await exportService.shareComprehensivePDF(studentId, compFilename, l10n),
+                await exportService.shareComprehensivePDF(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
               'comprehensive_json' =>
-                await exportService.shareComprehensiveJSON(studentId, compFilename, l10n),
-              _ => Result<void>.failure('Unsupported export format'),
+                await exportService.shareComprehensiveJSON(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
+              _ => Result<ShareOutcome>.failure('Unsupported export format'),
             };
             if (mounted) {
-              if (compResult.isSuccess) {
+              if (compResult.isSuccess && compResult.data == ShareOutcome.shared) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(l10n.comprehensiveReportExported)),
                 );
+              } else if (compResult.isSuccess) {
+                _showShareOutcome(l10n, compResult.data!);
               } else {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -261,6 +369,39 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         );
       }
     }
+  }
+
+  void _showExportFailure(AppLocalizations l10n) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+    );
+  }
+
+  /// Feedback for a share that completed without a confirmed target: a
+  /// dismissed sheet exported nothing, and an unavailable status means the
+  /// platform cannot report what happened - neither is a success (#1334).
+  void _showShareOutcome(AppLocalizations l10n, ShareOutcome outcome) {
+    if (!mounted) return;
+    final message = switch (outcome) {
+      ShareOutcome.shared => null,
+      ShareOutcome.dismissed => l10n.exportCancelled,
+      ShareOutcome.unavailable => l10n.shareResultUnavailable,
+    };
+    if (message == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  /// Anchor for the iPad share popover: the screen's global rect, or null
+  /// so the export services fall back to the screen center (#2205).
+  Rect? _sharePositionOrigin() {
+    final box = context.findRenderObject();
+    if (box is RenderBox && box.hasSize) {
+      return box.localToGlobal(Offset.zero) & box.size;
+    }
+    return null;
   }
 
   void _showExportSheet(AppLocalizations l10n, ThemeData theme) {
@@ -512,7 +653,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                                 onPressed: () => _showSubjectFilter(),
                                 icon: Icon(Icons.folder, color: theme.colorScheme.primary),
                                 label: Text(
-                                  _selectedSubject != null ? _selectedSubject! : l10n.filterBySubject,
+                                  _selectedSubject != null
+                                      ? (_selectedSubjectName ?? _selectedSubject!)
+                                      : l10n.filterBySubject,
                                 ),
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: theme.colorScheme.primary,
@@ -642,15 +785,15 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.staleSessionLabel),
-        content: Text(l10n.cancelLessonConfirmation),
+        content: Text(l10n.dismissStaleSessionConfirmation),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.noThanks),
+            child: Text(l10n.keepSession),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.cancel),
+            child: Text(l10n.dismiss),
           ),
         ],
       ),
@@ -789,7 +932,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                     TextButton.icon(
                       onPressed: () => _dismissStaleSession(session),
                       icon: const Icon(Icons.close, size: 16),
-                      label: Text(l10n.dismissAllMissed),
+                      label: Text(l10n.dismissSession),
                     )
                   else ...[
                     Text(
@@ -857,7 +1000,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final subjectIds = _allSessions.map((s) => s.subjectId).nonNulls.toSet().toList()..sort();
     if (subjectIds.isEmpty) return;
 
-    final subjectRepo = SubjectRepository();
+    final subjectRepo = widget.subjectRepository ?? SubjectRepository();
     await subjectRepo.init();
     final subjectNames = <String, String>{};
     for (final id in subjectIds) {
@@ -898,7 +1041,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
 
     if (!mounted) return;
     setState(() {
+      // Keep the id for filtering, but display the resolved subject name:
+      // production ids are generated (subject_1729...) and must never be
+      // shown as the filter label (#1958).
       _selectedSubject = selected;
+      _selectedSubjectName = selected != null ? subjectNames[selected] : null;
     });
     _filterSessions();
   }

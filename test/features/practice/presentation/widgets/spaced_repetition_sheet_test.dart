@@ -130,6 +130,28 @@ void main() {
       expect(find.text('Back to Practice'), findsNothing);
     });
 
+    testWidgets('showLoadError displays an error with a working retry', (tester) async {
+      var retries = 0;
+      await tester.pumpWidget(_buildTestApp(const SizedBox.shrink()));
+      await tester.pumpAndSettle();
+
+      SpacedRepetitionSheet.showLoadError(
+        tester.element(find.byType(SizedBox)),
+        onRetry: () => retries++,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.text('No reviews scheduled.'), findsNothing);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(retries, 1);
+      expect(find.text('Retry'), findsNothing);
+    });
+
     testWidgets('showSubjectPicker displays bottom sheet with subjects', (tester) async {
       Subject? selected;
       await tester.pumpWidget(_buildTestApp(

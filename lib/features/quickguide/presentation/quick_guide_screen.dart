@@ -47,10 +47,14 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
 
   ConversationMemory _getMemory() {
     if (_memory != null) return _memory!;
-    final llm = _getLlmService();
     _memory = ConversationMemory(
       sessionId: 'quickguide',
-      summarizer: (messages) => _summarizeMessages(messages, llm),
+      // Resolve the service at summarization time, not when the memory is
+      // first created: llmServiceProvider rebuilds when the API key, base
+      // URL, provider or model changes, and the chat stream already picks
+      // up the new instance. Capturing the first one here would keep
+      // history compression on a stale configuration forever (#2382).
+      summarizer: (messages) => _summarizeMessages(messages, _getLlmService()),
     );
     return _memory!;
   }
@@ -201,7 +205,14 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
     } catch (e) {
       _logger.w('QuickGuide error', e);
-      buffer.write(_fallbackResponse(text, l10n));
+      // Keep the partial answer instead of silently concatenating the
+      // canned fallback onto it; only use the fallback when nothing
+      // arrived (#2528).
+      if (buffer.isEmpty) {
+        buffer.write(_fallbackResponse(text, l10n));
+      } else {
+        buffer.write('\n\n${l10n.responseInterrupted}');
+      }
     }
 
     var persisted = false;

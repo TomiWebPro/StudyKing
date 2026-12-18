@@ -8,6 +8,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -266,7 +267,19 @@ class MentorScheduleHandler {
     return candidate;
   }
 
-  Future<Result<String>> suggestReschedule(String sessionId) async {
+  // #2299 (architect redirect: shared-inflight-guard): a second concurrent
+  // call for the same session awaits the first instead of recording another
+  // pending action and another message.
+  final InFlightGuard _rescheduleGuard = InFlightGuard();
+
+  Future<Result<String>> suggestReschedule(String sessionId) {
+    return _rescheduleGuard.run(
+      'reschedule:$sessionId',
+      () => _suggestRescheduleOnce(sessionId),
+    );
+  }
+
+  Future<Result<String>> _suggestRescheduleOnce(String sessionId) async {
     final result = await Result.capture(
         () => _suggestRescheduleInner(sessionId),
         context: 'suggestReschedule');
@@ -353,8 +366,65 @@ class MentorScheduleHandler {
     }
 
     final studentId = _plannerService.studentId;
+    final actionId = 'resched_$sessionId';
+    await _pendingActionRepo.init();
+
+    // #2299 (architect redirect: shared-inflight-guard): one pending
+    // reschedule per session. The deterministic id makes a concurrent
+    // second write an upsert instead of a duplicate action, and an action
+    // that is still pending (or being executed) is reused as-is instead of
+    // being overwritten.
+    PendingActionModel? existing;
+    final byIdResult = await _pendingActionRepo.get(actionId);
+    if (byIdResult.isFailure) {
+      _logger.w(
+        'Failed to read pending action $actionId',
+        byIdResult.error,
+      );
+    }
+    final byId = byIdResult.data;
+    if (byId != null && byId.status != 'completed' && byId.status != 'rejected') {
+      existing = byId;
+    }
+    if (existing == null) {
+      // Older builds minted timestamp ids, so a pending reschedule for this
+      // session may exist under another id; never create a second one.
+      final pendingResult = await _pendingActionRepo.getPending(studentId);
+      if (pendingResult.isFailure) {
+        _logger.w(
+          'Failed to read pending actions before rescheduling $sessionId; '
+          'falling back to the deterministic id',
+          pendingResult.error,
+        );
+      }
+      existing = pendingResult.data
+          ?.where(
+            (a) =>
+                a.actionType == PendingActionType.reschedule.name &&
+                a.sessionId == sessionId,
+          )
+          .firstOrNull;
+    }
+    if (existing != null) {
+      // Report the reschedule that already exists; no second action, no
+      // second system message.
+      final existingTime =
+          DateTime.tryParse(existing.payload['scheduledTime'] as String? ?? '');
+      return Result.success(
+        lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
+          existing.topicTitle,
+          localizedDateTime(existingTime ?? nextFree, _localeName),
+        ),
+      );
+    }
+
+    final msg = lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
+      topicTitle,
+      localizedDateTime(nextFree, _localeName),
+    );
+
     final action = PendingActionModel(
-      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+      id: actionId,
       studentId: studentId,
       actionType: PendingActionType.reschedule.name,
       topicTitle: topicTitle,
@@ -367,7 +437,6 @@ class MentorScheduleHandler {
         'originalSessionStart': startTime.toIso8601String(),
       },
     );
-    await _pendingActionRepo.init();
     final createResult = await _pendingActionRepo.create(action);
     if (createResult.isFailure) {
       _logger.w(
@@ -377,10 +446,6 @@ class MentorScheduleHandler {
       return Result.failure(createResult.error);
     }
 
-    final msg = lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
-      topicTitle,
-      localizedDateTime(nextFree, _localeName),
-    );
     await _memory.addSystemMessage(msg);
     return Result.success(msg);
   }
