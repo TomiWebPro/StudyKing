@@ -2397,11 +2397,15 @@ void main() {
           cache: cache,
         );
 
-        final chunks =
-            await service.chatStream(message: 'length-1410', modelId: 'm')
-                .toList();
-        expect(chunks.join(), 'Partial');
-        expect(service.reachedLengthLimit, isTrue);
+        final events = await service
+            .chatStreamEvents(message: 'length-1410', modelId: 'm')
+            .toList();
+        final content =
+            events.whereType<LlmStreamContent>().map((e) => e.text).join();
+        final done = events.whereType<LlmStreamDone>().single;
+        expect(content, 'Partial');
+        expect(done.finishReason, 'length');
+        expect(done.reachedLengthLimit, isTrue);
 
         // Truncated answers are never cached: a repeat reaches the provider.
         await service
@@ -2409,7 +2413,8 @@ void main() {
             .toList();
         expect(client.callCount, 2);
 
-        // The flag is per stream: a later complete stream clears it.
+        // The outcome is per stream: a later complete stream reports its own
+        // completion instead of clearing a shared flag.
         client.handler = (_) async => http.Response(
           'data: ${jsonEncode({
                 "choices": [
@@ -2421,10 +2426,99 @@ void main() {
           'data: [DONE]\n',
           200,
         );
-        await service
-            .chatStream(message: 'complete-1410', modelId: 'm')
+        final completeEvents = await service
+            .chatStreamEvents(message: 'complete-1410', modelId: 'm')
             .toList();
-        expect(service.reachedLengthLimit, isFalse);
+        final completeDone = completeEvents.whereType<LlmStreamDone>().single;
+        expect(completeDone.reachedLengthLimit, isFalse);
+      });
+
+      test(
+          'concurrent truncated and complete streams keep independent '
+          'outcomes and cache decisions', () async {
+        final cache = LlmResponseCache();
+        await cache.init();
+        final client = _FakeHttpClient();
+        final truncatedGate = Completer<void>();
+        final completeGate = Completer<void>();
+        client.handler = (request) async {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final messages = body['messages'] as List<dynamic>;
+          final userMessage =
+              (messages.last as Map<String, dynamic>)['content'] as String;
+          if (userMessage == 'race-truncated') {
+            await truncatedGate.future;
+            return http.Response(
+              'data: ${jsonEncode({
+                    "choices": [
+                      {
+                        "delta": {"content": "Cut"},
+                        "finish_reason": "length",
+                      },
+                    ],
+                  })}\n'
+              'data: [DONE]\n',
+              200,
+            );
+          }
+          await completeGate.future;
+          return http.Response(
+            'data: ${jsonEncode({
+                  "choices": [
+                    {
+                      "delta": {"content": "Full"},
+                    },
+                  ],
+                })}\n'
+            'data: [DONE]\n',
+            200,
+          );
+        };
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          cache: cache,
+        );
+
+        // Both streams are in flight on the same shared service at once.
+        final truncatedFuture = service
+            .chatStreamEvents(message: 'race-truncated', modelId: 'm')
+            .toList();
+        final completeFuture = service
+            .chatStreamEvents(message: 'race-complete', modelId: 'm')
+            .toList();
+
+        // Complete the truncated stream first, then the complete one, so the
+        // second stream starts/finishes while the first's outcome is pending.
+        truncatedGate.complete();
+        final truncatedEvents = await truncatedFuture;
+        completeGate.complete();
+        final completeEvents = await completeFuture;
+
+        final truncatedDone =
+            truncatedEvents.whereType<LlmStreamDone>().single;
+        final completeDone = completeEvents.whereType<LlmStreamDone>().single;
+        expect(truncatedDone.reachedLengthLimit, isTrue);
+        expect(completeDone.reachedLengthLimit, isFalse);
+
+        // Each stream's cache decision follows its own outcome: the complete
+        // answer is cached...
+        final callsBefore = client.callCount;
+        await service
+            .chatStream(message: 'race-complete', modelId: 'm')
+            .toList();
+        expect(client.callCount, callsBefore,
+            reason: 'a complete answer must be cached');
+
+        // ...while the truncated answer is not: a repeat reaches the network.
+        await service
+            .chatStream(message: 'race-truncated', modelId: 'm')
+            .toList();
+        expect(client.callCount, callsBefore + 1,
+            reason: 'a truncated answer must never be cached');
       });
 
       test('content_filter finish reason fails the stream and skips the cache',
@@ -2454,19 +2548,20 @@ void main() {
         );
 
         await expectLater(
-          service.chatStream(message: 'filter-1410', modelId: 'm'),
+          service.chatStreamEvents(message: 'filter-1410', modelId: 'm'),
           emitsInOrder(<Object>[
-            'Blocked',
+            isA<LlmStreamContent>()
+                .having((event) => event.text, 'text', 'Blocked'),
             emitsError(isA<Exception>()),
           ]),
         );
-        expect(service.reachedLengthLimit, isFalse);
 
         // A filtered answer is a failure, never cached: repeat reaches network.
         await expectLater(
-          service.chatStream(message: 'filter-1410', modelId: 'm'),
+          service.chatStreamEvents(message: 'filter-1410', modelId: 'm'),
           emitsInOrder(<Object>[
-            'Blocked',
+            isA<LlmStreamContent>()
+                .having((event) => event.text, 'text', 'Blocked'),
             emitsError(isA<Exception>()),
           ]),
         );
@@ -2493,11 +2588,16 @@ void main() {
           httpClient: client,
         );
 
-        final chunks =
-            await service.chatStream(message: 'Hi', modelId: 'llama3')
-                .toList();
-        expect(chunks.join(), 'Cut');
-        expect(service.reachedLengthLimit, isTrue);
+        final events = await service
+            .chatStreamEvents(message: 'Hi', modelId: 'llama3')
+            .toList();
+        expect(
+          events.whereType<LlmStreamContent>().map((e) => e.text).join(),
+          'Cut',
+        );
+        final done = events.whereType<LlmStreamDone>().single;
+        expect(done.finishReason, 'length');
+        expect(done.reachedLengthLimit, isTrue);
       });
     });
 

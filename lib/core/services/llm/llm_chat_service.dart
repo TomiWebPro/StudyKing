@@ -238,6 +238,40 @@ class _LlmTaskCancelled implements Exception {
   String toString() => 'LLM task cancelled by user: $taskId';
 }
 
+/// One event from [LlmService.chatStreamEvents].
+///
+/// A stream is a sequence of [LlmStreamContent] events followed, on success,
+/// by exactly one [LlmStreamDone]. A failed stream ends with an error and no
+/// done event.
+sealed class LlmStreamEvent {
+  const LlmStreamEvent();
+}
+
+/// Incremental answer text produced by the provider.
+final class LlmStreamContent extends LlmStreamEvent {
+  const LlmStreamContent(this.text);
+
+  final String text;
+}
+
+/// Terminal event of a successful stream.
+///
+/// Carries the provider-reported finish reason (`stop`, `length`, …) so the
+/// outcome belongs to this invocation: concurrent streams on the shared
+/// [LlmService] each see their own completion instead of racing on a field
+/// of the singleton (#1410).
+final class LlmStreamDone extends LlmStreamEvent {
+  const LlmStreamDone({this.finishReason});
+
+  /// Provider-reported termination reason, or null when the provider did
+  /// not send one.
+  final String? finishReason;
+
+  /// True when the provider stopped at its length limit: the answer is
+  /// truncated and must never be cached or treated as complete.
+  bool get reachedLengthLimit => finishReason == 'length';
+}
+
 class LlmService {
   static final Logger _logger = const Logger('LlmService');
   static String defaultSystemPromptForLocale(String localeName) {
@@ -332,14 +366,6 @@ class LlmService {
     return observed;
   }
 
-  /// Whether the most recently completed [chatStream] call ended because the
-  /// provider reported a length limit (`finish_reason`/`done_reason` =
-  /// `length`) (#1410). Such an answer is truncated: it is never cached and
-  /// callers can distinguish it from a complete answer with this flag.
-  bool _reachedLengthLimit = false;
-
-  bool get reachedLengthLimit => _reachedLengthLimit;
-
   LlmService({
     required this.config,
     http.Client? httpClient,
@@ -420,9 +446,10 @@ class LlmService {
   ///
   /// `content_filter` means the provider cut the answer off: that is a failed
   /// call (never a success, never cached), so throw a non-retryable
-  /// [_ProviderHttpError]. `length` means the answer is truncated: record the
-  /// condition so [chatStream] skips the cache write and callers can detect
-  /// it via [reachedLengthLimit].
+  /// [_ProviderHttpError]. Any other reason is carried on the stream's
+  /// terminal [LlmStreamDone] event, so truncation stays per-invocation and
+  /// [chatStreamEvents] can skip the cache write for `length` without any
+  /// shared mutable state.
   void _handleFinishReason(String? finishReason) {
     if (finishReason == null) return;
     if (finishReason == 'content_filter') {
@@ -433,7 +460,6 @@ class LlmService {
       );
     }
     if (finishReason == 'length') {
-      _reachedLengthLimit = true;
       _logger.w('LLM stream hit the length limit; answer is truncated.');
     }
   }
@@ -537,7 +563,7 @@ class LlmService {
 
   /// Attempt streaming with a backup provider if primary fails (B4)
   /// Also retries the primary with exponential backoff on transient errors (B5).
-  Stream<String> _streamWithFallback({
+  Stream<LlmStreamEvent> _streamWithFallback({
     required String message,
     required String modelId,
     required String systemPrompt,
@@ -546,7 +572,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
-    required Stream<String> Function({
+    required Stream<LlmStreamEvent> Function({
       required String message,
       required String modelId,
       required String systemPrompt,
@@ -568,7 +594,7 @@ class LlmService {
         // re-throwing them in this generator's body, so the surrounding try/catch
         // would never see them. Consuming via `await for` routes errors through
         // the body where failover can handle them.
-        await for (final chunk in primaryStream(
+        await for (final event in primaryStream(
           message: message,
           modelId: modelId,
           systemPrompt: systemPrompt,
@@ -578,7 +604,7 @@ class LlmService {
           taskType: taskType,
           sessionId: sessionId,
         )) {
-          yield chunk;
+          yield event;
           hasEmitted = true;
         }
         // Stream completed successfully — exit the retry loop.
@@ -617,7 +643,9 @@ class LlmService {
           );
           if (config.hasBackup) {
             onFallback?.call();
-            yield '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n';
+            yield const LlmStreamContent(
+              '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
+            );
             yield* _streamBackup(
               message: message,
               modelId: _resolvedBackupModelId(modelId),
@@ -649,7 +677,7 @@ class LlmService {
     }
   }
 
-  Stream<String> _streamBackup({
+  Stream<LlmStreamEvent> _streamBackup({
     required String message,
     required String modelId,
     required String systemPrompt,
@@ -688,23 +716,20 @@ class LlmService {
     // also reflected in ConversationManager.totalTokensUsed.
     backupService.onTokenUsage = onTokenUsage;
     backupService.setStudentId(_studentId);
-    try {
-      yield* backupService.chatStream(
-        message: message,
-        modelId: resolvedModelId,
-        systemPrompt: systemPrompt,
-        memory: memory,
-        history: history,
-        feature: feature,
-        taskType: taskType,
-        sessionId: sessionId,
-      );
-    } finally {
-      // Surface a truncated backup answer through the primary service too
-      // (#1410), so callers reading [reachedLengthLimit] see it regardless
-      // of which provider produced the stream.
-      if (backupService.reachedLengthLimit) _reachedLengthLimit = true;
-    }
+    // Forward the backup's typed events unchanged: its terminal
+    // [LlmStreamDone] carries the finish reason to the caller, so a
+    // truncated backup answer is still recognised (#1410) without any
+    // shared flag on either service.
+    yield* backupService.chatStreamEvents(
+      message: message,
+      modelId: resolvedModelId,
+      systemPrompt: systemPrompt,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
   }
 
   /// Non-streaming fallback (B4) with retry-with-backoff (B5).
@@ -1066,7 +1091,14 @@ class LlmService {
     return result;
   }
 
-  Stream<String> chatStream({
+  /// Streams the answer as typed events: [LlmStreamContent] chunks followed
+  /// on success by exactly one [LlmStreamDone] carrying the provider's
+  /// finish reason.
+  ///
+  /// The truncation outcome lives in that terminal event, never in a field
+  /// on this shared service: concurrent streams each keep their own outcome,
+  /// so one stream can never clear or read another's (#1410).
+  Stream<LlmStreamEvent> chatStreamEvents({
     required String message,
     required String modelId,
     String? systemPrompt,
@@ -1077,17 +1109,18 @@ class LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
-    // Reset the truncation flag for this stream (#1410); it is set when the
-    // provider reports finish_reason/done_reason 'length'.
-    _reachedLengthLimit = false;
     // Mirrors chat(): keyless local providers (Ollama) stay usable without
     // a key; cloud providers still surface the setup prompt.
     if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
-      yield 'API key not configured. Please set up an API key in Settings to use AI features.';
+      yield const LlmStreamContent(
+        'API key not configured. Please set up an API key in Settings to use AI features.',
+      );
       return;
     }
     if (modelId.isEmpty) {
-      yield 'No model selected. Please go to Settings and select an AI model.';
+      yield const LlmStreamContent(
+        'No model selected. Please go to Settings and select an AI model.',
+      );
       return;
     }
 
@@ -1098,13 +1131,15 @@ class LlmService {
     final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
-      yield cached;
+      yield LlmStreamContent(cached);
+      yield const LlmStreamDone();
       return;
     }
 
     final fullContent = StringBuffer();
     var usedBackup = false;
-    await for (final chunk in _streamWithFallback(
+    String? finishReason;
+    await for (final event in _streamWithFallback(
       message: message,
       modelId: modelId,
       systemPrompt: effectiveSystemPrompt,
@@ -1173,10 +1208,18 @@ class LlmService {
             }
           },
     )) {
-      fullContent.write(chunk);
-      yield chunk;
+      switch (event) {
+        case LlmStreamContent(:final text):
+          fullContent.write(text);
+          yield event;
+        case LlmStreamDone(finishReason: final reason):
+          finishReason = reason;
+          yield event;
+      }
     }
-    if (fullContent.isNotEmpty && !usedBackup && !_reachedLengthLimit) {
+    // Cache only complete answers: empty (#580) and length-truncated
+    // (#1410) ones would be replayed as the canonical reply for the TTL.
+    if (fullContent.isNotEmpty && !usedBackup && finishReason != 'length') {
       final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
       _cache?.set(
         modelId,
@@ -1186,6 +1229,37 @@ class LlmService {
         ttl: ttl,
       );
     }
+  }
+
+  /// Plain-text view of [chatStreamEvents], kept for existing callers.
+  ///
+  /// Callers that need the completion outcome (e.g. to distinguish a
+  /// length-truncated answer) consume [chatStreamEvents] and inspect its
+  /// terminal [LlmStreamDone].
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) {
+    return chatStreamEvents(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    ).where((event) => event is LlmStreamContent).map(
+          (event) => (event as LlmStreamContent).text,
+        );
   }
 
   String _cacheInput(
@@ -1561,7 +1635,7 @@ class LlmService {
     }
   }
 
-  Stream<String> _streamOpenRouter(
+  Stream<LlmStreamEvent> _streamOpenRouter(
     String message,
     String modelId,
     String systemPrompt, {
@@ -1674,7 +1748,7 @@ class LlmService {
                 final content = delta?['content'] as String?;
                 if (content != null && content.isNotEmpty) {
                   fullContent += content;
-                  yield content;
+                  yield LlmStreamContent(content);
                 }
               }
             } catch (e) {
@@ -1714,6 +1788,9 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      // Terminal typed completion (#1410): carries this call's finish
+      // reason to the consumer instead of a shared field on the service.
+      yield LlmStreamDone(finishReason: finishReason);
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
@@ -1865,7 +1942,7 @@ class LlmService {
     }
   }
 
-  Stream<String> _streamOllama(
+  Stream<LlmStreamEvent> _streamOllama(
     String message,
     String modelId,
     String systemPrompt, {
@@ -1979,7 +2056,7 @@ class LlmService {
             final content = data['message']?['content'] as String?;
             if (content != null && content.isNotEmpty) {
               fullContent += content;
-              yield content;
+              yield LlmStreamContent(content);
             }
             if (done) break;
           } catch (e) {
@@ -2018,6 +2095,9 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      // Terminal typed completion (#1410): carries this call's finish
+      // reason to the consumer instead of a shared field on the service.
+      yield LlmStreamDone(finishReason: finishReason);
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
@@ -2163,7 +2243,7 @@ class LlmService {
     }
   }
 
-  Stream<String> _streamOpenAI(
+  Stream<LlmStreamEvent> _streamOpenAI(
     String message,
     String modelId,
     String systemPrompt, {
@@ -2276,7 +2356,7 @@ class LlmService {
                 final content = delta?['content'] as String?;
                 if (content != null && content.isNotEmpty) {
                   fullContent += content;
-                  yield content;
+                  yield LlmStreamContent(content);
                 }
               }
             } catch (e) {
@@ -2316,6 +2396,9 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      // Terminal typed completion (#1410): carries this call's finish
+      // reason to the consumer instead of a shared field on the service.
+      yield LlmStreamDone(finishReason: finishReason);
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
