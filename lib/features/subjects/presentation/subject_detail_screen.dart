@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/theme/r99_style.dart';
@@ -9,6 +10,7 @@ import 'package:studyking/core/widgets/n77/n77_parts.dart';
 import 'package:studyking/core/widgets/n77/n77_sheet.dart';
 import 'package:studyking/core/widgets/r99/r99_ledger.dart';
 import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/widgets/responsive_header_extent.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -129,6 +131,12 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     super.dispose();
   }
 
+  bool get _hasCode =>
+      _subject.code != null && _subject.code!.trim().isNotEmpty;
+
+  bool get _hasTeacher =>
+      _subject.teacher != null && _subject.teacher!.trim().isNotEmpty;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -148,23 +156,89 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     final city = N77Style.maybeOf(context);
     final roomy = hasRoomBehind(context);
     final head = N77Head.of(context);
+    final cs = theme.colorScheme;
+    final canPop = ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
+    final screenPad = ResponsiveUtils.screenPadding(context);
+    final horizontalPadding = EdgeInsets.only(
+      left: screenPad.left,
+      right: screenPad.right,
+    );
+    final scaler = MediaQuery.textScalerOf(context);
+    final touchTarget =
+        theme.extension<AppTouchTargetsExtension>()?.largeTouchTargets == true
+        ? 56.0
+        : 48.0;
+    // Non-roomy header extent is measured from the actual title/meta
+    // content (ResponsiveHeaderExtent) instead of a fixed clamp, so a
+    // two-line title plus code/teacher meta cannot overflow into the tab
+    // strip at large text scales or on short viewports. Roomy (2077/1999)
+    // headers keep their measured extent from N77Head below.
+    final headerHeight = ResponsiveHeaderExtent.customToolbar(
+      context,
+      title: _subject.name,
+      titleStyle: theme.textTheme.headlineSmall?.copyWith(
+        fontWeight: AppWeight.emphasis,
+      ),
+      leadingWidth: canPop ? touchTarget + 4.0 : 0.0,
+      trailingWidth: 44.0 + 14.0 + 8.0 + touchTarget,
+      horizontalPadding: horizontalPadding.horizontal,
+      minContentHeight: touchTarget,
+      verticalPadding: ResponsiveUtils.breakpointOf(context).isTablet
+          ? 28.0
+          : 24.0,
+      metaItems: [
+        if (_hasCode)
+          HeaderMetaItem(
+            text: _subject.code!,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontWeight: AppWeight.title,
+            ),
+            chromeWidth: 18,
+            chromeHeight: 6,
+          ),
+        if (_hasTeacher)
+          HeaderMetaItem(
+            text: _subject.teacher!,
+            style: theme.textTheme.bodySmall,
+            leadingIconSize: 14,
+            gapAfterIcon: 4,
+          ),
+      ],
+    );
+    final tabHeight = ResponsiveHeaderExtent.tabStrip(context);
+    final tabBarHeight = ResponsiveHeaderExtent.tabSection(context);
+    final tabSpecs = <(IconData, String)>[
+      (Icons.book, l10n.lessonsTab),
+      (Icons.play_arrow, l10n.practiceTab),
+      (Icons.topic, l10n.topics),
+      (Icons.description_outlined, l10n.sources),
+      (Icons.history, l10n.historyTab),
+      (Icons.bar_chart, l10n.statsTab),
+    ];
+    final tabs = [
+      for (final (icon, label) in tabSpecs)
+        _buildTab(icon, label, tabHeight, scaler),
+    ];
+    final tabLabels = [for (final (_, label) in tabSpecs) label];
 
     return Scaffold(
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
-            expandedHeight: roomy
-                ? null
-                : (MediaQuery.sizeOf(context).height * 0.25).clamp(100.0, 200.0),
+            expandedHeight: roomy ? null : headerHeight,
             floating: false,
             pinned: true,
+            automaticallyImplyLeading: roomy ? true : false,
+            elevation: roomy ? null : 0,
+            scrolledUnderElevation: roomy ? null : 0,
+            surfaceTintColor: roomy ? null : Colors.transparent,
             backgroundColor:
                 archive?.background ??
                 city?.ground ??
                 color.withValues(alpha: 0.1),
             // The volume itself: its binding, its title, its shelf mark.
             toolbarHeight: !roomy
-                ? kToolbarHeight
+                ? headerHeight
                 : head != null
                 ? head.height
                 : MediaQuery.textScalerOf(context).scale(92).clamp(92.0, 168.0),
@@ -212,133 +286,36 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                     ),
                     const SizedBox(width: 8),
                   ],
-            flexibleSpace: roomy ? null : FlexibleSpaceBar(
-              title: Text(
-                                    _subject.name,
-                style: theme.textTheme.headlineMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface,
-                  fontWeight: AppWeight.emphasis,
-                ),
-              ),
-              background: Container(
-                decoration: BoxDecoration(
-                  gradient: highContrast
-                      ? LinearGradient(
-                          colors: [
-                            color,
-                            color,
-                          ],
-                        )
-                      : LinearGradient(
-                          colors: heroBackgrounds,
-                          begin: AlignmentDirectional.topStart,
-                          end: AlignmentDirectional.bottomEnd,
-                        ),
-                ),
-                  foregroundDecoration: highContrast
-                    ? null
-                    : BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            Theme.of(context).colorScheme.shadow.withValues(alpha: 0.2),
-                            Theme.of(context).colorScheme.shadow.withValues(alpha: 0.05),
-                          ],
-                          begin: AlignmentDirectional.topStart,
-                          end: AlignmentDirectional.bottomEnd,
-                        ),
-                      ),
-                child: SafeArea(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Padding(
-                        padding: ResponsiveUtils.screenPadding(context),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                CircleAvatar(
-                                  radius: 24,
-                                  backgroundColor: theme.colorScheme.surface,
-                                  child: Text(
-                                    _subject.name.isNotEmpty ? _subject.name[0].toUpperCase() : '?',
-                                    style: TextStyle(
-                                      // The avatar's own background is the
-                                      // surface, so the initial must contrast
-                                      // with that, not with the subject hue.
-                                      color: ColorUtils.contrastingTextColor(
-                                        theme.colorScheme.surface,
-                                      ),
-                                      fontSize: 24,
-                                      fontWeight: AppWeight.emphasis,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                _subject.name,
-                                        style: theme.textTheme.titleLarge?.copyWith(
-                                          color: ColorUtils.contrastingTextColor(color),
-                                          fontWeight: AppWeight.emphasis,
-                                        ),
-                                        overflow: TextOverflow.ellipsis,
-                                        maxLines: 2,
-                                      ),
-                                      if (_subject.code != null)
-                                        Text(
-                                          _subject.code!,
-                                          style: theme.textTheme.bodyMedium?.copyWith(
-                                            color: ColorUtils.contrastingTextColor(color).withValues(alpha: 0.8),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.more_vert),
-                                  color: heroInk,
-                                  tooltip: l10n.moreOptions,
-                                  onPressed: () => _showMoreOptions(),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+            flexibleSpace: roomy
+                ? null
+                : _buildSubjectHeader(
+                    context,
+                    theme: theme,
+                    color: color,
+                    heroBackgrounds: heroBackgrounds,
+                    heroInk: heroInk,
+                    highContrast: highContrast,
+                    canPop: canPop,
+                    horizontalPadding: horizontalPadding,
+                    l10n: l10n,
                   ),
-                ),
-              ),
-            ),
-            bottom: TabBar(
+          ),
+          SliverPersistentHeader(
+            pinned: true,
+            delegate: _SubjectTabBarDelegate(
               controller: _tabController,
-              isScrollable: true,
-              tabAlignment: head == null ? null : TabAlignment.start,
-              padding: head == null
-                  ? null
+              tabs: tabs,
+              labels: tabLabels,
+              tabHeight: tabHeight,
+              totalHeight: tabBarHeight,
+              horizontalPadding: head == null
+                  ? horizontalPadding
                   : EdgeInsets.symmetric(
                       horizontal: ResponsiveUtils.screenPadding(context).left,
                     ),
-              // Indicator and label colours come from AppTheme.tabBarTheme:
-              // the solid pill indicator needs the onPrimary label, and a
-              // widget-level indicatorColor is ignored when the theme defines
-              // an indicator (#2493).
-              tabs: [
-                Tab(icon: const Icon(Icons.book), text: l10n.lessonsTab),
-                Tab(icon: const Icon(Icons.play_arrow), text: l10n.practiceTab),
-                Tab(icon: const Icon(Icons.topic), text: l10n.topics),
-                Tab(
-                  icon: const Icon(Icons.description_outlined),
-                  text: l10n.sources,
-                ),
-                Tab(icon: const Icon(Icons.history), text: l10n.historyTab),
-                Tab(icon: const Icon(Icons.bar_chart), text: l10n.statsTab),
-              ],
+              tabAlignment: head == null ? null : TabAlignment.start,
+              surfaceColor: cs.surface,
+              dividerColor: cs.outlineVariant,
             ),
           ),
           SliverFillRemaining(
@@ -376,6 +353,186 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Tab _buildTab(
+    IconData icon,
+    String label,
+    double tabHeight,
+    TextScaler scaler,
+  ) {
+    final iconSize = scaler.scale(18).clamp(18.0, 26.0);
+    return Tab(
+      height: tabHeight,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: iconSize),
+          const SizedBox(width: 8),
+          Text(label),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubjectHeader(
+    BuildContext context, {
+    required ThemeData theme,
+    required Color color,
+    required List<Color> heroBackgrounds,
+    required Color heroInk,
+    required bool highContrast,
+    required bool canPop,
+    required EdgeInsets horizontalPadding,
+    required AppLocalizations l10n,
+  }) {
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    // Same hero painting as the pre-redesign flexible space (gradient stops
+    // or the solid high-contrast colour) so heroInk remains the ink chosen
+    // against what is actually behind the header content.
+    final headerDecoration = highContrast
+        ? BoxDecoration(color: color)
+        : BoxDecoration(
+            gradient: LinearGradient(
+              colors: heroBackgrounds,
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+            ),
+          );
+    final hasCode = _hasCode;
+    final hasTeacher = _hasTeacher;
+    final verticalPad =
+        ResponsiveUtils.breakpointOf(context).isTablet ? 14.0 : 12.0;
+
+    return Container(
+      key: const ValueKey('subject-detail-header'),
+      decoration: headerDecoration,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: horizontalPadding.left,
+            right: horizontalPadding.right,
+            top: verticalPad,
+            bottom: verticalPad,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (canPop) ...[
+                BackButton(color: heroInk),
+                const SizedBox(width: 4),
+              ],
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.25,
+                child: CircleAvatar(
+                  radius: 24,
+                  backgroundColor: cs.surface,
+                  child: Text(
+                    _subject.name.isNotEmpty
+                        ? _subject.name[0].toUpperCase()
+                        : '?',
+                    style: TextStyle(
+                      color: ColorUtils.contrastingTextColor(cs.surface),
+                      fontSize: 24,
+                      fontWeight: AppWeight.emphasis,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _subject.name,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        color: heroInk,
+                        fontWeight: AppWeight.emphasis,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 2,
+                    ),
+                    if (hasCode || hasTeacher) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (hasCode)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: highContrast
+                                    ? cs.surface
+                                    : Color.alphaBlend(
+                                        color.withValues(
+                                          alpha: isDark ? 0.24 : 0.14,
+                                        ),
+                                        cs.surface,
+                                      ),
+                                borderRadius: AppRadius.circularXs,
+                                border: Border.all(
+                                  color: highContrast
+                                      ? cs.outline
+                                      : color.withValues(alpha: 0.40),
+                                ),
+                              ),
+                              child: Text(
+                                _subject.code!,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: heroInk,
+                                  fontWeight: AppWeight.title,
+                                ),
+                              ),
+                            ),
+                          if (hasTeacher)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.person_outline,
+                                  size: 14,
+                                  color: heroInk.withValues(alpha: 0.8),
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    _subject.teacher!,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: heroInk.withValues(alpha: 0.8),
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                key: _menuButton,
+                icon: const Icon(Icons.more_vert),
+                color: heroInk,
+                tooltip: l10n.moreOptions,
+                onPressed: _showMoreOptions,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -985,6 +1142,83 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
       case SourceType.audio: return Icons.headphones;
       case SourceType.document: return Icons.description;
     }
+  }
+}
+
+class _SubjectTabBarDelegate extends SliverPersistentHeaderDelegate {
+  final TabController controller;
+  final List<Widget> tabs;
+  final List<String> labels;
+  final double tabHeight;
+  final double totalHeight;
+  final EdgeInsets horizontalPadding;
+  final TabAlignment? tabAlignment;
+  final Color surfaceColor;
+  final Color dividerColor;
+
+  const _SubjectTabBarDelegate({
+    required this.controller,
+    required this.tabs,
+    required this.labels,
+    required this.tabHeight,
+    required this.totalHeight,
+    required this.horizontalPadding,
+    required this.tabAlignment,
+    required this.surfaceColor,
+    required this.dividerColor,
+  });
+
+  @override
+  double get minExtent => totalHeight;
+
+  @override
+  double get maxExtent => totalHeight;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return Material(
+      color: surfaceColor,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: SizedBox(
+              height: tabHeight,
+              width: double.infinity,
+              child: TabBar(
+                controller: controller,
+                isScrollable: true,
+                tabAlignment: tabAlignment,
+                padding: horizontalPadding,
+                // Indicator and label colours come from AppTheme.tabBarTheme:
+                // the solid pill indicator needs the onPrimary label, and a
+                // widget-level indicatorColor is ignored when the theme defines
+                // an indicator (#2493).
+                tabs: tabs,
+              ),
+            ),
+          ),
+          Divider(height: 1, thickness: 1, color: dividerColor),
+        ],
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _SubjectTabBarDelegate oldDelegate) {
+    return totalHeight != oldDelegate.totalHeight ||
+        tabHeight != oldDelegate.tabHeight ||
+        horizontalPadding != oldDelegate.horizontalPadding ||
+        tabAlignment != oldDelegate.tabAlignment ||
+        surfaceColor != oldDelegate.surfaceColor ||
+        dividerColor != oldDelegate.dividerColor ||
+        controller != oldDelegate.controller ||
+        !listEquals(labels, oldDelegate.labels);
   }
 }
 
