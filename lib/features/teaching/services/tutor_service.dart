@@ -323,8 +323,13 @@ class TutorService {
     // syllabi mid-lesson (agent_must_read.md §100: "Student can dynamically
     // switch syllabi"). Without these, SyllabusSwitchParser has an empty
     // title list and can never match a switch intent.
-    final availableSyllabi =
-        (await _plannerService?.loadExistingPlan())?.data?.syllabusGoals ?? [];
+    final planResult = await _plannerService?.loadExistingPlan();
+    if (planResult != null && planResult.isFailure) {
+      _logger.w(
+        'Failed to load existing plan for syllabus switching: ${planResult.error}',
+      );
+    }
+    final availableSyllabi = planResult?.data?.syllabusGoals ?? [];
 
     // Load the persisted learning-method preference so the tutor can adapt its
     // explanation style to what has actually worked for this student
@@ -374,9 +379,12 @@ class TutorService {
       // Inject the student's weak topics + recent lesson history into the
       // lesson prompt so the tutor adapts to actual progress rather than only
       // the current topic (agent_must_read.md §32-45, §86-96). Both reads
-      // return Result and degrade to an empty context when the student has no
-      // recorded mastery data yet, so this never blocks lesson start. Awaited
-      // so the context is set before the lesson is handed off to the tutor UI.
+      // return Result: successful-but-empty reads degrade to an empty
+      // context (no recorded mastery data yet), while read failures are
+      // logged in _injectMasteryContext so they stay distinguishable from
+      // "no data" (#1747). Either way this never blocks lesson start.
+      // Awaited so the context is set before the lesson is handed off to
+      // the tutor UI.
       await _injectMasteryContext(manager, studentId, subjectId);
 
       // #1853: when the student opened an existing lesson (lesson detail
@@ -507,7 +515,17 @@ class TutorService {
   ) async {
     final weakResult =
         await _masteryService.getWeakTopics(studentId, subjectId: subjectId);
+    if (weakResult.isFailure) {
+      _logger.w(
+        'Failed to load weak topics for mastery context: ${weakResult.error}',
+      );
+    }
     final historyResult = await getLessonHistory(studentId);
+    if (historyResult.isFailure) {
+      _logger.w(
+        'Failed to load lesson history for mastery context: ${historyResult.error}',
+      );
+    }
     final context = MasteryContextBuilder().build(
       weakTopics: weakResult.data ?? [],
       recentSessions: historyResult.data ?? [],
