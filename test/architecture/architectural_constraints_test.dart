@@ -114,6 +114,9 @@ void main() {
         'lib/features/subjects/presentation/widgets/subject_topics_tab.dart',
         'lib/features/subjects/presentation/widgets/subject_lessons_tab.dart',
         'lib/features/subjects/presentation/subject_detail_screen.dart',
+        // #374: subject deletion owns the cascade policy for every store
+        // that references a subject, including the lesson-owned box.
+        'lib/features/subjects/data/repositories/subject_repository.dart',
         'lib/features/practice/providers/practice_providers.dart',
         'lib/features/practice/services/mastery_recorder.dart',
         'lib/features/practice/services/mistake_review_service.dart',

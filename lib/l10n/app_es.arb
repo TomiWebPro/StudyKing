@@ -1287,6 +1287,19 @@
   "@deleteSubjectConfirmation": {
     "description": "Confirmation text for subject deletion"
   },
+  "deleteSubjectDependents": "¿Eliminar esta materia?\n\nContenido que se eliminará: temas: {topics}, lecciones: {lessons}, preguntas: {questions}, fuentes: {sources}, registros de dominio: {masteryStates}\n\nHistorial que se conservará sin el vínculo a la materia: sesiones: {sessions}, intentos: {attempts}",
+  "@deleteSubjectDependents": {
+    "description": "Confirmation text for subject deletion when dependent rows exist",
+    "placeholders": {
+      "topics": {"type": "int"},
+      "lessons": {"type": "int"},
+      "questions": {"type": "int"},
+      "sources": {"type": "int"},
+      "masteryStates": {"type": "int"},
+      "sessions": {"type": "int"},
+      "attempts": {"type": "int"}
+    }
+  },
   "sessionDetails": "Detalles de la sesión",
   "@sessionDetails": {
     "description": "Title for session details dialog"

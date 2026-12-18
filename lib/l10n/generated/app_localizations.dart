@@ -1802,6 +1802,20 @@ abstract class AppLocalizations {
   /// **'Are you sure you want to delete this subject? This will also delete all associated lessons and questions.'**
   String get deleteSubjectConfirmation;
 
+  /// Confirmation text for subject deletion when dependent rows exist
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this subject?\n\nContent to delete - topics: {topics}, lessons: {lessons}, questions: {questions}, sources: {sources}, mastery records: {masteryStates}\n\nHistory kept without the subject link - sessions: {sessions}, attempts: {attempts}'**
+  String deleteSubjectDependents(
+    int topics,
+    int lessons,
+    int questions,
+    int sources,
+    int masteryStates,
+    int sessions,
+    int attempts,
+  );
+
   /// Title for session details dialog
   ///
   /// In en, this message translates to:
