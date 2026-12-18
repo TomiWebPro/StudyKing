@@ -8,13 +8,16 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
+import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
+import 'package:studyking/core/providers/app_providers.dart'
+    show engagementAdherenceRepoProvider, settingsProvider, SettingsController;
 import 'package:studyking/core/providers/service_providers.dart'
     show
         instrumentationServiceProvider,
@@ -222,6 +225,75 @@ class _FakePlanRepository extends PlanRepository {
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async =>
       Result.success(null);
+}
+
+/// Plan storage that reports a plan with one daily plan for today, so the
+/// completion path's adherence bookkeeping runs.
+class _TodayPlanRepository extends _FakePlanRepository {
+  _TodayPlanRepository({required this.dailyPlan});
+
+  final DailyPlan dailyPlan;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
+    return Result.success(PersonalLearningPlan(
+      studentId: studentId,
+      generatedAt: DateTime.now(),
+      dailyPlans: [dailyPlan],
+      summary: PlanSummary(
+        totalQuestions: dailyPlan.targetQuestions,
+        totalMinutes: dailyPlan.targetMinutes,
+        newTopics: 1,
+        reviewTopics: 0,
+        estimatedCoverage: 0.5,
+        focusAreas: const [],
+      ),
+      recommendations: const [],
+    ));
+  }
+}
+
+/// Student id service whose read fails (box error): the tracker must
+/// surface this instead of persisting the session under an empty id.
+class _FailingStudentIdService extends StudentIdService {
+  @override
+  Result<String> getStudentId() => Result.failure('student id box unavailable');
+
+  @override
+  Future<void> init() async {}
+}
+
+/// Records every adherence write instead of touching Hive.
+class _RecordingAdherenceRepository extends PlanAdherenceRepository {
+  final List<PlanAdherenceModel> created = [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(PlanAdherenceModel model) async {
+    created.add(model);
+    return Result.success(null);
+  }
+}
+
+/// Records the mastery bookkeeping reads so a test can prove the path ran.
+class _RecordingMasteryGraphService extends MasteryGraphService {
+  int weakTopicReads = 0;
+  final List<String> studentIds = [];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+      {String? subjectId}) async {
+    weakTopicReads++;
+    studentIds.add(studentId);
+    return Result.success([
+      MasteryState.initial(studentId: studentId, topicId: 'topic1'),
+    ]);
+  }
 }
 
 class _FakeSettingsRepository extends SettingsRepository {
@@ -1215,6 +1287,18 @@ void main() {
           settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
           subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
           studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+          // The back-save path now runs the same completion routine as
+          // End, which reads the plan for adherence and the mastery
+          // services for bookkeeping: stub them so the widget test never
+          // opens the real Hive boxes.
+          planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
+          masteryGraphServiceProvider.overrideWithValue(_FakeMasteryGraphService()),
+          masteryImprovementTrackerProvider
+              .overrideWithValue(MasteryImprovementTracker(box: _RecordingBox())),
+          instrumentationServiceProvider.overrideWith((ref) => InstrumentationService(
+                repository: _ChangingAccuracyMasteryRepository(),
+                improvementTracker: ref.watch(masteryImprovementTrackerProvider),
+              )),
         ],
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1307,6 +1391,188 @@ void main() {
 
       expect(find.text('Open Tracker'), findsOneWidget);
       expect(repo.sessions, isEmpty);
+    });
+  });
+
+  group('SessionTrackerScreen - one completion path (#1753)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(1080, 2400);
+      view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
+    });
+
+    Widget pushedApp(
+      _FakeSessionRepository repository, {
+      StudentIdService? studentIdService,
+      PlanRepository? planRepository,
+      PlanAdherenceRepository? adherenceRepository,
+      MasteryGraphService? masteryGraphService,
+      MasteryImprovementTracker? improvementTracker,
+      String? fixedStudentId = 'test-student',
+    }) {
+      return ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
+          subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
+          studentIdServiceProvider.overrideWithValue(studentIdService ?? _FakeStudentIdService()),
+          if (planRepository != null) planRepositoryProvider.overrideWithValue(planRepository),
+          if (adherenceRepository != null)
+            engagementAdherenceRepoProvider.overrideWithValue(adherenceRepository),
+          if (masteryGraphService != null)
+            masteryGraphServiceProvider.overrideWithValue(masteryGraphService),
+          if (improvementTracker != null) ...[
+            masteryImprovementTrackerProvider.overrideWithValue(improvementTracker),
+            instrumentationServiceProvider.overrideWith((ref) => InstrumentationService(
+                  repository: _ChangingAccuracyMasteryRepository(),
+                  improvementTracker: ref.watch(masteryImprovementTrackerProvider),
+                )),
+          ],
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => SessionTrackerScreen(
+                        sessionRepository: repository,
+                        fixedStudentId: fixedStudentId,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open Tracker'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Future<void> openAndStart(WidgetTester tester, Widget app) async {
+      await tester.pumpWidget(app);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open Tracker'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump(const Duration(seconds: 2));
+    }
+
+    testWidgets('back-save and End run the same completion bookkeeping',
+        (tester) async {
+      final repo = _FakeSessionRepository();
+      final adherence = _RecordingAdherenceRepository();
+      final mastery = _RecordingMasteryGraphService();
+      final recordingBox = _RecordingBox();
+
+      await openAndStart(
+        tester,
+        pushedApp(
+          repo,
+          planRepository: _TodayPlanRepository(
+            dailyPlan: DailyPlan(
+              date: DateTime.now(),
+              dayNumber: 1,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 30,
+            ),
+          ),
+          adherenceRepository: adherence,
+          masteryGraphService: mastery,
+          improvementTracker: MasteryImprovementTracker(box: recordingBox),
+        ),
+      );
+
+      // Back-save path.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save and Exit'));
+      await tester.pumpAndSettle();
+
+      expect(repo.sessions, hasLength(1));
+      expect(adherence.created, hasLength(1),
+          reason: 'back-save must record plan adherence like End');
+      expect(adherence.created.single.studentId, 'test-student');
+      expect(adherence.created.single.actualQuestions, 0);
+      expect(mastery.weakTopicReads, 1,
+          reason: 'back-save must run mastery bookkeeping like End');
+
+      // End path, with the stats captured by its dialog.
+      await tester.tap(find.text('Open Tracker'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Questions Answered'), '4');
+      await tester.enterText(find.widgetWithText(TextField, 'Correct Answers'), '3');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(adherence.created, hasLength(2));
+      expect(adherence.created.last.actualQuestions, 4);
+      expect(mastery.weakTopicReads, 2);
+      // The second completion compares against the first one's mastery
+      // state through the shared tracker, so exactly one improvement is
+      // persisted only when both paths ran the mastery bookkeeping.
+      expect(recordingBox.added, hasLength(1));
+      final ended = repo.sessions.firstWhere((s) => s.questionsAnswered == 4);
+      expect(ended.correctAnswers, 3);
+    });
+
+    testWidgets('student id read failure surfaces and persists nothing (End)',
+        (tester) async {
+      final repo = _FakeSessionRepository();
+      await openAndStart(
+        tester,
+        pushedApp(
+          repo,
+          studentIdService: _FailingStudentIdService(),
+          fixedStudentId: null,
+        ),
+      );
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      // No session is written under an empty student id; the failure is
+      // surfaced and the tracked period is kept for a retry.
+      expect(repo.sessions, isEmpty);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.widgetWithText(ElevatedButton, 'End'), findsOneWidget);
+    });
+
+    testWidgets('student id read failure on back-save keeps the route',
+        (tester) async {
+      final repo = _FakeSessionRepository();
+      await openAndStart(
+        tester,
+        pushedApp(
+          repo,
+          studentIdService: _FailingStudentIdService(),
+          fixedStudentId: null,
+        ),
+      );
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save and Exit'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Open Tracker'), findsNothing);
+      expect(find.text('Current Session'), findsOneWidget);
+      expect(repo.sessions, isEmpty);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
     });
   });
 }
