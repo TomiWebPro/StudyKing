@@ -36,6 +36,14 @@ class FakeMasteryGraphService extends MasteryGraphService {
       Future.value(Result.success(dueQuestions));
 }
 
+class FailingMasteryGraphService extends MasteryGraphService {
+  FailingMasteryGraphService() : super();
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) =>
+      Future.value(Result.failure('mastery read failed'));
+}
+
 class FakeSpacedRepetitionService extends SpacedRepetitionService {
   final List<Question> dueQuestions;
 
@@ -129,6 +137,27 @@ void main() {
       final estimate =
           await container.read(dashboardMasteryRemainingLessonsProvider('s1').future);
       expect(estimate.lessonsRemaining, 0);
+      container.dispose();
+    });
+
+    test('propagates a mastery read failure as an async error, not a zero '
+        'estimate', () async {
+      final container = ProviderContainer(overrides: [
+        dashboardInitProvider.overrideWith((ref) => Future.value()),
+        masteryGraphServiceProvider
+            .overrideWith((ref) => FailingMasteryGraphService()),
+        spacedRepetitionServiceProvider
+            .overrideWith((ref) => FakeSpacedRepetitionService([])),
+        topicRepositoryProvider.overrideWith((ref) => FakeTopicRepository(0)),
+      ]);
+
+      final provider = dashboardMasteryRemainingLessonsProvider('s1');
+      await expectLater(
+        container.read(provider.future),
+        throwsA(isA<StateError>()),
+      );
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
       container.dispose();
     });
   });

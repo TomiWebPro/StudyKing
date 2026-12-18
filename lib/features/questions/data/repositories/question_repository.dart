@@ -246,11 +246,13 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
       final updatedBase = base.copyWith(
         variantIds: [...base.variantIds, variantId],
         variantGroupId: groupId,
+        updatedAt: DateTime.now(),
       );
       final updatedVariant = variant.copyWith(
         variantGroupId: groupId,
         variantIds: [...variant.variantIds, baseId]
           ..removeWhere((id) => id == variantId),
+        updatedAt: DateTime.now(),
       );
 
       final baseSave = await save(updatedBase.id, updatedBase);
@@ -272,7 +274,10 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
       if (question == null) {
         return Result.failure('Question_not_found: $questionId');
       }
-      final updated = question.copyWith(markscheme: markscheme);
+      final updated = question.copyWith(
+        markscheme: markscheme,
+        updatedAt: DateTime.now(),
+      );
       await box.put(questionId, updated);
       return Result.success(null);
     } catch (e) {

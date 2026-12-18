@@ -94,7 +94,7 @@ void main() {
     PlannerService buildPlannerSvc(String studentId) => PlannerService(
       planRepo: FakePlanRepository(),
       masteryService: MasteryGraphService(),
-      topicRepository: FakeTopicRepository(),
+      topicRepository: seededTopicRepository({'chem-atoms': 'chem'}),
       fixedStudentId: studentId,
     );
 

@@ -28,6 +28,10 @@ import 'package:studyking/features/planner/presentation/planner_screen.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
+import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
+import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
+import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -397,14 +401,16 @@ Widget buildPlannerTestApp({
   final topicRepo = topicRepository ?? FakeTopicRepository();
   final subjectRepo = subjectRepository ?? FakeSubjectRepository();
   final fakePlanRepo = planRepository ?? FakePlanRepository();
+  final fakeMasteryService = _FakeMasteryGraphService();
   final fakePlanService = PersonalLearningPlanService(
     repository: repo,
     topicRepository: topicRepo,
     planRepository: fakePlanRepo,
+    masteryService: fakeMasteryService,
   );
   final svc = PlannerService(
     planRepo: fakePlanRepo,
-    masteryService: MasteryGraphService(),
+    masteryService: fakeMasteryService,
     repository: repo,
     topicRepository: topicRepo,
     roadmapRepo: roadmapRepository ?? FakeRoadmapRepository(),
@@ -433,4 +439,66 @@ Widget buildPlannerTestApp({
       home: PlannerScreen(fixedStudentId: id),
     ),
   );
+}
+
+/// Mastery graph service backed only by in-memory fakes.
+///
+/// Planner tests only read weak topics, readiness, review urgency and topic
+/// mastery, so the real Hive-backed repositories are never constructed and
+/// never touched (see AGENTS.md: hand-written fakes over real dependencies).
+class _FakeMasteryGraphService extends MasteryGraphService {
+  _FakeMasteryGraphService()
+      : super(
+          masteryStateRepo: _NoopMasteryStateRepository(),
+          questionMasteryRepo: _NoopQuestionMasteryStateRepository(),
+          topicDependencyRepo: _NoopTopicDependencyRepository(),
+          questionEvaluationRepo: _NoopQuestionEvaluationRepository(),
+        );
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+      {String? subjectId}) async {
+    return Result.success([]);
+  }
+
+  @override
+  Future<Result<double>> getReadinessScore(
+      String studentId, String topicId) async {
+    return Result.success(0.5);
+  }
+
+  @override
+  Future<Result<double>> getReviewUrgency(
+      String studentId, String topicId) async {
+    return Result.success(0.0);
+  }
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+      String studentId) async {
+    return Result.success([]);
+  }
+}
+
+class _NoopMasteryStateRepository extends MasteryStateRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _NoopQuestionMasteryStateRepository extends QuestionMasteryStateRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _NoopTopicDependencyRepository extends TopicDependencyRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _NoopQuestionEvaluationRepository extends QuestionEvaluationRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 }
