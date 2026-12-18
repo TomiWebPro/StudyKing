@@ -167,6 +167,31 @@ class _RequestCapturingLlmService extends FakeLlmService {
   }
 }
 
+/// Hand-written fake that ends the turn with a typed provider-setup error,
+/// simulating a configuration change after the screen's pre-check (#1904).
+class _SetupErrorLlmService extends FakeLlmService {
+  _SetupErrorLlmService(this.issue);
+
+  final LlmProviderSetupIssue issue;
+
+  @override
+  Stream<LlmStreamEvent> chatStreamEvents({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+  }) async* {
+    capturedMemory = memory;
+    yield LlmStreamSetupError(issue);
+  }
+}
+
 /// Hand-written fake exposing the stream so a test can emit chunks and
 /// observe cancellation by the stop action or dispose (#613).
 class _ControllableStreamLlmService extends FakeLlmService {
@@ -2621,6 +2646,62 @@ void main() {
       llm.controller.add('late chunk');
       await tester.pump();
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('QuickGuideScreen - typed provider setup errors (#1904)', () {
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      testWidgets(
+          'setup error is localized in the UI and never persisted '
+          '(${locale.languageCode})', (tester) async {
+        final llm = _SetupErrorLlmService(
+          LlmProviderSetupIssue.missingApiKey,
+        );
+
+        await tester.pumpWidget(buildTestApp(
+          llmService: llm,
+          locale: locale,
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await tester.enterText(find.byType(TextField), 'Hello');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final expected = locale.languageCode == 'es'
+            ? 'Clave API no configurada'
+            : 'API key not configured';
+        expect(find.textContaining(expected), findsOneWidget);
+        // The setup notice is UI text, not an assistant answer: nothing
+        // from this turn may enter conversation memory.
+        expect(llm.capturedMemory?.getHistory() ?? const [], isEmpty);
+      });
+    }
+
+    testWidgets('custom base URL issue is localized in the UI',
+        (tester) async {
+      final llm = _SetupErrorLlmService(
+        LlmProviderSetupIssue.missingCustomBaseUrl,
+      );
+
+      await tester.pumpWidget(buildTestApp(
+        llmService: llm,
+        locale: const Locale('es'),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.textContaining('URL base no configurada'), findsOneWidget);
+      expect(llm.capturedMemory?.getHistory() ?? const [], isEmpty);
     });
   });
 }

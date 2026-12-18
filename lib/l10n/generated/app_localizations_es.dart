@@ -828,6 +828,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Por favor configure su clave API primero.';
 
   @override
+  String get llmSetupMissingApiKey =>
+      'Clave API no configurada. Configure una clave API en Ajustes para usar las funciones de IA.';
+
+  @override
+  String get llmSetupMissingCustomBaseUrl =>
+      'URL base no configurada. Configure su proveedor de IA en Ajustes para usar las funciones de IA.';
+
+  @override
   String get ok => 'Aceptar';
 
   @override

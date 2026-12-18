@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -12,6 +13,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakeHttpClient extends http.BaseClient {
   int statusCode = 200;
@@ -886,6 +888,79 @@ void main() {
           stream,
           emits('API key not configured. Please set up an API key in Settings to use AI features.'),
         );
+      });
+    });
+
+    group('provider setup stream (#1904)', () {
+      test('chatStreamEvents emits a typed setup error, not English text',
+          () async {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: '',
+        );
+        final service = LlmService(config: config);
+
+        final events = await service
+            .chatStreamEvents(message: 'Hello', modelId: 'm')
+            .toList();
+
+        expect(events, hasLength(1));
+        expect(events.single, isA<LlmStreamSetupError>());
+        expect(
+          (events.single as LlmStreamSetupError).issue,
+          LlmProviderSetupIssue.missingApiKey,
+        );
+      });
+
+      test('custom provider without base URL emits missingCustomBaseUrl',
+          () async {
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'key',
+          baseUrl: '',
+        );
+        final service = LlmService(config: config);
+
+        final events = await service
+            .chatStreamEvents(message: 'Hello', modelId: 'm')
+            .toList();
+
+        expect(events, hasLength(1));
+        expect(
+          (events.single as LlmStreamSetupError).issue,
+          LlmProviderSetupIssue.missingCustomBaseUrl,
+        );
+      });
+
+      test('chatStream localizes the setup error for the requested locale',
+          () async {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: '',
+        );
+        final service = LlmService(config: config);
+
+        final es = await service
+            .chatStream(message: 'Hello', modelId: 'm', localeName: 'es')
+            .toList();
+
+        expect(es, [
+          'Clave API no configurada. Configure una clave API en Ajustes '
+              'para usar las funciones de IA.',
+        ]);
+      });
+
+      test('every setup issue has localized text in en and es', () {
+        for (final locale in const [Locale('en'), Locale('es')]) {
+          final l10n = lookupAppLocalizations(locale);
+          for (final issue in LlmProviderSetupIssue.values) {
+            expect(
+              issue.localizedMessage(l10n),
+              isNotEmpty,
+              reason: '$issue has no text for ${locale.languageCode}',
+            );
+          }
+        }
       });
     });
 

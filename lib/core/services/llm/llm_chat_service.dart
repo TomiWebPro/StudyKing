@@ -35,8 +35,24 @@ enum LlmProviderSetupIssue {
 
   const LlmProviderSetupIssue(this.message);
 
-  /// Canonical short message for logs and `Result.failure` values.
+  /// Canonical short English message for logs and `Result.failure` values.
+  ///
+  /// Never render this to the user: [localizedMessage] maps the issue to
+  /// the ARB-backed UI text (#1904).
   final String message;
+}
+
+extension LlmProviderSetupIssueL10n on LlmProviderSetupIssue {
+  /// Localized user-facing explanation of this setup reason.
+  ///
+  /// UI surfaces, and the plain-text [LlmService.chatStream] view that has
+  /// no typed channel, must use this instead of [LlmProviderSetupIssue.message]
+  /// so no English service text is shown or persisted (#1904).
+  String localizedMessage(AppLocalizations l10n) => switch (this) {
+        LlmProviderSetupIssue.missingApiKey => l10n.llmSetupMissingApiKey,
+        LlmProviderSetupIssue.missingCustomBaseUrl =>
+          l10n.llmSetupMissingCustomBaseUrl,
+      };
 }
 
 class LlmConfiguration {
@@ -296,8 +312,9 @@ class _LlmTaskCancelled implements Exception {
 /// One event from [LlmService.chatStreamEvents].
 ///
 /// A stream is a sequence of [LlmStreamContent] events followed, on success,
-/// by exactly one [LlmStreamDone]. A failed stream ends with an error and no
-/// done event.
+/// by exactly one [LlmStreamDone]. A stream that cannot start because the
+/// provider is not configured ends with one [LlmStreamSetupError]. A failed
+/// stream ends with an error and no done event.
 sealed class LlmStreamEvent {
   const LlmStreamEvent();
 }
@@ -307,6 +324,18 @@ final class LlmStreamContent extends LlmStreamEvent {
   const LlmStreamContent(this.text);
 
   final String text;
+}
+
+/// The stream could not start because the active provider is not
+/// configured (#1904).
+///
+/// Carries the typed [LlmProviderSetupIssue] instead of English text: the
+/// UI maps it to an ARB key at its own boundary, so no service-authored
+/// English can be persisted into conversation history.
+final class LlmStreamSetupError extends LlmStreamEvent {
+  const LlmStreamSetupError(this.issue);
+
+  final LlmProviderSetupIssue issue;
 }
 
 /// Terminal event of a successful stream.
@@ -1258,6 +1287,10 @@ class LlmService {
   /// on success by exactly one [LlmStreamDone] carrying the provider's
   /// finish reason.
   ///
+  /// When the provider is not configured the stream ends with one
+  /// [LlmStreamSetupError]; the reason is never streamed as English text
+  /// (#1904).
+  ///
   /// The truncation outcome lives in that terminal event, never in a field
   /// on this shared service: concurrent streams each keep their own outcome,
   /// so one stream can never clear or read another's (#1410).
@@ -1274,14 +1307,11 @@ class LlmService {
     String? imageDataUrl,
   }) async* {
     // Mirrors chat(): the same capability decision from the configuration.
+    // The reason travels as a typed event; localizing it is the UI's job
+    // (see LlmStreamSetupError), so nothing English enters the stream.
     final setupIssue = config.providerSetupIssue;
     if (setupIssue != null) {
-      yield LlmStreamContent(switch (setupIssue) {
-        LlmProviderSetupIssue.missingApiKey =>
-          'API key not configured. Please set up an API key in Settings to use AI features.',
-        LlmProviderSetupIssue.missingCustomBaseUrl =>
-          'Base URL not configured. Please set up your AI provider in Settings to use AI features.',
-      });
+      yield LlmStreamSetupError(setupIssue);
       return;
     }
     if (modelId.isEmpty) {
@@ -1385,6 +1415,10 @@ class LlmService {
         case LlmStreamContent(:final text):
           fullContent.write(text);
           yield event;
+        case LlmStreamSetupError():
+          // Only produced before the provider call starts, but forward it
+          // rather than silently dropping a typed failure.
+          yield event;
         case LlmStreamDone(finishReason: final reason):
           finishReason = reason;
           yield event;
@@ -1432,9 +1466,15 @@ class LlmService {
       taskType: taskType,
       sessionId: sessionId,
       imageDataUrl: imageDataUrl,
-    ).where((event) => event is LlmStreamContent).map(
-          (event) => (event as LlmStreamContent).text,
-        );
+    ).map((event) => switch (event) {
+          LlmStreamContent(:final text) => text,
+          // This view has no typed channel, so it localizes the setup
+          // reason through the ARB at the locale it already carries.
+          // Typed consumers handle LlmStreamSetupError themselves.
+          LlmStreamSetupError(:final issue) =>
+            issue.localizedMessage(lookupAppLocalizations(Locale(localeName))),
+          LlmStreamDone() => null,
+        }).where((text) => text != null).cast<String>();
   }
 
   String _cacheInput(

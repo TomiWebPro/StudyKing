@@ -46,7 +46,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   final Uuid _uuid = const Uuid();
   static final Logger _logger = const Logger('QuickGuide');
   ConversationMemory? _memory;
-  StreamIterator<String>? _streamIterator;
+  StreamIterator<LlmStreamEvent>? _streamIterator;
 
   ConversationMemory _getMemory() {
     if (_memory != null) return _memory!;
@@ -198,17 +198,27 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       // contains it twice (#421). The iterator is kept on the State so
       // dispose() and the stop action can cancel the in-flight stream
       // (#613).
-      final iterator = StreamIterator<String>(llm.chatStream(
+      final iterator = StreamIterator<LlmStreamEvent>(llm.chatStreamEvents(
         message: text,
         modelId: effectiveModelId,
         memory: _getMemory(),
         systemPrompt: effectiveSystem,
         feature: 'tutor_quick_guide',
+        localeName: l10n.localeName,
       ));
       _streamIterator = iterator;
+      LlmProviderSetupIssue? setupIssue;
       try {
         while (await iterator.moveNext()) {
-          final chunk = iterator.current;
+          final event = iterator.current;
+          if (event is LlmStreamSetupError) {
+            // Typed setup failure: localize it at this UI boundary and
+            // never persist the notice as an assistant answer (#1904).
+            setupIssue = event.issue;
+            break;
+          }
+          if (event is! LlmStreamContent) continue;
+          final chunk = event.text;
           buffer.write(chunk);
           if (!mounted) break;
           final idx = _indexOfMessage(tutorMessageId);
@@ -230,6 +240,24 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       } finally {
         if (identical(_streamIterator, iterator)) _streamIterator = null;
         _cancelStreamIterator(iterator);
+      }
+      final failedSetup = setupIssue;
+      if (failedSetup != null) {
+        if (mounted) {
+          final idx = _indexOfMessage(tutorMessageId);
+          if (idx >= 0) {
+            setState(() {
+              _messages[idx] = _messages[idx].copyWith(
+                content: failedSetup.localizedMessage(l10n),
+                isStreaming: false,
+              );
+              _isStreaming = false;
+            });
+          } else {
+            setState(() => _isStreaming = false);
+          }
+        }
+        return;
       }
     } catch (e) {
       _logger.w('QuickGuide error', e);
@@ -372,7 +400,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   /// error after its subscription was cancelled (e.g. a delayed
   /// connection drop); nobody is listening any more, so it is logged
   /// here instead of becoming an unhandled async error (#613).
-  void _cancelStreamIterator(StreamIterator<String> iterator) {
+  void _cancelStreamIterator(StreamIterator<LlmStreamEvent> iterator) {
     unawaited(iterator.cancel().catchError((Object error) {
       _logger.w('QuickGuide stream error after cancellation', error);
     }));
