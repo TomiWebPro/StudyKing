@@ -32,6 +32,15 @@ Map<int, dynamic> _writtenCache(Question question) {
   return cache;
 }
 
+/// Cache slot holding the value of [field] in a written frame
+/// (`numFields, key, value, key, value, ...`): keys sit at odd slots.
+int _fieldSlot(Map<int, dynamic> cache, int field) {
+  for (var slot = 1; slot < cache.length; slot += 2) {
+    if (cache[slot] == field) return slot + 1;
+  }
+  throw StateError('field $field was not written');
+}
+
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -273,6 +282,30 @@ void main() {
       cache[6] = 999;
       final restored = QuestionAdapter().read(TestBinaryReader(cache));
       expect(restored.type, QuestionType.singleChoice);
+    });
+
+    test('legacy frame with an enum name in field 2 reads back correctly', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.essay));
+      cache[6] = 'audioRecording';
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+      expect(restored.type, QuestionType.audioRecording);
+    });
+
+    test('corrupt frame degrades safely instead of throwing', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.essay));
+      cache[_fieldSlot(cache, 2)] = 1.5; // enum payload of the wrong type
+      cache[_fieldSlot(cache, 6)] = ['v1', 42, 'v2']; // mixed list
+      cache[_fieldSlot(cache, 8)] = 'corrupt'; // not a list at all
+      cache[_fieldSlot(cache, 13)] = [null, 'tag']; // null entry
+      cache[_fieldSlot(cache, 21)] = 99; // out-of-range validation index
+
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+
+      expect(restored.type, QuestionType.singleChoice);
+      expect(restored.variantIds, ['v1', 'v2']);
+      expect(restored.options, isEmpty);
+      expect(restored.tags, ['tag']);
+      expect(restored.validationStatus, ValidationStatus.pending);
     });
   });
 }
