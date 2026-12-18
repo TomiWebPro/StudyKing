@@ -167,7 +167,7 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async {
@@ -305,6 +305,10 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   bool failOnGetByStudent = false;
   String? createError;
 
+  /// When true, the next [delete] fails once (then clears), simulating a
+  /// Hive delete failure during duplicate cleanup.
+  bool failNextDelete = false;
+
   /// When set, [create] waits for it before writing, so a test can
   /// interleave a second call or a plan mutation mid-record.
   Future<void>? createGate;
@@ -328,6 +332,10 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 
   @override
   Future<Result<void>> delete(String key) async {
+    if (failNextDelete) {
+      failNextDelete = false;
+      return Result.failure('adherence delete failed');
+    }
     _records.removeWhere((m) => m.id == key);
     return Result.success(null);
   }
@@ -777,7 +785,7 @@ void main() {
         expect(result.error, contains('add a subject'));
       });
 
-      test('uses seed curriculum topics (not placeholders) for empty-start Chemistry', () async {
+      test('uses seed curriculum topics (not placeholders) for exact IB Chemistry', () async {
         final emptyRepo = _EmptyMasteryGraphRepository();
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
@@ -789,7 +797,7 @@ void main() {
 
         final result = await emptyService.generatePlan(
           'student1',
-          courseName: 'Chemistry',
+          courseName: 'IB Chemistry',
         );
 
         expect(result.isSuccess, isTrue);
@@ -828,6 +836,37 @@ void main() {
         expect(plan.metadata!['ai-generated'], isTrue);
         expect(plan.metadata!['validation_status'], 'seed_curriculum');
         expect(plan.metadata!['seed_curriculum_name'], 'IB Chemistry');
+      });
+
+      test(
+          'does not silently guess a curriculum for "Math AA" (#1694)',
+          () async {
+        // The AA/AI qualifier is not a keyword to score: without an exact
+        // curriculum name the plan keeps placeholders instead of linking a
+        // possibly wrong IB/A-Level Mathematics entry.
+        final emptyRepo = _EmptyMasteryGraphRepository();
+        final emptyService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(emptyRepo),
+          repository: emptyRepo,
+          topicRepository: mockTopicRepo,
+          config: PlanGenerationConfig(planDurationDays: 3),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await emptyService.generatePlan(
+          'student1',
+          courseName: 'Math AA',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final plan = result.data!;
+        final topicIds = plan.dailyPlans
+            .expand((dp) => dp.priorityTopics)
+            .map((t) => t.topicId)
+            .toList();
+        expect(topicIds.any((id) => id.startsWith('seed_')), isFalse);
+        expect(topicIds.any((id) => id.startsWith('generated_')), isTrue);
+        expect(plan.metadata?['validation_status'], isNot('seed_curriculum'));
       });
 
       test('falls back to placeholders when no seed curriculum matches', () async {
@@ -1836,6 +1875,53 @@ void main() {
           expect(record.actualQuestions, equals(15));
           expect(record.actualMinutes, equals(60));
           expect(record.adherenceScore, closeTo(1.0, 0.001));
+        });
+
+        test('a failed duplicate cleanup never double-counts the next record',
+            () async {
+          // Issue #1336: writing the merged row before deleting the
+          // superseded rows meant a failed delete left the merged totals
+          // next to the raw rows, so the next session summed them again
+          // (35 + 10 + 5 became 65 instead of the true 50).
+          final now = DateTime.now();
+          await planRepo.savePlan(_testPlan(now, dayCount: 3));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-old-1', studentId: 'student1',
+            date: now.subtract(const Duration(minutes: 1)),
+            plannedQuestions: 15, actualQuestions: 5,
+            plannedMinutes: 60, actualMinutes: 35,
+            adherenceScore: 0.4,
+          ));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-old-2', studentId: 'student1', date: now,
+            plannedQuestions: 15, actualQuestions: 2,
+            plannedMinutes: 60, actualMinutes: 10,
+            adherenceScore: 0.2,
+          ));
+
+          adherenceRepo.failNextDelete = true;
+          final failed = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 1,
+            actualMinutes: 5,
+          );
+          expect(failed.isFailure, isTrue);
+          // No merged row was written and no raw row was lost: the day
+          // totals are intact for the retry.
+          expect(
+            adherenceRepo.records.map((r) => r.id).toSet(),
+            {'adh-old-1', 'adh-old-2'},
+          );
+
+          final retried = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 1,
+            actualMinutes: 5,
+          );
+          expect(retried.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          expect(adherenceRepo.records.single.actualMinutes, 50);
+          expect(adherenceRepo.records.single.actualQuestions, 8);
         });
 
         test('two interleaved calls sum their actuals instead of losing one',
@@ -2889,6 +2975,27 @@ void main() {
           expect(result.error, contains('no daily plans'));
         });
 
+        test('rejects non-positive extraDays without writing the plan (#1346)',
+            () async {
+          final now = DateTime.now();
+          await planRepo.savePlan(_testPlan(now, dayCount: 2));
+          final before = planRepo.storedPlan!;
+          final savesBefore = planRepo.saveCallCount;
+
+          for (final extraDays in [0, -3]) {
+            final result = await svc.extendPlan('student1', extraDays);
+            expect(result.isFailure, isTrue,
+                reason: 'extraDays=$extraDays must be rejected');
+            expect(result.error, contains('at least 1'));
+          }
+
+          // Nothing was re-saved and the stored plan is untouched: no
+          // phantom duration adjustment for days that were never added.
+          expect(planRepo.saveCallCount, savesBefore);
+          expect(planRepo.storedPlan!.dailyPlans, hasLength(before.dailyPlans.length));
+          expect(planRepo.storedPlan!.planDurationDays, before.planDurationDays);
+        });
+
         test('returns failure when error occurs', () async {
           final throwingSvc = PersonalLearningPlanService(
             planRepository: planRepo,
@@ -2961,20 +3068,40 @@ void main() {
         });
 
         test('returns success with consecutive low days from records', () async {
-          final now = DateTime.now();
+          final today = DateTime.now().dateOnly;
           await adherenceRepo.create(PlanAdherenceModel(
             id: 'adh-1', studentId: 'student1',
-            date: now.subtract(const Duration(days: 2)),
+            date: today,
             adherenceScore: 0.3,
           ));
           await adherenceRepo.create(PlanAdherenceModel(
             id: 'adh-2', studentId: 'student1',
-            date: now.subtract(const Duration(days: 1)),
+            date: DateTime(today.year, today.month, today.day - 1),
             adherenceScore: 0.4,
           ));
           final result = await svc.getConsecutiveLowAdherenceDays('student1');
           expect(result.isSuccess, isTrue);
-          expect(result.data, greaterThan(0));
+          expect(result.data, equals(2));
+        });
+
+        test('returns 0 when low records have no activity near today', () async {
+          // Streaks anchor at today (yesterday's run is still current
+          // when today has no record yet): low records from over a week
+          // ago with nothing since must not surface as a current streak.
+          final today = DateTime.now().dateOnly;
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-stale-1', studentId: 'student1',
+            date: DateTime(today.year, today.month, today.day - 11),
+            adherenceScore: 0.3,
+          ));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-stale-2', studentId: 'student1',
+            date: DateTime(today.year, today.month, today.day - 10),
+            adherenceScore: 0.4,
+          ));
+          final result = await svc.getConsecutiveLowAdherenceDays('student1');
+          expect(result.isSuccess, isTrue);
+          expect(result.data, equals(0));
         });
 
         test('returns failure when repository init fails', () async {
@@ -3052,6 +3179,85 @@ void main() {
           expect(result.isSuccess, isTrue);
           final stored = planRepo.storedPlan!;
           expect(stored.metadata!['lastRedistributionDate'], yesterday.toIso8601String());
+        });
+
+        test('rest-day-only window leaves the marker untouched for a retry',
+            () async {
+          // Issue #1337: stamping lastRedistributionDate when no minute was
+          // placed blocked the day's catch-up via the ranRecently guard.
+          final now = DateTime.now();
+          final today = DateTime(now.year, now.month, now.day);
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now.subtract(const Duration(days: 1)),
+            dailyPlans: [
+              DailyPlan(date: today, dayNumber: 1,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study'),
+              DailyPlan(date: today.add(const Duration(days: 1)), dayNumber: 2,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study',
+                isRestDay: true),
+              DailyPlan(date: today.add(const Duration(days: 2)), dayNumber: 3,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study',
+                isRestDay: true),
+            ],
+            summary: PlanSummary(totalQuestions: 45, totalMinutes: 90, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
+            recommendations: [],
+            planDurationDays: 3,
+          );
+          await planRepo.savePlan(plan);
+
+          final first = await svc.redistributeMissedWorkload(
+            'student1', 30, plan, strategy: 'days:1', now: today,
+          );
+          expect(first.isSuccess, isTrue);
+          expect(planRepo.storedPlan!.metadata?['lastRedistributionDate'], isNull);
+
+          // The student (or planner) frees a day: the same catch-up can now
+          // run because the failed attempt did not stamp the marker.
+          final freed = plan.copyWith(
+            dailyPlans: [
+              plan.dailyPlans[0],
+              plan.dailyPlans[1].copyWith(isRestDay: false),
+              plan.dailyPlans[2],
+            ],
+          );
+          await planRepo.savePlan(freed);
+          final second = await svc.redistributeMissedWorkload(
+            'student1', 30, freed, strategy: 'days:1', now: today,
+          );
+          expect(second.isSuccess, isTrue);
+          final stored = planRepo.storedPlan!;
+          expect(stored.metadata?['lastRedistributionDate'],
+              today.toIso8601String());
+          expect(stored.dailyPlans[1].targetMinutes, greaterThan(30));
+        });
+
+        test('zero missed minutes leaves the marker untouched', () async {
+          final now = DateTime.now();
+          final today = DateTime(now.year, now.month, now.day);
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now.subtract(const Duration(days: 1)),
+            dailyPlans: [
+              DailyPlan(date: today.add(const Duration(days: 1)), dayNumber: 1,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study'),
+            ],
+            summary: PlanSummary(totalQuestions: 15, totalMinutes: 30, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
+            recommendations: [],
+            planDurationDays: 1,
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 0, plan, strategy: 'days:1', now: today,
+          );
+          expect(result.isSuccess, isTrue);
+          expect(planRepo.storedPlan!.metadata?['lastRedistributionDate'], isNull);
+          expect(planRepo.storedPlan!.dailyPlans.single.targetMinutes, 30);
         });
 
         test('redistributeMissedWorkload handles invalid strategy default', () async {
@@ -3177,7 +3383,7 @@ class _EmptyMasteryGraphRepository extends MasteryGraphRepository {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async => Result.failure('Failed');
@@ -3257,7 +3463,7 @@ class _FailingMasteryGraphRepository extends MasteryGraphRepository {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async =>
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async =>
       Result.success(null);
 
   @override

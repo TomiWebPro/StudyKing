@@ -23,6 +23,7 @@ Widget buildWidget({
   bool showStrokeWidth = false,
   bool showInputModeSelector = false,
   Locale locale = const Locale('en'),
+  Future<Uint8List?> Function()? captureOverride,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -40,6 +41,7 @@ Widget buildWidget({
         showColorPicker: showColorPicker,
         showStrokeWidth: showStrokeWidth,
         showInputModeSelector: showInputModeSelector,
+        captureOverride: captureOverride,
       ),
     ),
   );
@@ -978,6 +980,52 @@ void main() {
         await tester.pump();
 
         expect(find.byType(CanvasDrawingWidget), findsOneWidget);
+      });
+    });
+
+    group('capture failure', () {
+      Future<void> drawStroke(WidgetTester tester) async {
+        final gesture = await tester.startGesture(const Offset(100, 100));
+        await gesture.moveBy(const Offset(50, 50));
+        await gesture.up();
+        await tester.pump();
+      }
+
+      testWidgets('failed capture is not reported as saved and never calls back',
+          (tester) async {
+        Uint8List? captured;
+        await tester.pumpWidget(buildWidget(
+          onDrawingComplete: (data) => captured = data,
+          captureOverride: () async => null,
+        ));
+        await drawStroke(tester);
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
+        await tester.pumpAndSettle();
+
+        expect(
+          captured,
+          isNull,
+          reason: 'a failed capture must not hand a payload to the caller',
+        );
+        expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
+        expect(find.text(_l10n.drawingSaved), findsNothing);
+      });
+
+      testWidgets('empty capture payload is not reported as saved',
+          (tester) async {
+        Uint8List? captured;
+        await tester.pumpWidget(buildWidget(
+          onDrawingComplete: (data) => captured = data,
+          captureOverride: () async => Uint8List(0),
+        ));
+        await drawStroke(tester);
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
+        await tester.pumpAndSettle();
+
+        expect(captured, isNull);
+        expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
       });
     });
   });

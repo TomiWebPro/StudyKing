@@ -118,6 +118,19 @@ void main() {
       expect(find.widgetWithText(SwitchListTile, 'Plan Adjustment Alerts'), findsOneWidget);
     });
 
+    testWidgets('discloses the foreground-only nudge delivery (#1723)',
+        (tester) async {
+      await pumpWithSettings(
+        tester,
+        initialSettings: SettingsBox(studyRemindersEnabled: true),
+      );
+
+      expect(
+        find.textContaining('Nudges and digests run while StudyKing is open'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('hides notification sub-toggles when master is off', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(studyRemindersEnabled: false));
 

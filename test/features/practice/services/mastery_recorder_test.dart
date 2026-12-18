@@ -96,17 +96,21 @@ class _FakeSpacedRepetitionEngine extends SpacedRepetitionEngine {
 }
 
 class _FakeAttemptRepository extends AttemptRepository {
-  final List<StudentAttempt> attempts = [];
+  /// Mirrors the real repository: attempts are stored by id with `put`
+  /// semantics, so a duplicate id overwrites the earlier attempt.
+  final Map<String, StudentAttempt> storage = {};
+
+  List<StudentAttempt> get attempts => storage.values.toList();
 
   @override
   Future<Result<void>> create(StudentAttempt attempt) async {
-    attempts.add(attempt);
+    storage[attempt.id] = attempt;
     return Result.success(null);
   }
 
   @override
   Future<Result<void>> delete(String key) async {
-    attempts.removeWhere((a) => a.id == key);
+    storage.remove(key);
     return Result.success(null);
   }
 
@@ -117,11 +121,16 @@ class _FakeAttemptRepository extends AttemptRepository {
 class _FakeQuestionRepository extends QuestionRepository {
   final Map<String, Question> _questions = {};
 
+  /// When non-null, [get] returns this failure instead of a value.
+  String? getFailure;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Question?>> get(String id) async {
+    final failure = getFailure;
+    if (failure != null) return Result.failure(failure);
     return Result.success(_questions[id]);
   }
 
@@ -167,6 +176,46 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
+    });
+
+    test('recordAttempt reports Question_not_found only for a successful null read',
+        () async {
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'missing',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'test answer',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Question_not_found: missing'));
+    });
+
+    test('recordAttempt propagates a question read failure unchanged',
+        () async {
+      fakeQuestionRepo.getFailure = 'HiveError: box is closed';
+
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'test answer',
+      );
+
+      expect(result.isFailure, isTrue);
+      // The storage error must survive instead of being reported as a
+      // permanently missing question.
+      expect(result.error, contains('HiveError: box is closed'));
+      expect(result.error, isNot(contains('Question_not_found')));
+      expect(fakeAttemptRepo.attempts, isEmpty);
     });
 
     test('recordAttempt coordinates all three systems', () async {
@@ -287,6 +336,58 @@ void main() {
       expect(
         realEngine.variantGroupNextReview([reloaded]),
         now.add(const Duration(days: 1)),
+      );
+    });
+
+    test(
+        'two attempts for the same question in the same millisecond are both persisted',
+        () async {
+      final question = Question(
+        id: 'q-collide',
+        text: 'Test?',
+        type: QuestionType.singleChoice,
+        subjectId: 'sub1',
+        topicId: 't1',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+      );
+      await fakeQuestionRepo.save('q-collide', question);
+      final timestamp = DateTime(2026, 1, 1, 12, 0, 0, 500);
+
+      final first = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q-collide',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: true,
+        timeSpentMs: 1000,
+        confidence: 4,
+        userAnswer: 'first',
+        timestamp: timestamp,
+      );
+      final second = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q-collide',
+        subjectId: 'sub1',
+        topicId: 't1',
+        isCorrect: false,
+        timeSpentMs: 2000,
+        confidence: 2,
+        userAnswer: 'second',
+        timestamp: timestamp,
+      );
+
+      expect(first.isSuccess, isTrue);
+      expect(second.isSuccess, isTrue);
+      expect(
+        fakeAttemptRepo.attempts,
+        hasLength(2),
+        reason: 'same-millisecond attempts must not overwrite each other',
+      );
+      expect(
+        fakeAttemptRepo.attempts.map((a) => a.id).toSet(),
+        hasLength(2),
+        reason: 'each attempt must have its own identity',
       );
     });
   });

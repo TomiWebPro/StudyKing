@@ -8,6 +8,9 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/providers/service_providers.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -21,13 +24,18 @@ class _FakeSubjectRepository extends SubjectRepository {
   final Map<String, Subject> _subjects = {};
   bool _shouldThrowOnDelete = false;
   bool _shouldFailOnDelete = false;
+  bool _shouldFailOnGet = false;
 
   void addSubject(Subject subject) => _subjects[subject.id] = subject;
   void setThrowOnDelete(bool value) => _shouldThrowOnDelete = value;
   void setFailOnDelete(bool value) => _shouldFailOnDelete = value;
+  void setFailOnGet(bool value) => _shouldFailOnGet = value;
 
   @override
-  Future<Result<Subject?>> get(String key) async => Result.success(_subjects[key]);
+  Future<Result<Subject?>> get(String key) async {
+    if (_shouldFailOnGet) return Result.failure('Hive read failed');
+    return Result.success(_subjects[key]);
+  }
 
   @override
   Future<Result<void>> delete(String key) async {
@@ -66,18 +74,34 @@ class _FakeSessionRepository extends SessionRepository {
 }
 
 class _FakeSourceRepository extends SourceRepository {
-  final bool _shouldThrow;
+  bool _fail;
+  List<Source> _sources;
+  int getCalls = 0;
 
-  _FakeSourceRepository([this._shouldThrow = false]);
+  _FakeSourceRepository([this._fail = false, List<Source>? sources])
+      : _sources = sources ?? const [];
+
+  void setFail(bool value) => _fail = value;
+  void setSources(List<Source> sources) => _sources = sources;
 
   @override
   Future<void> init() async {}
 
   @override
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
-    if (_shouldThrow) return Result.failure('Failed to load sources');
-    return Result.success([]);
+    getCalls++;
+    if (_fail) return Result.failure('Failed to load sources');
+    return Result.success(_sources);
   }
+}
+
+class _FakeStudentIdService extends StudentIdService {
+  _FakeStudentIdService(this._result);
+
+  final Result<String> _result;
+
+  @override
+  Result<String> getStudentId() => _result;
 }
 
 Session _session({
@@ -156,6 +180,7 @@ Widget _buildTestApp() {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -169,6 +194,7 @@ Widget _buildTestAppMinimal() {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubjectMinimal,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -183,6 +209,7 @@ Widget _buildTestAppWithObserver(TestNavigatorObserver observer) {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -197,6 +224,7 @@ Widget _buildTestAppWithSessionRepo(SessionRepository sessionRepo) {
       home: SubjectDetailScreen(
         sessionRepository: sessionRepo,
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -211,6 +239,7 @@ Widget _buildTestAppWithSourceRepo(SourceRepository sourceRepo) {
       home: SubjectDetailScreen(
         sourceRepository: sourceRepo,
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -227,6 +256,45 @@ Widget _buildTestAppWithSubjectRepo(SubjectRepository subjectRepo) {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
+      ),
+    ),
+  );
+}
+
+/// Upload route that adds a source to [sourceRepo] before popping, so tests
+/// can assert what the detail screen shows after returning from upload.
+Widget _buildTestAppWithUploadingSourceRepo(_FakeSourceRepository sourceRepo) {
+  return ProviderScope(
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      onGenerateRoute: (settings) {
+        if (settings.name == AppRoutes.upload) {
+          return MaterialPageRoute(
+            settings: settings,
+            builder: (routeContext) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  sourceRepo.setSources([
+                    Source(
+                      id: 's-uploaded',
+                      title: 'Uploaded Notes',
+                      type: SourceType.textbook,
+                    ),
+                  ]);
+                  Navigator.pop(routeContext);
+                },
+                child: const Text('Finish Upload'),
+              ),
+            ),
+          );
+        }
+        return _testRoute(settings);
+      },
+      home: SubjectDetailScreen(
+        subject: _testSubject,
+        sourceRepository: sourceRepo,
       ),
     ),
   );
@@ -363,6 +431,7 @@ void main() {
               sessionRepository: _FakeSessionRepository([
                 _session(id: 's1', subjectId: 'test-id'),
               ]),
+              fixedStudentId: 'student-1',
             ),
           ),
         ),
@@ -968,6 +1037,193 @@ void main() {
       expect(find.text('Delete Subject'), findsNothing);
       expect(observer.poppedRoutes.whereType<PageRoute>(), isEmpty);
       expect((await subjectRepo.get('test-id')).data, isNotNull);
+    });
+
+    testWidgets('bottom sheet keeps sources entry when source count read fails',
+        (tester) async {
+      await tester.pumpWidget(_buildTestAppWithSourceRepo(_FakeSourceRepository(true)));
+      await tester.pump();
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // A failed read must not be rendered as "no sources": the entry stays
+      // visible with an error hint and a retry instead of being hidden.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+    });
+
+    testWidgets('sources retry in bottom sheet recovers the source count',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepository(true);
+      await tester.pumpWidget(_buildTestAppWithSourceRepo(sourceRepo));
+      await tester.pump();
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      sourceRepo.setFail(false);
+      sourceRepo.setSources([
+        Source(id: 's1', title: 'Notes', type: SourceType.textbook),
+      ]);
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('1 Source'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsNothing);
+    });
+
+    // #513: returning from upload must re-read the sources tab list and the
+    // header count instead of keeping the pre-upload snapshot.
+    testWidgets('sources tab re-reads after returning from upload',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepository();
+      await tester.pumpWidget(
+          _buildTestAppWithUploadingSourceRepo(sourceRepo));
+      await tester.pump();
+
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      expect(find.text('No sources for this subject'), findsOneWidget);
+
+      await tester.tap(find.text('Upload Materials'));
+      await tester.pumpAndSettle();
+      expect(find.text('Finish Upload'), findsOneWidget);
+
+      await tester.tap(find.text('Finish Upload'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Uploaded Notes'), findsOneWidget);
+      expect(find.text('1 source'), findsOneWidget);
+    });
+
+    testWidgets('menu source count refreshes after returning from upload',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepository();
+      await tester.pumpWidget(
+          _buildTestAppWithUploadingSourceRepo(sourceRepo));
+      await tester.pump();
+
+      Future<void> openMenu() async {
+        final moreVert = tester
+            .widgetList<IconButton>(find.byType(IconButton))
+            .firstWhere((btn) =>
+                btn.icon is Icon &&
+                (btn.icon as Icon).icon == Icons.more_vert);
+        moreVert.onPressed!.call();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await openMenu();
+      expect(find.text('1 Source'), findsNothing);
+
+      await tester.tap(find.text('Upload Content'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish Upload'));
+      await tester.pumpAndSettle();
+
+      await openMenu();
+      expect(find.text('1 Source'), findsOneWidget);
+    });
+
+    testWidgets('dashboard shows error and does not navigate when student id read fails',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            studentIdServiceProvider.overrideWithValue(
+              _FakeStudentIdService(Result.failure('Hive read failed')),
+            ),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            navigatorObservers: [observer],
+            onGenerateRoute: _testRoute,
+            home: SubjectDetailScreen(subject: _testSubject),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.text('Dashboard'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // The id could not be read: the dashboard must not open for ''.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Dashboard Mock'), findsNothing);
+      expect(
+        observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.dashboard),
+        isFalse,
+      );
+    });
+
+    testWidgets('edit subject shows error and does not navigate when subject read fails',
+        (tester) async {
+      final subjectRepo = _FakeSubjectRepository();
+      subjectRepo.setFailOnGet(true);
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectsRepositoryProvider
+                .overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            navigatorObservers: [observer],
+            onGenerateRoute: _testRoute,
+            home: SubjectDetailScreen(subject: _testSubject),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.text('Edit Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // The read failed: the entry must report it instead of doing nothing.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Edit Subject Mock'), findsNothing);
+      expect(
+        observer.pushedRoutes
+            .any((r) => r.settings.name == AppRoutes.subjectSelection),
+        isFalse,
+      );
     });
   });
 

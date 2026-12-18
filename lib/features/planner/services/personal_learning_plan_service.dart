@@ -401,16 +401,17 @@ class PersonalLearningPlanService {
       _logger.w('Failed to resolve subject/topics for empty mastery plan', e);
     }
 
-    // When no real subject exists, try to find a seed curriculum that
-    // matches the course name (e.g. "Chemistry" → "IB Chemistry").
-    // This lets a student start from scratch with real topics instead
-    // of placeholder titles. Per vision_next_term.md §4.3, auto-created
-    // artefacts are marked with validation status until reviewed.
+    // When no real subject exists, resolve a seed curriculum only by an
+    // exact curriculum name (e.g. "IB Chemistry"). Free text is never
+    // keyword-guessed into a curriculum (#1694): on no match the plan
+    // keeps placeholder topics and the student can pick explicitly.
+    // Per vision_next_term.md §4.3, auto-created artefacts are marked
+    // with validation status until reviewed.
     final bool useRealTopics = resolvedSubjectId != null && realTopics.isNotEmpty;
 
     CurriculumSeedEntry? seedEntry;
     if (!useRealTopics) {
-      seedEntry = findSeedEntry(courseName) ?? findSeedEntryByKeyword(courseName);
+      seedEntry = findSeedEntry(courseName);
     }
     final useSeedTopics = seedEntry != null;
 
@@ -762,25 +763,50 @@ class PersonalLearningPlanService {
         planId: planId ?? plan.planId,
       );
 
-      final createResult = await _adherenceRepository.create(model);
-      if (createResult.isFailure) {
-        _logger.w(
-            'Failed to persist daily adherence for $studentId',
-            createResult.error);
-        return Result.failure(createResult.error);
+      // Collapse legacy same-day duplicates BEFORE writing the merged row:
+      // `create` is a put by id, so writing first and then failing to delete
+      // a superseded row would leave the merged totals next to the raw rows,
+      // and the next session would sum them again (double-count, #1336).
+      // Superseded rows already deleted are restored when a later delete (or
+      // the merged write) fails, so the raw rows stay intact and the next
+      // call re-merges correctly.
+      final superseded = existingToday.skip(1).toList();
+      final deleted = <PlanAdherenceModel>[];
+      Future<void> restoreDeleted() async {
+        for (final r in deleted) {
+          final restore = await _adherenceRepository.create(r);
+          if (restore.isFailure) {
+            _logger.w(
+              'Failed to restore superseded adherence record ${r.id}',
+              restore.error,
+            );
+          }
+        }
       }
 
-      // Collapse legacy same-day duplicates: the merged record above now
-      // carries the day totals, so the superseded rows must go for the
-      // one-record-per-day invariant to hold.
-      for (final r in existingToday.skip(1)) {
+      for (final r in superseded) {
         final deleteResult = await _adherenceRepository.delete(r.id);
         if (deleteResult.isFailure) {
           _logger.w(
             'Failed to delete superseded adherence record ${r.id}',
             deleteResult.error,
           );
+          await restoreDeleted();
+          return Result.failure(
+            deleteResult.error ??
+                'Failed to delete superseded adherence record ${r.id}',
+          );
         }
+        deleted.add(r);
+      }
+
+      final createResult = await _adherenceRepository.create(model);
+      if (createResult.isFailure) {
+        _logger.w(
+            'Failed to persist daily adherence for $studentId',
+            createResult.error);
+        await restoreDeleted();
+        return Result.failure(createResult.error);
       }
 
       // A day still in progress must never trigger redistribution: an
@@ -837,7 +863,7 @@ class PersonalLearningPlanService {
           actualMinutes: dayActualMinutes,
         );
         final missed = dayPlannedMinutes - dayActualMinutes;
-        if (dayScore < 0.3 && missed > 0) {
+        if (dayScore < criticalAdherenceThreshold && missed > 0) {
           finalizedMissedMinutes += missed;
         }
       }
@@ -870,7 +896,7 @@ class PersonalLearningPlanService {
       // belonged to, so a half-done day used to complete every milestone
       // touched by the plan without any of those topics being studied
       // (#518). The mastery state's attempt log is the per-topic evidence.
-      if (adherenceScore >= 0.5 &&
+      if (adherenceScore >= lowAdherenceThreshold &&
           todayPlan != null &&
           !todayPlan.isRestDay &&
           todayPlan.priorityTopics.isNotEmpty) {
@@ -1040,6 +1066,21 @@ class PersonalLearningPlanService {
         for (var j = 0; j < windowIndexes.length; j++)
           windowIndexes[j]: extras[j],
       };
+      final applied = extras.fold<int>(0, (sum, e) => sum + e);
+      if (applied < missedMinutes) {
+        // The rest is cap loss tracked in #516; keep a trace here so a
+        // later retry can be reasoned about.
+        _logger.w(
+          'Redistribution for $studentId placed $applied of $missedMinutes '
+          'missed minutes; ${missedMinutes - applied} remain unplaced',
+        );
+      }
+      if (applied == 0) {
+        // Nothing was placed (no budget, or every receiving day was full):
+        // do not stamp lastRedistributionDate, or ranRecently would block
+        // today's catch-up even though no minute was redistributed (#1337).
+        return Result.success(null);
+      }
 
       final updatedPlans = [
         for (var i = 0; i < plan.dailyPlans.length; i++)
@@ -1065,7 +1106,7 @@ class PersonalLearningPlanService {
         ..['lastRedistributionBaseTargets'] = baseTargets;
       final updated = plan.copyWith(
         dailyPlans: updatedPlans,
-        summary: _summaryWithTotalsFrom(plan.summary, updatedPlans),
+        summary: summaryWithTotalsFrom(plan.summary, updatedPlans),
         metadata: updatedMetadata,
       );
       final saveResult = await _planRepository.savePlan(updated);
@@ -1081,6 +1122,13 @@ class PersonalLearningPlanService {
   }
 
   Future<Result<void>> extendPlan(String studentId, int extraDays) async {
+    // Reject non-positive input before loading or saving (#1346): the loop
+    // adds no days for extraDays <= 0 while planDurationDays would still be
+    // adjusted, shrinking the duration below the real number of daily plans.
+    if (extraDays < 1) {
+      _logger.w('extendPlan rejected non-positive extraDays: $extraDays');
+      return Result.failure('extraDays must be at least 1');
+    }
     try {
       await _planRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
@@ -1118,7 +1166,7 @@ class PersonalLearningPlanService {
       final extendedPlans = [...plan.dailyPlans, ...newPlans];
       final updated = plan.copyWith(
         dailyPlans: extendedPlans,
-        summary: _summaryWithTotalsFrom(plan.summary, extendedPlans),
+        summary: summaryWithTotalsFrom(plan.summary, extendedPlans),
         planDurationDays: plan.planDurationDays + extraDays,
       );
 
@@ -1427,13 +1475,17 @@ class PersonalLearningPlanService {
   }
 
   /// Recomputes the stored summary totals from [dailyPlans] after a
-  /// mutation that changes day targets (extend, redistribute), keeping
-  /// the invariant `summary.totalMinutes/totalQuestions == fold over
-  /// dailyPlans` that summary cards and pace calculation rely on.
-  /// Topic counts, coverage, focus areas and the workload distribution
+  /// mutation that changes day targets (extend, redistribute, pace, rest
+  /// day), keeping the invariant `summary.totalMinutes/totalQuestions ==
+  /// fold over dailyPlans` that summary cards and pace calculation rely
+  /// on. Topic counts, coverage, focus areas and the workload distribution
   /// describe the plan's content, which those mutations do not change,
   /// so they are preserved from [current].
-  PlanSummary _summaryWithTotalsFrom(
+  ///
+  /// Static so [PlannerService]'s pace/rest-day mutations recompute the
+  /// summary through the same helper instead of duplicating the invariant
+  /// (#544).
+  static PlanSummary summaryWithTotalsFrom(
     PlanSummary current,
     List<DailyPlan> dailyPlans,
   ) {

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_streak.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -31,7 +32,7 @@ class AdherenceSummaryData {
 final adherenceSummaryProvider =
     FutureProvider.family<AdherenceSummaryData, String>((ref, studentId) async {
   final service = ref.watch(plannerServiceProvider);
-  final recordsResult = await service.getAdherenceRecords();
+  final recordsResult = await service.getAdherenceRecordsFor(studentId);
   if (recordsResult.isFailure) {
     final error = recordsResult.error ?? 'Failed to load adherence records';
     _logger.w('Failed to load adherence records: $error');
@@ -82,9 +83,9 @@ final adherenceSummaryProvider =
 
     final totalDays = dayScores.length;
     final completedDays =
-        dayScores.values.where((score) => score >= 0.5).length;
+        dayScores.values.where((score) => score >= lowAdherenceThreshold).length;
     final lowAdherenceDays =
-        dayScores.values.where((score) => score < 0.3).length;
+        dayScores.values.where((score) => score < criticalAdherenceThreshold).length;
     final averageAdherence = totalDays > 0
         ? dayScores.values.fold<double>(0, (sum, score) => sum + score) /
             totalDays
@@ -95,7 +96,12 @@ final adherenceSummaryProvider =
     // Streak semantics (rest days neutral, in-progress grace for today)
     // live in the shared day walk so the summary and the plan
     // regeneration trigger cannot disagree about the same week.
-    final streaks = adherenceStreaks(dayScores, now, restDays: restDays);
+    final streaks = adherenceStreaks(
+      dayScores,
+      now,
+      restDays: restDays,
+      threshold: lowAdherenceThreshold,
+    );
 
     final trend = <double>[];
     for (var i = 6; i >= 0; i--) {
@@ -153,12 +159,22 @@ final todayAdherenceProvider =
     FutureProvider.family<TodayAdherenceData, String>((ref, studentId) async {
   final service = ref.watch(plannerServiceProvider);
   try {
-    final metricsResult = await service.getAdherenceMetrics();
+    final metricsResult = await service.getAdherenceMetricsFor(studentId);
+    if (metricsResult.isFailure) {
+      final error = metricsResult.error ?? 'Failed to load adherence metrics';
+      _logger.w('Failed to load adherence metrics: $error');
+      throw Exception(error);
+    }
     final metrics = metricsResult.data ?? {};
     final actualMinutes = metrics['actualMinutesToday'] ?? 0;
     final actualQuestions = metrics['actualQuestionsToday'] ?? 0;
 
-    final planResult = await service.loadExistingPlan();
+    final planResult = await service.loadExistingPlanFor(studentId);
+    if (planResult.isFailure) {
+      final error = planResult.error ?? 'Failed to load plan';
+      _logger.w('Failed to load plan for today adherence: $error');
+      throw Exception(error);
+    }
     final plan = planResult.data;
     if (plan == null) {
       return TodayAdherenceData(
@@ -190,7 +206,9 @@ final todayAdherenceProvider =
       progress: progress,
     );
   } catch (e) {
+    // A failed read is not an idle day: surface it as an async error
+    // instead of fabricating zero activity (#2368).
     _logger.w('Failed to load today adherence', e);
-    return const TodayAdherenceData();
+    rethrow;
   }
 });
