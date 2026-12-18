@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -23,11 +24,11 @@ import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/providers/service_providers.dart';
-import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -59,7 +60,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider;
+    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
@@ -155,12 +156,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             action: SnackBarAction(
               label: l10n.share,
               onPressed: () async {
-                await SharePlus.instance.share(
+                final shareResult = await ShareHelper.shareWithOutcome(
                   ShareParams(
                     files: [XFile(filePath)],
                     text: l10n.backupShareText(DateTime.now().toIso8601String().substring(0, 10)),
                   ),
                 );
+                if (!mounted || shareResult.isFailure) return;
+                final message = ShareHelper.outcomeMessage(l10n, shareResult.data!);
+                if (message != null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(message)),
+                  );
+                }
               },
             ),
           ),
@@ -434,8 +442,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 onTap: () async {
                   final scheduler = ref.read(engagementSchedulerProvider);
                   try {
-                    await scheduler.runDailyChecksNow();
-                    if (context.mounted) {
+                    final result = await scheduler.runDailyChecksNow();
+                    if (!context.mounted) return;
+                    if (result.isFailure) {
+                      // runDailyChecksNow reports failures as Result, not by
+                      // throwing: without this branch a failed check would
+                      // still show the success snackbar (#1222).
+                      _logger.w('Nudge check run failed', result.error);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(l10n.nudgeCheckFailed)),
+                      );
+                    } else {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text(l10n.nudgeCheckComplete)),
                       );
@@ -613,9 +630,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   String _getAiModelLabel(String model) {
     final l10n = AppLocalizations.of(context)!;
     if (model.isEmpty) return '⚠ ${l10n.selectModelFromApi}';
-    final parts = model.split('/');
-    if (parts.length < 2) return model;
-    final name = parts.last.replaceAll('-', ' ').replaceAll('_', ' ').trim();
+    // Render the canonical identity fields instead of re-splitting the id.
+    final parsed = AiModel.fromId(model);
+    if (parsed.vendor.isEmpty) return model;
+    final name = parsed.name;
     if (name.isEmpty) return model;
     return name[0].toUpperCase() + name.substring(1);
   }
@@ -736,7 +754,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   Future<void> _showAiModelSelection(String currentModel, String apiKey, LlmProvider llmProvider, String apiBaseUrl) async {
     final l10n = AppLocalizations.of(context)!;
-    if (apiKey.isEmpty && llmProvider != LlmProvider.ollama) {
+    // The one capability decision from the configuration: keyless local
+    // providers (Ollama) can list models without an API key.
+    final providerConfig = LlmConfiguration(
+      provider: llmProvider,
+      apiKey: apiKey,
+      baseUrl: apiBaseUrl,
+    );
+    if (!providerConfig.canUseProvider) {
       showDialog(
         context: context,
         builder: (_) => AlertDialog(
@@ -926,12 +951,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       // XFile has no exists(); length() throws when the
                       // file is missing so the share is not attempted.
                       await lastBackupFile.length();
-                      await SharePlus.instance.share(
+                      final shareResult = await ShareHelper.shareWithOutcome(
                         ShareParams(
                           files: [lastBackupFile],
                           text: l10n.backupShareText(dateLabel),
                         ),
                       );
+                      final message = shareResult.when(
+                        success: (outcome) => ShareHelper.outcomeMessage(
+                          l10n,
+                          outcome,
+                          sharedMessage: l10n.backupExported,
+                        ),
+                        failure: (_) => failureText,
+                      );
+                      if (message != null) {
+                        messenger.showSnackBar(
+                          SnackBar(content: Text(message)),
+                        );
+                      }
                     } catch (e) {
                       _logger.w('Failed to share last backup', e);
                       messenger.showSnackBar(
@@ -993,7 +1031,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // are enabled, but re-check the persisted setting so an alarm can
       // never be registered while the feature is switched off.
       if (!ref.read(settingsProvider).dailyReminderEnabled) return;
-      final notifService = NotificationService();
+      final notifService = ref.read(notificationServiceProvider);
       notifService.setAppLocalizations(l10n);
       await notifService.init();
       final reminderResult = await notifService.showDailyReminder(
@@ -1259,9 +1297,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       var boxData = snapshot.data!.boxData;
 
-      // If user chose to exclude sensitive data
+      // If user chose to exclude sensitive data, strip only credential
+      // material: dropping the whole settings box also lost theme, font,
+      // accessibility and prep-budget preferences on restore (#2077).
       if (includeSensitive == true) {
-        boxData.remove(HiveBoxNames.settings);
+        DataBackupService.stripSensitiveSettings(boxData);
       } else {
         final proceed = await showDialog<bool>(
           context: context,
@@ -1497,7 +1537,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // failed share keeps the file so the user can retry (#921).
         final shareResult = await backupService.shareBackupFileAndCleanup(
           filePath: filePath,
-          share: () => SharePlus.instance.share(
+          share: () => ShareHelper.shareWithOutcome(
             ShareParams(
               files: [XFile(filePath)],
               text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
@@ -1517,9 +1557,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             );
           }
         } else if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.backupExported)),
+          // A dismissed share sheet is not a completed backup (#1334).
+          final message = ShareHelper.outcomeMessage(
+            l10n,
+            shareResult.data!,
+            sharedMessage: l10n.backupExported,
           );
+          if (message != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(message)),
+            );
+          }
         }
       } else {
         if (mounted) {

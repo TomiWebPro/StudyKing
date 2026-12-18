@@ -337,4 +337,50 @@ void main() {
       expect(date1.isSameDay(date2), isTrue);
     });
   });
+
+  group('isoWeekYearAndNumber', () {
+    // Fixed known ISO 8601 values (verified against a calendar):
+    // the year boundary is where week labels usually go wrong.
+    final cases = <DateTime, (int, int)>{
+      DateTime(2025, 12, 29): (2026, 1), // Monday of 2026-W01
+      DateTime(2025, 12, 28): (2025, 52),
+      DateTime(2026, 1, 1): (2026, 1),
+      DateTime(2026, 1, 5): (2026, 2),
+      DateTime(2021, 1, 1): (2020, 53),
+      DateTime(2021, 1, 4): (2021, 1),
+      DateTime(2020, 12, 31): (2020, 53),
+      DateTime(2016, 1, 1): (2015, 53),
+      DateTime(2017, 1, 1): (2016, 52),
+      DateTime(2024, 12, 30): (2025, 1),
+      DateTime(2026, 10, 5): (2026, 41),
+      DateTime(2026, 12, 31): (2026, 53),
+      DateTime(2027, 1, 1): (2026, 53),
+    };
+
+    cases.forEach((date, expected) {
+      test('${date.toIso8601String()} is '
+          '${expected.$1}-W${expected.$2.toString().padLeft(2, '0')}', () {
+        final iso = isoWeekYearAndNumber(date);
+        expect(iso.year, expected.$1);
+        expect(iso.week, expected.$2);
+      });
+    });
+
+    test('is stable across a spring-forward DST transition', () {
+      // Europe/Berlin springs forward on 2026-03-29: the week
+      // containing it is still W13 and the next Monday starts W14.
+      // The date components are what matter, so a time of day on
+      // the transition day must not shift the label.
+      expect(isoWeekYearAndNumber(DateTime(2026, 3, 29)).week, 13);
+      expect(isoWeekYearAndNumber(DateTime(2026, 3, 30)).week, 14);
+      expect(isoWeekYearAndNumber(DateTime(2026, 10, 25)).week, 43);
+    });
+
+    test('ignores the time of day', () {
+      final midnight = isoWeekYearAndNumber(DateTime(2026, 1, 1));
+      final lateEvening = isoWeekYearAndNumber(DateTime(2026, 1, 1, 23, 59));
+      expect(lateEvening.year, midnight.year);
+      expect(lateEvening.week, midnight.week);
+    });
+  });
 }

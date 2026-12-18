@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -150,7 +151,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       subjectId: widget.args.subjectId,
       clock: _clock,
     );
-    _loadQuestions();
+    unawaited(_loadQuestions());
     _loadTopicsAndSources();
     _sessionService.startTimer();
     _sessionService.elapsedNotifier.addListener(_onElapsedChanged);
@@ -161,6 +162,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     super.didChangeDependencies();
     _validationService = AnswerValidationService(
       messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
+      evaluator: ref.read(llmAnswerEvaluatorProvider),
     );
   }
 
@@ -200,6 +202,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         return;
       }
       var filteredQuestions = result.data!;
+      final sourceId = widget.args.sourceId;
+      if (sourceId != null && sourceId.isNotEmpty) {
+        // Source practice must serve only questions linked to the selected
+        // source (#637); `sourceId` used to be ignored entirely.
+        filteredQuestions = filteredQuestions
+            .where((q) => q.sourceIds.contains(sourceId))
+            .toList();
+      }
       if (widget.args.topicId != null && widget.args.topicId!.isNotEmpty) {
         filteredQuestions = filteredQuestions.where((q) => q.topicId == widget.args.topicId).toList();
       }
@@ -484,7 +494,37 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
       return;
     }
-    final isCorrect = _validateAnswer(question, _currentAnswer!);
+    // Rich answers (graph drawing, file upload, audio recording) cannot
+    // be graded by the synchronous validators: a drawing's pixels, an
+    // uploaded file and a recording's audio need the LLM evaluator
+    // (audio is transcribed and judged on the transcript, never on its
+    // file path). Await its verdict instead of the old sync stubs (any
+    // non-empty drawing counted as correct). Evaluator failures and
+    // manual-review outcomes are never correct.
+    final isRichAnswer = question.type == QuestionType.graphDrawing ||
+        question.type == QuestionType.fileUpload ||
+        question.type == QuestionType.audioRecording;
+    bool isCorrect;
+    if (isRichAnswer) {
+      final evalResult = await _validationService.evaluateRichAnswer(
+        question,
+        _currentAnswer!,
+      );
+      if (!mounted) return;
+      if (evalResult.isFailure) {
+        _logger.w('Rich answer evaluation failed', evalResult.error);
+        isCorrect = false;
+      } else {
+        final evaluation = evalResult.data!;
+        if (evaluation.needsManualReview) {
+          _logger.w('Rich answer flagged for manual review: ${question.id}');
+        }
+        isCorrect = evaluation.isCorrect;
+      }
+      setState(() => _isCorrect = isCorrect);
+    } else {
+      isCorrect = _validateAnswer(question, _currentAnswer!);
+    }
     final timeSpentMs = _questionStartTime != null
         ? _clock.now().difference(_questionStartTime!).inMilliseconds
         : 0;
@@ -532,7 +572,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     ));
     if (!isCorrect) {
       _mistakeQuestionIds.add(question.id);
-      _maybeQueueRetryVariant(question);
+      unawaited(_maybeQueueRetryVariant(question));
     }
     _submittedByQuestionId[question.id] = _SubmittedAnswer(
       answer: userAnswer,
@@ -976,7 +1016,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isSavingSession = false;
       _hasRecordedAdherence = false;
     });
-    _loadQuestions();
+    unawaited(_loadQuestions());
     _sessionService.startTimer();
   }
 
@@ -1110,6 +1150,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         child: PracticeResultsScreen(
           totalQuestions: _questions.length,
           correctAnswers: _correctAnswers,
+          answeredQuestions: _answerRecords.length,
           onPracticeAgain: _restartSession,
           topicBreakdown: _computeTopicBreakdown(),
           reviewQuestions: _buildReviewData(),
@@ -1314,6 +1355,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   /// stuck on. (issues/open/practice-ask-tutor-help-missing.md)
   void _askTutorForHelp() {
     if (_questions.isEmpty || _currentIndex >= _questions.length) return;
+    // The practice route stays mounted underneath the pushed tutor route, so
+    // an in-flight voice capture (and its 15s timeout) would survive the push
+    // and later overwrite the current answer. Every other navigation action
+    // cancels capture; this one must too (#2514).
+    _cancelVoiceCapture();
     final question = _questions[_currentIndex];
     final topicTitle =
         (question.topic != null && question.topic!.isNotEmpty)

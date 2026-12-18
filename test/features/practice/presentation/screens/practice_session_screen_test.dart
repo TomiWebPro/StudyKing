@@ -344,7 +344,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Draw a circle'), findsWidgets);
-        expect(find.text('Diagram'), findsOneWidget);
+        expect(find.text('Canvas'), findsOneWidget);
       });
 
       testWidgets('renders typedAnswer question type', (tester) async {
@@ -399,7 +399,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Draw a graph'), findsWidgets);
-        expect(find.text('Graph'), findsOneWidget);
+        expect(find.text('Graph Drawing'), findsOneWidget);
       });
 
       testWidgets('renders file upload button for fileUpload question type', (tester) async {
@@ -2470,6 +2470,37 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('What is 2+2?'), findsOneWidget);
+      });
+
+      // #637: a source-scoped session must only serve questions linked to
+      // the selected source.
+      testWidgets('sourceId limits the session to its source questions',
+          (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q-src1',
+              text: 'From source one',
+              type: QuestionType.typedAnswer,
+              markschemeText: '1',
+              sourceIds: const ['src1'],
+            ),
+            question(
+              id: 'q-src2',
+              text: 'From source two',
+              type: QuestionType.typedAnswer,
+              markschemeText: '2',
+              sourceIds: const ['src2'],
+            ),
+          ]),
+          sourceId: 'src1',
+          readinessScorer: FakeReadinessScorer(),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('From source one'), findsOneWidget);
+        expect(find.text('From source two'), findsNothing);
       });
     });
   });

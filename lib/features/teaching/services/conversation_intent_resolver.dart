@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
@@ -272,30 +271,24 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
   }
 
   /// Parses and validates the model's structured decision. This is
-  /// deterministic syntax work over LLM output (not over user text): fence
-  /// stripping, JSON decoding, and allowed-intent validation.
+  /// deterministic syntax work over LLM output (not over user text): shared
+  /// JSON decoding via [LlmJson], then allowed-intent validation.
   Result<ConversationIntentDecision> _parseDecision(
     String raw,
     Set<ConversationIntent> allowed,
     String speaker,
   ) {
-    final text = _stripCodeFences(raw);
-    Object? decoded;
-    try {
-      decoded = jsonDecode(text);
-    } on FormatException catch (e) {
-      _logger.w('Conversation intent output was not valid JSON', e);
-      return Result.failure('Unparseable conversation intent output');
-    }
-    if (decoded is! Map<String, dynamic>) {
+    final decoded = LlmJson.decodeObject(raw, context: 'conversation intent');
+    if (decoded.isFailure) {
       _logger.w(
-        'Conversation intent output was not a JSON object: $text',
+        'Conversation intent output was not a JSON object for $speaker '
+        'message: ${decoded.error}',
       );
-      return Result.failure('Unexpected conversation intent output shape');
+      return Result.failure('Unparseable conversation intent output');
     }
 
     final intents = <ConversationIntent>{};
-    final rawIntents = decoded['intents'];
+    final rawIntents = decoded.data!['intents'];
     if (rawIntents is List) {
       for (final item in rawIntents) {
         final intent = _intentFromWire(item?.toString().normalized ?? '');
@@ -322,7 +315,7 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
       return Result.failure('Unexpected conversation intent list shape');
     }
 
-    final ambiguous = decoded['ambiguous'] == true;
+    final ambiguous = decoded.data!['ambiguous'] == true;
     return Result.success(
       ConversationIntentDecision(intents, ambiguous: ambiguous),
     );
@@ -347,17 +340,5 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
       default:
         return null;
     }
-  }
-
-  static String _stripCodeFences(String raw) {
-    var text = raw.trim();
-    if (text.startsWith('```')) {
-      final firstNewline = text.indexOf('\n');
-      text = firstNewline == -1 ? '' : text.substring(firstNewline + 1);
-    }
-    if (text.endsWith('```')) {
-      text = text.substring(0, text.length - 3);
-    }
-    return text.trim();
   }
 }

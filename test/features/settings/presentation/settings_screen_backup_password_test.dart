@@ -1,17 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 
 /// Backup fake whose share step never touches the platform share channel.
 class _RecordingBackupService extends FakeDataBackupService {
   @override
-  Future<Result<void>> shareBackupFileAndCleanup({
+  Future<Result<ShareOutcome>> shareBackupFileAndCleanup({
     required String filePath,
-    required Future<void> Function() share,
+    required Future<Result<ShareOutcome>> Function() share,
   }) async {
-    return Result.success(null);
+    return Result.success(ShareOutcome.shared);
   }
 }
 

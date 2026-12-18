@@ -103,6 +103,13 @@ final fakeApiRepo = FakeSettingsRepository();
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
   bool failSaves = false;
+  String? savedJevKey;
+
+  @override
+  Future<Result<void>> saveForService(String service, String key) async {
+    if (service == 'jev') savedJevKey = key;
+    return Result.success(null);
+  }
 
   FakeSecureApiKeyService() : super();
   @override
@@ -182,6 +189,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(buildApiConfigScreen(
     initialApiKey: initialApiKey,
     initialBaseUrl: initialBaseUrl,
@@ -955,7 +963,7 @@ void main() {
     testWidgets('shows error when saving empty API key', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 3500);
-      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildApiConfigScreen(initialApiKey: ''));
       await tester.pumpAndSettle();
 
@@ -1016,7 +1024,7 @@ void main() {
     testWidgets('save button disabled during save', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 3500);
-      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini'));
       await tester.pumpAndSettle();
 
@@ -1030,7 +1038,7 @@ void main() {
     testWidgets('shows success snackbar on successful save', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 3500);
-      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini'));
       await tester.pumpAndSettle();
 
@@ -1050,7 +1058,7 @@ void main() {
     testWidgets('saving navigates back to previous screen', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 3500);
-      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini'));
       await tester.pumpAndSettle();
 
@@ -1095,7 +1103,7 @@ void main() {
     testWidgets('saving trims whitespace from inputs', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 3500);
-      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildApiConfigScreen(initialSelectedModel: 'gpt-4o-mini'));
       await tester.pumpAndSettle();
 
@@ -1132,7 +1140,7 @@ void main() {
       testWidgets('shows error for empty API key with whitespace', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen());
         await tester.pumpAndSettle();
 
@@ -1150,7 +1158,7 @@ void main() {
       testWidgets('shows error for tab-only API key', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen());
         await tester.pumpAndSettle();
 
@@ -1168,7 +1176,7 @@ void main() {
       testWidgets('newlines in API key are trimmed', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -1187,7 +1195,7 @@ void main() {
       testWidgets('base URL can be empty without validation error', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialBaseUrl: '', initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -1202,7 +1210,7 @@ void main() {
       testWidgets('saves with empty base URL', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialBaseUrl: '', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -1220,11 +1228,35 @@ void main() {
     });
 
     group('State Updates', () {
+      testWidgets('saves an optional masked Jev key separately', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.reset);
+        final secure = FakeSecureApiKeyService();
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'primary',
+          secureApiKeyService: secure,
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Document preparation with Jev'));
+        await tester.pumpAndSettle();
+        final field = find.byType(TextField).last;
+        expect(tester.widget<TextField>(field).obscureText, isTrue);
+        await tester.enterText(field, ' jeV-Test ');
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)), listen: false,
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+        expect(secure.savedJevKey, 'jeV-Test');
+        expect(scope.read(jevApiKeyProvider).reveal(), 'jeV-Test');
+        expect(scope.read(apiKeyProvider).reveal(), 'primary');
+      });
+
       testWidgets('loads and saves both credentials without losing case', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(
           initialApiKey: 'sk-old',
           initialBackupApiKey: 'sk-backup',
@@ -1319,7 +1351,7 @@ void main() {
         fakeApiRepo.setThrowOnSave(true);
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -1391,7 +1423,7 @@ void main() {
       testWidgets('save button shows progress indicator during save', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -1483,7 +1515,7 @@ void main() {
       testWidgets('test connection with empty API key shows error', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialApiKey: '', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -1500,7 +1532,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -1521,7 +1553,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -1541,7 +1573,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -1559,7 +1591,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -1698,7 +1730,7 @@ void main() {
         final navigatorObserver = TestNavigatorObserver();
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(
           initialApiKey: 'sk-test-key',
           initialSelectedModel: 'gpt-4o-mini',
@@ -1721,7 +1753,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(
           initialApiKey: 'sk-test-key',
           initialBaseUrl: 'http://example.com',
@@ -1744,7 +1776,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(
           initialApiKey: 'sk-test-key',
           initialBaseUrl: 'https://example.com/v1',
@@ -1769,7 +1801,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(
           initialApiKey: '',
           initialBaseUrl: 'http://localhost:11434',
@@ -1842,7 +1874,7 @@ void main() {
       testWidgets('saves without API key when Ollama is selected', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await pumpApiConfigScreen(tester,
           initialProvider: LlmProvider.ollama,
           initialBaseUrl: 'http://localhost:11434',
@@ -1873,7 +1905,7 @@ void main() {
         fakeApiRepo.setThrowOnSave(true);
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
 
         await pumpApiConfigScreen(tester, initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini');
 
@@ -1889,7 +1921,7 @@ void main() {
         fakeApiRepo.setThrowOnSave(true);
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
 
         await pumpApiConfigScreen(tester, initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini');
 
@@ -1908,7 +1940,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await pumpApiConfigScreen(tester, initialApiKey: 'sk-test', initialSelectedModel: 'gpt-4o-mini');
 
         await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
@@ -2211,7 +2243,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test-key', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 
@@ -2233,7 +2265,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-test-key', initialSelectedModel: 'gpt-4o-mini'));
         await tester.pumpAndSettle();
 

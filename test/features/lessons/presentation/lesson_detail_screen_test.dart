@@ -61,7 +61,13 @@ class _StubLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {}
+}
+
+class _FakeLessonRecapRepository extends LessonRecapRepository {
+  @override
+  Future<void> init() async {}
 }
 
 class _FakeLessonRecapService extends LessonRecapService {
@@ -71,7 +77,7 @@ class _FakeLessonRecapService extends LessonRecapService {
       : super(
           llmService: _StubLlmService(),
           modelId: 'model-1',
-          repository: LessonRecapRepository(),
+          repository: _FakeLessonRecapRepository(),
           localeName: 'en',
         );
 
@@ -83,12 +89,14 @@ class _FakeLessonRecapService extends LessonRecapService {
 class _FakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
   bool shouldThrow = false;
+  bool failLoad = false;
 
   _FakeLessonRepository({List<Lesson>? lessons}) : _lessons = lessons ?? [];
 
   @override
   Future<Result<Lesson?>> get(String id) async {
     if (shouldThrow) throw Exception('Simulated DB error');
+    if (failLoad) return Result.failure('Unavailable');
     return Result.success(_lessons.where((l) => l.id == id).firstOrNull);
   }
 
@@ -759,6 +767,92 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Algebra'), findsNothing);
+    });
+
+    // #376: a failed Result must not be masked as an endless skeleton, and
+    // it must not start the lesson timer.
+    testWidgets('failing lesson read shows error with retry instead of an endless skeleton',
+        (tester) async {
+      final repo = _FakeLessonRepository(lessons: [_createLesson()])
+        ..failLoad = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(CardListSkeleton), findsNothing);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(
+        find.text(
+            'Failed to load lesson. Please check your connection and try again.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('retry after a failed lesson read loads the lesson',
+        (tester) async {
+      final repo = _FakeLessonRepository(
+        lessons: [_createLesson(title: 'Recovered Lesson')],
+      )..failLoad = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+
+      repo.failLoad = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Recovered Lesson'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('timer does not start when the lesson read fails',
+        (tester) async {
+      final repo = _FakeLessonRepository(lessons: [_createLesson()])
+        ..failLoad = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Two seconds pass while the read is failing: a timer started on the
+      // failure would accumulate them and show 00 02 after the retry.
+      await tester.pump(const Duration(seconds: 2));
+
+      repo.failLoad = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('00 00'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
     });
 
     testWidgets('Retry on error screen reloads lesson', (tester) async {

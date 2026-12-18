@@ -1095,5 +1095,77 @@ void main() {
             NotificationService.lessonNotificationId('session-abc'));
       });
     });
+
+    group('delivery gate (#1221)', () {
+      final List<MethodCall> notificationCalls = [];
+
+      setUp(() {
+        notificationCalls.clear();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            if (methodCall.method == 'initialize') return true;
+            return null;
+          },
+        );
+      });
+
+      NotificationService gated(bool enabled) {
+        final service = NotificationService(isDeliveryEnabled: () => enabled);
+        service.setAppLocalizations(AppLocalizationsEn());
+        return service;
+      }
+
+      test('badge notification is not posted when delivery is disabled',
+          () async {
+        final result = await gated(false).showBadgeUnlocked(
+          id: 1,
+          badgeName: 'First Steps',
+          badgeDescription: 'Complete your first session',
+        );
+
+        // A suppressed delivery is a no-op success, not a failure.
+        expect(result.isSuccess, isTrue);
+        expect(notificationCalls.where((c) => c.method == 'show'), isEmpty);
+      });
+
+      test('badge notification is posted when delivery is enabled', () async {
+        final result = await gated(true).showBadgeUnlocked(
+          id: 1,
+          badgeName: 'First Steps',
+          badgeDescription: 'Complete your first session',
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(notificationCalls.where((c) => c.method == 'show'), hasLength(1));
+      });
+
+      test('session-complete notification is not posted when delivery is disabled',
+          () async {
+        final result =
+            await gated(false).showSessionComplete(id: 2, minutes: 25);
+
+        expect(result.isSuccess, isTrue);
+        expect(notificationCalls.where((c) => c.method == 'show'), isEmpty);
+      });
+
+      test('daily reminder is not OS-scheduled when delivery is disabled',
+          () async {
+        final result = await gated(false).showDailyReminder(
+          id: 3,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 0),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          notificationCalls.where((c) => c.method == 'zonedSchedule'),
+          isEmpty,
+        );
+      });
+    });
   });
 }

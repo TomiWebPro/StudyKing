@@ -14,6 +14,8 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
+import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -23,7 +25,7 @@ import 'package:studyking/features/teaching/services/conversation_manager.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider, studentIdServiceProvider, voiceServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider, studentIdServiceProvider, voiceServiceProvider;
 import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider;
 import 'package:studyking/core/services/student_id_service.dart';
@@ -73,6 +75,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'Mock tutor response for: $message';
   }
@@ -113,6 +116,7 @@ class _SlowStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'partial tutor reply';
     await Future.delayed(const Duration(seconds: 2));
@@ -166,6 +170,7 @@ class _MidStreamFailureLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -433,6 +438,7 @@ class _FailFirstStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -583,11 +589,35 @@ class _GatedReadImagePickerPlatform extends ImagePickerPlatform {
       _pickedFile;
 }
 
+/// Hand-written fake feedback repository that counts submit calls so
+/// thumbs-feedback idempotency (#1749) can be asserted at the screen level.
+class _CountingFeedbackRepository extends LessonFeedbackRepository {
+  int submitCalls = 0;
+  final List<String?> submittedMessageIds = [];
+
+  @override
+  Future<Result<String>> submitFeedback({
+    required String studentId,
+    required String targetType,
+    String? lessonId,
+    String? messageId,
+    String sentiment = 'none',
+    int starRating = 0,
+    String? comment,
+    bool reportedIncorrect = false,
+  }) async {
+    submitCalls++;
+    submittedMessageIds.add(messageId);
+    return Result.success('feedback-$submitCalls');
+  }
+}
+
 Widget _wrapApp(
   Widget child, {
   TestNavigatorObserver? navigatorObserver,
   Locale? locale,
   double textScale = 1,
+  List<Override> extraOverrides = const [],
 }) {
   return ProviderScope(
     overrides: [
@@ -596,6 +626,7 @@ Widget _wrapApp(
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
       voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
       llmAgentProvider.overrideWith((ref, studentId) => null),
+      ...extraOverrides,
     ],
     child: MaterialApp(
       locale: locale,
@@ -1293,6 +1324,50 @@ void main() {
     });
 
     testWidgets(
+      'a failed student-id read never builds the tutor agent or starts a lesson (#2465)',
+      (tester) async {
+        final agentStudentIds = <String>[];
+        final tutorService = _FakeTutorService();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentIdValueProvider.overrideWith((ref) => ''),
+              studentIdProvider.overrideWith((ref) async => ''),
+              studentIdServiceProvider
+                  .overrideWithValue(_FakeStudentIdService()),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(_FakeSettingsRepository()),
+              ),
+              voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
+              llmAgentProvider.overrideWith((ref, studentId) {
+                agentStudentIds.add(studentId);
+                return null;
+              }),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: TutorScreen(
+                topicId: '',
+                topicTitle: 'Algebra',
+                subjectId: 'math',
+                tutorService: tutorService,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+
+        // The empty id is never used as the agent's identity, and no lesson
+        // is started with it: the screen surfaces the retryable error.
+        expect(agentStudentIds, isEmpty);
+        expect(tutorService.lastManager, isNull);
+        expect(find.text('Retry'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'retry after init failure re-initializes without LateInitializationError',
       (tester) async {
         await tester.pumpWidget(_wrapApp(
@@ -1368,6 +1443,90 @@ void main() {
         );
         expect(find.text('Retry'), findsNothing);
         expect(find.byIcon(Icons.error_outline), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'greeting failure skips the pre-roll prompt, and retry starts clean '
+      'with no leftover retry banner (#1748)',
+      (tester) async {
+        final llm = _FailFirstStreamLlmService();
+        final tutorService = _FakeTutorService(llmService: llm);
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+            initialPrompt: 'Explain quadratic equations',
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Greeting failed: error card shows, and the pre-roll prompt was
+        // NOT sent into the failed session (no second LLM call).
+        expect(find.text('Retry'), findsOneWidget);
+        expect(llm._streamCalls, 1);
+        expect(find.text(l10n.messageFailedRetry), findsNothing);
+
+        // Retry from the error card starts a clean lesson: the new
+        // greeting succeeds and the pre-roll is delivered only now,
+        // with no leftover retry banner from the failed attempt.
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        expect(tutorService.cancelCalls, 1);
+        expect(tutorService.managers, hasLength(2));
+        expect(llm._streamCalls, 3);
+        expect(find.text('Retry'), findsNothing);
+        expect(find.text(l10n.messageFailedRetry), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'thumbs feedback stores exactly one submission per message (#1749)',
+      (tester) async {
+        final repo = _CountingFeedbackRepository();
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: _FakeTutorService(),
+          ),
+          extraOverrides: [
+            lessonFeedbackRepositoryProvider.overrideWithValue(repo),
+          ],
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // The greeting tutor message renders its thumbs controls.
+        expect(find.byIcon(Icons.thumb_up_outlined), findsOneWidget);
+        expect(find.byIcon(Icons.thumb_down_outlined), findsOneWidget);
+
+        await tester.tap(find.byIcon(Icons.thumb_up_outlined));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 3));
+
+        // Exactly one repository submission for the message...
+        expect(repo.submitCalls, 1);
+        expect(repo.submittedMessageIds, hasLength(1));
+        expect(repo.submittedMessageIds.single, isNotNull);
+
+        // ...and the thumbs callbacks null out, so a second tap (or a
+        // thumb-down after thumb-up) cannot store another row.
+        expect(find.byIcon(Icons.thumb_up_outlined), findsNothing);
+        expect(find.byIcon(Icons.thumb_down_outlined), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

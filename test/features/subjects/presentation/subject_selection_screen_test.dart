@@ -1,13 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
-import 'package:studyking/features/subjects/data/adapters.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -17,6 +12,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -158,6 +154,23 @@ class _TestNotifier extends SubjectsRepositoryNotifier {
   Future<SubjectRepository> build() async => repo;
 }
 
+/// In-memory stand-in for the Hive-backed [TopicRepository] so the seed
+/// flow can run in a widget test without opening any box.
+class _FakeTopicRepository extends TopicRepository {
+  final Map<String, Topic> _topics = {};
+
+  List<Topic> get savedTopics => _topics.values.toList();
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(Topic topic) async {
+    _topics[topic.id] = topic;
+    return Result.success(null);
+  }
+}
+
 Widget _buildTestApp(
   SubjectRepository repo, {
   TestNavigatorObserver? navigatorObserver,
@@ -237,6 +250,32 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
+      final subjects = await repo.getAll();
+      expect(subjects.data, hasLength(1));
+    });
+
+    testWidgets('saving a suggestion without a seed states no curriculum topics',
+        (tester) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).first, 'SAT Math');
+      await tester.pump();
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The student is told why the subject has no topics instead of
+      // silently getting an empty subject (#2601).
+      expect(
+        find.text(
+            'No curriculum topics found for "SAT Math". You can add topics manually.'),
+        findsOneWidget,
+      );
       final subjects = await repo.getAll();
       expect(subjects.data, hasLength(1));
     });
@@ -716,11 +755,15 @@ void main() {
     });
 
     group('seed topic creation', () {
-      setUpAll(() async {
-        Hive.init(Directory.systemTemp.createTempSync('subject_selection_').path);
-        registerSubjectsAdapters();
-        await TopicRepository().init();
+      late _FakeTopicRepository topicRepo;
+
+      setUp(() {
+        topicRepo = _FakeTopicRepository();
       });
+
+      List<Override> topicOverrides() => [
+            topicRepositoryProvider.overrideWithValue(topicRepo),
+          ];
 
       int seedRecordCount(CurriculumSeedEntry entry) => entry.topics
           .fold(0, (sum, topic) => sum + 1 + topic.subtopics.length);
@@ -733,7 +776,7 @@ void main() {
         // next subject's screen builds its form fields.
         await tester.pumpWidget(KeyedSubtree(
           key: ValueKey('seed-$name'),
-          child: _buildTestApp(repo),
+          child: _buildTestApp(repo, extraOverrides: topicOverrides()),
         ));
         await tester.pumpAndSettle();
 
@@ -742,10 +785,9 @@ void main() {
 
         await tester.tap(find.text('Save'));
         await tester.pump();
-        // The seed flow performs many sequential Hive writes. Real
-        // I/O futures only complete while the real event loop runs
-        // (tester.runAsync), and dialogs only render on pumped
-        // frames, so interleave both until the dialog appears.
+        // The seed flow awaits many sequential repository writes and
+        // only renders the dialog on pumped frames, so interleave
+        // pumps until the dialog appears.
         for (var i = 0; i < 300; i++) {
           if (find.text('Topics Created').evaluate().isNotEmpty) break;
           await tester.pump(const Duration(milliseconds: 10));
@@ -775,13 +817,12 @@ void main() {
         // Seed two subjects back-to-back; their topic/subtopic
         // IDs must not collide with each other or within a
         // single seed.
-        await tester.runAsync(() => Hive.box<Topic>(HiveBoxNames.topics).clear());
         await saveSeededSubject(tester, repo, 'IB Chemistry');
         await saveSeededSubject(tester, repo, 'IB Physics');
 
         // Every seeded topic/subtopic was persisted exactly once
         // (no ID overwrites in the topics box).
-        final savedTopics = Hive.box<Topic>(HiveBoxNames.topics).values.toList();
+        final savedTopics = topicRepo.savedTopics;
         expect(savedTopics, hasLength(chemistryCount + physicsCount));
 
         final ids = savedTopics.map((t) => t.id).toList();
@@ -812,12 +853,13 @@ void main() {
         // dialog lands on the detail screen and stays there — the
         // still-running save flow must not pop it afterwards, nor
         // show the upload prompt on top of it. Done in this same
-        // testWidgets because the real-Hive seed flow does not
+        // testWidgets because the seed flow does not
         // reliably complete across a testWidgets boundary.
         final observer = TestNavigatorObserver();
         await tester.pumpWidget(KeyedSubtree(
           key: const ValueKey('seed-review'),
-          child: _buildTestApp(repo, navigatorObserver: observer),
+          child: _buildTestApp(repo,
+              navigatorObserver: observer, extraOverrides: topicOverrides()),
         ));
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextFormField).first, 'IB Chemistry');

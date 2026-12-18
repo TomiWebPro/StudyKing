@@ -133,6 +133,7 @@ class FakePlanRepository extends PlanRepository {
 
 class FakeRoadmapRepository extends RoadmapRepository {
   final Map<String, RoadmapModel> _roadmaps = {};
+  bool failOnSave = false;
 
   @override
   Future<Result<void>> init() async {
@@ -141,6 +142,7 @@ class FakeRoadmapRepository extends RoadmapRepository {
 
   @override
   Future<Result<void>> saveRoadmap(RoadmapModel roadmap) async {
+    if (failOnSave) return Result.failure('save roadmap failure');
     _roadmaps[roadmap.id] = roadmap;
     return Result.success(null);
   }
@@ -398,6 +400,7 @@ class StubLessonAgentService implements LessonAgentService {
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};
   bool failOnGetActive = false;
+  bool failOnSetActive = false;
   bool failOnClear = false;
 
   @override
@@ -411,6 +414,7 @@ class FakePlanContextRepository extends PlanContextRepository {
 
   @override
   Future<Result<void>> setActivePlanId(String studentId, String planId) async {
+    if (failOnSetActive) return Result.failure('set active plan failed');
     _active[studentId] = planId;
     return Result.success(null);
   }
@@ -547,7 +551,7 @@ class RecordingNotificationService extends NotificationService {
       Result.success(Set.of(pendingIds));
 
   @override
-  Future<Result<int>> scheduleLessonReminder({
+  Future<Result<int?>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,

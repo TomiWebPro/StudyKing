@@ -14,6 +14,11 @@ import 'package:studyking/core/services/handwriting_recognition_service.dart';
 class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   EvaluationResult? nextResult;
   bool shouldFail = false;
+  int graphCalls = 0;
+  int fileCalls = 0;
+  int audioCalls = 0;
+  String? lastAudioData;
+  String? lastDrawing;
 
   _FakeLlmAnswerEvaluator()
       : super(
@@ -27,6 +32,8 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
     String drawingBase64,
     Markscheme? markscheme,
   ) async {
+    graphCalls++;
+    lastDrawing = drawingBase64;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
@@ -37,6 +44,7 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
     String fileData,
     Markscheme? markscheme,
   ) async {
+    fileCalls++;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
@@ -47,6 +55,8 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
     String audioData,
     Markscheme? markscheme,
   ) async {
+    audioCalls++;
+    lastAudioData = audioData;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
@@ -206,6 +216,56 @@ void main() {
 
       final result = service.validateAnswerForQuestion(question, 'A,B');
       expect(result.isCorrect, isTrue);
+    });
+
+    test('correct single-choice answer without markscheme explanation shows correct message (#1050)', () {
+      final question = _question(
+        id: 'q-sc-correct-msg',
+        type: QuestionType.singleChoice,
+        correctAnswer: 'Option A',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'option a');
+      expect(result.isCorrect, isTrue);
+      expect(result.explanation, ValidationMessages.english.correct);
+      expect(result.explanation, isNot(contains('Incorrect')));
+    });
+
+    test('incorrect single-choice answer without markscheme explanation shows incorrect message (#1050)', () {
+      final question = _question(
+        id: 'q-sc-wrong-msg',
+        type: QuestionType.singleChoice,
+        correctAnswer: 'Option A',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'Option B');
+      expect(result.isCorrect, isFalse);
+      expect(result.explanation, ValidationMessages.english.incorrect);
+    });
+
+    test('correct multi-choice answer without markscheme explanation shows correct message (#1050)', () {
+      final question = _question(
+        id: 'q-mc-correct-msg',
+        type: QuestionType.multiChoice,
+        correctAnswer: 'A,B',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'B,A');
+      expect(result.isCorrect, isTrue);
+      expect(result.explanation, ValidationMessages.english.correct);
+      expect(result.explanation, isNot(contains('incorrect')));
+    });
+
+    test('incorrect multi-choice answer without markscheme explanation shows some-incorrect message (#1050)', () {
+      final question = _question(
+        id: 'q-mc-wrong-msg',
+        type: QuestionType.multiChoice,
+        correctAnswer: 'A,B',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'A');
+      expect(result.isCorrect, isFalse);
+      expect(result.explanation, ValidationMessages.english.someAnswersIncorrect(''));
     });
 
     test('returns incorrect for canvas drawing answer via validateAnswerForQuestion (string input is not valid canvas data)', () {
@@ -814,15 +874,19 @@ void main() {
       expect(result.explanation, contains('Drawing detected'));
     });
 
-    test('graphDrawing question with PNG image payload is recognised as a valid drawing', () {
+    test('graphDrawing question with PNG image payload needs manual review, not auto-correct', () {
+      // Regression (#2420): the sync stub marked any decodable drawing
+      // correct. It cannot judge the drawing, so it must defer to the
+      // LLM evaluator instead.
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
       final png = base64Encode([
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
         1, 2, 3, 4, 5, 6,
       ]);
       final result = QuestionAnswerValidator.validateStatic(png, QuestionType.graphDrawing, markscheme, messages: ValidationMessages.english);
-      expect(result.isCorrect, isTrue);
-      expect(result.explanation, contains('Drawing detected'));
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
+      expect(result.explanation, contains('special handling'));
     });
 
     test('fileUpload question type returns incorrect for empty answer', () {
@@ -831,16 +895,19 @@ void main() {
       expect(result.isCorrect, isFalse);
     });
 
-    test('fileUpload question type returns correct when answer contains expected filename', () {
+    test('fileUpload question type needs manual review instead of grading the file name', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'notes.pdf');
       final result = QuestionAnswerValidator.validateStatic('notes.pdf||/tmp/notes.pdf', QuestionType.fileUpload, markscheme, messages: ValidationMessages.english);
-      expect(result.isCorrect, isTrue);
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
+      expect(result.explanation, contains('special handling'));
     });
 
     test('fileUpload question type flags manual review when no markscheme comparison possible', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
       final result = QuestionAnswerValidator.validateStatic('notes.pdf||/tmp/notes.pdf', QuestionType.fileUpload, markscheme, messages: ValidationMessages.english);
       expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
       expect(result.explanation, contains('special handling'));
     });
 
@@ -850,16 +917,22 @@ void main() {
       expect(result.isCorrect, isFalse);
     });
 
-    test('audioRecording question type returns correct when answer matches expected reference', () {
+    test('audioRecording question type needs manual review instead of comparing the file path', () {
+      // Regression (#2420): the answer is a temp file path; a path that
+      // happened to contain the expected answer was graded correct.
+      // The spoken content must be transcribed by the evaluator.
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'recording_123.m4a');
       final result = QuestionAnswerValidator.validateStatic('/tmp/recording_123.m4a', QuestionType.audioRecording, markscheme, messages: ValidationMessages.english);
-      expect(result.isCorrect, isTrue);
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
+      expect(result.explanation, contains('special handling'));
     });
 
     test('audioRecording question type flags manual review when no markscheme comparison possible', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
       final result = QuestionAnswerValidator.validateStatic('/tmp/recording_123.m4a', QuestionType.audioRecording, markscheme, messages: ValidationMessages.english);
       expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
       expect(result.explanation, contains('special handling'));
     });
 
@@ -1077,6 +1150,73 @@ void main() {
       );
       expect(result.isSuccess, isTrue);
       expect(result.data!.needsManualReview, isTrue);
+    });
+
+    test('evaluateRichAnswer grades a drawing correct only when the evaluator says so', () async {
+      final evaluator = _FakeLlmAnswerEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: true,
+          score: 1.0,
+          feedback: 'Matches y=2x',
+        );
+      final service = AnswerValidationService(
+        messages: ValidationMessages.english,
+        evaluator: evaluator,
+      );
+      final result = await service.evaluateRichAnswer(
+        buildRichQuestion(QuestionType.graphDrawing),
+        'drawing-payload',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.isCorrect, isTrue);
+      expect(evaluator.graphCalls, 1);
+      expect(evaluator.lastDrawing, 'drawing-payload');
+    });
+
+    test('evaluateRichAnswer never grades an incorrect drawing correct', () async {
+      final evaluator = _FakeLlmAnswerEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: false,
+          score: 0.0,
+          feedback: 'Wrong graph shape',
+        );
+      final service = AnswerValidationService(
+        messages: ValidationMessages.english,
+        evaluator: evaluator,
+      );
+      final result = await service.evaluateRichAnswer(
+        buildRichQuestion(QuestionType.graphDrawing),
+        'drawing-payload',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(evaluator.graphCalls, 1);
+    });
+
+    test('evaluateRichAnswer routes audio to the evaluator instead of grading the path', () async {
+      // The path itself contains the expected answer text; the verdict
+      // must still come from the evaluator (which transcribes the audio
+      // content), here scripted incorrect.
+      final evaluator = _FakeLlmAnswerEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: false,
+          score: 0.0,
+          feedback: 'Transcript does not match',
+        );
+      final service = AnswerValidationService(
+        messages: ValidationMessages.english,
+        evaluator: evaluator,
+      );
+      final result = await service.evaluateRichAnswer(
+        buildRichQuestion(QuestionType.audioRecording),
+        '/tmp/expected.m4a',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(evaluator.audioCalls, 1);
+      expect(evaluator.lastAudioData, '/tmp/expected.m4a');
+      expect(evaluator.graphCalls, 0);
+      expect(evaluator.fileCalls, 0);
     });
   });
 }

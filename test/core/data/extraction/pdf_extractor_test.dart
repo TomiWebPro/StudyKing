@@ -142,6 +142,8 @@ Uint8List _buildPdfWithFormText({required bool selfReferencing}) {
 /// One-page PDF with visible text plus a single image XObject (`/img_1`)
 /// reachable according to [resourcesMode]: inline on the page, inherited
 /// from the `/Pages` node, or via indirect `/Resources` + `/XObject`.
+/// The page paints the image via `/img_1 Do` unless [invokeImage] is
+/// false (#1297: merely listing it in `/Resources` must not emit it).
 Uint8List _buildPdfWithImage({
   required String resourcesMode,
   required List<int> imageStreamBytes,
@@ -149,6 +151,7 @@ Uint8List _buildPdfWithImage({
   String colorSpace = '/DeviceRGB',
   int width = 1,
   int height = 1,
+  bool invokeImage = true,
 }) {
   final pagesBody = resourcesMode == 'inherited'
       ? '<< /Type /Pages /Kids [3 0 R] /Count 1 '
@@ -162,7 +165,9 @@ Uint8List _buildPdfWithImage({
           '/Resources << /XObject << /img_1 7 0 R >> >> >>',
     _ => '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
   };
-  final content = 'BT /F1 12 Tf (HelloImageText) Tj ET';
+  final content = invokeImage
+      ? 'BT /F1 12 Tf (HelloImageText) Tj ET /img_1 Do'
+      : 'BT /F1 12 Tf (HelloImageText) Tj ET';
   return _wrapPdf([
     '<< /Type /Catalog /Pages 2 0 R >>',
     pagesBody,
@@ -177,6 +182,83 @@ Uint8List _buildPdfWithImage({
     ),
     resourcesMode == 'indirect' ? '<< /XObject 9 0 R >>' : '<< >>',
     resourcesMode == 'indirect' ? '<< /img_1 7 0 R >>' : '<< >>',
+  ]);
+}
+
+/// Two-page PDF whose `/Pages` node carries one shared image resource
+/// (`/img_1`, object 9) inherited by both pages (#1297). Page 1 always
+/// paints it; page 2 paints it only when [secondPageInvokes] is true.
+Uint8List _buildPdfSharedInheritedImage({required bool secondPageInvokes}) {
+  final pageTwoContent = secondPageInvokes
+      ? 'BT /F1 12 Tf (SharedPageTwo) Tj ET /img_1 Do'
+      : 'BT /F1 12 Tf (SharedPageTwo) Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 '
+        '/Resources << /XObject << /img_1 9 0 R >> >> >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (SharedPageOne) Tj ET /img_1 Do'.codeUnits),
+    _streamBody('', pageTwoContent.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< >>',
+    _streamBody(
+      '/Type /XObject /Subtype /Image /Width 1 /Height 1 '
+      '/ColorSpace /DeviceRGB /BitsPerComponent 8',
+      const [9, 8, 7],
+    ),
+  ]);
+}
+
+/// Two-page PDF sharing a resource dictionary with two distinct images;
+/// page 1 paints only `/img_1` (object 9), page 2 only `/img_2`
+/// (object 10) (#1297).
+Uint8List _buildPdfSharedDistinctImages() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 '
+        '/Resources << /XObject << /img_1 9 0 R /img_2 10 0 R >> >> >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (DistinctPageOne) Tj ET /img_1 Do'.codeUnits),
+    _streamBody('', 'BT /F1 12 Tf (DistinctPageTwo) Tj ET /img_2 Do'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< >>',
+    _streamBody(
+      '/Type /XObject /Subtype /Image /Width 1 /Height 1 '
+      '/ColorSpace /DeviceRGB /BitsPerComponent 8',
+      const [1, 2, 3],
+    ),
+    _streamBody(
+      '/Type /XObject /Subtype /Image /Width 1 /Height 1 '
+      '/ColorSpace /DeviceRGB /BitsPerComponent 8',
+      const [4, 5, 6],
+    ),
+  ]);
+}
+
+/// One-page PDF whose page paints a Form XObject (`/Fm1`, object 5) that
+/// in turn paints an image (`/img_1`, object 6) from its own resources
+/// (#1297: the invoked-name walk must follow forms).
+Uint8List _buildPdfWithFormImage() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /XObject << /Fm1 5 0 R >> /Font << /F1 8 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (FormPageText) Tj ET /Fm1 Do'.codeUnits),
+    _streamBody(
+      '/Type /XObject /Subtype /Form /BBox [0 0 200 20] '
+      '/Resources << /XObject << /img_1 6 0 R >> /Font << /F1 8 0 R >> >>',
+      '/img_1 Do BT /F1 12 Tf (FormImageText) Tj ET'.codeUnits,
+    ),
+    _streamBody(
+      '/Type /XObject /Subtype /Image /Width 1 /Height 1 '
+      '/ColorSpace /DeviceRGB /BitsPerComponent 8',
+      const [7, 7, 7],
+    ),
+    '<< >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ]);
 }
 
@@ -331,6 +413,83 @@ void main() {
       });
     });
 
+    group('quote text-showing operators (#1295)', () {
+      test("extracts literal text shown with the ' operator", () async {
+        const content = "BT /F1 12 Tf (HelloSingleQuote) ' ET";
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloSingleQuote'));
+      });
+
+      test("extracts hex text shown with the ' operator", () async {
+        // <48656C6C6F486578> is "HelloHex".
+        const content = "BT /F1 12 Tf <48656C6C6F486578> ' ET";
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloHex'));
+      });
+
+      test('extracts literal text shown with the " operator', () async {
+        // The aw/ac spacing operands before the string are ignored for
+        // extraction; only the shown string matters.
+        const content = 'BT /F1 12 Tf 3 5 (HelloDoubleQuote) " ET';
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloDoubleQuote'));
+      });
+
+      test('extracts hex text shown with the " operator', () async {
+        // <48656C6C6F486578> is "HelloHex".
+        const content = 'BT /F1 12 Tf 3 5 <48656C6C6F486578> " ET';
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloHex'));
+      });
+
+      test(
+        'extracts Tj, single-quote and double-quote text together',
+        () async {
+          const content =
+              'BT /F1 12 Tf (ViaTj) Tj (ViaSingle) \' 2 4 (ViaDouble) " ET';
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithFilteredContent(
+              filterDict: '',
+              streamBytes: content.codeUnits,
+            ),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('ViaTj'));
+          expect(data.text, contains('ViaSingle'));
+          expect(data.text, contains('ViaDouble'));
+        },
+      );
+    });
+
     group('Form XObject text (#693)', () {
       test('extracts text that lives only inside a Form XObject', () async {
         final result = await extractor.extractFromBytes(
@@ -379,6 +538,84 @@ void main() {
         );
         final data = result.fold((d) => d, (_) => null);
         expect(data!.images, isEmpty);
+      });
+    });
+
+    group('inherited resources de-duplication (#1297)', () {
+      test(
+        'shared inherited image painted on both pages is emitted once',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfSharedInheritedImage(secondPageInvokes: true),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('SharedPageOne'));
+          expect(data.text, contains('SharedPageTwo'));
+          expect(data.images, hasLength(1));
+          expect(data.images!.single.name, 'img_1');
+          expect(data.images!.single.pageNumber, 1);
+          expect(data.images!.single.bytes, [9, 8, 7]);
+        },
+      );
+
+      test(
+        'shared inherited image painted only on page 1 is emitted on page 1',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfSharedInheritedImage(secondPageInvokes: false),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.images, hasLength(1));
+          expect(data.images!.single.pageNumber, 1);
+          expect(data.images!.single.bytes, [9, 8, 7]);
+        },
+      );
+
+      test(
+        'image listed in resources but never invoked is not emitted',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: 'direct',
+              imageStreamBytes: const [9, 8, 7],
+              invokeImage: false,
+            ),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('HelloImageText'));
+          expect(data.images, isEmpty);
+        },
+      );
+
+      test('image painted inside a form is emitted for that page', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFormImage(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('FormImageText'));
+        expect(data.images, hasLength(1));
+        expect(data.images!.single.name, 'img_1');
+        expect(data.images!.single.pageNumber, 1);
+        expect(data.images!.single.bytes, [7, 7, 7]);
+      });
+
+      test('distinct shared images keep their painting page', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfSharedDistinctImages(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.images, hasLength(2));
+        expect(data.images![0].name, 'img_1');
+        expect(data.images![0].pageNumber, 1);
+        expect(data.images![0].bytes, [1, 2, 3]);
+        expect(data.images![1].name, 'img_2');
+        expect(data.images![1].pageNumber, 2);
+        expect(data.images![1].bytes, [4, 5, 6]);
       });
     });
 
@@ -511,6 +748,76 @@ void main() {
       });
 
       test(
+        'enormous PNG predictor /Columns is rejected without a large allocation',
+        () async {
+          // Tiny Flate payload declaring a ~1e9-column row (#1296): the
+          // row buffer must never be sized from this value. The image is
+          // skipped and the page text still extracts (no OOM/hang).
+          final encoded = const ZLibEncoder().encode(const [0, 10, 20]);
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: 'direct',
+              imageStreamBytes: encoded,
+              imageDictExtra:
+                  '/Filter /FlateDecode '
+                  '/DecodeParms << /Predictor 12 /Columns 1000000000 '
+                  '/Colors 1 /BitsPerComponent 8 >>',
+              width: 2,
+              height: 2,
+            ),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('HelloImageText'));
+          expect(data.images, isEmpty);
+        },
+      );
+
+      test('PNG predictor row longer than the payload is rejected', () async {
+        // 1_000_000 columns is under the absolute cap but still far
+        // longer than the 3-byte decompressed payload (#1296).
+        final encoded = const ZLibEncoder().encode(const [0, 10, 20]);
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: encoded,
+            imageDictExtra:
+                '/Filter /FlateDecode '
+                '/DecodeParms << /Predictor 12 /Columns 1000000 '
+                '/Colors 1 /BitsPerComponent 8 >>',
+            width: 2,
+            height: 2,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloImageText'));
+        expect(data.images, isEmpty);
+      });
+
+      test('TIFF predictor row longer than the payload is rejected', () async {
+        // 1_000_000 columns is under the absolute cap but still far
+        // longer than the 3-byte decompressed payload (#1296).
+        final encoded = const ZLibEncoder().encode(const [0, 10, 20]);
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: encoded,
+            imageDictExtra:
+                '/Filter /FlateDecode '
+                '/DecodeParms << /Predictor 2 /Columns 1000000 '
+                '/Colors 1 /BitsPerComponent 8 >>',
+            width: 2,
+            height: 2,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloImageText'));
+        expect(data.images, isEmpty);
+      });
+
+      test(
         'PNG predictor resolves ICCBased array /ColorSpace to 3 components',
         () async {
           // 2x2 RGB image, /Colors absent: the component count must come
@@ -525,7 +832,13 @@ void main() {
             '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
             '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
                 '/Resources << /XObject << /img_1 6 0 R >> >> >>',
-            _streamBody('', 'BT /F1 12 Tf (HelloImageText) Tj ET'.codeUnits),
+            // The image must be painted: this branch only emits invoked
+            // XObjects (#1297). Painting keeps this test focused on the
+            // ICCBased component count (#1977).
+            _streamBody(
+              '',
+              'BT /F1 12 Tf (HelloImageText) Tj ET /img_1 Do'.codeUnits,
+            ),
             '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
             _streamBody(
               '/Type /XObject /Subtype /Image /Width 2 /Height 2 '

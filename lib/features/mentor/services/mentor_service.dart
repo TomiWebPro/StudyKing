@@ -158,8 +158,9 @@ class MentorService {
   ScheduleProposal? get pendingScheduleProposal => _pendingSchedule;
   PlanProposal? get pendingPlanProposal => _pendingPlan;
   String? get pendingRescheduleSessionId => _pendingRescheduleSessionId;
-  bool get hasApiKey => _llmService.config.provider == LlmProvider.ollama ||
-      _llmService.config.apiKey.isNotEmpty;
+  /// Whether the mentor can reach the LLM: the one capability decision
+  /// from [LlmConfiguration] (keyless local providers included).
+  bool get hasApiKey => _llmService.config.canUseProvider;
   bool get wasThrottleActive => _llmService.wasThrottleActive;
 
   void clearPendingSchedule() => _pendingSchedule = null;
@@ -418,7 +419,7 @@ class MentorService {
         _memory.getHistory(),
       );
       if (messages.length < 2) return;
-      await ltm.generateAndStoreSummary(
+      final summaryResult = await ltm.generateAndStoreSummary(
         llmService: _llmService,
         modelId: _modelId,
         studentId: _studentId,
@@ -426,6 +427,12 @@ class MentorService {
         conversationMessages: messages,
         topicTitle: 'Mentor Session',
       );
+      if (summaryResult.isFailure) {
+        _logger.w(
+          'Failed to store mentor session summary',
+          summaryResult.error,
+        );
+      }
     } catch (e) {
       _logger.w('Failed to store mentor session summary', e);
     }
@@ -722,6 +729,26 @@ class MentorService {
     final result = await _nudgeRepo.getRecentByStudent(_studentId, limit: limit);
     if (result.isFailure) {
       _logger.w('Failed to load recent nudges', result.error);
+    }
+    return result;
+  }
+
+  /// Nudges the student has not acted upon yet, newest first. The Mentor
+  /// screen shows these once and marks them acted upon (#1254).
+  Future<Result<List<EngagementNudgeModel>>> getUnactedNudges() async {
+    final result = await _nudgeRepo.getUnactedByStudent(_studentId);
+    if (result.isFailure) {
+      _logger.w('Failed to load unacted nudges', result.error);
+    }
+    return result;
+  }
+
+  /// Marks a displayed nudge acted upon so it is not replayed on the next
+  /// Mentor entry (#1254).
+  Future<Result<void>> markNudgeActedUpon(String id) async {
+    final result = await _nudgeRepo.markActedUpon(id);
+    if (result.isFailure) {
+      _logger.w('Failed to mark nudge $id acted upon', result.error);
     }
     return result;
   }

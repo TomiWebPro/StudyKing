@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -126,15 +127,28 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     try {
       final repo = ref.read(lessonRepositoryProvider);
       final lessonResult = await repo.get(widget.args.lessonId);
-      if (mounted) {
+      if (!mounted) return;
+      if (lessonResult.isFailure) {
+        // A failed read must surface as an error with retry, never as an
+        // endless skeleton, and it must not start the lesson timer (#376).
+        _logger.w(
+          'Failed to load lesson ${widget.args.lessonId}',
+          lessonResult.error,
+        );
         setState(() {
-          _lesson = lessonResult.data;
+          _lesson = null;
           _recap = null;
-          _loadError = false;
+          _loadError = true;
         });
-        _loadRecap(lessonResult.data?.id);
-        _startTimer();
+        return;
       }
+      setState(() {
+        _lesson = lessonResult.data;
+        _recap = null;
+        _loadError = false;
+      });
+      _loadRecap(lessonResult.data?.id);
+      _startTimer();
     } catch (e) {
       if (mounted) {
         setState(() => _loadError = true);

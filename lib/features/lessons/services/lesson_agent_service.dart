@@ -329,11 +329,33 @@ class LessonAgentService {
         type: type,
         content: _coerceText(item['content']) ?? '',
         order: _coerceOrder(item['order']) ?? 0,
+        answerKey: _coerceText(item['answerKey']) ?? '',
+        options: _coerceOptions(item['options']),
       );
     } catch (e) {
       _logger.w('Skipping malformed lesson block', e);
       return null;
     }
+  }
+
+  /// Coerces the LLM `options` field into a list of choice labels.
+  ///
+  /// The prompt asks for a JSON array; a bare string is tolerated as a
+  /// single option so a badly typed field does not silently turn a
+  /// multiple-choice quiz into a short-answer one. Anything else means the
+  /// producer declared no options, which the UI treats as authoritative
+  /// (no dash-line guessing).
+  static List<String> _coerceOptions(dynamic value) {
+    if (value is List) {
+      return value
+          .map((option) => option?.toString().trim() ?? '')
+          .where((option) => option.isNotEmpty)
+          .toList();
+    }
+    if (value is String && value.trim().isNotEmpty) {
+      return [value.trim()];
+    }
+    return const [];
   }
 
   static String? _coerceText(dynamic value) {
