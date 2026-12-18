@@ -25,6 +25,11 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
+import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
+import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
+import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
 
 class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _storage = {};
@@ -120,6 +125,8 @@ class FakeTopicRepository extends TopicRepository {
 
   void addTopic(Topic topic) => _topics[topic.id] = topic;
 
+  void removeTopic(String id) => _topics.remove(id);
+
   @override
   Future<Result<void>> init() async {
     return Result.success(null);
@@ -134,6 +141,23 @@ class FakeTopicRepository extends TopicRepository {
   @override
   Future<Result<List<Topic>>> getAll() async =>
       Result.success(_topics.values.toList());
+}
+
+/// A [FakeTopicRepository] pre-seeded with `topicId -> subjectId` entries, so
+/// tools that resolve LLM-supplied topic ids (e.g. ScheduleLessonTool) can be
+/// wired in integration tests without repeating [Topic] boilerplate.
+FakeTopicRepository seededTopicRepository(Map<String, String> topicToSubject) {
+  final repo = FakeTopicRepository();
+  topicToSubject.forEach((topicId, subjectId) {
+    repo.addTopic(Topic(
+      id: topicId,
+      subjectId: subjectId,
+      title: topicId,
+      description: '',
+      syllabusText: '',
+    ));
+  });
+  return repo;
 }
 
 class FakeRoadmapRepository extends RoadmapRepository {
@@ -653,4 +677,62 @@ class FakeProgressTracker {
     getBadgesCalled = true;
     return Result.success([]);
   }
+}
+
+/// [MasteryGraphService] wired to in-memory repository fakes, so a widget
+/// test can construct and initialize it without opening any Hive box.
+///
+/// `MasteryGraphService()`'s nullable constructor parameters default to the
+/// real Hive-backed repositories (#1330), which makes suites slow,
+/// order-dependent and prone to box-type-mismatch failures (#154).
+class InMemoryMasteryGraphService extends MasteryGraphService {
+  InMemoryMasteryGraphService({
+    List<MasteryState> weakTopics = const [],
+    List<MasteryState> allTopicMastery = const [],
+  })  : _weakTopics = weakTopics,
+        _allTopicMastery = allTopicMastery,
+        super(
+          masteryStateRepo: _InMemoryMasteryStateRepository(),
+          questionMasteryRepo: _InMemoryQuestionMasteryStateRepository(),
+          topicDependencyRepo: _InMemoryTopicDependencyRepository(),
+          questionEvaluationRepo: _InMemoryQuestionEvaluationRepository(),
+        );
+
+  final List<MasteryState> _weakTopics;
+  final List<MasteryState> _allTopicMastery;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+          {String? subjectId}) async =>
+      Result.success(_weakTopics);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+          String studentId) async =>
+      Result.success(_allTopicMastery);
+}
+
+class _InMemoryMasteryStateRepository extends MasteryStateRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _InMemoryQuestionMasteryStateRepository
+    extends QuestionMasteryStateRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _InMemoryTopicDependencyRepository extends TopicDependencyRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _InMemoryQuestionEvaluationRepository
+    extends QuestionEvaluationRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 }

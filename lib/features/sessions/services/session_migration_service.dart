@@ -57,11 +57,23 @@ class SessionMigrationService {
     // put() just hands the frame to the OS, so deleting first could lose a
     // session permanently if the process dies before writeback (#1384).
     final migratedKeys = <dynamic>[];
-    for (final entry in source.toMap().entries) {
+    // Iterate keys instead of source.toMap(): Hive's toMap() casts every
+    // value to E up front, so one mistyped legacy frame would abort the whole
+    // migration before the per-entry guard below could skip it.
+    for (final key in source.keys) {
       late final Session session;
       late final bool keepDetails;
       try {
-        final row = jsonDecode(entry.value) as Map<String, dynamic>;
+        final raw = source.get(key);
+        if (raw is! String) {
+          _logger.w(
+            'Skipping legacy session $key with unexpected value type '
+            '${raw.runtimeType}',
+          );
+          skipped++;
+          continue;
+        }
+        final row = jsonDecode(raw) as Map<String, dynamic>;
         final id = row['id'];
         final start = row['startTime'];
         if (id is! String ||
@@ -97,7 +109,7 @@ class SessionMigrationService {
         continue;
       }
       await target.put(session.id, session);
-      if (!keepDetails) migratedKeys.add(entry.key);
+      if (!keepDetails) migratedKeys.add(key);
     }
     await target.flush();
     for (final key in migratedKeys) {

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:convert';
 import 'dart:io';
 
@@ -102,7 +103,7 @@ void main() {
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
       final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
 
-      focusBox.put(
+      await focusBox.put(
         's1',
         jsonEncode(
           createFocusSessionJson(
@@ -115,9 +116,9 @@ void main() {
           ),
         ),
       );
-      focusBox.put('corrupt', 'not-json');
+      await focusBox.put('corrupt', 'not-json');
 
-      sessionsBox.put(
+      await sessionsBox.put(
         'f2',
         Session(
           id: 'f2',
@@ -126,7 +127,7 @@ void main() {
           type: SessionType.focus,
         ),
       );
-      focusBox.put('dup', jsonEncode(createFocusSessionJson(id: 'f2')));
+      await focusBox.put('dup', jsonEncode(createFocusSessionJson(id: 'f2')));
 
       focusBox.put(
         's3',
@@ -192,6 +193,34 @@ void main() {
 
       final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
       expect(sessionsBox.isEmpty, isTrue);
+    });
+
+    test('skips a non-String legacy frame and migrates the rest', () async {
+      // An older build could open the legacy box untyped, leaving one frame
+      // with a non-String value. Box<String>.toMap() would cast it eagerly
+      // and abort the whole migration.
+      final legacy = await Hive.openBox(HiveBoxNames.focusSessions);
+      await legacy.put('mistyped', 42);
+      await legacy.put('valid', jsonEncode(createFocusSessionJson(id: 'ok-1')));
+      await Hive.close();
+
+      // Reopen typed (opening reads no values) and keep the handle open, as
+      // the running app does, so the migration works on this box directly.
+      final source = await Hive.openBox<String>(HiveBoxNames.focusSessions);
+
+      final result = await SessionMigrationService.migrateIfNeeded();
+
+      expect(result.isSuccess, isTrue);
+      final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+      expect(sessionsBox.containsKey('ok-1'), isTrue);
+      expect(sessionsBox.length, 1);
+      expect(source.containsKey('valid'), isFalse);
+      expect(source.containsKey('mistyped'), isTrue);
+      // The pass completed, so a later startup does not retry and fail.
+      expect(
+        (await SessionMigrationService.migrateIfNeeded()).isSuccess,
+        isTrue,
+      );
     });
 
     test('handles missing required fields in JSON gracefully', () async {

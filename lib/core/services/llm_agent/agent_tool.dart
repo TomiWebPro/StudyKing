@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../../errors/result.dart';
 import '../../utils/logger.dart';
+import '../../utils/token_estimator.dart';
 import '../prep_budget.dart';
 
 abstract class AgentTool {
@@ -152,14 +153,18 @@ enum PrepCpuClass { light, medium, heavy }
 /// carries a [PrepCategory] so spend can be attributed to the right
 /// budget bucket via [PrepBudgetService].
 abstract class PrepTool extends AgentTool {
-  /// Estimated input tokens this prep task will consume.
-  int get estimatedInputTokens;
-
-  /// Estimated output tokens this prep task will produce.
-  int get estimatedOutputTokens;
-
-  /// Total estimated tokens (input + output).
-  int get estimatedTotalTokens => estimatedInputTokens + estimatedOutputTokens;
+  /// Prices one invocation with [args] through the shared [TokenEstimator].
+  ///
+  /// This is the only estimate a prep tool exposes: the scheduler stamp,
+  /// the in-execute budget reservation and the task accounting all consume
+  /// it, so the same payload is never priced two ways. [context] carries
+  /// material the tool already holds at execution time (a fetched source
+  /// question, the document text) so the estimate describes the real
+  /// payload instead of a fixed per-feature constant.
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  });
 
   /// CPU and network intensity class for the prep scheduler.
   PrepCpuClass get cpuClass;
