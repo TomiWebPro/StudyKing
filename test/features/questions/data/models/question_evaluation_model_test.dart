@@ -752,21 +752,33 @@ void main() {
       });
 
       test('malformed fields fail decoding (#2769)', () {
+        final base = {
+          'stepNumber': '1',
+          'requiredAnswer': 'Ans',
+          'points': 1.0,
+        };
         expect(
-          () => EvaluationStep.fromJson({
-            'stepNumber': 1,
-            'requiredAnswer': null,
-            'points': 'many',
-            'description': 9,
-            'partialCredit': 'half',
-          }),
+          () => EvaluationStep.fromJson({...base, 'stepNumber': 1}),
           throwsFormatException,
         );
         expect(
-          () => EvaluationStep.fromJson({
-            'stepNumber': '1',
-            'requiredAnswer': 'Ans',
-          }),
+          () => EvaluationStep.fromJson({...base, 'requiredAnswer': null}),
+          throwsFormatException,
+        );
+        expect(
+          () => EvaluationStep.fromJson({...base, 'points': 'many'}),
+          throwsFormatException,
+        );
+        expect(
+          () => EvaluationStep.fromJson({...base, 'points': null}),
+          throwsFormatException,
+        );
+        expect(
+          () => EvaluationStep.fromJson({...base, 'description': 9}),
+          throwsFormatException,
+        );
+        expect(
+          () => EvaluationStep.fromJson({...base, 'partialCredit': 'half'}),
           throwsFormatException,
         );
       });
