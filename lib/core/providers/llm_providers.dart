@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/llm_model_service.dart' show AiModel;
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
@@ -95,17 +96,25 @@ final taskModelConfigProvider = StateProvider<TaskModelConfig>(
   (ref) => const TaskModelConfig(),
 );
 
+/// Cached model catalog entries from the most recent provider query, used by
+/// [modelRouterProvider] to read provider-reported capabilities (e.g. vision).
+final availableModelsProvider = StateProvider<List<AiModel>>(
+  (ref) => const [],
+);
+
 /// Routes each [LlmTaskType] to a concrete model ID, applying capability-based
 /// fallback when a configured model lacks the required capability.
 final modelRouterProvider = Provider<ModelRouter>((ref) {
   final config = ref.watch(taskModelConfigProvider);
   final provider = ref.watch(llmProviderProvider);
   final selected = ref.watch(selectedModelProvider);
+  final models = ref.watch(availableModelsProvider);
   final fallback = selected.isNotEmpty ? selected : defaultModelForProvider(provider);
   return ModelRouter(
     config: config,
     fallbackModelId: fallback,
     provider: provider,
+    modelMetadata: {for (final model in models) model.id: model},
   );
 });
 

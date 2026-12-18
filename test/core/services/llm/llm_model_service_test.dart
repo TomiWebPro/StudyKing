@@ -790,11 +790,15 @@ void main() {
     });
 
     group('OpenCode Go provider', () {
-      test('fromOpenCodeGo parses metadata including name, context, and pricing', () {
-        final model = AiModel.fromOpenCodeGo({
+      test('fromOpenCodeGo parses metadata including name, context, pricing, and vision', () {
+        final visionModel = AiModel.fromOpenCodeGo({
           'id': 'deepseek-v4.1-flash',
           'name': 'DeepSeek V4.1 Flash 1214',
           'type': 'chat',
+          'modalities': {
+            'input': ['text', 'image/jpeg', 'image/png'],
+            'output': ['text'],
+          },
           'limit': {'context': 1000000, 'output': 384000},
           'cost': {
             'text': {
@@ -802,11 +806,28 @@ void main() {
             },
           },
         });
-        expect(model.id, 'deepseek-v4.1-flash');
-        expect(model.name, 'DeepSeek V4.1 Flash 1214');
-        expect(model.provider, 'OpenCode Go');
-        expect(model.contextLength, '1000000');
-        expect(model.pricing, '0.15');
+        expect(visionModel.id, 'deepseek-v4.1-flash');
+        expect(visionModel.name, 'DeepSeek V4.1 Flash 1214');
+        expect(visionModel.provider, 'OpenCode Go');
+        expect(visionModel.contextLength, '1000000');
+        expect(visionModel.pricing, '0.15');
+        expect(visionModel.supportsVision, isTrue);
+
+        final textOnlyModel = AiModel.fromOpenCodeGo({
+          'id': 'glm-5.3',
+          'name': 'GLM-5.3',
+          'type': 'chat',
+          'modalities': {
+            'input': ['text'],
+            'output': ['text'],
+          },
+        });
+        expect(textOnlyModel.supportsVision, isFalse);
+
+        final unknownModalityModel = AiModel.fromOpenCodeGo({
+          'id': 'custom-go-model',
+        });
+        expect(unknownModalityModel.supportsVision, isNull);
       });
 
       test('fetches chat models from opencode go endpoint and excludes non-chat models', () async {

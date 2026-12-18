@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/llm/llm_model_service.dart' show AiModel;
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 
@@ -391,6 +392,31 @@ void main() {
       expect(router.resolve(LlmTaskType.tutor), equals('kimi-k3'));
       expect(router.resolve(LlmTaskType.classification), equals('kimi-k3'));
       expect(router.resolveMultimodal(), equals('kimi-k3'));
+    });
+
+    test('uses provider model metadata for vision instead of keyword guessing', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'glm-5.3'),
+        fallbackModelId: 'glm-5.3',
+        provider: LlmProvider.openCodeGo,
+        modelMetadata: {
+          'glm-5.3': AiModel(
+            id: 'glm-5.3',
+            name: 'GLM-5.3',
+            provider: 'OpenCode Go',
+            supportsVision: false,
+          ),
+          'hy4-flash': AiModel(
+            id: 'hy4-flash',
+            name: 'Hy4 flash',
+            provider: 'OpenCode Go',
+            supportsVision: true,
+          ),
+        },
+      );
+      expect(router.resolve(LlmTaskType.transcription), equals('hy4-flash'));
+      expect(router.resolveMultimodal(preferredModelId: 'glm-5.3'), equals('hy4-flash'));
+      expect(router.resolveMultimodal(preferredModelId: 'hy4-flash'), equals('hy4-flash'));
     });
   });
 }

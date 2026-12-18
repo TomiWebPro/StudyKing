@@ -1,7 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'package:studyking/core/services/llm/llm_model_service.dart' show AiModel;
+import 'package:studyking/core/services/llm/llm_provider_profile.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 /// Raised by [ModelRouter.resolve] when no model can be resolved for a task
@@ -227,25 +228,17 @@ class ModelRouter {
   final TaskModelConfig config;
   final String fallbackModelId;
   final LlmProvider provider;
+  final Map<String, AiModel> modelMetadata;
 
-  /// Substrings that identify a model as multimodal-capable (vision/OCR).
+  /// Legacy heuristic substrings when provider model metadata is unavailable.
   static const Set<String> _multimodalKeywords = {
     'vision',
     'gemini',
     'gpt-4o',
     'gpt-4-vision',
-    'gpt-5',
-    'gpt-6',
     'claude',
     'llava',
     'qwen-vl',
-    'qwen3',
-    'qwen4',
-    'kimi',
-    'glm-5',
-    'deepseek-v4.1',
-    'minimax',
-    'grok-4',
     'pixtral',
     'molmo',
     'internvl',
@@ -255,6 +248,7 @@ class ModelRouter {
     required this.config,
     required this.fallbackModelId,
     required this.provider,
+    this.modelMetadata = const {},
   });
 
   /// Returns the model ID to use for [taskType].
@@ -281,8 +275,9 @@ class ModelRouter {
     final configured = _configuredFor(taskType);
     final candidate = configured.isNotEmpty ? configured : _defaultFor(taskType);
 
+    final profile = provider.profile;
     if (taskType == LlmTaskType.background && config.useLocalForBackground) {
-      if (provider == LlmProvider.ollama) {
+      if (profile.allowsLocalHttp) {
         if (configured.isNotEmpty) return Result.success(configured);
         if (fallbackModelId.isNotEmpty) return Result.success(fallbackModelId);
         _logger.w(
@@ -305,14 +300,20 @@ class ModelRouter {
       );
     }
 
-    if (taskType == LlmTaskType.transcription && !_isMultimodal(candidate)) {
+    if (taskType == LlmTaskType.transcription && !_supportsVision(candidate)) {
       _logger.w(
         'Configured transcription model "$candidate" is not known to be '
         'multimodal; falling back to a multimodal-capable model',
       );
-      return Result.success(
-        fallbackModelId.isNotEmpty ? fallbackModelId : _multimodalDefault(),
-      );
+      if (fallbackModelId.isNotEmpty &&
+          modelMetadata[fallbackModelId]?.supportsVision != false) {
+        return Result.success(fallbackModelId);
+      }
+      final metadataVision = _firstVisionModelFromMetadata();
+      if (metadataVision != null) {
+        return Result.success(metadataVision);
+      }
+      return Result.success(_multimodalDefault());
     }
 
     return Result.success(candidate);
@@ -321,27 +322,50 @@ class ModelRouter {
   /// Resolves a model that is known to accept image content.
   ///
   /// Used by multimodal clients (image OCR, rich-answer grading) where a
-  /// text-only model would silently fail. Prefers [preferredModelId] when it
-  /// is multimodal, then the globally selected fallback model when that is
-  /// multimodal, and finally the provider's multimodal default. Unlike
-  /// [resolve], this never returns a text-only model.
+  /// text-only model would silently fail. Prefers [preferredModelId] when
+  /// provider metadata (or fallback heuristic) indicates vision support, then
+  /// the globally selected fallback model, then a vision model from metadata,
+  /// and finally the provider's multimodal default.
   String resolveMultimodal({String? preferredModelId}) {
+    final profile = provider.profile;
     final preferred = preferredModelId ?? '';
-    if (preferred.isNotEmpty && _isMultimodal(preferred)) {
+    if (preferred.isNotEmpty && _supportsVision(preferred)) {
       return preferred;
     }
-    if (fallbackModelId.isNotEmpty && _isMultimodal(fallbackModelId)) {
+    if (fallbackModelId.isNotEmpty && _supportsVision(fallbackModelId)) {
       return fallbackModelId;
     }
-    // Custom OpenAI-compatible endpoints are only known to serve the model
-    // the user selected (#892): a hardcoded id would 404 there, so prefer
-    // an explicit/preferred or selected model even when its name carries
-    // no known multimodal keyword.
-    if (provider == LlmProvider.custom || provider == LlmProvider.openCodeGo) {
-      if (preferred.isNotEmpty) return preferred;
-      if (fallbackModelId.isNotEmpty) return fallbackModelId;
+    final metadataVision = _firstVisionModelFromMetadata();
+    if (metadataVision != null) {
+      return metadataVision;
+    }
+    // Providers that serve arbitrary or curated model IDs without a fixed
+    // OpenRouter/OpenAI slug should keep the user's selected model when
+    // metadata is unavailable (unless metadata explicitly marked it text-only).
+    if (profile.prefersSelectedModelForAllTasks) {
+      if (preferred.isNotEmpty &&
+          modelMetadata[preferred]?.supportsVision != false) {
+        return preferred;
+      }
+      if (fallbackModelId.isNotEmpty &&
+          modelMetadata[fallbackModelId]?.supportsVision != false) {
+        return fallbackModelId;
+      }
     }
     return _multimodalDefault();
+  }
+
+  String? _firstVisionModelFromMetadata() {
+    for (final entry in modelMetadata.values) {
+      if (entry.supportsVision == true) return entry.id;
+    }
+    return null;
+  }
+
+  bool _supportsVision(String modelId) {
+    final metadataSupport = modelMetadata[modelId]?.supportsVision;
+    if (metadataSupport != null) return metadataSupport;
+    return _isMultimodal(modelId);
   }
 
   String _configuredFor(LlmTaskType taskType) {
@@ -385,43 +409,19 @@ class ModelRouter {
   }
 
   String _cheapDefault() {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return 'google/gemma-2-2b-it';
-      case LlmProvider.ollama:
-        return 'llama3.2';
-      case LlmProvider.openAI:
-        return 'gpt-4o-mini';
-      case LlmProvider.openCodeGo:
-        return fallbackModelId.isNotEmpty
-            ? fallbackModelId
-            : defaultModelForProvider(LlmProvider.openCodeGo);
-      case LlmProvider.custom:
-        // A custom endpoint only serves the selected model (#892); never
-        // send classification/background work to a hardcoded id there.
-        return fallbackModelId.isNotEmpty
-            ? fallbackModelId
-            : 'gpt-4o-mini';
+    final profile = provider.profile;
+    if (profile.prefersSelectedModelForAllTasks && fallbackModelId.isNotEmpty) {
+      return fallbackModelId;
     }
+    return profile.cheapDefaultModel;
   }
 
   String _multimodalDefault() {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return 'google/gemini-2.0-flash-001';
-      case LlmProvider.ollama:
-        return 'llava';
-      case LlmProvider.openAI:
-        return 'gpt-4o-mini';
-      case LlmProvider.openCodeGo:
-        return fallbackModelId.isNotEmpty
-            ? fallbackModelId
-            : defaultModelForProvider(LlmProvider.openCodeGo);
-      case LlmProvider.custom:
-        return fallbackModelId.isNotEmpty
-            ? fallbackModelId
-            : 'gpt-4o-mini';
+    final profile = provider.profile;
+    if (profile.prefersSelectedModelForAllTasks && fallbackModelId.isNotEmpty) {
+      return fallbackModelId;
     }
+    return profile.multimodalDefaultModel;
   }
 
   static bool _isMultimodal(String modelId) {
