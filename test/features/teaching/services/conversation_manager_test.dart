@@ -909,7 +909,7 @@ void main() {
 
     group('exercise history cap (#2572)', () {
       ConversationManager buildCappedManager({
-        Future<void> Function(List<EvaluatedExercise> evicted)? onOverflow,
+        Future<void> Function(List<EvaluatedExercise>, Set<int>)? onOverflow,
       }) {
         return ConversationManager(
           llmService: llmService,
@@ -935,7 +935,10 @@ void main() {
       test('flushes answers past the cap through the overflow sink', () async {
         final flushed = <EvaluatedExercise>[];
         final capped = buildCappedManager(
-          onOverflow: (evicted) async => flushed.addAll(evicted),
+          onOverflow: (evicted, resolved) async {
+            flushed.addAll(evicted);
+            resolved.addAll(List.generate(evicted.length, (i) => i));
+          },
         );
 
         await answerExercises(capped, 61);
@@ -948,10 +951,57 @@ void main() {
         expect(capped.evaluatedExercises.first.studentAnswer, equals('answer 1'));
       });
 
+      test('trims only resolved entries when the sink partially fails',
+          () async {
+        final persisted = <String>[];
+        final capped = buildCappedManager(
+          onOverflow: (evicted, resolved) async {
+            for (var i = 0; i < evicted.length; i++) {
+              // Simulate a per-answer write failure for the oldest entry.
+              if (evicted[i].studentAnswer == 'answer 0') continue;
+              persisted.add(evicted[i].studentAnswer);
+              resolved.add(i);
+            }
+          },
+        );
+
+        // First answer past the cap fails to persist and stays buffered, so
+        // the next answer evicts two entries at once.
+        await answerExercises(capped, 62);
+
+        expect(persisted, equals(['answer 1']));
+        // The failed entry is still buffered for a retry...
+        expect(capped.evaluatedExercises, hasLength(61));
+        expect(capped.evaluatedExercises.first.studentAnswer, equals('answer 0'));
+      });
+
+      test('trims entries resolved before a mid-batch sink throw', () async {
+        var calls = 0;
+        final capped = buildCappedManager(
+          onOverflow: (evicted, resolved) async {
+            calls++;
+            if (calls == 1) {
+              // Nothing was persisted: the whole batch stays buffered.
+              throw StateError('flush failed');
+            }
+            // Second batch: the first entry persisted, the second throws.
+            resolved.add(0);
+            throw StateError('flush failed after partial persistence');
+          },
+        );
+
+        await answerExercises(capped, 62);
+
+        // answer 0 was persisted before the throw and must be trimmed;
+        // answer 1 failed and stays buffered for a retry.
+        expect(capped.evaluatedExercises, hasLength(61));
+        expect(capped.evaluatedExercises.first.studentAnswer, equals('answer 1'));
+      });
+
       test('keeps evicted answers buffered when the overflow sink fails',
           () async {
         final capped = buildCappedManager(
-          onOverflow: (_) async => throw StateError('flush failed'),
+          onOverflow: (_, __) async => throw StateError('flush failed'),
         );
 
         await answerExercises(capped, 61);

@@ -192,8 +192,8 @@ class ConversationManager {
   /// (agent_must_read.md §14, §86-96).
   ///
   /// Entries pushed past the cap are handed to [onExerciseBufferOverflow]
-  /// (when wired) so they are persisted instead of silently discarded; only
-  /// after that flush succeeds are they trimmed (#2572).
+  /// (when wired) so they are persisted instead of silently discarded; an
+  /// entry is trimmed only once the sink reports it resolved (#2572).
   final List<EvaluatedExercise> _evaluatedExercises = [];
 
   /// Hard cap so a very long lesson cannot grow this list without bound. The
@@ -209,12 +209,17 @@ class ConversationManager {
   /// losing them (#2572: a trim must never drop an unpersisted answer; a log
   /// alone is only a secondary signal).
   ///
-  /// Entries are trimmed only after this completes. The sink must handle its
-  /// own persistence errors and not throw; if it does throw, the entries stay
-  /// buffered for a later retry and the failure is logged, so the cap becomes
-  /// best-effort until the sink recovers rather than losing data.
-  final Future<void> Function(List<EvaluatedExercise> evicted)?
-      onExerciseBufferOverflow;
+  /// The sink reports every entry it resolved by adding that entry's index in
+  /// [evicted] to [resolved] - resolved means persisted, or deliberately
+  /// skipped because it can never be persisted (e.g. unevaluable). The manager
+  /// trims exactly those entries and keeps the rest buffered for a later
+  /// retry, so a partially failed batch is never flushed twice: entries
+  /// already persisted are trimmed even when the sink throws mid-batch, and
+  /// entries whose write failed stay buffered instead of being dropped.
+  final Future<void> Function(
+    List<EvaluatedExercise> evicted,
+    Set<int> resolved,
+  )? onExerciseBufferOverflow;
 
   /// Snapshot of the exercises answered this lesson (oldest first).
   List<EvaluatedExercise> get evaluatedExercises =>
@@ -1013,20 +1018,27 @@ class ConversationManager {
       );
       return;
     }
+    final resolved = <int>{};
     try {
       // Flush before trimming: a failed flush must not discard answers that
-      // were never persisted, so the entries stay buffered for a later retry.
-      await sink(evicted);
+      // were never persisted, so the sink reports what it resolved and only
+      // those entries leave the buffer.
+      await sink(evicted, resolved);
     } catch (e, st) {
       _logger.w(
         'Failed to flush $overflow evaluated answer(s) past the exercise '
-        'history cap in session $sessionId; keeping them buffered',
+        'history cap in session $sessionId; keeping unresolved ones buffered',
         e,
         st,
       );
-      return;
     }
+    if (resolved.isEmpty) return;
+    final kept = <EvaluatedExercise>[
+      for (var i = 0; i < overflow; i++)
+        if (!resolved.contains(i)) evicted[i],
+    ];
     _evaluatedExercises.removeRange(0, overflow);
+    _evaluatedExercises.insertAll(0, kept);
   }
 
   static const Map<String, List<String>> _continueKeywordsByLocale = {

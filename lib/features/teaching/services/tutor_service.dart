@@ -372,8 +372,8 @@ class TutorService {
       // Flush answers evicted by the history cap through the lesson-end
       // write-through instead of losing them before mastery/SM-2 sees them
       // (#2572, architect redirect: capped-buffer-silent-drop).
-      onExerciseBufferOverflow: (evicted) =>
-          _flushExercisesPastHistoryCap(manager, session, evicted),
+      onExerciseBufferOverflow: (evicted, resolved) =>
+          _flushExercisesPastHistoryCap(manager, session, evicted, resolved),
     );
 
     String? lessonPlanError;
@@ -1540,6 +1540,12 @@ class TutorService {
   /// them (#2572, architect redirect `capped-buffer-silent-drop`: a trim must
   /// never drop an unpersisted answer; logging is only the secondary signal).
   ///
+  /// Each entry is added to [resolved] only once it is persisted (or skipped
+  /// as unevaluable, which can never be persisted); failed writes stay
+  /// unresolved so the manager keeps them buffered and retries them instead of
+  /// dropping them - and entries already persisted are still reported when a
+  /// later write throws, so a partial batch is not flushed twice.
+  ///
   /// Unevaluable answers are skipped exactly like lesson end: an evaluator
   /// failure must never mutate mastery. Per-answer failures are logged and do
   /// not abort the rest of the batch. Missed question ids are kept so
@@ -1548,6 +1554,7 @@ class TutorService {
     ConversationManager manager,
     TutorSession session,
     List<EvaluatedExercise> evicted,
+    Set<int> resolved,
   ) async {
     if (evicted.isEmpty) return;
     if (_masteryRecorder == null) {
@@ -1562,30 +1569,38 @@ class TutorService {
       subjectId: manager.effectiveSubjectId,
       topicId: manager.effectiveTopicId,
     );
-    final gradable =
-        evicted.where((exercise) => exercise.evaluable).toList();
-    if (gradable.isEmpty) {
-      _logger.w(
-        'Exercise history cap evicted ${evicted.length} unevaluable '
-        'answer(s) in session ${session.id}; nothing to persist',
-      );
-      return;
-    }
     final elapsedMs =
         _elapsedMinutes(attribution).clamp(1, 480) * msPerMinute;
     final perExerciseMs = (elapsedMs ~/ manager.exerciseCount)
         .clamp(msPerMinute ~/ 10, 60 * msPerMinute)
         .toInt();
-    for (final exercise in gradable) {
+    var skippedUnevaluable = 0;
+    for (var i = 0; i < evicted.length; i++) {
+      final exercise = evicted[i];
+      if (!exercise.evaluable) {
+        // Never persisted by design, so it is resolved: keeping it buffered
+        // would retry it forever and block the entries behind it.
+        resolved.add(i);
+        skippedUnevaluable++;
+        continue;
+      }
       final questionId = await _persistAndRecordExerciseAttempt(
         manager,
         attribution,
         exercise,
         timeSpentMs: perExerciseMs,
       );
-      if (questionId != null && !exercise.isCorrect) {
+      if (questionId == null) continue;
+      resolved.add(i);
+      if (!exercise.isCorrect) {
         _flushedMissedQuestionIds.add(questionId);
       }
+    }
+    if (skippedUnevaluable > 0) {
+      _logger.w(
+        'Exercise history cap evicted $skippedUnevaluable unevaluable '
+        'answer(s) in session ${session.id}; nothing to persist',
+      );
     }
   }
 
