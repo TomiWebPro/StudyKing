@@ -92,6 +92,7 @@ void main() {
       test('handles missing optional fields', () {
         final json = {
           'questionId': questionId, 'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.exactMatch.index,
         };
         final eval = QuestionEvaluation.fromJson(json);
         expect(eval.acceptableAnswers, []);
@@ -105,6 +106,7 @@ void main() {
       test('handles null steps', () {
         final json = {
           'questionId': questionId, 'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.exactMatch.index,
           'steps': null,
         };
         final eval = QuestionEvaluation.fromJson(json);
@@ -115,6 +117,7 @@ void main() {
         final json = {
           'questionId': questionId,
           'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.stepBased.index,
           'steps': [
             {'stepNumber': '1', 'requiredAnswer': 'Step1', 'points': 1.0},
           ],
@@ -130,74 +133,163 @@ void main() {
       test('deserializes metadata as null when absent', () {
         final json = {
           'questionId': questionId, 'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.exactMatch.index,
         };
         final eval = QuestionEvaluation.fromJson(json);
         expect(eval.metadata, isNull);
       });
 
-      test('out-of-range evaluationType falls back to exactMatch (#2769)', () {
-        final eval = QuestionEvaluation.fromJson({
-          'questionId': 'q',
-          'correctAnswer': 'a',
-          'evaluationType': 999,
-        });
-        expect(eval.questionId, 'q');
-        expect(eval.correctAnswer, 'a');
-        expect(eval.evaluationType, EvaluationType.exactMatch);
+      test('out-of-range evaluationType fails decoding (#2769)', () {
+        // Architect direction: an unknown type must never be guessed as
+        // exactMatch (dangerous-default-guess) - it is a corrupt record.
+        expect(
+          () => QuestionEvaluation.fromJson({
+            'questionId': 'q',
+            'correctAnswer': 'a',
+            'evaluationType': 999,
+          }),
+          throwsFormatException,
+        );
       });
 
-      test('malformed fields fall back instead of throwing (#2769)', () {
-        final eval = QuestionEvaluation.fromJson({
-          'questionId': null,
-          'correctAnswer': 42,
-          'acceptableAnswers': 'not-a-list',
-          'evaluationType': 'fuzzy',
-          'explanation': 7,
-          'steps': 'not-a-list',
-          'maxPoints': 'five',
-          'metadata': 'not-a-map',
-          'version': 'two',
-        });
-        expect(eval.questionId, '');
-        expect(eval.correctAnswer, '');
-        expect(eval.acceptableAnswers, isEmpty);
-        expect(eval.evaluationType, EvaluationType.exactMatch);
-        expect(eval.explanation, isNull);
-        expect(eval.steps, isNull);
-        expect(eval.maxPoints, isNull);
-        expect(eval.metadata, isNull);
-        expect(eval.version, 1);
+      test('negative evaluationType fails decoding (#2769)', () {
+        expect(
+          () => QuestionEvaluation.fromJson({
+            'questionId': questionId,
+            'correctAnswer': correctAnswer,
+            'evaluationType': -1,
+          }),
+          throwsFormatException,
+        );
       });
 
-      test('negative evaluationType falls back and bad steps are skipped (#2769)',
-          () {
-        final eval = QuestionEvaluation.fromJson({
+      test('missing evaluationType fails decoding (#2769)', () {
+        expect(
+          () => QuestionEvaluation.fromJson({
+            'questionId': questionId,
+            'correctAnswer': correctAnswer,
+          }),
+          throwsFormatException,
+        );
+      });
+
+      test('string evaluationType fails decoding (#2769)', () {
+        expect(
+          () => QuestionEvaluation.fromJson({
+            'questionId': questionId,
+            'correctAnswer': correctAnswer,
+            'evaluationType': 'fuzzy',
+          }),
+          throwsFormatException,
+        );
+      });
+
+      test('malformed required fields fail decoding (#2769)', () {
+        final base = {
           'questionId': questionId,
           'correctAnswer': correctAnswer,
-          'evaluationType': -1,
-          'acceptableAnswers': ['alt', 3, null],
-          'steps': [
-            {'stepNumber': '1', 'requiredAnswer': 'Step1', 'points': 1.0},
-            'not-a-map',
-            42,
-          ],
-        });
-        expect(eval.evaluationType, EvaluationType.exactMatch);
-        expect(eval.acceptableAnswers, ['alt']);
-        expect(eval.steps, hasLength(1));
-        expect(eval.steps!.first.requiredAnswer, 'Step1');
+          'evaluationType': EvaluationType.exactMatch.index,
+        };
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'questionId': null}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'questionId': ''}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'correctAnswer': 42}),
+          throwsFormatException,
+        );
       });
 
-      test('malformed record does not abort decoding sibling records (#2769)',
+      test('malformed optional fields fail decoding (#2769)', () {
+        final base = {
+          'questionId': questionId,
+          'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.exactMatch.index,
+        };
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'acceptableAnswers': 'not-a-list'}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'acceptableAnswers': ['alt', 3]}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'explanation': 7}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'steps': 'not-a-list'}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'maxPoints': 'five'}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'metadata': 'not-a-map'}),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({...base, 'version': 'two'}),
+          throwsFormatException,
+        );
+      });
+
+      test('malformed step entries fail decoding (#2769)', () {
+        final base = {
+          'questionId': questionId,
+          'correctAnswer': correctAnswer,
+          'evaluationType': EvaluationType.stepBased.index,
+        };
+        expect(
+          () => QuestionEvaluation.fromJson({
+            ...base,
+            'steps': ['not-a-map'],
+          }),
+          throwsFormatException,
+        );
+        expect(
+          () => QuestionEvaluation.fromJson({
+            ...base,
+            'steps': [
+              {'stepNumber': '1', 'requiredAnswer': 'Step1', 'points': 1.0},
+              {'stepNumber': '2', 'requiredAnswer': null, 'points': 1.0},
+            ],
+          }),
+          throwsFormatException,
+        );
+      });
+
+      test('a corrupt record does not decode as a plausible evaluation (#2769)',
           () {
+        // The restore boundary skips a record that fails decoding; it must
+        // never receive an exactMatch object synthesised from a bad type.
         final records = [
           {'questionId': 'bad', 'correctAnswer': 'a', 'evaluationType': 999},
-          {'questionId': 'good', 'correctAnswer': 'b'},
+          {
+            'questionId': 'good',
+            'correctAnswer': 'b',
+            'evaluationType': EvaluationType.fuzzyMatch.index,
+          },
         ];
-        final decoded = records.map(QuestionEvaluation.fromJson).toList();
-        expect(decoded, hasLength(2));
-        expect(decoded[0].evaluationType, EvaluationType.exactMatch);
-        expect(decoded[1].questionId, 'good');
+        final decoded = <QuestionEvaluation>[];
+        var skipped = 0;
+        for (final record in records) {
+          try {
+            decoded.add(QuestionEvaluation.fromJson(record));
+          } on FormatException {
+            skipped++;
+          }
+        }
+        expect(skipped, 1);
+        expect(decoded, hasLength(1));
+        expect(decoded.single.questionId, 'good');
+        expect(decoded.single.evaluationType, EvaluationType.fuzzyMatch);
       });
     });
 
@@ -598,8 +690,10 @@ void main() {
         expect(step.partialCredit, 1.5);
       });
 
-      test('handles missing fields', () {
-        final json = {'stepNumber': '1', 'requiredAnswer': 'Ans'};
+      test('defaults optional fields', () {
+        final json = {
+          'stepNumber': '1', 'requiredAnswer': 'Ans', 'points': 1.0,
+        };
         final step = EvaluationStep.fromJson(json);
         expect(step.points, 1.0);
         expect(step.description, isNull);
@@ -657,19 +751,24 @@ void main() {
         expect(step.partialCredit, 1.0);
       });
 
-      test('malformed fields fall back instead of throwing (#2769)', () {
-        final step = EvaluationStep.fromJson({
-          'stepNumber': 1,
-          'requiredAnswer': null,
-          'points': 'many',
-          'description': 9,
-          'partialCredit': 'half',
-        });
-        expect(step.stepNumber, '');
-        expect(step.requiredAnswer, '');
-        expect(step.points, 1.0);
-        expect(step.description, isNull);
-        expect(step.partialCredit, isNull);
+      test('malformed fields fail decoding (#2769)', () {
+        expect(
+          () => EvaluationStep.fromJson({
+            'stepNumber': 1,
+            'requiredAnswer': null,
+            'points': 'many',
+            'description': 9,
+            'partialCredit': 'half',
+          }),
+          throwsFormatException,
+        );
+        expect(
+          () => EvaluationStep.fromJson({
+            'stepNumber': '1',
+            'requiredAnswer': 'Ans',
+          }),
+          throwsFormatException,
+        );
       });
     });
   });

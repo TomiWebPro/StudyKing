@@ -63,60 +63,140 @@ class QuestionEvaluation extends HiveObject {
     'version': version,
   };
 
-  /// Lenient restore parsing, mirroring `Question.fromJson`: every field is
-  /// type- and range-checked with a safe fallback so one malformed record in
-  /// a backup (out-of-range/string enum index, null ids, mistyped numbers)
-  /// degrades to defaults instead of throwing and aborting the whole restore.
+  /// Strict restore parsing: a record whose grading fields are missing or
+  /// corrupt fails decoding with a [FormatException] instead of being coerced
+  /// into a plausible-looking evaluation. In particular an unknown or
+  /// out-of-range `evaluationType` must never silently become
+  /// [EvaluationType.exactMatch]: that would turn a corrupt record into strict
+  /// exact-match grading.
+  ///
+  /// The restore boundary (`DataBackupService.applyRestore`) logs the failure
+  /// with `.w` and skips the record in merge mode, so one malformed evaluation
+  /// no longer aborts restoring the remaining boxes; a non-merge restore
+  /// surfaces the failure instead of silently dropping data.
   factory QuestionEvaluation.fromJson(Map<String, dynamic> json) {
+    final rawQuestionId = json['questionId'];
+    if (rawQuestionId is! String || rawQuestionId.isEmpty) {
+      throw FormatException(
+        'QuestionEvaluation.questionId missing or invalid',
+        rawQuestionId,
+      );
+    }
+
+    final rawCorrectAnswer = json['correctAnswer'];
+    if (rawCorrectAnswer is! String) {
+      throw FormatException(
+        'QuestionEvaluation.correctAnswer missing or invalid',
+        rawCorrectAnswer,
+      );
+    }
+
     final rawType = json['evaluationType'];
-    final evaluationType = rawType is int &&
-            rawType >= 0 &&
-            rawType < EvaluationType.values.length
-        ? EvaluationType.values[rawType]
-        : EvaluationType.exactMatch;
+    if (rawType is! int ||
+        rawType < 0 ||
+        rawType >= EvaluationType.values.length) {
+      throw FormatException(
+        'QuestionEvaluation.evaluationType missing or out of range',
+        rawType,
+      );
+    }
 
     final rawSteps = json['steps'];
-    final steps = rawSteps is List
-        ? [
-            for (final s in rawSteps)
-              if (s is Map)
-                EvaluationStep.fromJson({
-                  for (final e in s.entries) e.key.toString(): e.value,
-                }),
-          ]
-        : null;
+    List<EvaluationStep>? steps;
+    if (rawSteps != null) {
+      if (rawSteps is! List) {
+        throw FormatException(
+          'QuestionEvaluation.steps is not a list',
+          rawSteps,
+        );
+      }
+      steps = <EvaluationStep>[];
+      for (final rawStep in rawSteps) {
+        if (rawStep is! Map) {
+          throw FormatException(
+            'QuestionEvaluation.steps contains a non-object entry',
+            rawStep,
+          );
+        }
+        steps.add(EvaluationStep.fromJson({
+          for (final e in rawStep.entries) e.key.toString(): e.value,
+        }));
+      }
+    }
 
     final rawMetadata = json['metadata'];
-    final metadata = rawMetadata is Map
-        ? {
-            for (final e in rawMetadata.entries) e.key.toString(): e.value,
-          }
-        : null;
+    Map<String, dynamic>? metadata;
+    if (rawMetadata != null) {
+      if (rawMetadata is! Map) {
+        throw FormatException(
+          'QuestionEvaluation.metadata is not an object',
+          rawMetadata,
+        );
+      }
+      metadata = {
+        for (final e in rawMetadata.entries) e.key.toString(): e.value,
+      };
+    }
+
+    final rawMaxPoints = json['maxPoints'];
+    if (rawMaxPoints != null && rawMaxPoints is! num) {
+      throw FormatException(
+        'QuestionEvaluation.maxPoints is not a number',
+        rawMaxPoints,
+      );
+    }
 
     final rawVersion = json['version'];
+    if (rawVersion != null && rawVersion is! num) {
+      throw FormatException(
+        'QuestionEvaluation.version is not a number',
+        rawVersion,
+      );
+    }
+
+    final rawExplanation = json['explanation'];
+    if (rawExplanation != null && rawExplanation is! String) {
+      throw FormatException(
+        'QuestionEvaluation.explanation is not a string',
+        rawExplanation,
+      );
+    }
 
     return QuestionEvaluation(
-      questionId: json['questionId'] is String ? json['questionId'] as String : '',
-      correctAnswer:
-          json['correctAnswer'] is String ? json['correctAnswer'] as String : '',
+      questionId: rawQuestionId,
+      correctAnswer: rawCorrectAnswer,
       acceptableAnswers: _stringList(json['acceptableAnswers']),
-      evaluationType: evaluationType,
-      explanation:
-          json['explanation'] is String ? json['explanation'] as String : null,
+      evaluationType: EvaluationType.values[rawType],
+      explanation: rawExplanation as String?,
       steps: steps,
-      maxPoints:
-          json['maxPoints'] is num ? (json['maxPoints'] as num).toDouble() : null,
+      maxPoints: (rawMaxPoints as num?)?.toDouble(),
       metadata: metadata,
-      version: rawVersion is num ? rawVersion.toInt() : 1,
+      version: (rawVersion as num?)?.toInt() ?? 1,
     );
   }
 
+  /// Decodes an optional list of strings: absent/null yields an empty list,
+  /// while anything that is not a list of strings is corrupt and fails
+  /// decoding rather than being silently dropped.
   static List<String> _stringList(dynamic raw) {
-    if (raw is! List) return const [];
-    return [
-      for (final e in raw)
-        if (e is String) e,
-    ];
+    if (raw == null) return const [];
+    if (raw is! List) {
+      throw FormatException(
+        'QuestionEvaluation.acceptableAnswers is not a list',
+        raw,
+      );
+    }
+    final result = <String>[];
+    for (final entry in raw) {
+      if (entry is! String) {
+        throw FormatException(
+          'QuestionEvaluation.acceptableAnswers contains a non-string',
+          entry,
+        );
+      }
+      result.add(entry);
+    }
+    return result;
   }
 
   factory QuestionEvaluation.fromLegacy({
@@ -227,15 +307,51 @@ class EvaluationStep {
     'partialCredit': partialCredit,
   };
 
-  /// Lenient restore parsing (see `QuestionEvaluation.fromJson`): mistyped
-  /// fields fall back to defaults instead of throwing during backup restore.
-  factory EvaluationStep.fromJson(Map<String, dynamic> json) => EvaluationStep(
-    stepNumber: json['stepNumber'] is String ? json['stepNumber'] as String : '',
-    requiredAnswer:
-        json['requiredAnswer'] is String ? json['requiredAnswer'] as String : '',
-    points: json['points'] is num ? (json['points'] as num).toDouble() : 1.0,
-    description: json['description'] is String ? json['description'] as String : null,
-    partialCredit:
-        json['partialCredit'] is num ? (json['partialCredit'] as num).toDouble() : null,
-  );
+  /// Strict restore parsing (see `QuestionEvaluation.fromJson`): a step with
+  /// missing or mistyped fields fails decoding instead of silently becoming a
+  /// placeholder grading step.
+  factory EvaluationStep.fromJson(Map<String, dynamic> json) {
+    final stepNumber = json['stepNumber'];
+    if (stepNumber is! String) {
+      throw FormatException(
+        'EvaluationStep.stepNumber missing or invalid',
+        stepNumber,
+      );
+    }
+    final requiredAnswer = json['requiredAnswer'];
+    if (requiredAnswer is! String) {
+      throw FormatException(
+        'EvaluationStep.requiredAnswer missing or invalid',
+        requiredAnswer,
+      );
+    }
+    final points = json['points'];
+    if (points is! num) {
+      throw FormatException(
+        'EvaluationStep.points missing or invalid',
+        points,
+      );
+    }
+    final description = json['description'];
+    if (description != null && description is! String) {
+      throw FormatException(
+        'EvaluationStep.description invalid',
+        description,
+      );
+    }
+    final partialCredit = json['partialCredit'];
+    if (partialCredit != null && partialCredit is! num) {
+      throw FormatException(
+        'EvaluationStep.partialCredit invalid',
+        partialCredit,
+      );
+    }
+    return EvaluationStep(
+      stepNumber: stepNumber,
+      requiredAnswer: requiredAnswer,
+      points: points.toDouble(),
+      description: description as String?,
+      partialCredit: (partialCredit as num?)?.toDouble(),
+    );
+  }
 }
