@@ -335,8 +335,11 @@ void main() {
       });
 
       expect(result['success'], isTrue);
-      expect(result['totalFound'], 3);
-      expect(result['message'], contains('3 mistakes'));
+      expect(result['totalFound'], 5,
+          reason: 'totalFound is the pre-truncation count');
+      expect(result['returned'], 3);
+      expect(result['hasMore'], isTrue);
+      expect(result['message'], contains('3 of 5'));
     });
 
     test('omits daysBack when 0 means all-time lookback', () async {
@@ -416,7 +419,10 @@ void main() {
       });
 
       expect(result['success'], isTrue);
-      expect(result['totalFound'], 5);
+      expect(result['totalFound'], 20,
+          reason: 'the limit must not hide how many mistakes exist');
+      expect(result['returned'], 5);
+      expect(result['hasMore'], isTrue);
       expect((result['mistakes'] as List), hasLength(5));
     });
 
@@ -433,7 +439,9 @@ void main() {
         final result =
             await tool.execute({'subjectId': 'math', 'limit': value});
         expect(result['success'], isTrue, reason: 'limit=$value');
-        expect(result['totalFound'], 1, reason: 'limit=$value');
+        expect(result['totalFound'], 5, reason: 'limit=$value');
+        expect(result['returned'], 1, reason: 'limit=$value');
+        expect(result['hasMore'], isTrue, reason: 'limit=$value');
         expect((result['mistakes'] as List), hasLength(1),
             reason: 'limit=$value');
       }
@@ -449,10 +457,14 @@ void main() {
       final huge =
           await tool.execute({'subjectId': 'math', 'limit': 1000000});
       expect(huge['success'], isTrue);
-      expect(huge['totalFound'], 50);
+      expect(huge['totalFound'], 60);
+      expect(huge['returned'], 50);
+      expect(huge['hasMore'], isTrue);
 
       final absent = await tool.execute({'subjectId': 'math'});
-      expect(absent['totalFound'], 10);
+      expect(absent['totalFound'], 60);
+      expect(absent['returned'], 10);
+      expect(absent['hasMore'], isTrue);
     });
 
     test('negative daysBack falls back to 7 days, not all-time (#2024)',

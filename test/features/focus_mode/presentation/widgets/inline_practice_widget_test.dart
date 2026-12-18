@@ -6,9 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
@@ -26,6 +24,8 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+import '../../../../helpers/fakes.dart';
 
 class _FakeAttemptRepository extends AttemptRepository {
   final List<StudentAttempt> _attempts = [];
@@ -84,13 +84,7 @@ class _FakeMasteryRecorder extends MasteryRecorder {
 
   _FakeMasteryRecorder()
       : super(
-          masteryGraphService: MasteryGraphService(
-            masteryStateRepo: null,
-            questionMasteryRepo: null,
-            topicDependencyRepo: null,
-            questionEvaluationRepo: null,
-            calculationService: null,
-          ),
+          masteryGraphService: InMemoryMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: _FakeAttemptRepository(),
           questionRepo: _FakeQuestionRepository([]),
@@ -119,13 +113,6 @@ class _FakeMasteryRecorder extends MasteryRecorder {
   }
 }
 
-class _FakeMasteryGraphService extends MasteryGraphService {
-  @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
-    return Result.success([]);
-  }
-}
-
 Widget _buildTestApp(
   Widget child, {
   QuestionRepository? questionRepo,
@@ -133,7 +120,7 @@ Widget _buildTestApp(
 }) {
   final fakeQRepo = questionRepo ?? _FakeQuestionRepository([]);
   final srService = _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
-  final mgService = _FakeMasteryGraphService();
+  final mgService = InMemoryMasteryGraphService();
   return ProviderScope(
     overrides: [
       questionRepositoryProvider.overrideWithValue(fakeQRepo),
@@ -446,9 +433,46 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      expect(find.text('Correct!'), findsOneWidget);
+      expect(find.text('Practice Complete!'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
       expect(find.textContaining('1 / 1'), findsOneWidget);
       expect(find.text('Close'), findsOneWidget);
+    });
+
+    // #1284: the completion card title must not be the per-answer
+    // "Correct!" feedback string when the score is mixed.
+    testWidgets('mixed-score completion card is titled Practice Complete, not Correct! (#1284)', (tester) async {
+      final questions = [
+        typedQuestion(id: 'q1', correctAnswer: 'Paris'),
+        typedQuestion(id: 'q2', correctAnswer: 'Paris'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      // First question answered correctly.
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      // Second question answered wrong (clear the uncontrolled field first).
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'London');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Practice Complete!'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
+      expect(find.textContaining('1 / 2'), findsOneWidget);
     });
 
     testWidgets('records all attempts (correct and incorrect) via MasteryRecorder', (tester) async {

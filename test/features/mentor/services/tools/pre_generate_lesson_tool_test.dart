@@ -165,10 +165,14 @@ void main() {
 
       test('estimated tokens are positive', () {
         final tool = PreGenerateLessonTool(lessonAgentService: fakeService);
-        expect(tool.estimatedInputTokens, greaterThan(0));
-        expect(tool.estimatedOutputTokens, greaterThan(0));
-        expect(tool.estimatedTotalTokens,
-            equals(tool.estimatedInputTokens + tool.estimatedOutputTokens));
+        final estimate = tool.estimateTokens({
+          'subjectId': 'math',
+          'topicId': 'fractions',
+          'topicTitle': 'Fractions',
+        });
+        expect(estimate.input, greaterThan(0));
+        expect(estimate.output, greaterThan(0));
+        expect(estimate.total, equals(estimate.input + estimate.output));
       });
 
       test('cpuClass is heavy and needsNetwork is true', () {

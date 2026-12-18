@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -23,6 +24,7 @@ import 'package:studyking/features/focus_mode/data/models/focus_session_type.dar
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -344,6 +346,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     if (!_service.hasActiveSession || _capDialogOpen) return;
     try {
       final exceededResult = await _service.isDailyCapExceededMidSession();
+      if (exceededResult.isFailure) {
+        // A failed cap read is not "no cap": the daily limit is a safety
+        // limit, so the failure is surfaced and the student decides to
+        // retry or end the session instead of silently continuing past it
+        // (#1288).
+        _logger.w(
+          'Failed to check mid-session daily cap; failing closed',
+          exceededResult.error,
+        );
+        await _showCapCheckFailedDialog();
+        return;
+      }
       final exceeded = exceededResult.data ?? false;
       // The session may have ended while the cap check was in flight
       // (tick auto-complete / background reconciliation); showing the
@@ -391,9 +405,60 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
       }
     } catch (e) {
-      _logger.w('Failed to complete session', e);
+      _logger.w('Failed to check mid-session daily cap', e);
       _capDialogOpen = false;
     }
+  }
+
+  /// The cap state is unknown because the read failed. Fail closed: warn
+  /// and offer Retry (re-run the check) or End Session, rather than
+  /// assuming there is no limit (#1288).
+  Future<void> _showCapCheckFailedDialog() async {
+    if (!mounted || _capDialogOpen || !_service.hasActiveSession) return;
+    _capDialogOpen = true;
+    bool retry = false;
+    try {
+      final l10n = AppLocalizations.of(context)!;
+      retry = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(l10n.somethingWentWrong),
+              content: Text(l10n.errorOccurred),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(l10n.endSession),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(l10n.retry),
+                ),
+              ],
+            ),
+          ) ??
+          false;
+    } finally {
+      _capDialogOpen = false;
+    }
+    if (!mounted) return;
+    if (retry) {
+      if (_service.hasActiveSession) await _checkMidSessionCap();
+      return;
+    }
+    // The session may have ended while the dialog was open.
+    if (!_service.hasActiveSession) return;
+    final endResult = await _service.completeSession();
+    if (endResult.isFailure) {
+      _logger.w('Failed to end session after cap check failure', endResult.error);
+      if (mounted) {
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.failedToSaveSession(endResult.error ?? ''))),
+        );
+      }
+      return;
+    }
+    if (mounted) setState(() {});
   }
 
   void _onTick(int elapsedMs) {
@@ -939,6 +1004,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 weeklyMs: _weeklyMs,
                 recentSessions: _recentSessions,
                 lastPracticeSession: _lastFocusSession,
+                topicTitles:
+                    ref.watch(topicTitlesProvider).valueOrNull ?? const {},
               ),
           ],
             ),
@@ -1668,8 +1735,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 Icon(Icons.quickreply, color: cs.primary, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
+                  // The header must name the strategy that actually loaded
+                  // the questions (and is recorded on the saved session),
+                  // not a hardcoded Quick Practice (#1879).
                   child: Text(subject != null
-                      ? '${l10n.quickPractice} — ${subject.name}'
+                      ? '${_labelForSessionType(_sessionType, l10n)} — ${subject.name}'
                       : l10n.reviewDueQuestions,
                     style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title)),
                 ),
@@ -1821,7 +1891,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     label: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(_iconForSessionType(type), size: 16),
+                        Icon(
+                          _iconForSessionType(type),
+                          size: 16,
+                          color: selected
+                              ? theme.colorScheme.onSecondaryContainer
+                              : theme.colorScheme.onSurfaceVariant,
+                        ),
                         const SizedBox(width: 6),
                         Flexible(child: Text(_labelForSessionType(type, l10n))),
                       ],

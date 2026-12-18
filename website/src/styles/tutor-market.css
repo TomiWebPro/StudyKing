@@ -1,0 +1,81 @@
+.market {
+  display: grid;
+  grid-template-columns: 1fr 1.28fr;
+  gap: 24px 6%;
+  margin: var(--space) auto 0;
+  padding-top: var(--space);
+  border-top: 1px solid #cbddec;
+  scroll-margin-top: 12px;
+}
+.market-story { align-self: end }
+.market h3 { font-size: clamp(2rem, 3vw, 3rem); line-height: 1.14; margin-bottom: 16px }
+.market h3 + p { font-size: 1rem; line-height: 1.6 }
+.market-panel { grid-area: 1 / 2 / 3; align-self: center }
+.market-key, .market-key span { display: flex; align-items: center }
+.market-key { justify-content: center; gap: 4%; font-size: .85rem; font-weight: 700 }
+.market-key span::before { content: ""; width: 1.5em; border-top: 3px solid #11806c; margin-right: .4em }
+.market-key span:nth-child(2)::before { border-top: 3px dashed #bb5025 }
+.market-key span:last-child::before { border-color: var(--blue) }
+.market-panel .fine { margin-top: 8px; text-align: center }
+.market-plot {
+  display: block; width: 100%; height: auto; margin: 24px 0;
+  --shift: var(--added);
+  --right: calc(var(--shift) * 1px);
+  --down: calc(var(--shift) * .6px);
+}
+.market-plot.before-shift { --shift: 0 }
+.market-plot text { stroke: none; fill: var(--text); font-size: 15px; font-weight: 650 }
+.market .rule { stroke: var(--line); stroke-width: 1 }
+.market .axes { stroke: #8ba1bb; stroke-width: 1.5 }
+.market .demand { stroke: #11806c; stroke-width: 3.5 }
+.market .human-supply { stroke: #bb5025; stroke-width: 3; stroke-dasharray: 8 7 }
+.market .new-supply { stroke: var(--blue); stroke-width: 4; transform: translateX(calc(2 * var(--right))) }
+/* Half the horizontal shift keeps the arrow midway between the supply curves. */
+.market .supply-arrow {
+  stroke: var(--blue); stroke-width: 3.5;
+  transform: translate(calc(230px + var(--right)), 102px) scale(clamp(0, (var(--shift) - 10) / 24, 1));
+}
+.market .pay-area { fill: #d7eaff; stroke: none; transform-origin: 0 240px; transform: scale(calc(1 - var(--shift) / 200)) }
+.market .price-guide, .market .hours-guide { stroke: var(--blue); stroke-dasharray: 4 5; stroke-width: 1.5 }
+.market .price-guide, .market .new-point { transform: translate(calc(200px + var(--right)), calc(120px + var(--down))) }
+.market .hours-guide, .market .human-point { transform: translate(calc(200px - var(--right)), calc(120px + var(--down))) }
+.market .price-tag { transform: translateY(calc(120px + var(--down))) }
+.market .price-tag rect { fill: var(--blue); stroke: none }
+.market .price-tag text { fill: white; font-weight: 800 }
+.market circle { stroke: white; stroke-width: 2.5; fill: var(--blue) }
+.market .old-point, .market .human-point { fill: #bb5025 }
+.market-plot :is(path, circle, rect, g) { transition: transform .48s ease, opacity .25s }
+.market-plot.before-shift :is(path, circle, rect, g) { transition: none }
+.market input[type=range] { margin-top: 10px; outline-offset: 1px }
+.market table { width: 100%; border-collapse: collapse; font-size: .94rem; font-variant-numeric: tabular-nums }
+.market th, .market td { padding: 9px 0; text-align: right; border-bottom: 1px solid #cbddec }
+.market th:first-child { text-align: left }
+.market th[scope="row"] { font-weight: 550 }
+.market tr > :last-child { color: var(--blue); font-weight: 750 }
+.market tbody tr:last-child > * { font-weight: 800; border: 0 }
+.market .pay-change { display: flex; align-items: center; gap: .8em; margin-top: 12px; font-weight: 700 }
+.market .pay-change strong { font-size: 2.3rem; letter-spacing: -.05em; color: #aa4019 }
+.market-results .fine { margin-top: 8px }
+.market-data {
+  grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr auto;
+  align-items: center; gap: 20px; margin-top: 10px; padding-top: 24px; border-top: 1px solid #cbddec;
+}
+.market-data p { font-size: .85rem; margin: 0 }
+.market-data strong { display: block; font-size: 1.52rem; color: var(--ink); letter-spacing: -.035em }
+.market-data summary { font-size: .94rem; padding: 14px 0 }
+.market-data .disclosure { padding-top: 16px }
+@media (max-width: 950px) {
+  .market { grid-template-columns: minmax(0, 1fr); max-width: 660px }
+  .market-panel { grid-area: auto }
+  .market-data { grid-template-columns: 1fr 1fr }
+  .market-data details { grid-column: 1 / -1 }
+}
+@media (max-width: 530px) {
+  .market-key { font-size: .72rem; gap: 3% }
+  .market-key span::before { width: 1.1em }
+  .market-plot text { font-size: 18px }
+  .market-plot { margin-block: 18px }
+  .market-data { gap: 12px; align-items: start }
+  .market-data strong { font-size: 1.25rem }
+  .market table, .market .range-top { font-size: .84rem }
+}
