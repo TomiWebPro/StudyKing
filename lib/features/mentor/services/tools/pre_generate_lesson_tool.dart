@@ -3,9 +3,9 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
-import 'package:studyking/core/utils/token_estimator.dart';
 
 /// Pre-generate lesson blocks (slides, examples, exercises, homework,
 /// recap) ahead of each scheduled lesson as an off-period prep task

@@ -2556,11 +2556,11 @@ void main() {
         );
         expect(
           nextTopicTask.estimatedInputTokens,
-          greaterThan(0),
+          equals(8000),
           reason: 'next-topic lesson prep must carry a token estimate so '
               'the lesson_prep cap can be checked before it spends (#884)',
         );
-        expect(nextTopicTask.estimatedOutputTokens, greaterThan(0));
+        expect(nextTopicTask.estimatedOutputTokens, equals(3000));
 
         // No background (non-prep) enqueue calls should also be made —
         // the three tasks are all prep tasks.

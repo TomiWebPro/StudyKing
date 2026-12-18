@@ -9,9 +9,9 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 
 import '../../../helpers/hive_init_helper.dart';
-import 'package:studyking/core/utils/token_estimator.dart';
 
 class _SearchTool extends AgentTool {
   @override

@@ -888,38 +888,6 @@ void main() {
     });
 
     group('prep-tool attribution', () {
-      test('estimateIngestionTokens prices the file and falls back when unsized',
-          () {
-        BulkIngestionJob jobAt(String path) => BulkIngestionJob(
-              id: 'job-1',
-              fileName: 'doc.pdf',
-              title: 'Doc',
-              filePath: path,
-              sourceType: SourceType.pdf,
-              studentId: 's',
-              classificationModelId: 'c',
-              summarizationModelId: 's2',
-              generationModelId: 'g',
-            );
-
-        final fallback = BulkIngestionService.estimateIngestionTokens(
-          jobAt('/nonexistent/missing.pdf'),
-        );
-        expect(fallback.input, greaterThan(0),
-            reason: 'an unsized file still gets a payload-based estimate');
-
-        final dir = Directory.systemTemp.createTempSync('bulk_estimate');
-        addTearDown(() => dir.deleteSync(recursive: true));
-        final file = File('${dir.path}/doc.pdf')
-          ..writeAsBytesSync(List.filled(4000, 65));
-
-        final sized =
-            BulkIngestionService.estimateIngestionTokens(jobAt(file.path));
-        expect(sized.input, greaterThan(fallback.input),
-            reason: 'an existing file is priced from its own size');
-        expect(sized.output, greaterThan(0));
-      });
-
       test('enqueues via enqueuePrepTool with pdf_ingestion feature and background taskType',
           () async {
         await service.enqueueBulk(
@@ -964,8 +932,10 @@ void main() {
 
         expect(executor.enqueuedPrepTools.length, 1);
         final captured = executor.enqueuedPrepTools.first;
-        expect(captured.estimatedInputTokens, greaterThan(0));
-        expect(captured.estimatedOutputTokens, greaterThan(0));
+        expect(captured.estimatedInputTokens,
+            equals(BulkIngestionService.estimatedIngestionInputTokens));
+        expect(captured.estimatedOutputTokens,
+            equals(BulkIngestionService.estimatedIngestionOutputTokens));
         expect(
           captured.estimatedInputTokens + captured.estimatedOutputTokens,
           greaterThan(0),
@@ -1050,8 +1020,10 @@ void main() {
         expect(retryCall.feature, PrepCategory.pdfIngestion.taskTypeKey);
         expect(retryCall.taskType, PrepCategory.pdfIngestion.taskTypeKey);
         expect(retryCall.subjectId, 'physics');
-        expect(retryCall.estimatedInputTokens, greaterThan(0));
-        expect(retryCall.estimatedOutputTokens, greaterThan(0));
+        expect(retryCall.estimatedInputTokens,
+            equals(BulkIngestionService.estimatedIngestionInputTokens));
+        expect(retryCall.estimatedOutputTokens,
+            equals(BulkIngestionService.estimatedIngestionOutputTokens));
       });
 
       test('manual retryJob uses prep-tool attribution', () async {

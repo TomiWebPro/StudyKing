@@ -220,8 +220,7 @@ class AgentLoop {
       }
 
       if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
-        finalContent =
-            'I completed the required actions. Is there anything else you need help with?';
+        finalContent = 'I completed the required actions. Is there anything else you need help with?';
       }
 
       // Aggregate tokens from LLM-service per-call tasks created during this
@@ -511,8 +510,7 @@ class AgentLoop {
       }
 
       if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
-        finalContent =
-            'I completed the required actions. Is there anything else you need help with?';
+        finalContent = 'I completed the required actions. Is there anything else you need help with?';
         yield finalContent;
       }
 

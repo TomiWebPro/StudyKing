@@ -17,7 +17,6 @@ import '../llm_usage_meter.dart' show LlmUsageMeter;
 import '../../../features/settings/data/models/settings_model.dart' show UsageRecord;
 import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
-import 'package:studyking/core/utils/token_estimator.dart';
 
 enum LlmProvider { openRouter, ollama, openAI, custom }
 
@@ -1901,7 +1900,7 @@ class LlmService {
     final outputTokens =
         (usage?['completion_tokens'] as int?) ??
         evalCount ??
-        TokenEstimator.estimateText(partialContent);
+        partialContent.length ~/ 4;
     _recordCompletion(
       taskId: taskId,
       feature: feature,
@@ -2168,7 +2167,7 @@ class LlmService {
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
         estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
-        estimatedOutput: TokenEstimator.estimateText(fullContent),
+        estimatedOutput: fullContent.length ~/ 4,
       );
       _recordCompletion(
         taskId: taskId,
@@ -2313,7 +2312,7 @@ class LlmService {
             data['prompt_eval_count'] as int? ??
             _estimateInputTokens(message, systemPrompt, messages: ollamaMessages);
         final outputTokens =
-            data['eval_count'] as int? ?? TokenEstimator.estimateText(content ?? '');
+            data['eval_count'] as int? ?? (content?.length ?? 0) ~/ 4;
         _recordCompletion(
           taskId: taskId,
           feature: feature,
@@ -2503,7 +2502,7 @@ class LlmService {
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
         estimatedInput: _estimateInputTokens(message, systemPrompt, messages: ollamaMessages),
-        estimatedOutput: TokenEstimator.estimateText(fullContent),
+        estimatedOutput: fullContent.length ~/ 4,
         promptEvalCount: promptEvalCount,
         evalCount: evalCount,
       );
@@ -2815,7 +2814,7 @@ class LlmService {
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
         estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
-        estimatedOutput: TokenEstimator.estimateText(fullContent),
+        estimatedOutput: fullContent.length ~/ 4,
       );
       _recordCompletion(
         taskId: taskId,
@@ -2871,20 +2870,53 @@ class LlmService {
     }
   }
 
-  /// Estimates input tokens for the request through the shared
-  /// [TokenEstimator]: the full messages payload when one was built
-  /// (history and image parts included, #897), otherwise the system prompt
-  /// plus the newest message.
+  /// Fixed per-image token estimate used when a provider payload carries
+  /// image parts but no usage block is returned (#897). Sized as a
+  /// low-detail image charge; the base64 payload itself is never counted
+  /// by characters, which would grossly overstate image turns.
+  static const int _imagePartTokenEstimate = 85;
+
+  /// Estimates input tokens from the actual messages payload built for
+  /// the request when [messages] is supplied — system prompt plus every
+  /// memory/history turn plus the newest turn, with image parts priced
+  /// at [_imagePartTokenEstimate] each (#897). Without a payload the
+  /// historic `(systemPrompt + message) ~/ 4` estimate is used, so
+  /// no-history calls are unchanged.
   int _estimateInputTokens(
     String message,
     String systemPrompt, {
     List<Map<String, dynamic>>? messages,
-  }) =>
-      TokenEstimator.estimateChatInput(
-        message: message,
-        systemPrompt: systemPrompt,
-        messages: messages,
-      );
+  }) {
+    if (messages == null || messages.isEmpty) {
+      return (systemPrompt.length + message.length) ~/ 4;
+    }
+    var chars = 0;
+    var imageTokens = 0;
+    for (final entry in messages) {
+      final content = entry['content'];
+      if (content is String) {
+        chars += content.length;
+      } else if (content is List) {
+        for (final part in content) {
+          if (part is Map) {
+            final type = part['type'];
+            if (type == 'text') {
+              chars += (part['text'] as String? ?? '').length;
+            } else if (type == 'image_url' || type == 'image') {
+              imageTokens += _imagePartTokenEstimate;
+            }
+          }
+        }
+      }
+      // Ollama carries inline images under a separate `images` array on
+      // the message rather than as content parts.
+      final images = entry['images'];
+      if (images is List) {
+        imageTokens += images.length * _imagePartTokenEstimate;
+      }
+    }
+    return chars ~/ 4 + imageTokens;
+  }
 
   /// Resolves input/output token counts from an optional provider usage map
   /// (#1686).
@@ -2928,7 +2960,7 @@ class LlmService {
       // No usage block (or missing completion_tokens): estimate instead of
       // completing the task with 0/0 tokens so usage-less replies are still
       // metered (#389, #1686).
-      estimatedOutput: TokenEstimator.estimateText(content),
+      estimatedOutput: content.length ~/ 4,
     );
     // _recordCompletion now invokes onTokenUsage internally, so we no
     // longer call config.onTokenUsage here — that would double-count on the

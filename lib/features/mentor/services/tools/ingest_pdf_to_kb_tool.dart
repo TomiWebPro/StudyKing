@@ -12,10 +12,10 @@ import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
-import 'package:studyking/core/utils/token_estimator.dart';
 
 /// Parse PDF / textbook / notes text into structured knowledge-base chunks
 /// so that later lessons, questions, and embeddings can draw on pre-parsed

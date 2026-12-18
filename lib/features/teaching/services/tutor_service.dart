@@ -11,7 +11,6 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
@@ -1270,13 +1269,6 @@ class TutorService {
 
   void _enqueueNextTopicPrep(TutorSession session) {
     if (_llmAgent == null) return;
-    final lessonPrepEstimate = TokenEstimator.estimateCall(
-      input: {
-        'kind': 'lesson_prep',
-        'topicId': session.topicId,
-        'subjectId': session.subjectId,
-      },
-    );
     _llmAgent!.enqueuePrepTask(
       'Next topic lesson prep',
       () => generateNextTopicLesson(session),
@@ -1290,14 +1282,13 @@ class TutorService {
       // IdleExecutor can skip prep when the student has paused that syllabus.
       subjectId: session.subjectId,
       // Pre-run estimate so the executor's prep-budget gate can check the
-      // lesson_prep cap before generation starts (issue #884), priced by the
-      // shared TokenEstimator from the request instead of a fixed
-      // per-feature constant. The real spend is metered after the call.
+      // lesson_prep cap before generation starts (issue #884). Aligned
+      // with PreGenerateLessonTool / planner lesson prep (8k in / 3k out).
       // (The adherence and weak-topic tasks above make no LLM calls, so
       // they correctly carry no estimate; the master switch still gates
       // them.)
-      estimatedInputTokens: lessonPrepEstimate.input,
-      estimatedOutputTokens: lessonPrepEstimate.output,
+      estimatedInputTokens: 8000,
+      estimatedOutputTokens: 3000,
       // Vision Next-Term §4.1: payload carries the task kind + studentId so
       // the TaskReconstructor can rebuild this closure after a restart (the
       // TutorSession cannot survive process termination).

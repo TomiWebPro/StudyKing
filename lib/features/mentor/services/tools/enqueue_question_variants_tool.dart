@@ -5,9 +5,9 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
-import 'package:studyking/core/utils/token_estimator.dart';
 
 /// Generate concept-preserving, value-varying question variants as an
 /// off-period prep task (Vision Next-Term §4.1, §4.3).
