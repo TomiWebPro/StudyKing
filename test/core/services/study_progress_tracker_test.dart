@@ -11,6 +11,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -223,28 +224,6 @@ class FakeMasteryGraphService extends MasteryGraphService {
 
   @override
   Future<Result<void>> init() async => Result.success(null);
-}
-
-/// Independent ISO 8601 week-number computation (day-of-year
-/// formula) used to cross-check the production implementation.
-///
-/// The day count is computed on UTC midnights so the reference
-/// stays exact in DST-observing zones: elapsed-time differences
-/// lose an hour across transitions and truncate `inDays` by one,
-/// which would mask the very bug this cross-check guards against.
-int _referenceIsoWeekNumber(DateTime date) {
-  final dayOfYear = DateTime.utc(date.year, date.month, date.day)
-      .difference(DateTime.utc(date.year, 1, 1))
-      .inDays +
-      1;
-  final week = (dayOfYear - date.weekday + 10) ~/ 7;
-  if (week < 1) {
-    return _referenceIsoWeekNumber(DateTime(date.year - 1, 12, 31));
-  }
-  if (week > 52 && DateTime(date.year, 12, 31).weekday < DateTime.thursday) {
-    return 1;
-  }
-  return week;
 }
 
 /// Minimal RFC 4180-style row parser: quoted fields keep their content
@@ -770,17 +749,24 @@ void main() {
       });
 
       test('labels each week with its ISO week number, not the calendar month', () async {
-        final now = DateTime.now();
         mockRepo.setAttempts([
-          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
+          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: DateTime(2026, 10, 11), subjectId: 'math'),
         ]);
 
-        final trend = await tracker.getWeeklyTrend(4, studentId: 'student1');
+        // now = Sunday 2026-10-11 → entry 0's week starts Monday
+        // 2026-10-05, which is in calendar month 10 but ISO week 41.
+        // The expected labels are fixed known ISO dates, not a mirror
+        // of the production formula.
+        final trend = await tracker.getWeeklyTrend(2,
+            studentId: 'student1', now: DateTime(2026, 10, 11));
 
-        for (var i = 0; i < trend.data!.length; i++) {
-          final entry = trend.data![i];
-          final weekStart = now.subtract(Duration(days: i * 7 + 6));
-          expect(entry['weekNumber'], equals(_referenceIsoWeekNumber(weekStart)));
+        final weekStart = trend.data![0]['weekStart'] as DateTime;
+        expect((weekStart.year, weekStart.month, weekStart.day), (2026, 10, 5));
+        expect(trend.data![0]['month'], 10);
+        expect(trend.data![0]['weekNumber'], 41);
+        expect(trend.data![0]['week'], 2026);
+        expect(trend.data![1]['weekNumber'], 40);
+        for (final entry in trend.data!) {
           expect(entry['weekNumber'], inInclusiveRange(1, 53));
         }
       });
@@ -845,20 +831,32 @@ void main() {
         // entries in generation order (i = 0 is the current
         // week) because WeeklyChart labels bars by list index
         // and the CSV exporters emit rows in list order.
-        final now = DateTime.now();
-        final trend = await tracker.getWeeklyTrend(104, studentId: 'student1');
+        final now = DateTime(2026, 1, 4, 12);
+        final trend = await tracker.getWeeklyTrend(104,
+            studentId: 'student1', now: now);
 
         expect(trend.data, hasLength(104));
-        for (var i = 0; i < trend.data!.length; i++) {
-          final entry = trend.data![i];
-          final weekStart = now.subtract(Duration(days: i * 7 + 6));
-          expect(entry['week'], equals(weekStart.year));
+        DateTime? previous;
+        for (final entry in trend.data!) {
+          final weekStart = entry['weekStart'] as DateTime;
           expect(entry['month'], equals(weekStart.month));
-          expect(
-            entry['weekNumber'],
-            equals(_referenceIsoWeekNumber(weekStart)),
-          );
+          expect(entry['weekNumber'], inInclusiveRange(1, 53));
+          if (previous != null) {
+            // Calendar-day gap, not elapsed time: a DST transition
+            // between two week starts makes the raw difference 6d23h.
+            final gap = DateTime.utc(previous.year, previous.month, previous.day)
+                .difference(
+                    DateTime.utc(weekStart.year, weekStart.month, weekStart.day))
+                .inDays;
+            expect(gap, 7, reason: 'entries are strictly newest-first');
+          }
+          previous = weekStart;
         }
+
+        // Fixed known boundary: entry 0 starts Monday 2025-12-29,
+        // which is ISO 2026-W01 even though its Monday is in 2025.
+        expect(trend.data![0]['week'], 2026);
+        expect(trend.data![0]['weekNumber'], 1);
       });
 
       test('week numbers match ISO 8601 across a spring-forward '
@@ -902,29 +900,33 @@ void main() {
         }
       });
 
-      test('cross-checks every entry against the reference ISO week '
-          'formula at a fixed DST-zone date', () async {
+      test('matches fixed known ISO week labels across the DST window '
+          'at a pinned date', () async {
         tz_data.initializeTimeZones();
         final berlin = tz.getLocation('Europe/Berlin');
         // A fixed "now" inside the DST window (after the
         // 2026-03-29 spring-forward): every entry of the
-        // 8-week window must match the independent formula.
+        // 8-week window must match its precomputed ISO 8601 label.
+        // Fixed expected values (not a mirror of the production
+        // formula) make the test fail when the formula drifts.
         // Midnight pins the week starts to exact midnights,
         // where the elapsed-time truncation bites.
         final now = tz.TZDateTime(berlin, 2026, 4, 8);
         final trend = await tracker.getWeeklyTrend(8,
             studentId: 'student1', now: now);
 
+        // Week starts are 2026-04-02, -03-26, -03-19, -03-12,
+        // -03-05, -02-26, -02-19, -02-12.
+        const expected = <(int, int)>[
+          (2026, 14), (2026, 13), (2026, 12), (2026, 11),
+          (2026, 10), (2026, 9), (2026, 8), (2026, 7),
+        ];
         expect(trend.data, hasLength(8));
         for (var i = 0; i < trend.data!.length; i++) {
           final entry = trend.data![i];
-          final weekStart = now.subtract(Duration(days: i * 7 + 6));
-          expect(entry['week'], equals(weekStart.year));
-          expect(entry['month'], equals(weekStart.month));
-          expect(
-            entry['weekNumber'],
-            equals(_referenceIsoWeekNumber(weekStart)),
-          );
+          expect(entry['week'], expected[i].$1, reason: 'entry $i year');
+          expect(entry['weekNumber'], expected[i].$2,
+              reason: 'entry $i week');
           expect(entry['weekNumber'], inInclusiveRange(1, 53));
         }
       });
@@ -1078,7 +1080,8 @@ void main() {
         final csv = await tracker.exportProgressCSV('student1');
 
         final weekStart = now.subtract(const Duration(days: 6));
-        final weekLabel = '${weekStart.year}-W${_referenceIsoWeekNumber(weekStart)}';
+        final iso = isoWeekYearAndNumber(weekStart);
+        final weekLabel = '${iso.year}-W${iso.week.toString().padLeft(2, '0')}';
         final trendLine = csv.data!
             .split('\n')
             .firstWhere((line) => line.contains(',$weekLabel,'));

@@ -183,8 +183,29 @@ void main() {
         expect(csv, contains('session-1'));
         expect(csv, contains('student-1'));
         expect(csv, contains('subject-1'));
-        expect(csv, contains(startTime.toIso8601String()));
-        expect(csv, contains(endTime.toIso8601String()));
+        expect(csv, contains(startTime.toUtc().toIso8601String()));
+        expect(csv, contains(endTime.toUtc().toIso8601String()));
+      });
+
+      test('timestamps carry a UTC offset and round-trip to the same '
+          'instant', () {
+        final sessions = [
+          createSession(start: startTime, end: endTime),
+        ];
+        final csv = SessionExportService.sessionsToCSV(sessions);
+        final startUtc = startTime.toUtc().toIso8601String();
+        final endUtc = endTime.toUtc().toIso8601String();
+        expect(startUtc.endsWith('Z'), isTrue);
+        expect(csv, contains(startUtc));
+        expect(csv, contains(endUtc));
+        expect(
+          DateTime.parse(startUtc).millisecondsSinceEpoch,
+          startTime.millisecondsSinceEpoch,
+        );
+        expect(
+          DateTime.parse(endUtc).millisecondsSinceEpoch,
+          endTime.millisecondsSinceEpoch,
+        );
       });
 
       test('handles optional fields being null', () {
@@ -329,6 +350,23 @@ void main() {
         final session = createSession(start: startTime, end: endTime);
         final json = SessionExportService.sessionsToJSON([session]);
         expect(json[0], equals(session.toJson()));
+      });
+
+      test('timestamps carry a UTC offset and round-trip to the same '
+          'instant', () {
+        final sessions = [
+          createSession(start: startTime, end: endTime),
+        ];
+        final json = SessionExportService.sessionsToJSON(sessions);
+        final startStr = json.first['startTime'] as String;
+        final endStr = json.first['endTime'] as String;
+        expect(startStr.endsWith('Z'), isTrue);
+        expect(endStr.endsWith('Z'), isTrue);
+        expect(startStr, startTime.toUtc().toIso8601String());
+        expect(
+          DateTime.parse(startStr).millisecondsSinceEpoch,
+          startTime.millisecondsSinceEpoch,
+        );
       });
     });
 
