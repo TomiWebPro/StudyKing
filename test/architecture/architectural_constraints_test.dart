@@ -118,6 +118,10 @@ void main() {
         'lib/features/practice/services/mastery_recorder.dart',
         'lib/features/practice/services/mistake_review_service.dart',
         'lib/features/practice/services/practice_data_service.dart',
+        // Readiness scoring aggregates concept mastery from the question
+        // feature's variant-family rules (same intentional wiring as
+        // mastery_recorder.dart above).
+        'lib/features/practice/services/readiness_scorer.dart',
         'lib/features/practice/services/spaced_repetition_service.dart',
         'lib/features/practice/presentation/screens/practice_session_screen.dart',
         'lib/features/practice/presentation/screens/exam_session_screen.dart',

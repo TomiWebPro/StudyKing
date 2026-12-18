@@ -18,6 +18,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
+import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
@@ -1049,6 +1050,47 @@ void main() {
         expect(result.data!.skippedRecords, 1);
         expect(sessions.get('good'), 'ok');
         expect(sessions.containsKey('bad'), isFalse);
+      });
+
+      test(
+          'merge restore skips a corrupt evaluation record and keeps the rest '
+          '(#2769)', () async {
+        HiveInitializer.registerAdapters();
+        final evaluations = await Hive.openBox<QuestionEvaluation>(
+          HiveBoxNames.questionEvaluations,
+        );
+        final good = QuestionEvaluation(
+          questionId: 'q-good',
+          correctAnswer: 'Paris',
+          evaluationType: EvaluationType.fuzzyMatch,
+        );
+
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.questionEvaluations: [
+              {'_backupKey': 'q-good', ...good.toJson()},
+              {
+                '_backupKey': 'q-bad',
+                'questionId': 'q-bad',
+                'correctAnswer': 'a',
+                // Corrupt enum index: must fail decoding, never become
+                // exactMatch.
+                'evaluationType': 999,
+              },
+            ],
+          },
+          merge: true,
+          deserialize: (_, record) => QuestionEvaluation.fromJson(record),
+        );
+
+        expect(result.error, isNull);
+        expect(result.data!.appliedRecords, 1);
+        expect(result.data!.skippedRecords, 1);
+        expect(
+          evaluations.get('q-good')!.evaluationType,
+          EvaluationType.fuzzyMatch,
+        );
+        expect(evaluations.containsKey('q-bad'), isFalse);
       });
 
       test('merge restore reports applied and skipped records', () async {
