@@ -1160,7 +1160,7 @@ void main() {
     );
 
     testWidgets(
-      'rapid switch-back does not duplicate a tab GlobalKey (#2011)',
+      'a tab Navigator survives a switch away past the fade and back (#2011)',
       (tester) async {
         await tester.pumpWidget(
           _buildTestApp(
@@ -1194,14 +1194,16 @@ void main() {
           matching: find.text('Home'),
         );
 
-        // Switch away, render the switch, then switch back immediately.
-        // With the old AnimatedSwitcher the outgoing tab stayed mounted for
-        // the 200 ms fade, so switching back inside that window mounted the
-        // same GlobalKey<NavigatorState> twice: "Duplicate GlobalKey
-        // detected in widget tree" in debug and a corrupted key registry in
-        // release.
+        // Switch away, wait out the old 200 ms fade, then switch back.
+        // With the pre-#2635 AnimatedSwitcher the outgoing tab stayed
+        // mounted during the fade and was disposed when it finished, so
+        // switching back after the fade remounted the tab at its root and
+        // lost the Navigator (and the route pushed in it). Switching back
+        // inside the fade still passes on the old mechanism, so the 300 ms
+        // pump is what makes this test discriminate.
         await tester.tap(practiceTab);
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.tap(homeTab);
         await tester.pump();
 
