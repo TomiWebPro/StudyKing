@@ -177,10 +177,14 @@ class PrepBudget {
   }) {
     return PrepBudget(
       enabled: enabled ?? this.enabled,
-      caps: caps ?? Map<PrepCategory, int>.of(this.caps),
+      // Always copy the collections (even caller-provided ones): PrepBudget is
+      // treated as an immutable value, so a caller mutating the map/set it
+      // passed must never change live budget state without a copyWith, save or
+      // notification (issue #2121).
+      caps: Map<PrepCategory, int>.of(caps ?? this.caps),
       quietHoursStart: quietHoursStart ?? this.quietHoursStart,
       quietHoursEnd: quietHoursEnd ?? this.quietHoursEnd,
-      disabledSubjects: disabledSubjects ?? Set<String>.of(this.disabledSubjects),
+      disabledSubjects: Set<String>.of(disabledSubjects ?? this.disabledSubjects),
       window: window ?? this.window,
     );
   }

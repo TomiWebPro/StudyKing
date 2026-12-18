@@ -1,3 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
@@ -31,11 +34,17 @@ class SubjectDetailScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
   final SourceRepository? sourceRepository;
 
+  /// Test/preview override for the current student id, forwarded to the
+  /// history/stats tabs so their sessions are scoped per student (#1774)
+  /// without touching the StudentIdService singleton in widget tests.
+  final String? fixedStudentId;
+
   const SubjectDetailScreen({
     super.key,
     required this.subject,
     this.sessionRepository,
     this.sourceRepository,
+    this.fixedStudentId,
   });
 
   @override
@@ -52,13 +61,16 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
   // Distinguishes "the subject has no sources" from "the source read
   // failed": a failed read must never be rendered as zero sources (#2246).
   bool _sourceCountLoadFailed = false;
+  // Bumped after returning from upload: recreates the sources tab so it
+  // re-reads the list instead of showing the pre-upload snapshot (#513).
+  int _sourcesRevision = 0;
 
   @override
   void initState() {
     super.initState();
     _subject = widget.subject;
     _tabController = TabController(length: 6, vsync: this);
-    _loadSourceCount();
+    unawaited(_loadSourceCount());
   }
 
   Future<void> _loadSourceCount() async {
@@ -82,6 +94,22 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
       _logger.w('Failed to load source count', e);
       if (mounted) setState(() => _sourceCountLoadFailed = true);
     }
+  }
+
+  /// Uploads are pushed from the menu sheet and the sources tab: await the
+  /// route, then refresh both the header count and the tab list on return
+  /// so newly uploaded sources are visible without re-entering the screen
+  /// (#513).
+  Future<void> _openUpload() async {
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.upload,
+      arguments: widget.subject.id,
+    );
+    if (!mounted) return;
+    await _loadSourceCount();
+    if (!mounted) return;
+    setState(() => _sourcesRevision++);
   }
 
   @override
@@ -239,18 +267,22 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                   ),
                   SubjectTopicsTab(subjectId: widget.subject.id),
                   _SubjectSourcesTab(
+                    key: ValueKey(_sourcesRevision),
                     subjectId: widget.subject.id,
                     subjectName: _subject.name,
                     sourceRepository: widget.sourceRepository,
+                    onUpload: _openUpload,
                   ),
                   SubjectHistoryTab(
                     subjectId: widget.subject.id,
                     onSessionTap: (session) => _showSessionDetails(session),
                     sessionRepository: widget.sessionRepository,
+                    fixedStudentId: widget.fixedStudentId,
                   ),
                   SubjectStatsTab(
                     subjectId: widget.subject.id,
                     sessionRepository: widget.sessionRepository,
+                    fixedStudentId: widget.fixedStudentId,
                   ),
                 ],
               ),
@@ -302,11 +334,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                   title: Text(l10n.uploadContent),
                   onTap: () {
                     Navigator.pop(context);
-                    Navigator.pushNamed(
-                      context,
-                      AppRoutes.upload,
-                      arguments: widget.subject.id,
-                    );
+                    _openUpload();
                   },
                 ),
               ),
@@ -552,10 +580,15 @@ class _SubjectSourcesTab extends ConsumerStatefulWidget {
   final String subjectId;
   final String subjectName;
   final SourceRepository? sourceRepository;
+  // Owned by the parent: pushes the upload route, then refreshes the source
+  // count and recreates this tab so the new sources appear (#513).
+  final Future<void> Function() onUpload;
 
   const _SubjectSourcesTab({
+    super.key,
     required this.subjectId,
     required this.subjectName,
+    required this.onUpload,
     this.sourceRepository,
   });
 
@@ -648,7 +681,7 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
         title: l10n.noSourcesForSubject,
         actionIcon: Icons.cloud_upload,
         actionLabel: l10n.uploadMaterials,
-        onAction: () => Navigator.pushNamed(context, AppRoutes.upload, arguments: widget.subjectId),
+        onAction: () => widget.onUpload(),
       );
     }
 

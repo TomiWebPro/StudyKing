@@ -26,6 +26,9 @@ class _FakeTopicRepository extends TopicRepository {
   bool throwOnDelete = false;
   bool createReturnsFailure = false;
   bool deleteReturnsFailure = false;
+  Duration createDelay = Duration.zero;
+  int _activeCreates = 0;
+  int maxConcurrentCreates = 0;
 
   void seed(Topic topic) => _storage[topic.id] = topic;
   bool hasKey(String id) => _storage.containsKey(id);
@@ -41,10 +44,21 @@ class _FakeTopicRepository extends TopicRepository {
 
   @override
   Future<Result<void>> create(Topic topic) async {
-    if (throwOnCreate) throw Exception('Create failed');
-    if (createReturnsFailure) return Result.failure('write failed');
-    _storage[topic.id] = topic;
-    return Result.success(null);
+    _activeCreates++;
+    if (_activeCreates > maxConcurrentCreates) {
+      maxConcurrentCreates = _activeCreates;
+    }
+    try {
+      if (createDelay > Duration.zero) {
+        await Future<void>.delayed(createDelay);
+      }
+      if (throwOnCreate) throw Exception('Create failed');
+      if (createReturnsFailure) return Result.failure('write failed');
+      _storage[topic.id] = topic;
+      return Result.success(null);
+    } finally {
+      _activeCreates--;
+    }
   }
 
   @override
@@ -140,6 +154,7 @@ class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
 
 class _FakeTopicDependencyRepository extends TopicDependencyRepository {
   final Map<String, TopicDependency> _storage = {};
+  bool getAllReturnsFailure = false;
   final Set<String> failingUpdateTopicIds = {};
   bool deleteReturnsFailure = false;
   final List<String> deleteCalls = [];
@@ -177,6 +192,7 @@ class _FakeTopicDependencyRepository extends TopicDependencyRepository {
 
   @override
   Future<Result<List<TopicDependency>>> getAllDependencies() async {
+    if (getAllReturnsFailure) return Result.failure('dependencies box broken');
     return Result.success(_storage.values.toList());
   }
 }
@@ -1004,6 +1020,70 @@ void main() {
       expect(calculusY, lessThan(algebraY));
     });
 
+    testWidgets(
+        'overlapping reorders are serialized and the latest order wins (#2356)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-3',
+          subjectId: 'sub-1',
+          title: 'Calculus',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      // Slow writes so the second drag lands while the first save is
+      // still awaiting Hive.
+      fakeTopicRepo.createDelay = const Duration(milliseconds: 100);
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // First drag: Calculus to the top -> [t-3, t-1, t-2].
+      tester
+          .widget<ReorderableListView>(find.byType(ReorderableListView))
+          .onReorderItem!(2, 0);
+      await tester.pump(const Duration(milliseconds: 20));
+      // Second drag before the first save finishes: Geometry to the top
+      // -> [t-2, t-3, t-1].
+      tester
+          .widget<ReorderableListView>(find.byType(ReorderableListView))
+          .onReorderItem!(2, 0);
+      // The queued saves are timer-driven; no frame is scheduled while
+      // they await Hive writes, so pumpAndSettle alone would return
+      // before they finish.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      // Saves never overlap: the second save waits for the first.
+      expect(fakeTopicRepo.maxConcurrentCreates, 1);
+
+      // Persisted order matches the final on-screen order, with no
+      // duplicated/stale sortOrder values.
+      final persisted = (await fakeTopicRepo.getAll()).data!.toList()
+        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+      expect(persisted.map((t) => t.id).toList(), ['t-2', 't-3', 't-1']);
+      expect(persisted.map((t) => t.sortOrder).toList(), [0, 1, 2]);
+    });
+
     testWidgets('first prerequisite edge records downstream, no empty rows (#717)',
         (tester) async {
       fakeTopicRepo.seedAll([
@@ -1058,6 +1138,62 @@ void main() {
       expect(fakeDepRepo.stored('t-1')?.prerequisites, contains('t-2'));
       expect(fakeDepRepo.stored('t-2')?.downstreamTopics, contains('t-1'));
       expect(fakeDepRepo.hasRow('t-3'), isFalse);
+    });
+
+    testWidgets(
+        'failed dependency read blocks dialog save and leaves stored row unchanged (#1775)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      final stored = TopicDependency(
+        topicId: 't-1',
+        prerequisites: const ['t-2'],
+        downstreamTopics: const ['t-2'],
+        syllabusWeight: 2.5,
+        dependencyWeights: const {'t-2': 0.7},
+        estimatedQuestions: 42,
+        estimatedMinutes: 99,
+        masteryThreshold: 0.6,
+        isRequired: false,
+      );
+      fakeDepRepo.seed(stored);
+      fakeDepRepo.getAllReturnsFailure = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dependencies'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      // Error surfaced and the pre-existing row was not overwritten with
+      // dialog defaults.
+      expect(find.textContaining('Failed to update dependencies'),
+          findsWidgets);
+      expect(fakeDepRepo.stored('t-1'), same(stored));
+      expect(fakeDepRepo.stored('t-1')?.estimatedQuestions, 42);
+      expect(fakeDepRepo.stored('t-1')?.prerequisites, ['t-2']);
     });
 
     testWidgets('failed downstream write is reported and not shown as success (#508)',

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 class _PrepTool extends PrepTool {
@@ -8,9 +9,10 @@ class _PrepTool extends PrepTool {
   @override
   final PrepCpuClass cpuClass;
   @override
-  int get estimatedInputTokens => 160;
-  @override
-  int get estimatedOutputTokens => 40;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) => const TokenEstimate(input: 160, output: 40);
   @override
   PrepCategory get prepCategory => PrepCategory.lessonPrep;
   @override
@@ -25,7 +27,7 @@ class _PrepTool extends PrepTool {
 
 void main() {
   test('budget includes both input and output tokens', () {
-    expect(_PrepTool(PrepCpuClass.heavy).estimatedTotalTokens, 200);
+    expect(_PrepTool(PrepCpuClass.heavy).estimateTokens({}).total, 200);
   });
 
   test('only light tasks default to offline execution', () {

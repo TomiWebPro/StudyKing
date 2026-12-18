@@ -18,7 +18,7 @@ void main() {
       expect(l10n.aiTaskMonitor, 'AI Task Monitor');
       expect(l10n.aiTutor, 'AI Tutor');
       expect(l10n.classifyNow, 'Classify Now');
-      expect(l10n.classifySystemPrompt, 'You are a content classifier. Respond only with the topic name.');
+      expect(l10n.classifySystemPrompt, 'You are a content classifier. Answer only with the JSON choice object requested by the user.');
       expect(l10n.connectionHealth, 'Connection Health');
       expect(l10n.llmStatusCancelled, 'Cancelled');
       expect(l10n.llmStatusQueued, 'Queued');
@@ -1785,7 +1785,7 @@ void main() {
       expect(l10n.aiTaskMonitor, 'Monitor de tareas de IA');
       expect(l10n.aiTutor, 'Tutor IA');
       expect(l10n.classifyNow, 'Clasificar ahora');
-      expect(l10n.classifySystemPrompt, 'Usted es un clasificador de contenido. Responda solo con el nombre del tema.');
+      expect(l10n.classifySystemPrompt, 'Usted es un clasificador de contenido. Responda solo con el objeto JSON de elección que pide el usuario.');
       expect(l10n.connectionHealth, 'Estado de la conexión');
       expect(l10n.llmStatusCancelled, 'Cancelada');
       expect(l10n.llmStatusQueued, 'En cola');

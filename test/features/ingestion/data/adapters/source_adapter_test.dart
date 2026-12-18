@@ -159,6 +159,28 @@ void main() {
       expect(restored.topicId, 'topic-1');
     });
 
+    test('round-trips topicClassifier provenance', () {
+      final adapter = SourceAdapter();
+      final source = Source(
+        id: 'src7',
+        title: 'Provenance Source',
+        type: SourceType.pdf,
+        topicId: 'topic-1',
+        topicConfidence: '0.67',
+        topicClassifier: 'jev+llm',
+      );
+
+      final writeCache = <int, dynamic>{};
+      final writer = TestBinaryWriter(writeCache);
+      adapter.write(writer, source);
+
+      final reader = TestBinaryReader(writeCache);
+      final restored = adapter.read(reader);
+
+      expect(restored.topicClassifier, 'jev+llm');
+      expect(restored.topicConfidence, '0.67');
+    });
+
     test('round-trips default topicConfidence when empty', () {
       final adapter = SourceAdapter();
       final source = Source(

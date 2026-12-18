@@ -52,9 +52,12 @@ void main() {
           masteryService: mastery,
           studentIdService: studentIdService,
         );
-        expect(tool.estimatedInputTokens, 500);
-        expect(tool.estimatedOutputTokens, 500);
-        expect(tool.estimatedTotalTokens, 1000);
+        final estimate = tool.estimateTokens({});
+        expect(estimate.input, greaterThan(0));
+        expect(estimate.output, equals(estimate.input),
+            reason: 'no explicit output payload: the shared answer-shape '
+                'rule prices the completion at the input size');
+        expect(estimate.total, equals(estimate.input + estimate.output));
       });
 
       test('cpuClass is light and needsNetwork is false', () {

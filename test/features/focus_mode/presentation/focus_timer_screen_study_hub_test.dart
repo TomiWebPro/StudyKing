@@ -183,6 +183,7 @@ class _FakeFocusPracticeService extends FocusPracticeService {
   final List<Question> _questions;
   String? lastTopicId;
   List<String>? lastSubjectIds;
+  FocusSessionType? lastSessionType;
   _FakeFocusPracticeService(this._questions)
       : super(
           srService: _FakeSpacedRepetitionService([]),
@@ -200,6 +201,7 @@ class _FakeFocusPracticeService extends FocusPracticeService {
   }) async {
     lastTopicId = topicId;
     lastSubjectIds = subjectIds;
+    lastSessionType = sessionType;
     return Result.success(List.from(_questions));
   }
 }
@@ -475,6 +477,7 @@ Widget _buildApp({
 Future<void> pumpScreen(WidgetTester tester, Widget app) async {
   tester.view.physicalSize = const Size(800, 3000);
   tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(app);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 100));
@@ -1671,6 +1674,50 @@ void main() {
       final latest = await focusSessionRepo.getLatest('test-student');
       expect(latest.data?.data, isNotNull);
       expect(latest.data!.data!.subjectIds, ['s1']);
+    });
+
+    testWidgets('inline header and saved session use the selected session type, not Quick Practice (#1879)',
+        (tester) async {
+      final focusSessionRepo = _FakeFocusSessionRepository();
+      final focusPracticeService = _FakeFocusPracticeService([singleChoiceQuestion()]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([halfAccuracyTopic()]),
+        focusPracticeService: focusPracticeService,
+        focusSessionRepo: focusSessionRepo,
+      ));
+
+      // Select the Weak Areas strategy in the Study Hub before starting
+      // inline practice from the subject sheet: that strategy is what
+      // loads the questions and what the saved session records.
+      final weakAreasChip = find.widgetWithText(ChoiceChip, 'Weak Areas');
+      await tester.ensureVisible(weakAreasChip);
+      await tester.pumpAndSettle();
+      await tester.tap(weakAreasChip);
+      await tester.pump();
+
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+
+      // The header names the strategy that actually loaded the questions
+      // instead of a hardcoded Quick Practice.
+      expect(find.text('Weak Areas — Math'), findsOneWidget);
+      expect(find.text('Quick Practice'), findsNothing);
+      expect(focusPracticeService.lastSessionType, FocusSessionType.weakAreaAttack);
+
+      await answerAndCompleteInlinePractice(tester);
+
+      // The persisted FocusSession records the same strategy.
+      final latest = await focusSessionRepo.getLatest('test-student');
+      expect(latest.data?.data, isNotNull);
+      expect(latest.data!.data!.sessionType, FocusSessionType.weakAreaAttack);
     });
   });
 
