@@ -40,6 +40,43 @@ class AppTouchTargetsExtension extends ThemeExtension<AppTouchTargetsExtension> 
   int get hashCode => largeTouchTargets.hashCode;
 }
 
+/// Resolves chip label colors across widget states so setting a custom
+/// [ChipThemeData.labelStyle] in [AppTheme] does not drop Material 3's
+/// foreground colors and fall back to white text.
+class _ChipLabelColor extends WidgetStateColor {
+  _ChipLabelColor({
+    required this.defaultColor,
+    required this.selectedColor,
+    required this.disabledColor,
+  }) : super(defaultColor.toARGB32());
+
+  final Color defaultColor;
+  final Color selectedColor;
+  final Color disabledColor;
+
+  @override
+  Color resolve(Set<WidgetState> states) {
+    if (states.contains(WidgetState.disabled)) {
+      return disabledColor;
+    }
+    if (states.contains(WidgetState.selected)) {
+      return selectedColor;
+    }
+    return defaultColor;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _ChipLabelColor &&
+          defaultColor == other.defaultColor &&
+          selectedColor == other.selectedColor &&
+          disabledColor == other.disabledColor;
+
+  @override
+  int get hashCode => Object.hash(defaultColor, selectedColor, disabledColor);
+}
+
 class AppTheme {
   static TextTheme createTextTheme(double fontSize) {
     return TextTheme(
@@ -123,6 +160,14 @@ class AppTheme {
 
   static const double _largeTargetMin = 56;
   static const double _defaultTargetMin = 48;
+
+  // RoundSliderOverlayShape has no ==/hashCode, so a fresh instance per
+  // _baseTheme call makes otherwise identical ThemeData unequal. Shared
+  // const instances keep SliderThemeData value-equal (#2527).
+  static const RoundSliderOverlayShape _defaultSliderOverlayShape =
+      RoundSliderOverlayShape(overlayRadius: 24);
+  static const RoundSliderOverlayShape _largeSliderOverlayShape =
+      RoundSliderOverlayShape(overlayRadius: 28);
 
   static TextStyle? kpiStyle(BuildContext context, {Color? color}) {
     final theme = Theme.of(context);
@@ -232,6 +277,9 @@ class AppTheme {
           ),
           backgroundColor: WidgetStateProperty<Color?>.fromMap(
             <WidgetStatesConstraint, Color?>{
+              // Disabled overrides the selected fill: a disabled selected
+              // segment must not keep primary behind a dimmed label.
+              WidgetState.disabled: null,
               WidgetState.selected: colorScheme.primary,
             },
           ),
@@ -278,15 +326,26 @@ class AppTheme {
         // (2 * overlayRadius), so the radius must stay at the 48dp
         // Material touch target (56dp with large touch targets) even
         // though the visual thumb remains 8dp (#995).
-        overlayShape: RoundSliderOverlayShape(
-          overlayRadius: largeTouchTargets ? 28 : 24,
-        ),
+        overlayShape: largeTouchTargets
+            ? _largeSliderOverlayShape
+            : _defaultSliderOverlayShape,
         activeTrackColor: colorScheme.primary,
-        inactiveTrackColor: colorScheme.outlineVariant,
+        // outlineVariant is ~1.4:1 (light) / ~2.3:1 (dark) against the
+        // surface; outline reaches >= 3:1 in every theme variant (#1073).
+        inactiveTrackColor: colorScheme.outline,
       ),
       chipTheme: ChipThemeData(
         shape: AppRadius.roundedSm,
-        labelStyle: createTextTheme(fontSize).labelSmall,
+        // Setting labelStyle overrides Material 3 chip defaults, so include
+        // a state-aware color rather than leaving color null (which causes
+        // Flutter's DefaultTextStyle inside RawChip to paint white text).
+        labelStyle: createTextTheme(fontSize).labelSmall?.copyWith(
+          color: _ChipLabelColor(
+            defaultColor: colorScheme.onSurfaceVariant,
+            selectedColor: colorScheme.onSecondaryContainer,
+            disabledColor: colorScheme.onSurface,
+          ),
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         labelPadding: EdgeInsets.symmetric(
           horizontal: 8,
@@ -647,8 +706,14 @@ class AppTheme {
   static Color masteryColor(double value, BuildContext context) =>
       progressColor(value, context);
 
+  /// Maps a plan-priority value to a color on the urgency ramp.
+  ///
+  /// Priorities are on a 0–10 scale where higher means more important
+  /// (see `TopicDependencyModel.calculatePriority` and
+  /// `PlannedTopic.priority`); values outside that range are clamped.
+  /// 0 is the calmest tone, 10 the most urgent.
   static Color priorityColor(double priority, BuildContext context) =>
-      urgencyColor((priority - 1) / 2, context);
+      urgencyColor((priority / 10).clamp(0.0, 1.0), context);
 
   static Color badgeColor(BuildContext context) {
     return Theme.of(context).colorScheme.primary;

@@ -103,6 +103,13 @@ class FakeSourceRepository extends SourceRepository {
     if (createResult.isSuccess) saved.add(source);
     return createResult;
   }
+
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async {
+    return Result.success(
+      saved.where((source) => source.studentId == studentId).toList(),
+    );
+  }
 }
 
 /// Hand-written fake student identity so tests never open the Hive student box.
@@ -151,12 +158,16 @@ void main() {
         expect(params['required'], ['textContent']);
       });
 
-      test('estimated tokens are positive', () {
+      test('estimated tokens follow the document payload', () {
         final tool = IngestPdfToKbTool(llmService: fakeLlm, modelId: 'test');
-        expect(tool.estimatedInputTokens, greaterThan(0));
-        expect(tool.estimatedOutputTokens, greaterThan(0));
-        expect(tool.estimatedTotalTokens,
-            equals(tool.estimatedInputTokens + tool.estimatedOutputTokens));
+        final estimate = tool.estimateTokens({'textContent': 'a textbook page'});
+        expect(estimate.input, greaterThan(0));
+        expect(estimate.output, greaterThan(0));
+        expect(estimate.total, equals(estimate.input + estimate.output));
+        // The estimate describes the real payload: a longer document costs
+        // more than a short one (never a fixed per-feature constant).
+        final larger = tool.estimateTokens({'textContent': 'a textbook page' * 200});
+        expect(larger.total, greaterThan(estimate.total));
       });
 
       test('cpuClass is heavy', () {
@@ -501,6 +512,25 @@ void main() {
         studentIds = FakeStudentIdService(Result.success('student-1'));
       });
 
+      test('fails when the parsed chunks carry no usable text', () async {
+        final llm = FakeLlmService(
+          Result.success('[{"heading":"","content":""}]'),
+        );
+        final tool = IngestPdfToKbTool(
+          llmService: llm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final result = await tool.execute({'textContent': 'some content'});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('no usable chunks'));
+        expect(repo.saved, isEmpty,
+            reason: 'nothing may be persisted for an empty chunk set');
+      });
+
       test('persists chunks with subject/topic links and student ownership',
           () async {
         final tool = IngestPdfToKbTool(
@@ -531,12 +561,38 @@ void main() {
         expect(source.extractionMethod, 'agent_kb_parse');
         expect(source.extractedText, contains('Content of section 1'));
 
-        final chunks = SourceChunk.parse(source.chunks);
+        final chunks = SourceChunk.parse(source.chunks).chunks;
         expect(chunks, hasLength(2));
         expect(chunks.first.heading, 'Section 1');
         // `SourceRepository.searchChunks` matches chunk text by substring, so
         // this proves the persisted material is retrievable by the mentor.
         expect(chunks.first.text, contains('Content of section 1'));
+      });
+
+      test('re-ingesting identical text reuses the existing source id',
+          () async {
+        final tool = IngestPdfToKbTool(
+          llmService: fakeLlm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final first = await tool.execute({
+          'textContent': 'Organic chemistry notes',
+          'subjectId': 'chem',
+        });
+        final second = await tool.execute({
+          'textContent': 'Organic chemistry notes',
+          'subjectId': 'chem',
+        });
+
+        expect(first['success'], isTrue);
+        expect(second['success'], isTrue);
+        expect(second['sourceId'], first['sourceId'],
+            reason: 'the duplicate must resolve to the already-ingested source');
+        expect(repo.saved, hasLength(1),
+            reason: 'identical text must not create a second source');
       });
 
       test('derives the title from the first heading when none is supplied',
@@ -591,6 +647,40 @@ void main() {
         expect(result['success'], isFalse);
         expect(result['error'], contains('studentId'));
         expect(repo.saved, isEmpty);
+      });
+
+      test(
+          'reports whitespace-only LLM chunks as failure, not zero-chunk '
+          'success', () async {
+        // A well-formed JSON list whose entries carry no usable text must
+        // behave like unparseable output: failure, empty sourceId, and
+        // nothing persisted — even with a repository wired in.
+        final llm = FakeLlmService(
+          Result.success(
+            '[{"heading":"  ","content":""},'
+            '{"heading":"","content":"  "}]',
+          ),
+        );
+        final taskManager = LlmTaskManager();
+        final tool = IngestPdfToKbTool(
+          llmService: llm,
+          modelId: 'test',
+          taskManager: taskManager,
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final result = await tool.execute({'textContent': 'Organic chemistry'});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('no usable chunks'));
+        expect(result['chunkCount'], 0);
+        expect(result['sourceId'], '');
+        expect(repo.saved, isEmpty);
+        expect(
+          taskManager.tasks.any((t) => t.status == LlmTaskStatus.done),
+          isFalse,
+        );
       });
 
       test('does not create a source when the LLM yields no chunks', () async {

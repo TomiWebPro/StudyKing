@@ -94,16 +94,6 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
-      test('saveApiKey before init', () async {
-        final result = await repository.saveApiKey(service: 'default', key: 'key');
-        expect(result.isFailure, isTrue);
-      });
-
-      test('getApiKey before init', () async {
-        final result = await repository.getApiKey(service: 'default');
-        expect(result.isFailure, isTrue);
-      });
-
       test('getProfileData before init', () async {
         final result = await repository.getProfileData();
         expect(result.isFailure, isTrue);
@@ -142,6 +132,24 @@ void main() {
       test('getProvider before init', () async {
         final result = await repository.getProvider();
         expect(result.isFailure, isTrue);
+      });
+    });
+
+    group('API keys do not require the settings box (#2082)', () {
+      test('saveApiKey and getApiKey work before init', () async {
+        final save = await repository.saveApiKey(service: 'default', key: 'key');
+        expect(save.isSuccess, isTrue);
+
+        final read = await repository.getApiKey(service: 'default');
+        expect(read.isSuccess, isTrue);
+        expect(read.data, equals('key'));
+      });
+
+      test('service keys work while the settings box stays closed', () async {
+        await repository.saveApiKey(service: 'openai', key: 'sk-openai');
+        final result = await repository.getApiKey(service: 'openai');
+        expect(result.isSuccess, isTrue);
+        expect(result.data, equals('sk-openai'));
       });
     });
 
@@ -914,16 +922,14 @@ void main() {
         await repository.init();
       });
 
-      test('saveApiKey handles Hive error gracefully', () async {
+      test('saveApiKey and getApiKey do not depend on Hive (#2082)', () async {
         await Hive.close();
-        final result = await repository.saveApiKey(service: 'default', key: 'key');
-        expect(result.isFailure, isTrue);
-      });
+        final save = await repository.saveApiKey(service: 'default', key: 'key');
+        expect(save.isSuccess, isTrue);
 
-      test('getApiKey handles Hive error gracefully', () async {
-        await Hive.close();
-        final result = await repository.getApiKey(service: 'default');
-        expect(result.isFailure, isTrue);
+        final read = await repository.getApiKey(service: 'default');
+        expect(read.isSuccess, isTrue);
+        expect(read.data, equals('key'));
       });
 
       test('saveProvider handles Hive error gracefully', () async {

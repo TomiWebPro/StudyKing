@@ -54,6 +54,9 @@ class ModifyPlanTool extends AgentTool {
   @override
   String get description =>
       'Modify an existing study plan: adjust daily pace, extend or shorten duration, redistribute missed workload, or change daily targets. '
+      'Call this only when the student explicitly asks to change their plan. '
+      'Do NOT call it for mere mentions of the plan, questions about it, '
+      'negations, or hypotheticals. '
       'IMPORTANT: the first call only creates a proposal and returns '
       'requiresConfirmation=true plus a confirmationToken; it does NOT change '
       'anything. Present the proposed change to the student and ask them to '

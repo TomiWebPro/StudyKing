@@ -15,12 +15,20 @@ class LessonBlockCard extends StatefulWidget {
   final List<LessonBlock>? allBlocks;
   final int? blockIndex;
 
+  /// Called once when a quiz or exercise answer is submitted.
+  ///
+  /// [isCorrect] is `null` when the answer could not be graded (free-text
+  /// exercise without an answer key): the answer still happened, but it must
+  /// not be counted as correct or incorrect downstream.
+  final void Function(LessonBlock block, bool? isCorrect)? onAnswered;
+
   const LessonBlockCard({
     super.key,
     required this.block,
     this.onStartTutor,
     this.allBlocks,
     this.blockIndex,
+    this.onAnswered,
   });
 
   @override
@@ -402,6 +410,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
       _quizSubmitted = true;
       _quizVerdict = verdict;
     });
+    widget.onAnswered?.call(widget.block, correct);
   }
 
   Widget _buildExerciseCard(BuildContext context) {
@@ -481,7 +490,26 @@ class _LessonBlockCardState extends State<LessonBlockCard>
   }
 
   void _submitExercise() {
+    // Exercises are graded against the same answer sources as quizzes
+    // (`answerKey`, else a declared `answer:` segment). Without either the
+    // answer is ungraded: it is still reported as an attempt, with a null
+    // correctness, so it never counts as wrong.
+    final keyed = widget.block.answerKey.trim();
+    final source = keyed.isNotEmpty
+        ? keyed
+        : (_declaredAnswerPattern.firstMatch(widget.block.content)?.group(1) ??
+            '');
+    final keys = source
+        .split('||')
+        .map((k) => k.normalized)
+        .where((k) => k.isNotEmpty);
+    final answer = _exerciseAnswer.normalized;
+    bool? correct;
+    if (keys.isNotEmpty) {
+      correct = answer.isNotEmpty && keys.any((k) => k == answer);
+    }
     setState(() => _exerciseSubmitted = true);
+    widget.onAnswered?.call(widget.block, correct);
   }
 
   Widget _buildExampleCard(BuildContext context) {

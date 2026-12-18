@@ -1,6 +1,6 @@
-import 'dart:async' show TimeoutException;
+import 'dart:async' show Completer, TimeoutException;
 import 'dart:convert' show utf8, jsonDecode, jsonEncode;
-import 'dart:io' show Directory;
+import 'dart:io' show Directory, File;
 import 'dart:typed_data' show Uint8List;
 import 'package:crypto/crypto.dart' show sha256;
 
@@ -198,6 +198,41 @@ class ThrowingDocumentExtractor extends DocumentExtractor {
   void dispose() {}
 }
 
+/// Extractor that blocks inside [extractText] until [gate] completes and
+/// records how many runs reached extraction, so run serialisation (#2334)
+/// can be observed: a concurrent run must not start extraction while the
+/// first run is still in flight.
+class BlockingDocumentExtractor extends DocumentExtractor {
+  final Completer<void> gate;
+  int calls = 0;
+
+  BlockingDocumentExtractor(this.gate)
+      : super(
+          modelId: 'm',
+          localeName: 'en',
+          ocrExtractor: FakeOcrExtractor(),
+          pdfExtractor: FakePdfExtractor(),
+          transcriptionExtractor: FakeTranscriptionExtractor(),
+        );
+
+  @override
+  Future<ExtractionResult> extractText({
+    required String rawContent,
+    required SourceType sourceType,
+    String? sourceUrl,
+  }) async {
+    calls++;
+    await gate.future;
+    return ExtractionResult(
+      text: 'extracted content',
+      extractionMethod: 'fake',
+    );
+  }
+
+  @override
+  void dispose() {}
+}
+
 class FakeChunkedContentProcessor extends ChunkedContentProcessor {
   final ClassificationResult classificationResult;
   bool classifyCalled = false;
@@ -282,6 +317,7 @@ class PartialFailureChunkedProcessor extends FakeChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     required QuestionParser questionParser,
+    bool Function(Map<String, dynamic> questionData)? questionValidator,
   }) async {
     failedChunkCount = failureCount;
     return [];
@@ -379,6 +415,14 @@ class FailingSaveSourceRepository extends FakeSourceRepository {
       Result.failure('simulated save failure');
 }
 
+/// Source repository whose read fails, to verify the duplicate check surfaces
+/// the failure instead of treating it as "no duplicate" (#1313).
+class FailingGetAllSourceRepository extends FakeSourceRepository {
+  @override
+  Future<Result<List<Source>>> getAll() async =>
+      Result.failure('simulated read failure');
+}
+
 /// Fails only the final "completed"-status save so the completion gate can be
 /// exercised in isolation; every intermediate stage save still succeeds.
 class FailCompletedSaveSourceRepository extends FakeSourceRepository {
@@ -437,6 +481,25 @@ class FailingLinkSubjectRepository extends SubjectRepository {
     String topicId,
   ) async =>
       Result.failure('simulated subject link failure');
+}
+
+/// SubjectRepository that records topic links and succeeds.
+class RecordingLinkSubjectRepository extends SubjectRepository {
+  RecordingLinkSubjectRepository() : super();
+
+  final List<(String subjectId, String topicId)> links = [];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> addTopicToSubject(
+    String subjectId,
+    String topicId,
+  ) async {
+    links.add((subjectId, topicId));
+    return Result.success(null);
+  }
 }
 
 /// TopicRepository whose writes always fail, to verify the pipeline does
@@ -616,6 +679,7 @@ class ChunkedQuestionsProcessor extends FakeChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     required QuestionParser questionParser,
+    bool Function(Map<String, dynamic> questionData)? questionValidator,
   }) async {
     return [
       for (var i = 0; i < 2; i++)
@@ -645,6 +709,7 @@ class InvalidThenValidQuestionsProcessor extends FakeChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     required QuestionParser questionParser,
+    bool Function(Map<String, dynamic> questionData)? questionValidator,
   }) async {
     return [
       ChunkQuestionResult(
@@ -780,6 +845,26 @@ ContentPipeline buildPipeline({
 }
 
 void main() {
+  /// Pipeline for the duplicate-detection tests: no extraction is involved
+  /// in `processUpload`, so the collaborators are inert fakes.
+  ContentPipeline uploadPipeline(FakeSourceRepository sourceRepo) =>
+      buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
   group('ContentPipeline.processUpload', () {
     test('persists the source and returns success', () async {
       final sourceRepo = FakeSourceRepository();
@@ -874,6 +959,111 @@ void main() {
       );
       expect(second.isFailure, isTrue);
       expect(second.error, contains('DUPLICATE'));
+    });
+
+    test('dedupes identical file bytes under a different path (#1313)',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('cp_dedupe');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final first = File('${dir.path}/first.pdf')..writeAsBytesSync([1, 2, 3]);
+      final second = File('${dir.path}/second.pdf')..writeAsBytesSync([1, 2, 3]);
+      final pipeline = uploadPipeline(FakeSourceRepository());
+
+      final firstResult = await pipeline.processUpload(
+        title: 'First',
+        content: 'file://${first.path}',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+      expect(firstResult.isSuccess, isTrue);
+
+      final secondResult = await pipeline.processUpload(
+        title: 'Second',
+        content: 'file://${second.path}',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+      expect(secondResult.isFailure, isTrue);
+      expect(secondResult.error, contains('DUPLICATE'));
+    });
+
+    test('changed file bytes at the same path are not a duplicate (#1313)',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('cp_dedupe');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/note.txt')
+        ..writeAsStringSync('first version');
+      final pipeline = uploadPipeline(FakeSourceRepository());
+
+      final firstResult = await pipeline.processUpload(
+        title: 'First',
+        content: 'file://${file.path}',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+      expect(firstResult.isSuccess, isTrue);
+
+      file.writeAsStringSync('second version');
+      final secondResult = await pipeline.processUpload(
+        title: 'Second',
+        content: 'file://${file.path}',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+      expect(
+        secondResult.isSuccess,
+        isTrue,
+        reason: 'the file changed, so it is not a duplicate of the old source',
+      );
+    });
+
+    test('duplicate detection is scoped to the student (#1313)', () async {
+      final pipeline = uploadPipeline(FakeSourceRepository());
+
+      final studentA = await pipeline.processUpload(
+        title: 'A source',
+        content: 'shared content',
+        type: SourceType.pdf,
+        studentId: 'student-a',
+      );
+      expect(studentA.isSuccess, isTrue);
+
+      final studentB = await pipeline.processUpload(
+        title: 'B source',
+        content: 'shared content',
+        type: SourceType.pdf,
+        studentId: 'student-b',
+      );
+      expect(
+        studentB.isSuccess,
+        isTrue,
+        reason: "another student's source must not block this upload",
+      );
+
+      final studentAAgain = await pipeline.processUpload(
+        title: 'A again',
+        content: 'shared content',
+        type: SourceType.pdf,
+        studentId: 'student-a',
+      );
+      expect(studentAAgain.isFailure, isTrue);
+      expect(studentAAgain.error, contains('DUPLICATE:${studentA.data!.id}:'));
+      expect(studentAAgain.error, isNot(contains(studentB.data!.id)));
+    });
+
+    test('a source read failure is surfaced, not treated as no duplicate '
+        '(#1313)', () async {
+      final pipeline = uploadPipeline(FailingGetAllSourceRepository());
+
+      final result = await pipeline.processUpload(
+        title: 'T',
+        content: 'content',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated read failure'));
     });
   });
 
@@ -980,7 +1170,7 @@ void main() {
       final stored = sourceRepo.getStored(result.data!.id)!;
       expect(stored.extractedText.length,
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
-      final persisted = SourceChunk.parse(stored.chunks);
+      final persisted = SourceChunk.parse(stored.chunks).chunks;
       expect(persisted, isNotEmpty);
       expect(
           persisted.fold<int>(0, (sum, c) => sum + c.text.length),
@@ -1524,6 +1714,65 @@ void main() {
       );
     });
 
+    test('persists valid question after 8 invalid ones in a chunk (#1776)',
+        () async {
+      // 8 invalid (missing explanation) followed by 1 valid: the per-chunk
+      // cap must not drop the valid 9th item, and it must be persisted.
+      final invalid = List.generate(
+        8,
+        (i) => jsonEncode({
+          'text': 'Invalid $i',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+        }),
+      );
+      final valid = jsonEncode({
+        'text': 'Valid survivor',
+        'type': 'singleChoice',
+        'correctAnswer': 'a',
+        'options': ['a', 'b'],
+        'explanation': 'because',
+      });
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService('[${[...invalid, valid].join(',')}]'),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'dense page content',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'dense page content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.createdQuestions, hasLength(1));
+      expect(questionRepo.createdQuestions.single.text, 'Valid survivor');
+    });
+
     test('marks AI-generated questions as pending validation', () async {
       // Vision Next-Term §4.3 / agent_must_read.md §9: every auto-created
       // artefact must carry a validation status until a human/validator
@@ -1843,7 +2092,7 @@ void main() {
       final seen = recording.seenChunks!;
       expect(seen.length, greaterThan(1));
       final stored = sourceRepo.getStored(result.data!.id)!;
-      final persisted = SourceChunk.parse(stored.chunks);
+      final persisted = SourceChunk.parse(stored.chunks).chunks;
       expect(persisted.length, seen.length);
       expect(
         persisted.map((c) => c.text).toList(),
@@ -1883,7 +2132,7 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       final stored = sourceRepo.getStored(result.data!.id)!;
-      final persisted = SourceChunk.parse(stored.chunks);
+      final persisted = SourceChunk.parse(stored.chunks).chunks;
       expect(persisted.length, 1);
       expect(persisted.single.text, contains('photosynthesis'));
     });
@@ -2213,6 +2462,50 @@ void main() {
       expect(result.data!.topicId, 'topic-physics-algebra');
     });
 
+    test(
+        'prefers the source subject\'s containment match over another '
+        'subject\'s exact match (#1520)', () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Algebra', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          // Exact title match, but under Math: the pre-fix global scan
+          // returned it immediately for a Physics upload.
+          topic('topic-math-algebra', 'Algebra', subjectId: 'math'),
+          topic('topic-physics-algebra-1', 'Algebra I', subjectId: 'physics'),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'physics',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Algebra'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-physics-algebra-1');
+    });
+
     test('only other-subject topic exists: it is not linked (#2336)',
         () async {
       final pipeline = buildPipeline(
@@ -2408,6 +2701,86 @@ void main() {
       // may be reported back or stored on the source.
       expect(topicRepo.stored, hasLength(1));
       expect(result.data!.topicId, isEmpty);
+    });
+  });
+
+  // --- syllabus intent carried separately from the extraction type (#2605) ---
+  group('ContentPipeline syllabus mode (#2605)', () {
+    ContentPipeline buildPipeline({
+      required StoringTopicRepository topicRepo,
+      required SubjectRepository subjectRepo,
+    }) =>
+        ContentPipeline(
+          llmService: FakeLlmService('["Algebra"]'),
+          sourceRepository: FakeSourceRepository(),
+          topicRepository: topicRepo,
+          questionRepository: FakeQuestionRepository(),
+          subjectRepository: subjectRepo,
+          documentExtractor: FakeDocumentExtractor(ExtractionResult(
+            text: 'syllabus text from OCR',
+            extractionMethod: 'mlkit_ocr',
+          )),
+          webScraper: FakeWebScraper(
+            Result.success(ScrapedPage(
+              content: '',
+              metadata: const PageMetadata(),
+            )),
+          ),
+          chunkedProcessor: FakeChunkedContentProcessor(
+            ClassificationResult(topicId: '', confidence: 0),
+          ),
+          transcriptionModelId: 'm',
+          localeName: 'en',
+        );
+
+    test('image type with syllabusMode still extracts syllabus topics',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final subjectRepo = RecordingLinkSubjectRepository();
+      final pipeline =
+          buildPipeline(topicRepo: topicRepo, subjectRepo: subjectRepo);
+
+      // An image keeps SourceType.image so OCR runs; the syllabus intent
+      // arrives as a separate flag and still drives topic extraction.
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus photo',
+        content: 'file:///tmp/photo.jpg',
+        type: SourceType.image,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        syllabusMode: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(topicRepo.stored, hasLength(1));
+      expect(subjectRepo.links, hasLength(1));
+      expect(result.data!.topicId, isNotEmpty);
+    });
+
+    test('image type without syllabusMode does not extract syllabus topics',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final subjectRepo = RecordingLinkSubjectRepository();
+      final pipeline =
+          buildPipeline(topicRepo: topicRepo, subjectRepo: subjectRepo);
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Plain photo',
+        content: 'file:///tmp/photo.jpg',
+        type: SourceType.image,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(topicRepo.stored, isEmpty);
+      expect(subjectRepo.links, isEmpty);
     });
   });
 
@@ -2834,10 +3207,52 @@ void main() {
       final l10n = lookupAppLocalizations(const Locale('es'));
       expect(result.isFailure, isTrue);
       expect(result.error, l10n.pipelineErrorTimeout);
+      // #1099: the kind is classified from the raw TimeoutException before
+      // localization, so retry logic never matches the es display string.
+      expect(result.errorKind, ResultErrorKind.timeout);
+      expect(result.errorKind!.isTransient, isTrue);
       final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
       expect(stored, isNotNull);
       expect(stored!.processingStatus, ProcessingStatus.failed.name);
       expect(stored.errorMessage, l10n.pipelineErrorTimeout);
+    });
+
+    test('extraction failure stamps rateLimited kind before localization (#1099)',
+        () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: '',
+          extractionMethod: 'asr_failed',
+          errorMessage: 'Whisper API error: 429 Too many requests',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.video,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      expect(result.isFailure, isTrue);
+      expect(result.error, l10n.pipelineErrorRateLimited);
+      expect(result.errorKind, ResultErrorKind.rateLimited);
     });
   });
 
@@ -3501,6 +3916,268 @@ void main() {
         contains('Content truncated to 250000 characters'),
       );
       expect(storedSource.processingStatus, ProcessingStatus.completed.name);
+    });
+  });
+
+  group('ContentPipeline run serialisation (#2334)', () {
+    ContentPipeline pipelineWithBlockingExtractor(
+      BlockingDocumentExtractor extractor,
+    ) {
+      return buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+    }
+
+    test('a second run waits for the first run to finish', () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final pipeline = pipelineWithBlockingExtractor(extractor);
+
+      final first = pipeline.processFullPipeline(
+        title: 'First',
+        content: 'content one',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(extractor.calls, 1, reason: 'first run reached extraction');
+
+      final second = pipeline.processFullPipeline(
+        title: 'Second',
+        content: 'content two',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(
+        extractor.calls,
+        1,
+        reason: 'the second run must not execute while the first is in flight',
+      );
+
+      gate.complete();
+      await first;
+      await second;
+      expect(extractor.calls, 2);
+    });
+
+    test('a cancel issued for one run does not leak into the next run',
+        () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final pipeline = pipelineWithBlockingExtractor(extractor);
+
+      final first = pipeline.processFullPipeline(
+        title: 'First',
+        content: 'content one',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(extractor.calls, 1);
+
+      pipeline.cancel();
+
+      // Queue a second run while the first is still blocked. It must not
+      // clear the first run's cancellation (the shared-flag bug).
+      final second = pipeline.processFullPipeline(
+        title: 'Second',
+        content: 'content two',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+
+      gate.complete();
+      final firstResult = await first;
+      final secondResult = await second;
+
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
+      expect(firstResult.isFailure, isTrue);
+      expect(firstResult.error, cancelledMessage);
+      expect(
+        secondResult.error,
+        isNot(cancelledMessage),
+        reason: 'the next run starts with a fresh, un-cancelled state',
+      );
+    });
+
+    test('cancelling a run persists a terminal failed status with a cancel '
+        'message (#380, #1312)', () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final run = pipeline.processFullPipeline(
+        title: 'Cancelled',
+        content: 'content',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(extractor.calls, 1);
+
+      pipeline.cancel();
+      gate.complete();
+      final result = await run;
+
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
+      expect(result.isFailure, isTrue);
+      expect(result.error, cancelledMessage);
+      // The source must not stay stuck at `extracting` with no message.
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.errorMessage, contains(cancelledMessage));
+    });
+
+    test('a cancelled queued run is not revived when it starts (#484)',
+        () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final pipeline = pipelineWithBlockingExtractor(extractor);
+
+      final first = pipeline.processFullPipeline(
+        title: 'First',
+        content: 'content one',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(extractor.calls, 1);
+
+      // The second run is queued behind the first and cancelled while it
+      // waits: starting it later must not clear that cancellation.
+      final queuedToken = PipelineCancelToken();
+      final second = pipeline.processFullPipeline(
+        title: 'Second',
+        content: 'content two',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        cancelToken: queuedToken,
+      );
+      pipeline.cancelRun(queuedToken);
+      await pumpEventQueue();
+
+      gate.complete();
+      final firstResult = await first;
+      final secondResult = await second;
+
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
+      expect(firstResult.isSuccess, isTrue,
+          reason: 'the in-flight run was not the cancelled one');
+      expect(secondResult.isFailure, isTrue);
+      expect(secondResult.error, cancelledMessage);
+      expect(extractor.calls, 1,
+          reason: 'the cancelled queued run never reached extraction');
+    });
+
+    test('cancelForSource cancels only the run that owns the deleted source',
+        () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final deletedRun = pipeline.processFullPipeline(
+        title: 'Deleted',
+        content: 'content one',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      // The run announced the source it owns before extracting, so a
+      // delete can find it while the run is in flight (#2602).
+      final deletedSourceId = sourceRepo.lastCreatedId!;
+      expect(extractor.calls, 1);
+
+      final unrelatedRun = pipeline.processFullPipeline(
+        title: 'Unrelated',
+        content: 'content two',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+
+      pipeline.cancelForSource(deletedSourceId);
+
+      gate.complete();
+      final deletedResult = await deletedRun;
+      final unrelatedResult = await unrelatedRun;
+
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
+      expect(deletedResult.isFailure, isTrue);
+      expect(deletedResult.error, cancelledMessage);
+      expect(unrelatedResult.isSuccess, isTrue,
+          reason: 'the unrelated run for another source must complete');
     });
   });
 }

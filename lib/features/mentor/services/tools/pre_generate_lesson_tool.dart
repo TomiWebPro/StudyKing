@@ -3,6 +3,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
@@ -61,10 +62,22 @@ class PreGenerateLessonTool extends PrepTool {
       };
 
   @override
-  int get estimatedInputTokens => 8000;
-
-  @override
-  int get estimatedOutputTokens => 3000;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) {
+    // Subject/topic/title describe the lesson request; the agent service
+    // fetches the syllabus material itself, and the completion is priced by
+    // the shared answer-shape rule (see TokenEstimator.estimateCall).
+    return TokenEstimator.estimateCall(
+      input: {
+        'tool': name,
+        'description': description,
+        'schema': parameters,
+        'arguments': args,
+      },
+    );
+  }
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;
@@ -106,9 +119,13 @@ class PreGenerateLessonTool extends PrepTool {
     }
 
     // Vision §4.2: respect the preparation budget before spending tokens.
+    // Atomic check-and-reserve (issue #1933): the estimate is held while the
+    // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
-    if (budget != null &&
-        !budget.canSpend(prepCategory, estimatedTotalTokens)) {
+    final estimate = estimateTokens(args);
+    final budgetReservation =
+        budget?.tryReserve(prepCategory, estimate.total);
+    if (budget != null && budgetReservation == null) {
       _logger.w(
         'Lesson pre-generation denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
       );
@@ -163,7 +180,7 @@ class PreGenerateLessonTool extends PrepTool {
       if (taskId.isNotEmpty) {
         _taskManager?.completeTask(
           taskId,
-          tokensUsed: estimatedInputTokens + estimatedOutputTokens,
+          tokensUsed: estimate.total,
         );
       }
 
@@ -196,6 +213,8 @@ class PreGenerateLessonTool extends PrepTool {
       _logger.w('Lesson pre-generation failed: $e', e);
       if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
+    } finally {
+      budgetReservation?.release();
     }
   }
 }
