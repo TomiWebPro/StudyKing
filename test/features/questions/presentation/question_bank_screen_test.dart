@@ -941,6 +941,14 @@ void main() {
       // run must be dropped instead of splitting the variant family (#1359).
       await tester.tap(find.byType(PopupMenuButton<String>).first);
       await tester.pumpAndSettle();
+      final inFlightItem = tester.widget<PopupMenuItem<String>>(
+        find.ancestor(
+          of: variantEntry(),
+          matching: find.byType(PopupMenuItem<String>),
+        ),
+      );
+      expect(inFlightItem.enabled, isFalse,
+          reason: 'the guard must also disable the menu entry while held');
       await tester.tap(variantEntry());
       await tester.pump();
 
