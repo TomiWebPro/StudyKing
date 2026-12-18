@@ -151,7 +151,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       subjectId: widget.args.subjectId,
       clock: _clock,
     );
-    _loadQuestions();
+    unawaited(_loadQuestions());
     _loadTopicsAndSources();
     _sessionService.startTimer();
     _sessionService.elapsedNotifier.addListener(_onElapsedChanged);
@@ -541,7 +541,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     ));
     if (!isCorrect) {
       _mistakeQuestionIds.add(question.id);
-      _maybeQueueRetryVariant(question);
+      unawaited(_maybeQueueRetryVariant(question));
     }
     _submittedByQuestionId[question.id] = _SubmittedAnswer(
       answer: userAnswer,
@@ -985,7 +985,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isSavingSession = false;
       _hasRecordedAdherence = false;
     });
-    _loadQuestions();
+    unawaited(_loadQuestions());
     _sessionService.startTimer();
   }
 

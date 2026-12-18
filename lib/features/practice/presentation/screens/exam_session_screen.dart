@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -95,7 +97,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     _masteryRecorder = ref.read(masteryRecorderProvider);
     _studentIdService = ref.read(studentIdServiceProvider);
     _examService.timeRemainingNotifier.addListener(_onTimeChanged);
-    _loadQuestions();
+    unawaited(_loadQuestions());
   }
 
   @override

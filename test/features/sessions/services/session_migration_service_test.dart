@@ -103,7 +103,7 @@ void main() {
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
       final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
 
-      focusBox.put(
+      await focusBox.put(
         's1',
         jsonEncode(
           createFocusSessionJson(
@@ -119,9 +119,9 @@ void main() {
           ),
         ),
       );
-      focusBox.put('corrupt', 'not-json');
+      await focusBox.put('corrupt', 'not-json');
 
-      sessionsBox.put(
+      await sessionsBox.put(
         'f2',
         Session(
           id: 'f2',
@@ -130,7 +130,7 @@ void main() {
           type: SessionType.focus,
         ),
       );
-      focusBox.put('dup', jsonEncode(createFocusSessionJson(id: 'f2')));
+      await focusBox.put('dup', jsonEncode(createFocusSessionJson(id: 'f2')));
 
       focusBox.put(
         's3',
