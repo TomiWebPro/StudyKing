@@ -2073,7 +2073,7 @@ void main() {
         return rects.reduce((a, b) => a.expandToInclude(b));
       }
 
-      for (final width in [375.0, 768.0, 1200.0]) {
+      for (final width in [375.0, 768.0, 1200.0, 1920.0]) {
         final xs = width < ResponsiveUtils.xsMax;
         testWidgets(
             'KPI ink ${xs ? 'hugs the start' : 'is centered'} at ${width.toInt()}px',
