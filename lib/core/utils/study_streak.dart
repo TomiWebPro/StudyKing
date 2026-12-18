@@ -86,9 +86,15 @@ int _bestStreak(
   Set<DateTime> restDays,
   double threshold,
 ) {
+  // Rest days are neutral here too: a score recorded on one is not a run
+  // day, matching the current walk (which skips rest days before reading
+  // their score). Filtering first keeps one rest-day rule in both walks.
   final goodDays =
       scores.entries
-          .where((entry) => entry.value >= threshold)
+          .where(
+            (entry) =>
+                entry.value >= threshold && !restDays.contains(entry.key),
+          )
           .map((entry) => entry.key)
           .toList()
         ..sort();

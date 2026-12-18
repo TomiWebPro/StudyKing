@@ -141,6 +141,18 @@ void main() {
       expect(streaks.best, 2);
     });
 
+    test('a score on a rest day is not a run day', () {
+      // Both walks apply the same rest-day rule: the perfect score on
+      // the rest day is neutral, so the run is Mar 10 + Mar 12 = 2.
+      final streaks = adherenceStreaks(
+        {day(3, 10): 0.9, day(3, 11): 1.0, day(3, 12): 0.9},
+        day(3, 12),
+        restDays: {day(3, 11)},
+      );
+      expect(streaks.best, 2);
+      expect(streaks.current, 2);
+    });
+
     test('a non-rest gap breaks the run', () {
       final streaks = adherenceStreaks({
         day(3, 10): 0.9,

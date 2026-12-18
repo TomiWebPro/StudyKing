@@ -3,7 +3,6 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
 
@@ -46,19 +45,24 @@ final adherenceSummaryProvider =
     // Rest days are neutral for adherence: the plan schedules no work
     // on them, so a rest-day session must not add an adherence day and
     // a rest day without a session must not break a streak (#520). The
-    // plan is the only source that knows which days are rest days; if
-    // it cannot be read the summary keeps its rest-day-agnostic
-    // behaviour.
-    var restDays = <DateTime>{};
-    try {
-      final planResult = await service.loadExistingPlan();
-      restDays = {
-        for (final day in planResult.data?.dailyPlans ?? const <DailyPlan>[])
-          if (day.isRestDay) day.date.dateOnly,
-      };
-    } catch (e) {
-      _logger.w('Failed to load plan for rest-day-aware adherence summary', e);
+    // plan is the only source that knows which days are rest days, and
+    // it is read for the requested [studentId] (the provider is
+    // family-keyed by it), never for the session student. A failed read
+    // is surfaced, not flattened to "no rest days": silently recomputing
+    // without them would break the streak exactly when storage is
+    // unhealthy.
+    final planResult = await service.loadExistingPlanFor(studentId);
+    if (planResult.isFailure) {
+      final error = planResult.error ?? 'Failed to load plan';
+      _logger.w('Failed to load plan for adherence summary: $error');
+      throw Exception(error);
     }
+    final plan = planResult.data;
+    final restDays = <DateTime>{
+      if (plan != null)
+        for (final day in plan.dailyPlans)
+          if (day.isRestDay) day.date.dateOnly,
+    };
 
     // Adherence records are created per finished session, so a day
     // can have several records and inactive days none. Aggregate to
