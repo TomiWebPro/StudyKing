@@ -6,6 +6,8 @@ import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_too
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+import '../../../planner/services/planner_service_test_helpers.dart'
+    show createPlannerService;
 import 'test_helpers.dart';
 
 /// Unit tests for [AddSubjectToPlanTool], mirroring the SwitchSyllabusFocusTool
@@ -383,6 +385,43 @@ void main() {
       expect(result['error'], contains('addSubjectToPlan failed'));
       // The goal reached the callback (addSubjectToPlan) before it failed.
       expect(fake.recordedAddSubjectGoals, hasLength(1));
+    });
+
+    test('duplicate subject is rejected by the production service', () async {
+      // End-to-end through the mentor tool path:
+      // AddSubjectToPlanTool -> onAddSubject -> PlannerService.addSubjectToPlan.
+      // The service rejects a subject already in the plan instead of appending
+      // it a second time and doubling its daily hours (#2126).
+      final service = createPlannerService(fixedStudentId: 'add-student');
+      final tool = AddSubjectToPlanTool(
+        onAddSubject: ({required SyllabusGoal newGoal}) {
+          final existing = sampleLearningPlan(studentId: 'add-student')
+              .copyWith(
+            metadata: {
+              'syllabus_goals': [
+                const SyllabusGoal(
+                  subjectId: 'biology',
+                  subjectTitle: 'Biology',
+                  targetDays: 30,
+                  targetHoursPerDay: 1,
+                ).toJson(),
+              ],
+            },
+          );
+          return service.addSubjectToPlan(
+            newGoal: newGoal,
+            existingPlan: existing,
+          );
+        },
+      );
+
+      final result = await proposeAndConfirm(tool, {
+        'subjectId': 'biology',
+        'subjectTitle': 'Biology',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('already part of this plan'));
     });
   });
 }

@@ -447,9 +447,16 @@ MentorService createMentorService({
 class _FakeNudgeRepo extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> _nudges = [];
   Result<List<EngagementNudgeModel>>? _recentResult;
+  Result<List<EngagementNudgeModel>>? _unactedResult;
+  Result<void>? _markResult;
 
   void setRecentResult(Result<List<EngagementNudgeModel>> result) =>
       _recentResult = result;
+
+  void setUnactedResult(Result<List<EngagementNudgeModel>> result) =>
+      _unactedResult = result;
+
+  void setMarkResult(Result<void> result) => _markResult = result;
 
   @override
   Future<void> init() async {}
@@ -466,6 +473,27 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
     return _recentResult ??
         Result.success(
             _nudges.where((n) => n.studentId == studentId).take(limit).toList());
+  }
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(
+      String studentId) async {
+    return _unactedResult ??
+        Result.success(_nudges
+            .where((n) => n.studentId == studentId && !n.wasActedUpon)
+            .toList());
+  }
+
+  @override
+  Future<Result<void>> markActedUpon(String id) async {
+    final mark = _markResult;
+    if (mark != null) return mark;
+    final idx = _nudges.indexWhere((n) => n.id == id);
+    if (idx >= 0) {
+      _nudges[idx] = _nudges[idx]
+          .copyWith(wasActedUpon: true, actedUponAt: DateTime.now());
+    }
+    return Result.success(null);
   }
 
   @override
@@ -1828,6 +1856,68 @@ void main() {
         final result = await service.getRecentNudges();
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Nudge storage unavailable'));
+      });
+    });
+
+    group('unacted nudges (#1254)', () {
+      EngagementNudgeModel nudge(String id) => EngagementNudgeModel(
+            id: id,
+            studentId: 'test-student',
+            nudgeType: 'reminder',
+            message: 'Time to study!',
+            sentAt: DateTime.now(),
+          );
+
+      test('getUnactedNudges returns only unacted nudges', () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        await nudgeRepo.create(nudge('n1'));
+        await nudgeRepo.markActedUpon('n1');
+        await nudgeRepo.create(nudge('n2'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.getUnactedNudges();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((n) => n.id), ['n2']);
+      });
+
+      test('a shown nudge is not returned again after markNudgeActedUpon',
+          () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        await nudgeRepo.create(nudge('n1'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final first = await service.getUnactedNudges();
+        expect(first.data!.map((n) => n.id), ['n1']);
+
+        final mark = await service.markNudgeActedUpon('n1');
+        expect(mark.isSuccess, isTrue);
+
+        final second = await service.getUnactedNudges();
+        expect(second.data, isEmpty);
+      });
+
+      test('getUnactedNudges returns failure Result when the query fails',
+          () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        nudgeRepo.setUnactedResult(Result.failure('Nudge storage unavailable'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.getUnactedNudges();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Nudge storage unavailable'));
+      });
+
+      test('markNudgeActedUpon propagates a write failure', () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        nudgeRepo.setMarkResult(Result.failure('write failed'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.markNudgeActedUpon('n1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('write failed'));
       });
     });
 

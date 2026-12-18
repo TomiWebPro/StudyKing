@@ -117,6 +117,67 @@ class SpacedRepetitionSheet extends StatelessWidget {
     );
   }
 
+  /// Shown when the spaced-repetition questions could not be read. Unlike
+  /// [showAllCaughtUp] this must never claim the student has nothing to
+  /// review: the deck is unavailable, not empty.
+  static void showLoadError(BuildContext context, {VoidCallback? onRetry}) {
+    final l10n = AppLocalizations.of(context)!;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: AppTheme.bottomSheetShape,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: Container(
+            padding: ResponsiveUtils.screenPadding(sheetContext),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  size: ResponsiveUtils.emptyStateIconSize(sheetContext),
+                  color: Theme.of(sheetContext).colorScheme.error,
+                ),
+                SizedBox(
+                  height: ResponsiveUtils.verticalSpacing(sheetContext) * 2,
+                ),
+                Text(
+                  l10n.errorOccurred,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(
+                    fontWeight: AppWeight.emphasis,
+                  ),
+                ),
+                SizedBox(
+                  height: ResponsiveUtils.verticalSpacing(sheetContext) * 2,
+                ),
+                if (onRetry != null)
+                  FilledButton(
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      onRetry();
+                    },
+                    child: Text(l10n.retry),
+                  ),
+                SizedBox(
+                  height: ResponsiveUtils.verticalSpacing(sheetContext),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(sheetContext),
+                  child: Text(l10n.backToPractice),
+                ),
+                SizedBox(
+                  height: ResponsiveUtils.verticalSpacing(sheetContext),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   static Future<void> showSubjectPicker(BuildContext context, {
     required List<Subject> subjectsWithDue,
     required Map<String, int> dueCounts,

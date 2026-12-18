@@ -240,6 +240,9 @@ class AppTheme {
           ),
           backgroundColor: WidgetStateProperty<Color?>.fromMap(
             <WidgetStatesConstraint, Color?>{
+              // Disabled overrides the selected fill: a disabled selected
+              // segment must not keep primary behind a dimmed label.
+              WidgetState.disabled: null,
               WidgetState.selected: colorScheme.primary,
             },
           ),
@@ -657,8 +660,14 @@ class AppTheme {
   static Color masteryColor(double value, BuildContext context) =>
       progressColor(value, context);
 
+  /// Maps a plan-priority value to a color on the urgency ramp.
+  ///
+  /// Priorities are on a 0–10 scale where higher means more important
+  /// (see `TopicDependencyModel.calculatePriority` and
+  /// `PlannedTopic.priority`); values outside that range are clamped.
+  /// 0 is the calmest tone, 10 the most urgent.
   static Color priorityColor(double priority, BuildContext context) =>
-      urgencyColor((priority - 1) / 2, context);
+      urgencyColor((priority / 10).clamp(0.0, 1.0), context);
 
   static Color badgeColor(BuildContext context) {
     return Theme.of(context).colorScheme.primary;

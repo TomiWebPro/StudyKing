@@ -1,17 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
-import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
-import 'package:studyking/features/practice/data/adapters/question_mastery_state_adapter.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
-import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/syllabus_progress_card.dart';
-import 'package:studyking/features/questions/data/adapters/question_evaluation_adapter.dart';
-import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
-import 'package:studyking/features/subjects/data/adapters/topic_dependency_adapter.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -31,45 +26,6 @@ void main() {
       home: Scaffold(body: widget),
     );
   }
-
-  // Seed the Hive boxes before ANY test runs. The card's _loadProgress
-  // opens the topics/mastery boxes directly, and opening a Hive box
-  // before its type adapter is registered hangs the tester process (and
-  // deadlocks every later openBox of the same box via Hive's internal
-  // opening-box lock). Registering adapters and opening the boxes up
-  // front keeps every test on the fast path.
-  setUpAll(() async {
-    if (!Hive.isAdapterRegistered(0)) {
-      Hive.registerAdapter(TopicAdapter());
-    }
-    if (!Hive.isAdapterRegistered(16)) {
-      Hive.registerAdapter(MasteryStateAdapter());
-    }
-    if (!Hive.isAdapterRegistered(18)) {
-      Hive.registerAdapter(QuestionMasteryStateAdapter());
-    }
-    if (!Hive.isAdapterRegistered(17)) {
-      Hive.registerAdapter(TopicDependencyAdapter());
-    }
-    if (!Hive.isAdapterRegistered(14)) {
-      Hive.registerAdapter(QuestionEvaluationAdapter());
-    }
-
-    final topicRepo = TopicRepository();
-    await topicRepo.init();
-    for (final topic in _seedTopics()) {
-      final existing = await topicRepo.get(topic.id);
-      if (existing.data == null) {
-        await topicRepo.create(topic);
-      }
-    }
-
-    final masteryRepo = MasteryGraphRepository();
-    await masteryRepo.init();
-    for (final state in _seedMasteryStates()) {
-      await masteryRepo.updateMasteryState(state);
-    }
-  });
 
   group('SyllabusProgressCard', () {
     testWidgets('shows loading state when no overrides provided', (tester) async {
@@ -350,6 +306,9 @@ void main() {
   });
 
   group('SyllabusProgressCard._loadProgress subject scoping', () {
+    final topicRepo = _FakeTopicRepository(_seedTopics());
+    final masteryRepo = _FakeMasteryGraphRepository(_seedMasteryStates());
+
     testWidgets(
         'counts only this subject\'s mastered topics so progress never exceeds 100%',
         (tester) async {
@@ -357,6 +316,8 @@ void main() {
         SyllabusProgressCard(
           studentId: 'student-1',
           goal: goal,
+          topicRepository: topicRepo,
+          masteryGraphRepository: masteryRepo,
         ),
       ));
       await tester.pumpAndSettle();
@@ -383,6 +344,8 @@ void main() {
             subjectId: 'chem-101',
             subjectTitle: 'Chemistry',
           ),
+          topicRepository: topicRepo,
+          masteryGraphRepository: masteryRepo,
         ),
       ));
       await tester.pumpAndSettle();
@@ -404,6 +367,8 @@ void main() {
         SyllabusProgressCard(
           studentId: 'student-2',
           goal: goal,
+          topicRepository: topicRepo,
+          masteryGraphRepository: masteryRepo,
         ),
       ));
       await tester.pumpAndSettle();
@@ -414,6 +379,35 @@ void main() {
       expect(find.text('100%'), findsNothing);
     });
   });
+}
+
+class _FakeTopicRepository extends TopicRepository {
+  _FakeTopicRepository(this._topics);
+
+  final List<Topic> _topics;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.success(_topics.where((t) => t.subjectId == subjectId).toList());
+}
+
+class _FakeMasteryGraphRepository extends MasteryGraphRepository {
+  _FakeMasteryGraphRepository(this._states);
+
+  final List<MasteryState> _states;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllMasteryStates(
+    String studentId, {
+    String? subjectId,
+  }) async =>
+      Result.success(_states.where((s) => s.studentId == studentId).toList());
 }
 
 List<Topic> _seedTopics() {

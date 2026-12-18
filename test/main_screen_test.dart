@@ -378,7 +378,8 @@ Widget _buildTestApp({
       ),
       mentorModelIdProvider.overrideWithValue('test-model'),
       settingsProvider.overrideWith(
-        (ref) => SettingsController(settingsRepository ?? SettingsRepository()),
+        (ref) =>
+            SettingsController(settingsRepository ?? _FakeSettingsRepository()),
       ),
     ],
     child: MaterialApp(
@@ -994,7 +995,7 @@ void main() {
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
             ],
             child: StudyKingApp(
@@ -1056,7 +1057,7 @@ void main() {
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
             ],
             child: StudyKingApp(

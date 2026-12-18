@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -310,6 +311,39 @@ class _DelayedStartService extends FakeStudyTimerService {
   }
 }
 
+/// Lets `startSession` take ownership of a session, then keeps its
+/// future pending until [gate] completes, so a test can unmount the
+/// screen while the start is in flight (#2377).
+class _GatedStartSessionService extends FakeStudyTimerService {
+  final Completer<void> gate = Completer<void>();
+  int cancelCallCount = 0;
+
+  @override
+  Future<Result<Session>> startSession({
+    required int plannedDurationMinutes,
+    SessionType type = SessionType.focus,
+    String? studentId,
+    String? subjectId,
+    String? topicId,
+  }) async {
+    final result = await super.startSession(
+      plannedDurationMinutes: plannedDurationMinutes,
+      type: type,
+      studentId: studentId,
+      subjectId: subjectId,
+      topicId: topicId,
+    );
+    await gate.future;
+    return result;
+  }
+
+  @override
+  Future<Result<Session>> cancelSession() async {
+    cancelCallCount++;
+    return super.cancelSession();
+  }
+}
+
 class _MidSessionCapService extends FakeStudyTimerService {
   final List<void Function(int elapsedMs)> tickCallbacks = [];
 
@@ -327,6 +361,33 @@ class _MidSessionCapService extends FakeStudyTimerService {
   @override
   Future<Result<bool>> isDailyCapExceededMidSession() async =>
       Result.success(true);
+}
+
+/// Mid-session cap read fails (#1288): the screen must fail closed
+/// instead of treating the failure as "no cap".
+class _FailingMidSessionCapService extends FakeStudyTimerService {
+  final List<void Function(int elapsedMs)> tickCallbacks = [];
+  bool failRead = true;
+  bool exceeded = false;
+  int midSessionReadCount = 0;
+
+  @override
+  void addOnTick(void Function(int elapsedMs) callback) {
+    tickCallbacks.add(callback);
+  }
+
+  void emitTick(int elapsedMs) {
+    for (final cb in List.of(tickCallbacks)) {
+      cb(elapsedMs);
+    }
+  }
+
+  @override
+  Future<Result<bool>> isDailyCapExceededMidSession() async {
+    midSessionReadCount++;
+    if (failRead) return Result.failure('mid cap read failed');
+    return Result.success(exceeded);
+  }
 }
 
 /// Mid-session cap check stays in flight until [capCompleter] completes,
@@ -374,6 +435,41 @@ class _FakeCapFailureService extends FakeStudyTimerService {
       fallbackFails
           ? Result.failure('cap check failed')
           : Result.success(false);
+
+  @override
+  Future<Result<Session>> startSession({
+    required int plannedDurationMinutes,
+    SessionType type = SessionType.focus,
+    String? studentId,
+    String? subjectId,
+    String? topicId,
+  }) {
+    startCallCount++;
+    return super.startSession(
+      plannedDurationMinutes: plannedDurationMinutes,
+      type: type,
+      studentId: studentId,
+      subjectId: subjectId,
+      topicId: topicId,
+    );
+  }
+}
+
+/// Remaining-cap read fails (#1288): start must be blocked when the
+/// isDailyCapReached fallback fails too.
+class _FakeRemainingCapFailureService extends FakeStudyTimerService {
+  int startCallCount = 0;
+
+  @override
+  Future<Result<int>> getDailyCapMinutes() async => Result.success(60);
+
+  @override
+  Future<Result<int>> getRemainingDailyCapMinutes() async =>
+      Result.failure('remaining read failed');
+
+  @override
+  Future<Result<bool>> isDailyCapReached(int additionalMinutes) async =>
+      Result.failure('cap check failed');
 
   @override
   Future<Result<Session>> startSession({
@@ -472,6 +568,76 @@ class _FakeStatsService extends FakeStudyTimerService {
   }
 }
 
+/// Active session whose background completion fails to save, so a
+/// discarded Result would leave the user uninformed (#1623).
+class _BackgroundCompleteFailureService extends FakeStudyTimerService {
+  final List<void Function(int elapsedMs)> tickCallbacks = [];
+  int completeCallCount = 0;
+
+  @override
+  bool get hasActiveSession => true;
+
+  @override
+  Session? get currentSession => Session(
+        id: 'bg_session',
+        studentId: '',
+        type: SessionType.focus,
+        startTime: DateTime.now(),
+        plannedDurationMinutes: 25,
+      );
+
+  @override
+  int get elapsedMs => 1500000;
+
+  @override
+  void addOnTick(void Function(int elapsedMs) callback) {
+    tickCallbacks.add(callback);
+  }
+
+  void emitTick(int elapsedMs) {
+    for (final cb in List.of(tickCallbacks)) {
+      cb(elapsedMs);
+    }
+  }
+
+  @override
+  Result<void> reconcileElapsedMs(int expectedMs) => Result.success(null);
+
+  @override
+  Future<Result<bool>> isDailyCapExceededMidSession() async =>
+      Result.success(false);
+
+  @override
+  Future<Result<Session>> completeSession() async {
+    completeCallCount++;
+    return Result.failure('save failed');
+  }
+}
+
+/// Records every snackbar the screen surfaces through the messenger.
+class _RecordingScaffoldMessenger extends ScaffoldMessenger {
+  const _RecordingScaffoldMessenger({required super.child});
+
+  @override
+  ScaffoldMessengerState createState() => _RecordingScaffoldMessengerState();
+}
+
+class _RecordingScaffoldMessengerState extends ScaffoldMessengerState {
+  final List<SnackBar> shownSnackBars = [];
+
+  @override
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showSnackBar(
+    SnackBar snackBar, {
+    AnimationStyle? snackBarAnimationStyle,
+  }) {
+    shownSnackBars.add(snackBar);
+    return super.showSnackBar(
+      snackBar,
+      snackBarAnimationStyle: snackBarAnimationStyle,
+    );
+  }
+}
+
 class _FakeBadgeService extends BadgeService {
   _FakeBadgeService() : super();
 
@@ -506,6 +672,30 @@ class _FakeSettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async => Result.success(null);
+}
+
+/// Settings repository whose writes always fail, either as a failed
+/// [Result] or as an async throw, for the first-focus-visit tests
+/// (#1571, #2020).
+class _FailingSettingsRepository extends SettingsRepository {
+  final SettingsBox _box;
+  final bool throwOnUpdate;
+  int updateAttempts = 0;
+
+  _FailingSettingsRepository({SettingsBox? box, this.throwOnUpdate = false})
+      : _box = box ?? SettingsBox(firstFocusVisit: true);
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(_box);
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    updateAttempts++;
+    if (throwOnUpdate) {
+      throw Exception('settings write failed');
+    }
+    return Result.failure('settings write failed');
+  }
 }
 
 class _FakeMasteryGraphService extends MasteryGraphService {
@@ -550,6 +740,17 @@ Future<void> _scrollTap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pump(const Duration(milliseconds: 100));
   await tester.tap(finder);
+}
+
+/// Hosts [top] as a second route inside a nested [Navigator], so a pop
+/// actually removes it (unlike the single-route `home:` of [_wrapApp]).
+Widget _stackedNavigator(Widget top) {
+  return Navigator(
+    onGenerateInitialRoutes: (navigator, initialRoute) => [
+      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('root'))),
+      MaterialPageRoute<void>(builder: (_) => top),
+    ],
+  );
 }
 
 Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver}) {
@@ -1268,6 +1469,99 @@ void main() {
       expect(find.text('Daily Cap Warning'), findsNothing);
     });
 
+    testWidgets('back during an in-flight start is blocked (#2377)',
+        (tester) async {
+      final capCompleter = Completer<Result<int>>();
+      final service = _DelayedStartService(capCompleter: capCompleter);
+      await tester.pumpWidget(_wrapApp(
+        _stackedNavigator(const FocusTimerScreen()),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      expect(service.startCallCount, 0);
+
+      // Back while the cap read is still pending must not pop the route.
+      final navigator =
+          Navigator.of(tester.element(find.byType(FocusTimerScreen)));
+      await navigator.maybePop();
+      await tester.pump();
+      // Give a possible pop transition time to finish, so a pop is not
+      // mistaken for a still-animating route.
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byType(FocusTimerScreen), findsOneWidget);
+      expect(find.text('End focus session?'), findsNothing);
+
+      capCompleter.complete(Result.success(0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The start completed on the still-mounted screen instead of
+      // ticking behind a popped route.
+      expect(service.startCallCount, 1);
+      expect(find.text('Pause'), findsOneWidget);
+    });
+
+    testWidgets(
+        'no session starts when the screen is gone before the cap read returns (#2377)',
+        (tester) async {
+      final capCompleter = Completer<Result<int>>();
+      final service = _DelayedStartService(capCompleter: capCompleter);
+      await tester.pumpWidget(
+          _wrapApp(const FocusTimerScreen(), serviceOverride: service));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+
+      // The screen is torn down while the start still awaits the cap.
+      await tester.pumpWidget(const SizedBox());
+
+      capCompleter.complete(Result.success(0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.startCallCount, 0);
+      expect(service.hasActiveSession, isFalse);
+    });
+
+    testWidgets('a session started while the screen is gone is cancelled (#2377)',
+        (tester) async {
+      final service = _GatedStartSessionService();
+      await tester.pumpWidget(
+          _wrapApp(const FocusTimerScreen(), serviceOverride: service));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      // startSession already owns a ticking session, its future is gated.
+      expect(service.hasActiveSession, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      service.gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.cancelCallCount, 1);
+      expect(service.hasActiveSession, isFalse);
+    });
+
     testWidgets('mid-session cap dialog does not stack on later ticks (#768)',
         (tester) async {
       final observer = TestNavigatorObserver();
@@ -1316,6 +1610,51 @@ void main() {
 
       expect(find.text('Daily Limit Reached'), findsNothing);
       expect(service.hasActiveSession, isFalse);
+    });
+
+    testWidgets('mid-session cap dialog can fire in two consecutive sessions (#1561)',
+        (tester) async {
+      final service = _MidSessionCapService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // First session: the first minute tick opens the dialog.
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
+
+      // Dismiss, finish the session and skip the break.
+      await tester.tap(find.text('Continue Anyway'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.text('Skip'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Focus for 25 minutes'), findsOneWidget);
+
+      // Second session: elapsed restarts at 0, so the stale checkpoint
+      // from the first session must not swallow the guard's minute tick.
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
     });
 
     testWidgets('no cap dialog when session ends while cap check is in flight (#1076)',
@@ -1400,6 +1739,86 @@ void main() {
       // The stale End action must not complete() a second time.
       expect(service.completeCallCount, 1);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'mid-session cap read failure fails closed with an error dialog (#1288)',
+        (tester) async {
+      _installLogCapture();
+      final service = _FailingMidSessionCapService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // The failure is surfaced, not flattened into "no cap".
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Daily Limit Reached'), findsNothing);
+
+      // Ending the session from the failure dialog still works.
+      await tester.tap(find.widgetWithText(TextButton, 'End Session'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Something went wrong'), findsNothing);
+      expect(service.hasActiveSession, isFalse);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') &&
+            l.contains('Failed to check mid-session daily cap')),
+        isTrue,
+        reason: 'captured logs: $_capturedLogs',
+      );
+      _uninstallLogCapture();
+    });
+
+    testWidgets('mid-session cap read failure retry re-runs the check (#1288)',
+        (tester) async {
+      final service = _FailingMidSessionCapService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Something went wrong'), findsOneWidget);
+
+      // The next read succeeds and reports the cap exceeded.
+      service.failRead = false;
+      service.exceeded = true;
+      await tester.tap(find.widgetWithText(FilledButton, 'Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Something went wrong'), findsNothing);
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
+      expect(service.midSessionReadCount, 2);
     });
 
     testWidgets('shows error snackbar when start fails (#1759)', (tester) async {
@@ -1496,6 +1915,38 @@ void main() {
             l.contains('Failed to check daily cap') &&
             l.contains('cap check failed')),
         isTrue,
+      );
+    });
+
+    testWidgets('remaining-cap failure with failing fallback blocks start (#1288)',
+        (tester) async {
+      _installLogCapture();
+      final service = _FakeRemainingCapFailureService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      _uninstallLogCapture();
+      expect(service.startCallCount, 0);
+      expect(find.text('Pause'), findsNothing);
+      expect(find.text('Error starting session: cap check failed'), findsOneWidget);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') &&
+            l.contains('Failed to read remaining daily cap')),
+        isTrue,
+        reason: 'captured logs: $_capturedLogs',
       );
     });
 
@@ -1596,6 +2047,54 @@ void main() {
       expect(find.text('2h 0m 0s'), findsNothing);
     });
 
+    testWidgets(
+        'failed background completion surfaces the save error (#1623)',
+        (tester) async {
+      final service = _BackgroundCompleteFailureService();
+      await tester.pumpWidget(_wrapApp(
+        const _RecordingScaffoldMessenger(child: FocusTimerScreen()),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final messenger = tester.state<_RecordingScaffoldMessengerState>(
+        find.byType(_RecordingScaffoldMessenger),
+      );
+
+      service.emitTick(1000);
+      await tester.pump();
+
+      // The reconcile gate compares DateTime.now() with the last tick's
+      // wall clock, so real time must pass before the lifecycle resume.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 2100)),
+      );
+
+      for (final state in [
+        'AppLifecycleState.paused',
+        'AppLifecycleState.resumed',
+      ]) {
+        tester.binding.channelBuffers.push(
+          SystemChannels.lifecycle.name,
+          SystemChannels.lifecycle.codec.encodeMessage(state),
+          (_) {},
+        );
+      }
+      // Lifecycle messages are dispatched from the root zone, so the
+      // completion continuation lands in the real microtask queue: give
+      // the real event loop a turn before pumping the resulting frame.
+      await tester.runAsync(() async {});
+      await tester.pump();
+      await tester.pump();
+
+      expect(service.completeCallCount, 1);
+      expect(messenger.shownSnackBars, hasLength(1));
+      final content = messenger.shownSnackBars.single.content;
+      expect(content, isA<Text>());
+      expect((content as Text).data, 'Failed to save session: save failed');
+    });
+
     testWidgets('navigator observes no pops initially', (tester) async {
       final observer = TestNavigatorObserver();
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen(), navigatorObserver: observer);
@@ -1614,12 +2113,63 @@ void main() {
     });
   });
 
+  group('FocusTimerScreen - first focus visit flag (#1571, #2020)', () {
+    testWidgets('failed flag write is logged and the onboarding card stays',
+        (tester) async {
+      _installLogCapture();
+      final settingsRepo = _FailingSettingsRepository(
+        box: SettingsBox(firstFocusVisit: true),
+      );
+      await tester.pumpWidget(
+          _buildTestApp(const FocusTimerScreen(), settingsRepo: settingsRepo));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      _uninstallLogCapture();
+
+      // The write was attempted exactly once and its failure is visible:
+      // the flag stays true (so it retries next launch) and the card is
+      // still shown for this visit instead of the failure being silent.
+      expect(settingsRepo.updateAttempts, 1);
+      expect(find.text('Got it'), findsOneWidget);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') &&
+            l.contains('first focus visit') &&
+            l.contains('settings write failed')),
+        isTrue,
+        reason: 'captured logs: $_capturedLogs',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('throwing flag write leaks no unhandled async error',
+        (tester) async {
+      _installLogCapture();
+      final settingsRepo = _FailingSettingsRepository(throwOnUpdate: true);
+      await tester.pumpWidget(
+          _buildTestApp(const FocusTimerScreen(), settingsRepo: settingsRepo));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      _uninstallLogCapture();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Got it'), findsOneWidget);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') && l.contains('first focus visit')),
+        isTrue,
+        reason: 'captured logs: $_capturedLogs',
+      );
+    });
+  });
+
   group('FocusTimerScreen - post-await dispose guards', () {
     setUp(() {
       final binding = TestWidgetsFlutterBinding.ensureInitialized();
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(800, 2000);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets(

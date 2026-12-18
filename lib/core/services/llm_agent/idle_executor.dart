@@ -14,6 +14,7 @@ import 'package:studyking/core/services/prep_budget.dart'
     show PrepBudget, PrepBudgetService, PrepCategory, PrepReservation;
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/services/init_gate.dart';
 
 /// Rebuilds the executable closure for an [IdleTask] that was restored from
 /// persistence without one.
@@ -214,7 +215,7 @@ class IdleTask {
       );
 }
 
-class IdleExecutor {
+class IdleExecutor with InitGate {
   static final Logger _logger = const Logger('IdleExecutor');
   final LlmTaskManager? _llmTaskManager;
   final SystemMonitorService? _systemMonitor;
@@ -292,9 +293,6 @@ class IdleExecutor {
 
   // --- Hive persistence (Vision Next-Term §4.2: queue survives termination) ---
   Box? _box;
-  // In-flight init future: lets tests await the fire-and-forget init() that
-  // owning providers/factories invoke. Null until the first init() call.
-  Future<void>? _initFuture;
   // True once the in-flight init has finished (successfully or not).
   // enqueue/execution only await the init future while it is still pending
   // (issue #894), so the common no-init / init-done paths keep their
@@ -314,7 +312,7 @@ class IdleExecutor {
   /// production code rather than by an explicit test-side init() call.
   /// Resolves immediately (as a completed future) if init() was never called.
   @visibleForTesting
-  Future<void> get initComplete => _initFuture ?? Future.value();
+  Future<void> get initComplete => ready;
 
   /// Whether the background polling timer spawned by [startIdleMonitoring] is
   /// currently live. True between [startIdleMonitoring] and [stopIdleMonitoring];
@@ -357,21 +355,23 @@ class IdleExecutor {
   /// runs without Hive), the failure is logged and persistence is disabled for
   /// this instance rather than propagating. Idempotent: concurrent/retry calls
   /// share the same in-flight future (see [initComplete]).
-  Future<void> init() {
-    _initFuture ??= _doInit();
-    return _initFuture!;
-  }
+  Future<void> init() => initOnce(_doInit);
+
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'IdleExecutor';
+
+  @override
+  String get initFailureMessage =>
+      'IdleExecutor.init could not open the idle-tasks box; '
+      'persistence disabled for this instance';
 
   Future<void> _doInit() async {
     try {
       _box = await HiveInitializer.box<dynamic>(HiveBoxNames.idleTasks);
       _loadFromBox();
-    } catch (e) {
-      _logger.w(
-        'IdleExecutor.init could not open the idle-tasks box; '
-        'persistence disabled for this instance',
-        e,
-      );
     } finally {
       _initDone = true;
     }
@@ -521,6 +521,43 @@ class IdleExecutor {
   /// No-op while another task is executing (the poll will pick it up).
   Future<void> retryDeferredNow() => _tryExecuteNext();
 
+  /// Re-queues the idle task that produced [task] after a portal Retry.
+  ///
+  /// Registered as [LlmTaskManager.onRetry] by the app-wide executor provider
+  /// (#2127): a retried prep task must actually run again, instead of the
+  /// manager creating a fresh `queued` [LlmTask] that no component ever
+  /// starts. The owning idle task is found through [LlmTask.sourceId], which
+  /// [_tryExecuteNext] stamps when it creates the parent task. Unknown or
+  /// already-evicted owners are logged and ignored - a retry never guesses.
+  Future<void> retryOwnedTask(LlmTask task) async {
+    final sourceId = task.sourceId;
+    if (sourceId == null) {
+      _logger.w(
+        'Retry requested for "${task.description}" but no idle task owns it; '
+        'ignoring',
+      );
+      return;
+    }
+    final index = _queue.indexWhere((t) => t.id == sourceId);
+    if (index == -1) {
+      _logger.w(
+        'Retry requested for idle task "$sourceId" but it is no longer '
+        'queued; ignoring',
+      );
+      return;
+    }
+    final idleTask = _queue[index];
+    idleTask
+      ..isCompleted = false
+      ..isRunning = false
+      ..error = null
+      ..deferredReason = null;
+    _logger.d('Re-queued idle task "$sourceId" after portal retry');
+    _persist();
+    _notify();
+    await _tryExecuteNext();
+  }
+
   /// Records that [task] is deferred and why, notifying portal listeners only
   /// when the reason actually changes (the poll re-runs gates every 30s).
   void _markDeferred(IdleTask task, PrepDeferralReason reason) {
@@ -551,8 +588,7 @@ class IdleExecutor {
     // restore before touching the queue so this task cannot be wiped (or
     // overtaken) by it (issue #894). No-op when init was never called or
     // has already finished.
-    final pendingInit = _initFuture;
-    if (pendingInit != null && !_initDone) await pendingInit;
+    if (initStarted && !_initDone) await ready;
     final id = 'idle_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _queue.add(IdleTask(
       id: id,
@@ -584,8 +620,7 @@ class IdleExecutor {
   }) async {
     // Same init-pending guard as [enqueue] (issue #894): never touch the
     // queue while the restore is still in flight.
-    final pendingInit = _initFuture;
-    if (pendingInit != null && !_initDone) await pendingInit;
+    if (initStarted && !_initDone) await ready;
     final id = 'idle_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _queue.add(IdleTask(
       id: id,
@@ -619,8 +654,7 @@ class IdleExecutor {
     // (older) tasks must enter the queue before anything is picked, so
     // FIFO order is preserved (issue #894). No-op once init has finished
     // or was never called.
-    final pendingInit = _initFuture;
-    if (pendingInit != null && !_initDone) await pendingInit;
+    if (initStarted && !_initDone) await ready;
     if (_disposed || _isExecuting) return;
     final next = _queue.where((t) => !t.isCompleted && !t.isRunning).firstOrNull;
     if (next == null) return;
@@ -663,12 +697,9 @@ class IdleExecutor {
     final subjectId = next.subjectId;
     bool? subjectBlocked;
     if (subjectId != null) {
-      PreparationGate? effectiveGate = _preparationGate;
-      // Also check the static reference — tests that install a hand-built
-      // gate via PreparationGate.current will have it picked up here.
-      effectiveGate ??= PreparationGate.current;
-      if (effectiveGate != null) {
-        subjectBlocked = !effectiveGate.currentState.isPrepEnabledForSubject(subjectId);
+      final gate = _preparationGate;
+      if (gate != null) {
+        subjectBlocked = !gate.currentState.isPrepEnabledForSubject(subjectId);
       } else {
         subjectBlocked =
             _isPrepEnabledForSubject != null && !_isPrepEnabledForSubject(subjectId);
@@ -780,6 +811,10 @@ class IdleExecutor {
           // the task-manager portal needs it to tell students WHAT the off-period
           // prep is doing, not just that a "background/background" job is running.
           description: next.description,
+          // Ownership link for portal Retry (#2127): the handler registered
+          // on the manager re-enqueues this exact idle task instead of
+          // queueing a dead LlmTask nobody starts.
+          sourceId: next.id,
         ) ??
         '';
     if (taskId.isNotEmpty) manager?.startTask(taskId);
@@ -833,22 +868,17 @@ class IdleExecutor {
       // foreground work that merely overlapped the run (issue #575).
       var totalTokens = 0;
       var totalCost = 0.0;
-      // Track whether any of THIS run's per-call LlmTasks already recorded on
-      // the meter under a PrepCategory key. If so, those tokens are already
-      // attributed on the meter and the aggregate bridge must NOT re-record
-      // them - that would double-count the same physical tokens on the shared
-      // LlmUsageMeter, inflating totalPrepTokens() and burning per-category
-      // caps at 2x the real rate (Issue: idle-executor-aggregate-double-counts-meter).
-      var perCallHasPrepCategory = false;
+      var childInputTokens = 0;
+      var childOutputTokens = 0;
+      final childTaskIds = <String>[];
       if (manager != null) {
         for (final t in manager.tasks) {
           if (t.id == taskId || t.sessionId != attributionId) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
-          if (t.taskType != null &&
-              PrepCategory.values.any((c) => c.taskTypeKey == t.taskType)) {
-            perCallHasPrepCategory = true;
-          }
+          childInputTokens += t.inputTokens;
+          childOutputTokens += t.outputTokens;
+          childTaskIds.add(t.id);
         }
       }
       if (taskId.isNotEmpty) {
@@ -860,28 +890,46 @@ class IdleExecutor {
           tokensUsed: totalTokens,
           estimatedCost: totalCost,
         );
-        // Bridge the parent task's feature/taskType onto the LlmUsageMeter so
-        // PrepBudgetService can attribute the spend under the correct prep
-        // category (Vision Next-Term §4.2). This is ONLY needed when per-call
-        // recordings did NOT already cover the tokens under a PrepCategory key
-        // - e.g. pipeline internal calls using non-prep features that resolve
-        // to classification/generation/summarization. When per-call recordings
-        // already used a PrepCategory key (e.g. 'pdf_ingestion' via the
-        // taskType override in chat()), re-recording would double-count the
-        // same physical tokens. Only recorded when tokens were actually
-        // consumed AND the aggregate is not redundant.
-        if (_usageMeter != null &&
-            totalTokens > 0 &&
-            !perCallHasPrepCategory) {
-          final inputTokens = totalTokens ~/ 2;
-          _usageMeter.recordUsage(
-            id: '${taskId}_aggregate_${DateTime.now().millisecondsSinceEpoch}',
-            feature: next.feature ?? 'idle_executor',
-            modelId: 'background',
-            inputTokens: inputTokens,
-            outputTokens: totalTokens - inputTokens,
-            taskType: next.taskType ?? LlmTaskType.background.name,
+        final meter = _usageMeter;
+        if (meter != null && totalTokens > 0) {
+          final prepTaskType = next.taskType ?? LlmTaskType.background.name;
+          // Bridge the parent task's category onto the LlmUsageMeter so
+          // PrepBudgetService attributes the spend to the correct prep
+          // category (Vision Next-Term §4.2) by CORRECTING the already
+          // recorded physical entries - never by recording the same tokens a
+          // second time, which inflated totalPrepTokens() and burned
+          // per-category caps at 2x the real rate (#1289). Entries are
+          // matched by the id they share with their LlmTask (or by the run's
+          // attribution session); entries that already landed in a prep
+          // category keep their more specific attribution.
+          final meteredTokens = meter.reattributeUsageTaskType(
+            taskType: prepTaskType,
+            ids: childTaskIds,
+            sessionId: attributionId,
+            keepTaskTypes: {
+              for (final category in PrepCategory.values)
+                category.taskTypeKey,
+            },
           );
+          final unmeteredTokens = totalTokens - meteredTokens;
+          if (unmeteredTokens > 0) {
+            // Tokens that never reached the meter at all are recorded
+            // exactly once, with the real input/output split summed from
+            // this run's per-call LlmTasks when they carry one - never the
+            // fabricated 50/50 split (#1289).
+            final splitTotal = childInputTokens + childOutputTokens;
+            final inputTokens = splitTotal > 0
+                ? (childInputTokens * unmeteredTokens / splitTotal).round()
+                : unmeteredTokens;
+            meter.recordUsage(
+              id: '${taskId}_aggregate_${DateTime.now().millisecondsSinceEpoch}',
+              feature: next.feature ?? 'idle_executor',
+              modelId: 'background',
+              inputTokens: inputTokens,
+              outputTokens: unmeteredTokens - inputTokens,
+              taskType: prepTaskType,
+            );
+          }
         }
       }
       _persist();

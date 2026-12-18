@@ -3,6 +3,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
@@ -107,14 +108,47 @@ class _FakeAttemptRepository extends AttemptRepository {
 
 class _FakeMasteryGraphService extends MasteryGraphService {
   final List<MasteryState> _weakTopics;
+  final Map<String, List<QuestionMasteryState>> dueByStudent;
+  bool failDueLookup = false;
 
-  _FakeMasteryGraphService({List<MasteryState>? weakTopics})
-      : _weakTopics = weakTopics ?? [];
+  _FakeMasteryGraphService({
+    List<MasteryState>? weakTopics,
+    Map<String, List<QuestionMasteryState>>? dueByStudent,
+  })  : _weakTopics = weakTopics ?? [],
+        dueByStudent = dueByStudent ?? {};
+
+  void addDue(String studentId, QuestionMasteryState state) {
+    (dueByStudent[studentId] ??= []).add(state);
+  }
+
+  @override
+  Future<Result<List<QuestionMasteryState>>> getQuestionsDueForReview(
+    String studentId, {
+    DateTime? asOf,
+  }) async {
+    if (failDueLookup) return Result.failure('due lookup failed');
+    return Result.success(List.from(dueByStudent[studentId] ?? const []));
+  }
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
     return Result.success(List.from(_weakTopics));
   }
+}
+
+QuestionMasteryState _masteryDue(
+  String studentId,
+  String questionId, {
+  DateTime? nextReview,
+  double reviewUrgency = 1.0,
+}) {
+  return QuestionMasteryState(
+    studentId: studentId,
+    questionId: questionId,
+    lastAttempt: DateTime.now(),
+    nextReview: nextReview ?? DateTime.now().subtract(const Duration(hours: 1)),
+    reviewUrgency: reviewUrgency,
+  );
 }
 
 Question _q({
@@ -171,6 +205,7 @@ void main() {
           difficulty: 1, subjectId: 'sub-1', topicId: 't-1',
           nextReview: now.add(const Duration(days: 1)),
         ));
+        fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'q1'));
 
         final result = await service.getDueQuestions(studentId: 'student-1');
         expect(result.isSuccess, isTrue);
@@ -207,6 +242,8 @@ void main() {
           difficulty: 1, subjectId: 'physics', topicId: 't-1',
           nextReview: now.subtract(const Duration(hours: 1)),
         ));
+        fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'q1'));
+        fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'q2'));
 
         final result = await service.getDueQuestions(
           studentId: 'student-1',
@@ -227,6 +264,7 @@ void main() {
             difficulty: 1, subjectId: 'sub-1', topicId: 't-1',
             nextReview: now.subtract(const Duration(hours: 1)),
           ));
+          fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'q$i'));
         }
 
         final result = await service.getDueQuestions(
@@ -255,6 +293,8 @@ void main() {
         fakeMasteryGraphService = _FakeMasteryGraphService(
           weakTopics: [MasteryState(topicId: 'weak-topic', studentId: 'student-1', lastAttempt: DateTime.now(), lastUpdated: DateTime.now())],
         );
+        fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'q1'));
+        fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'q2'));
         final fakeSr = _FakeSpacedRepetitionService(questionRepo: fakeQuestionRepo);
         service = FocusPracticeService(
           srService: fakeSr,
@@ -268,6 +308,68 @@ void main() {
 
         expect(questions.length, 2);
         expect(questions[0].topicId, 'weak-topic');
+      });
+
+      // #1369: the due set must come from each student's own mastery state,
+      // never from the global Question.nextReview that any student updates.
+      test("each student's due set is independent of the other's mastery", () async {
+        final now = DateTime.now();
+        final past = now.subtract(const Duration(hours: 1));
+        fakeQuestionRepo.seed(_q(
+          id: 'q1', text: 'Q1', type: QuestionType.typedAnswer,
+          difficulty: 1, subjectId: 'sub-1', topicId: 't-1', nextReview: past,
+        ));
+        fakeQuestionRepo.seed(_q(
+          id: 'q2', text: 'Q2', type: QuestionType.typedAnswer,
+          difficulty: 1, subjectId: 'sub-1', topicId: 't-1', nextReview: past,
+        ));
+        fakeMasteryGraphService.addDue('student-a', _masteryDue('student-a', 'q1'));
+        fakeMasteryGraphService.addDue('student-b', _masteryDue('student-b', 'q2'));
+
+        final resultA = await service.getDueQuestions(studentId: 'student-a');
+        final resultB = await service.getDueQuestions(studentId: 'student-b');
+
+        expect(resultA.data!.map((q) => q.id), ['q1']);
+        expect(resultB.data!.map((q) => q.id), ['q2']);
+      });
+
+      test('orders due questions most-overdue first', () async {
+        final now = DateTime.now();
+        fakeQuestionRepo.seed(_q(
+          id: 'later', text: 'Later', type: QuestionType.typedAnswer,
+          difficulty: 1, subjectId: 'sub-1', topicId: 't-1', nextReview: now,
+        ));
+        fakeQuestionRepo.seed(_q(
+          id: 'earlier', text: 'Earlier', type: QuestionType.typedAnswer,
+          difficulty: 1, subjectId: 'sub-1', topicId: 't-1', nextReview: now,
+        ));
+        fakeMasteryGraphService.addDue(
+          'student-1',
+          _masteryDue('student-1', 'later', nextReview: now.subtract(const Duration(minutes: 5))),
+        );
+        fakeMasteryGraphService.addDue(
+          'student-1',
+          _masteryDue('student-1', 'earlier', nextReview: now.subtract(const Duration(hours: 2))),
+        );
+
+        final result = await service.getDueQuestions(studentId: 'student-1');
+
+        expect(result.data!.map((q) => q.id), ['earlier', 'later']);
+      });
+
+      test('falls back to the global queue when the per-student lookup fails', () async {
+        final now = DateTime.now();
+        fakeQuestionRepo.seed(_q(
+          id: 'q1', text: 'Due Q', type: QuestionType.typedAnswer,
+          difficulty: 1, subjectId: 'sub-1', topicId: 't-1',
+          nextReview: now.subtract(const Duration(hours: 1)),
+        ));
+        fakeMasteryGraphService.failDueLookup = true;
+
+        final result = await service.getDueQuestions(studentId: 'student-1');
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((q) => q.id), ['q1']);
       });
 
       test('returns empty list when repository throws', () async {
@@ -413,6 +515,7 @@ void main() {
           difficulty: 1, subjectId: 'sub-1', topicId: 't-1',
           nextReview: now.subtract(const Duration(hours: 1)),
         ));
+        fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'q1'));
 
         final result = await service.getQuestionsForSessionType(
           sessionType: FocusSessionType.freeFocus,
@@ -431,6 +534,7 @@ void main() {
           difficulty: 1, subjectId: 'sub-1', topicId: 't-1',
           nextReview: now.subtract(const Duration(hours: 1)),
         ));
+        fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'q1'));
 
         final result = await service.getQuestionsForSessionType(
           sessionType: FocusSessionType.spacedRepetition,
@@ -484,6 +588,7 @@ void main() {
             difficulty: 1, subjectId: 'sub-1', topicId: 't-other',
             nextReview: past,
           ));
+          fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'other$i', nextReview: past));
         }
         for (var i = 0; i < 3; i++) {
           fakeQuestionRepo.seed(_q(
@@ -491,6 +596,7 @@ void main() {
             difficulty: 1, subjectId: 'sub-1', topicId: 't-target',
             nextReview: past,
           ));
+          fakeMasteryGraphService.addDue('student-1', _masteryDue('student-1', 'target$i', nextReview: past));
         }
 
         final result = await service.getQuestionsForSessionType(

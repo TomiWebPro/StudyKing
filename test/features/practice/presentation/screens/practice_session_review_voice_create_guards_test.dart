@@ -227,8 +227,11 @@ void main() {
       await tester.tapAt(const Offset(20, 20));
       await tester.pumpAndSettle();
 
-      expect(find.text(_l10n.reviewMistakes), findsNothing);
-      expect(find.text('Open Session'), findsOneWidget);
+      // #2565: a session with mistakes finalises in place and shows the
+      // results screen; it must not pop back to the caller.
+      expect(find.byType(MistakeReviewWidget), findsNothing);
+      expect(find.text(_l10n.practiceComplete), findsOneWidget);
+      expect(find.text('Open Session'), findsNothing);
       expect(sessionRepo.sessions, hasLength(1));
     });
   });
@@ -453,6 +456,49 @@ void main() {
         expect(submit.onPressed, isNull);
       },
     );
+  });
+
+  group('voice cleanup on dispose (#2107)', () {
+    testWidgets('leaving the screen during capture stops listening', (
+      tester,
+    ) async {
+      final voiceService = _ControllableVoiceService();
+      final questions = [
+        question(
+          id: 'q1',
+          text: 'Only question',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        ),
+      ];
+
+      await tester.pumpWidget(
+        sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: const ['q1'],
+          voiceService: voiceService,
+        ),
+      );
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.mic_none));
+      await tester.pump();
+      expect(voiceService.isListening, isTrue);
+      expect(voiceService.stopCalls, 0);
+
+      // Leave the route while the mic is still open: dispose must stop
+      // the capture, not just the subscription and timeout.
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text(_l10n.exit));
+      await tester.pumpAndSettle();
+
+      expect(voiceService.isListening, isFalse);
+      expect(voiceService.stopCalls, 1);
+      expect(find.text('Open Session'), findsOneWidget);
+    });
   });
 
   group('failed mistake lookup (#1001)', () {
