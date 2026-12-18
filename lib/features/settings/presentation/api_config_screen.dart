@@ -1,5 +1,7 @@
+import 'dart:async' show unawaited;
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -14,7 +16,12 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
+    show
+        backupLlmProviderProvider,
+        backupApiKeyProvider,
+        backupBaseUrlProvider,
+        backupModelProvider,
+        llmHttpClientFactoryProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -57,9 +64,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   List<AiModel> _availableModels = const [];
   bool _isLoadingModels = false;
   String? _modelLoadError;
+  http.Client? _modelsHttpClient;
 
   static final _knownDefaultUrls = [
     ApiConfig.openRouterBaseUrlString,
+    ApiConfig.openCodeGoBaseUrlString,
     ApiConfig.ollamaDefaultUrl,
     ApiConfig.openAIDefaultUrl,
   ];
@@ -68,6 +77,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     switch (provider) {
       case LlmProvider.openRouter:
         return 'OpenRouter';
+      case LlmProvider.openCodeGo:
+        return 'OpenCode Go';
       case LlmProvider.openAI:
         return 'OpenAI';
       case LlmProvider.ollama:
@@ -84,6 +95,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     switch (provider) {
       case LlmProvider.openRouter:
         return ApiConfig.openRouterBaseUrlString;
+      case LlmProvider.openCodeGo:
+        return ApiConfig.openCodeGoBaseUrlString;
       case LlmProvider.ollama:
         return ApiConfig.ollamaDefaultUrl;
       case LlmProvider.openAI:
@@ -97,6 +110,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     switch (provider) {
       case LlmProvider.openRouter:
         return 'sk-or-v1-...';
+      case LlmProvider.openCodeGo:
+        return 'oc_sk_...';
       case LlmProvider.openAI:
         return 'sk-...';
       case LlmProvider.ollama:
@@ -110,6 +125,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     switch (provider) {
       case LlmProvider.openRouter:
         return l10n.apiKeyDescription;
+      case LlmProvider.openCodeGo:
+        return l10n.openCodeGoApiKeyDescription;
       case LlmProvider.openAI:
         return 'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
       case LlmProvider.ollama:
@@ -128,6 +145,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     switch (provider) {
       case LlmProvider.openRouter:
         return l10n.openRouterSetupGuide;
+      case LlmProvider.openCodeGo:
+        return l10n.openCodeGoSetupGuide;
       case LlmProvider.openAI:
         return l10n.openAiSetupGuide;
       case LlmProvider.ollama:
@@ -141,6 +160,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   void initState() {
     super.initState();
     _loadCurrentValues();
+    if (_selectedProvider == LlmProvider.openCodeGo) {
+      unawaited(_loadModels(silent: true));
+    }
     _apiKeyController.addListener(_onFieldChanged);
     _baseUrlController.addListener(_onFieldChanged);
     _backupApiKeyController.addListener(_onFieldChanged);
@@ -150,6 +172,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
   @override
   void dispose() {
+    _modelsHttpClient?.close();
+    _modelsHttpClient = null;
     _apiKeyController.removeListener(_onFieldChanged);
     _baseUrlController.removeListener(_onFieldChanged);
     _backupApiKeyController.removeListener(_onFieldChanged);
@@ -380,10 +404,14 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       final stopwatch = Stopwatch()..start();
       final defaultUrl = switch (provider) {
         LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
+        LlmProvider.openCodeGo => ApiConfig.openCodeGoBaseUrlString,
         LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
         LlmProvider.openAI || LlmProvider.custom => ApiConfig.openAIDefaultUrl,
       };
-      final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
+      final rawEndpoint = baseUrl.isEmpty ? defaultUrl : baseUrl;
+      final endpoint = (provider == LlmProvider.openCodeGo
+              ? ApiConfig.normalizeOpenCodeGoBaseUrl(rawEndpoint)
+              : rawEndpoint)
           .replaceFirst(RegExp(r'/+$'), '');
       // Never send the API key to an endpoint that fails the shared guard.
       // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
@@ -405,6 +433,10 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         headers: {
           'Content-Type': 'application/json',
           if (!isOllama) 'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          if (provider == LlmProvider.openCodeGo) ...{
+            if (!kIsWeb) 'User-Agent': ApiConfig.openCodeGoUserAgent,
+            'x-opencode-session': 'studyking-connection-test',
+          },
         },
         body: jsonEncode({
           'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
@@ -460,33 +492,56 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
-  Future<void> _loadModels() async {
-    final l10n = AppLocalizations.of(context)!;
-    setState(() {
-      _isLoadingModels = true;
-      _modelLoadError = null;
-    });
+  Future<void> _loadModels({bool silent = false}) async {
+    final requestedProvider = _selectedProvider;
+    if (!silent) {
+      setState(() {
+        _isLoadingModels = true;
+        _modelLoadError = null;
+      });
+    }
+    _modelsHttpClient?.close();
+    final client = ref.read(llmHttpClientFactoryProvider)();
+    _modelsHttpClient = client;
     try {
       final service = ModelListingService(
         apiKey: _apiKeyController.text.trim(),
         baseUrl: _baseUrlController.text.trim(),
-        provider: _selectedProvider,
+        httpClient: client,
+        provider: requestedProvider,
       );
-      final result =
-          await service.fetchAvailableModels().timeout(Timeouts.apiCall);
-      if (!mounted) return;
+      final fetchFuture = service.fetchAvailableModels();
+      final result = silent
+          ? await fetchFuture
+          : await fetchFuture.timeout(Timeouts.apiCall);
+      if (!mounted || _selectedProvider != requestedProvider) return;
       if (result.isFailure) {
-        setState(() => _modelLoadError = l10n.somethingWentWrong);
+        if (!silent) {
+          final l10n = AppLocalizations.of(context)!;
+          setState(() => _modelLoadError = l10n.somethingWentWrong);
+        }
         return;
       }
       final models = List<AiModel>.from(result.data ?? [])
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-      setState(() => _availableModels = models);
+      setState(() {
+        _availableModels = models;
+        _modelLoadError = null;
+      });
     } catch (e) {
       _logger.w('Failed to load models', e);
-      if (mounted) setState(() => _modelLoadError = l10n.somethingWentWrong);
+      if (mounted && !silent) {
+        final l10n = AppLocalizations.of(context)!;
+        setState(() => _modelLoadError = l10n.somethingWentWrong);
+      }
     } finally {
-      if (mounted) setState(() => _isLoadingModels = false);
+      if (identical(_modelsHttpClient, client)) {
+        _modelsHttpClient = null;
+      }
+      client.close();
+      if (mounted && !silent) {
+        setState(() => _isLoadingModels = false);
+      }
     }
   }
 
@@ -836,8 +891,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 _baseUrlController.text = _defaultUrlFor(value);
               }
               _availableModels = const [];
+              _modelLoadError = null;
             });
             _updateUnsavedChanges();
+            if (value == LlmProvider.openCodeGo) {
+              unawaited(_loadModels(silent: true));
+            }
           },
         ),
         const SizedBox(height: 8),
@@ -893,9 +952,14 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   Widget _buildModelSelector(AppLocalizations l10n) {
     final theme = Theme.of(context);
     final current = _selectedModel;
+    final fallbackModels =
+        _selectedProvider == LlmProvider.openCodeGo && _availableModels.isEmpty
+            ? openCodeGoCuratedModels
+            : const <String>[];
     final ids = <String>{
       if (current.isNotEmpty) current,
       ..._availableModels.map((m) => m.id),
+      ...fallbackModels,
     }.toList();
 
     return Column(

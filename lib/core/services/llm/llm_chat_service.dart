@@ -2,6 +2,7 @@ import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/utils/logger.dart';
@@ -16,7 +17,7 @@ import '../../../features/settings/data/models/settings_model.dart' show UsageRe
 import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
 
-enum LlmProvider { openRouter, ollama, openAI, custom }
+enum LlmProvider { openRouter, ollama, openAI, openCodeGo, custom }
 
 class LlmConfiguration {
   final LlmProvider provider;
@@ -399,11 +400,42 @@ class LlmService {
   }
 
   String _baseUrl(String defaultUrl) {
-    final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
-    if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
+    final raw = config.baseUrl.isEmpty ? defaultUrl : config.baseUrl;
+    final url = config.provider == LlmProvider.openCodeGo
+        ? ApiConfig.normalizeOpenCodeGoBaseUrl(raw)
+        : raw;
+    if (!isAllowedEndpoint(url, ollama: config.provider == LlmProvider.ollama)) {
       throw const FormatException('Insecure or invalid provider endpoint');
     }
-    return url.replaceFirst(RegExp(r'/+$'),'');
+    return url.replaceFirst(RegExp(r'/+$'), '');
+  }
+
+  String get _openAICompatibleDefaultUrl =>
+      config.provider == LlmProvider.openCodeGo
+          ? ApiConfig.openCodeGoBaseUrlString
+          : ApiConfig.openAIDefaultUrl;
+
+  String get _openAICompatibleLabel =>
+      config.provider == LlmProvider.openCodeGo ? 'OpenCode Go' : 'OpenAI';
+
+  Map<String, String> _openAICompatibleHeaders({
+    String? sessionId,
+    required String feature,
+  }) {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+    };
+    if (config.provider == LlmProvider.openCodeGo) {
+      if (!kIsWeb) {
+        headers['User-Agent'] = ApiConfig.openCodeGoUserAgent;
+      }
+      final sanitizedFeature = feature.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      headers['x-opencode-session'] = (sessionId != null && sessionId.isNotEmpty)
+          ? sessionId
+          : 'studyking-$sanitizedFeature';
+    }
+    return headers;
   }
 
   String get _openRouterUrl => _baseUrl(
@@ -1044,17 +1076,7 @@ class LlmService {
                   imageDataUrl: imageDataUrl,
                 );
               case LlmProvider.openAI:
-                return await _callOpenAI(
-                  message,
-                  modelId,
-                  systemPrompt,
-                  memory: memory,
-                  history: history,
-                  feature: feature,
-                  taskType: taskType,
-                  sessionId: sessionId,
-                  imageDataUrl: imageDataUrl,
-                );
+              case LlmProvider.openCodeGo:
               case LlmProvider.custom:
                 return await _callOpenAI(
                   message,
@@ -1184,16 +1206,7 @@ class LlmService {
                   sessionId: sessionId,
                 );
               case LlmProvider.openAI:
-                return _streamOpenAI(
-                  message,
-                  modelId,
-                  systemPrompt,
-                  memory: memory,
-                  history: history,
-                  feature: feature,
-                  taskType: taskType,
-                  sessionId: sessionId,
-                );
+              case LlmProvider.openCodeGo:
               case LlmProvider.custom:
                 return _streamOpenAI(
                   message,
@@ -2169,7 +2182,7 @@ class LlmService {
       final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
-      final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
+      final baseUrl = _baseUrl(_openAICompatibleDefaultUrl);
       final messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
@@ -2181,10 +2194,10 @@ class LlmService {
         _httpClient
             .post(
               Uri.parse('$baseUrl/chat/completions'),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-              },
+              headers: _openAICompatibleHeaders(
+                sessionId: sessionId,
+                feature: feature,
+              ),
               body: jsonEncode({'model': modelId, 'messages': messages}),
             )
             .timeout(_requestTimeout),
@@ -2224,7 +2237,7 @@ class LlmService {
         }
         return Result.success(content);
       }
-      final errorMsg = _errorForStatusCode(response.statusCode, 'OpenAI');
+      final errorMsg = _errorForStatusCode(response.statusCode, _openAICompatibleLabel);
       // Typed throw keeps 429/5xx + Retry-After visible to the retry loop
       // (#1412).
       throw _ProviderHttpError(
@@ -2279,7 +2292,7 @@ class LlmService {
       final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
-      final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
+      final baseUrl = _baseUrl(_openAICompatibleDefaultUrl);
       messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
@@ -2291,10 +2304,12 @@ class LlmService {
         'POST',
         Uri.parse('$baseUrl/chat/completions'),
       );
-      request.headers.addAll({
-        'Content-Type': 'application/json',
-        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-      });
+      request.headers.addAll(
+        _openAICompatibleHeaders(
+          sessionId: sessionId,
+          feature: feature,
+        ),
+      );
       request.body = jsonEncode({
         'model': modelId,
         'messages': messages,
@@ -2309,7 +2324,7 @@ class LlmService {
       if (streamedResponse.statusCode != 200) {
         final errorMsg = _errorForStatusCode(
           streamedResponse.statusCode,
-          'OpenAI',
+          _openAICompatibleLabel,
         );
         await streamedResponse.stream.listen(null).cancel();
         throw _ProviderHttpError(
@@ -2343,7 +2358,7 @@ class LlmService {
             }
             try {
               final data = jsonDecode(dataStr) as Map<String, dynamic>;
-              _throwIfStreamError(data, 'OpenAI');
+              _throwIfStreamError(data, _openAICompatibleLabel);
               final usage = data['usage'] as Map<String, dynamic>?;
               if (usage != null) {
                 lastUsage = usage;

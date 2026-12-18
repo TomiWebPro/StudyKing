@@ -902,6 +902,8 @@ class MentorContextBuilder {
         return 'Ollama';
       case LlmProvider.openAI:
         return 'OpenAI';
+      case LlmProvider.openCodeGo:
+        return 'OpenCode Go';
       case LlmProvider.custom:
         return 'Custom';
     }

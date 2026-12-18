@@ -6599,6 +6599,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Visite platform.openai.com/api-keys → Cree una nueva clave → Cópiela aquí';
 
   @override
+  String get openCodeGoSetupGuide =>
+      'Visite opencode.ai/console → Suscríbase a Go → Copie la clave API → Péguela aquí';
+
+  @override
+  String get openCodeGoApiKeyDescription =>
+      'Se envía a OpenCode Go. Obtenga su clave en https://opencode.ai/console';
+
+  @override
   String get firstPracticeBanner =>
       '¿Es la primera vez que practicas? ¡Practica Rápida es un excelente lugar para comenzar!';
 

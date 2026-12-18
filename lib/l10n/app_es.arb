@@ -8472,6 +8472,14 @@
     "@openAiSetupGuide": {
       "description": "Setup guide for OpenAI API key"
     },
+    "openCodeGoSetupGuide": "Visite opencode.ai/console → Suscríbase a Go → Copie la clave API → Péguela aquí",
+    "@openCodeGoSetupGuide": {
+      "description": "Setup guide for OpenCode Go API key"
+    },
+    "openCodeGoApiKeyDescription": "Se envía a OpenCode Go. Obtenga su clave en https://opencode.ai/console",
+    "@openCodeGoApiKeyDescription": {
+      "description": "Description for OpenCode Go API key field"
+    },
     "firstPracticeBanner": "¿Es la primera vez que practicas? ¡Practica Rápida es un excelente lugar para comenzar!",
     "@firstPracticeBanner": {
       "description": "Hint banner shown on practice screen for new users"

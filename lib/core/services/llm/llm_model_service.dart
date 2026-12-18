@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
@@ -89,6 +90,27 @@ class AiModel {
       provider: 'OpenAI',
     );
   }
+
+  factory AiModel.fromOpenCodeGo(dynamic data) {
+    final id = data['id'] as String? ?? 'unknown';
+    final rawName = (data['name'] as String?)?.trim();
+    final name = (rawName != null && rawName.isNotEmpty)
+        ? rawName
+        : id.replaceAll('-', ' ').replaceAll('_', ' ');
+    final limit = data['limit'] as Map?;
+    final contextLength = limit?['context']?.toString();
+    final cost = data['cost'] as Map?;
+    final textCost = cost?['text'] as Map?;
+    final inputCost = textCost?['input'] as Map?;
+    final pricing = inputCost?['price']?.toString();
+    return AiModel(
+      id: id,
+      name: name,
+      provider: 'OpenCode Go',
+      contextLength: contextLength,
+      pricing: pricing,
+    );
+  }
 }
 
 class ModelListingService {
@@ -117,6 +139,9 @@ class ModelListingService {
   String _requestBaseUrl(LlmProvider activeProvider) {
     final configured = _baseUrl.trim();
     if (configured.isNotEmpty) {
+      if (activeProvider == LlmProvider.openCodeGo) {
+        return ApiConfig.normalizeOpenCodeGoBaseUrl(configured);
+      }
       return configured.replaceFirst(RegExp(r'/+$'), '');
     }
     switch (activeProvider) {
@@ -126,6 +151,8 @@ class ModelListingService {
         return ApiConfig.openAIDefaultUrl;
       case LlmProvider.openRouter:
         return ApiConfig.openRouterBaseUrlString;
+      case LlmProvider.openCodeGo:
+        return ApiConfig.openCodeGoBaseUrlString;
       case LlmProvider.custom:
         // No safe default exists for a custom endpoint: returning another
         // provider's host here would send the custom provider's key there.
@@ -156,6 +183,8 @@ class ModelListingService {
           return await _fetchOpenAIModels(requestBaseUrl);
         case LlmProvider.openRouter:
           return await _fetchOpenRouterModels(requestBaseUrl);
+        case LlmProvider.openCodeGo:
+          return await _fetchOpenCodeGoModels(requestBaseUrl);
         case LlmProvider.custom:
           return await _fetchOpenAIModels(requestBaseUrl);
       }
@@ -175,6 +204,7 @@ class ModelListingService {
     required String providerName,
     required String listKey,
     required AiModel Function(dynamic model) parse,
+    bool Function(dynamic model)? filter,
     Map<String, String>? headers,
   }) async {
     final response = await _httpClient.get(Uri.parse(url), headers: headers);
@@ -196,7 +226,8 @@ class ModelListingService {
         return Result.failure(message,
             errorKind: ResultErrorKind.malformedResponse);
       }
-      return Result.success(models.map(parse).toList());
+      final filtered = filter == null ? models : models.where(filter);
+      return Result.success(filtered.map(parse).toList());
     } catch (e) {
       _logger.w('Malformed $providerName models response', e);
       return Result.failure('Malformed $providerName models response: $e',
@@ -234,6 +265,22 @@ class ModelListingService {
       parse: AiModel.fromOpenAI,
       headers: {
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
+      },
+    );
+  }
+
+  Future<Result<List<AiModel>>> _fetchOpenCodeGoModels(String requestBaseUrl) {
+    return _requestModels(
+      url: '$requestBaseUrl/models',
+      providerName: 'OpenCode Go',
+      listKey: 'data',
+      parse: AiModel.fromOpenCodeGo,
+      filter: (model) =>
+          model is Map && (model['type'] == null || model['type'] == 'chat'),
+      headers: {
+        if (_apiKey.isNotEmpty)
+          'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
+        if (!kIsWeb) 'User-Agent': ApiConfig.openCodeGoUserAgent,
       },
     );
   }

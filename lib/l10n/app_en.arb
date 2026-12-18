@@ -8512,6 +8512,14 @@
     "@openAiSetupGuide": {
       "description": "Setup guide for OpenAI API key"
     },
+    "openCodeGoSetupGuide": "Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here",
+    "@openCodeGoSetupGuide": {
+      "description": "Setup guide for OpenCode Go API key"
+    },
+    "openCodeGoApiKeyDescription": "Sent to OpenCode Go. Get your key from https://opencode.ai/console",
+    "@openCodeGoApiKeyDescription": {
+      "description": "Description for OpenCode Go API key field"
+    },
     "firstPracticeBanner": "First time practicing? Quick Practice is a great place to start!",
     "@firstPracticeBanner": {
       "description": "Hint banner shown on practice screen for new users"

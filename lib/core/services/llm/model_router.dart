@@ -234,9 +234,18 @@ class ModelRouter {
     'gemini',
     'gpt-4o',
     'gpt-4-vision',
+    'gpt-5',
+    'gpt-6',
     'claude',
     'llava',
     'qwen-vl',
+    'qwen3',
+    'qwen4',
+    'kimi',
+    'glm-5',
+    'deepseek-v4.1',
+    'minimax',
+    'grok-4',
     'pixtral',
     'molmo',
     'internvl',
@@ -328,7 +337,7 @@ class ModelRouter {
     // the user selected (#892): a hardcoded id would 404 there, so prefer
     // an explicit/preferred or selected model even when its name carries
     // no known multimodal keyword.
-    if (provider == LlmProvider.custom) {
+    if (provider == LlmProvider.custom || provider == LlmProvider.openCodeGo) {
       if (preferred.isNotEmpty) return preferred;
       if (fallbackModelId.isNotEmpty) return fallbackModelId;
     }
@@ -383,6 +392,10 @@ class ModelRouter {
         return 'llama3.2';
       case LlmProvider.openAI:
         return 'gpt-4o-mini';
+      case LlmProvider.openCodeGo:
+        return fallbackModelId.isNotEmpty
+            ? fallbackModelId
+            : defaultModelForProvider(LlmProvider.openCodeGo);
       case LlmProvider.custom:
         // A custom endpoint only serves the selected model (#892); never
         // send classification/background work to a hardcoded id there.
@@ -400,6 +413,10 @@ class ModelRouter {
         return 'llava';
       case LlmProvider.openAI:
         return 'gpt-4o-mini';
+      case LlmProvider.openCodeGo:
+        return fallbackModelId.isNotEmpty
+            ? fallbackModelId
+            : defaultModelForProvider(LlmProvider.openCodeGo);
       case LlmProvider.custom:
         return fallbackModelId.isNotEmpty
             ? fallbackModelId

@@ -368,4 +368,29 @@ void main() {
       expect(LlmTaskType.fromFeature('weather_lookup'), isNull);
     });
   });
+
+  group('ModelRouter OpenCode Go provider', () {
+    test('uses selected model for classification, background, and multimodal', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'kimi-k3',
+        provider: LlmProvider.openCodeGo,
+      );
+      expect(router.resolve(LlmTaskType.classification), equals('kimi-k3'));
+      expect(router.resolve(LlmTaskType.background), equals('kimi-k3'));
+      expect(router.resolve(LlmTaskType.transcription), equals('kimi-k3'));
+      expect(router.resolveMultimodal(), equals('kimi-k3'));
+    });
+
+    test('falls back to kimi-k3 when no model is selected', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: '',
+        provider: LlmProvider.openCodeGo,
+      );
+      expect(router.resolve(LlmTaskType.tutor), equals('kimi-k3'));
+      expect(router.resolve(LlmTaskType.classification), equals('kimi-k3'));
+      expect(router.resolveMultimodal(), equals('kimi-k3'));
+    });
+  });
 }

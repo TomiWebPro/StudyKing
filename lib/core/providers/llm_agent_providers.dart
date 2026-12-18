@@ -67,6 +67,8 @@ String defaultBaseUrlForProvider(LlmProvider provider) {
       return ApiConfig.openAIDefaultUrl;
     case LlmProvider.ollama:
       return ApiConfig.ollamaDefaultUrl;
+    case LlmProvider.openCodeGo:
+      return ApiConfig.openCodeGoBaseUrlString;
     case LlmProvider.custom:
       return '';
   }

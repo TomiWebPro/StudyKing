@@ -330,6 +330,11 @@ void main() {
             httpClient: client,
             provider: LlmProvider.openRouter,
           ),
+      'OpenCode Go': (client) => ModelListingService(
+            apiKey: 'key',
+            httpClient: client,
+            provider: LlmProvider.openCodeGo,
+          ),
       'custom': (client) => ModelListingService(
             apiKey: 'key',
             baseUrl: 'https://models.example',
@@ -781,6 +786,100 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data!.length, 1);
         expect(result.data![0].id, 'custom-model');
+      });
+    });
+
+    group('OpenCode Go provider', () {
+      test('fromOpenCodeGo parses metadata including name, context, and pricing', () {
+        final model = AiModel.fromOpenCodeGo({
+          'id': 'deepseek-v4.1-flash',
+          'name': 'DeepSeek V4.1 Flash 1214',
+          'type': 'chat',
+          'limit': {'context': 1000000, 'output': 384000},
+          'cost': {
+            'text': {
+              'input': {'price': 0.15},
+            },
+          },
+        });
+        expect(model.id, 'deepseek-v4.1-flash');
+        expect(model.name, 'DeepSeek V4.1 Flash 1214');
+        expect(model.provider, 'OpenCode Go');
+        expect(model.contextLength, '1000000');
+        expect(model.pricing, '0.15');
+      });
+
+      test('fetches chat models from opencode go endpoint and excludes non-chat models', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.method, 'GET');
+          expect(request.url.toString(), 'https://opencode.ai/inference/go/openai/v1/models');
+          expect(request.headers['Authorization'], 'Bearer oc_sk_test');
+          expect(request.headers['User-Agent'], 'StudyKing/1.0');
+          return http.Response(
+            jsonEncode({
+              'object': 'list',
+              'data': [
+                {'id': 'kimi-k3', 'name': 'Kimi K3', 'type': 'chat'},
+                {'id': 'iceman-contributor-free', 'name': 'Iceman Contributor Free', 'type': 'chat'},
+                {'id': 'text-embedding-3-small', 'name': 'text-embedding-3-small', 'type': 'embedding'},
+                {'id': 'jev-1.14', 'name': 'Jev 1.14', 'type': 'decision'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final service = ModelListingService(
+          apiKey: 'oc_sk_test',
+          httpClient: client,
+          provider: LlmProvider.openCodeGo,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((m) => m.id).toList(), [
+          'kimi-k3',
+          'iceman-contributor-free',
+        ]);
+        expect(result.data!.first.provider, 'OpenCode Go');
+      });
+
+      test('normalizes /chat/completions and bare /inference/go base URLs', () async {
+        final requestedUrls = <String>[];
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requestedUrls.add(request.url.toString());
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'id': 'kimi-k3', 'name': 'Kimi K3', 'type': 'chat'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final fromCompletions = ModelListingService(
+          apiKey: 'oc_sk_test',
+          baseUrl: 'https://opencode.ai/inference/go/openai/v1/chat/completions',
+          httpClient: client,
+          provider: LlmProvider.openCodeGo,
+        );
+        final fromRoot = ModelListingService(
+          apiKey: 'oc_sk_test',
+          baseUrl: 'https://opencode.ai/inference/go',
+          httpClient: client,
+          provider: LlmProvider.openCodeGo,
+        );
+
+        await fromCompletions.fetchAvailableModels();
+        await fromRoot.fetchAvailableModels();
+
+        expect(requestedUrls, [
+          'https://opencode.ai/inference/go/openai/v1/models',
+          'https://opencode.ai/inference/go/openai/v1/models',
+        ]);
       });
     });
   });

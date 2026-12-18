@@ -41,7 +41,7 @@ class SwitchProviderTool extends AgentTool {
 
   @override
   String get description =>
-      'Switch the active AI provider (openRouter, ollama, openAI, custom) '
+      'Switch the active AI provider (openRouter, ollama, openAI, openCodeGo, custom) '
       'and optionally update the API key, base URL, and model. Use this only '
       'after the student explicitly confirms they want to switch providers. '
       'Ollama is local and does not require an API key; all other providers do. '
@@ -54,18 +54,18 @@ class SwitchProviderTool extends AgentTool {
           'provider': {
             'type': 'string',
             'description':
-                'Provider name: openRouter, ollama, openAI, or custom. Required.',
+                'Provider name: openRouter, ollama, openAI, openCodeGo, or custom. Required.',
             'enum': LlmProvider.values.map((p) => p.name).toList(),
           },
           'apiKey': {
             'type': 'string',
             'description': 'API key for the new provider. Required for '
-                'openRouter, openAI, and custom. Omit for ollama (local).',
+                'openRouter, openAI, openCodeGo, and custom. Omit for ollama (local).',
           },
           'baseUrl': {
             'type': 'string',
             'description': 'Base URL for custom providers. '
-                'Ignored for openRouter and openAI (uses defaults).',
+                'Ignored for openRouter, openAI, and openCodeGo (uses defaults).',
           },
           'model': {
             'type': 'string',

@@ -576,5 +576,44 @@ void main() {
         expect(meter.getRecords(), isEmpty);
       });
     });
+
+    group('OpenCode Go provider', () {
+      test('posts embeddings to opencode go openai/v1/embeddings with headers', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.method, 'POST');
+          expect(
+            request.url.toString(),
+            'https://opencode.ai/inference/go/openai/v1/embeddings',
+          );
+          expect(request.headers['Authorization'], 'Bearer oc_sk_test');
+          expect(request.headers['User-Agent'], 'StudyKing/1.0');
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'embedding': [0.1, 0.2, 0.3],
+                },
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final service = EmbeddingService(
+          apiKey: 'oc_sk_test',
+          provider: LlmProvider.openCodeGo,
+          httpClient: client,
+        );
+        final result = await service.embed(
+          text: 'Hello Go',
+          modelId: 'text-embedding-3-small',
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, [0.1, 0.2, 0.3]);
+      });
+    });
   });
 }

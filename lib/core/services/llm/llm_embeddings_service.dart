@@ -1,5 +1,6 @@
 import 'dart:async' show TimeoutException;
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
@@ -69,6 +70,9 @@ class EmbeddingService {
       case LlmProvider.openAI:
         final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openAIDefaultUrl;
         return '$url/embeddings';
+      case LlmProvider.openCodeGo:
+        final url = ApiConfig.normalizeOpenCodeGoBaseUrl(baseUrl);
+        return '$url/embeddings';
       case LlmProvider.custom:
         final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openAIDefaultUrl;
         return '$url/embeddings';
@@ -89,6 +93,12 @@ class EmbeddingService {
         return {
           'Content-Type': 'application/json',
           'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+        };
+      case LlmProvider.openCodeGo:
+        return {
+          'Content-Type': 'application/json',
+          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          if (!kIsWeb) 'User-Agent': ApiConfig.openCodeGoUserAgent,
         };
       case LlmProvider.custom:
         return {

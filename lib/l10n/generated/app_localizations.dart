@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -10580,6 +10577,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Visit platform.openai.com/api-keys → Create new key → Copy here'**
   String get openAiSetupGuide;
+
+  /// Setup guide for OpenCode Go API key
+  ///
+  /// In en, this message translates to:
+  /// **'Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here'**
+  String get openCodeGoSetupGuide;
+
+  /// Description for OpenCode Go API key field
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenCode Go. Get your key from https://opencode.ai/console'**
+  String get openCodeGoApiKeyDescription;
 
   /// Hint banner shown on practice screen for new users
   ///
