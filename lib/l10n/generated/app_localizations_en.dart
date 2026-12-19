@@ -4147,6 +4147,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get failedToLoadSubjects => 'Failed to load subjects';
 
   @override
+  String get loadingSubjects => 'Loading subjects...';
+
+  @override
   String insufficientAttemptsForWeakAreas(String subjectName, int minAttempts) {
     return 'Need at least $minAttempts attempted questions for $subjectName to identify weak areas';
   }

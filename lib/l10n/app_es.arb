@@ -5416,6 +5416,10 @@
   "@failedToLoadSubjects": {
     "description": "Mensaje de error cuando falla la carga de materias"
   },
+  "loadingSubjects": "Cargando materias...",
+  "@loadingSubjects": {
+    "description": "Texto mostrado en el selector de materias mientras se carga la lista"
+  },
   "insufficientAttemptsForWeakAreas": "Se necesitan al menos {minAttempts} preguntas intentadas para {subjectName} para identificar áreas débiles",
   "@insufficientAttemptsForWeakAreas": {
     "description": "Mensaje cuando el usuario tiene muy pocos intentos para determinar áreas débiles",

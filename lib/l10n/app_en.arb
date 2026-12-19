@@ -5443,6 +5443,10 @@
   "@failedToLoadSubjects": {
     "description": "Error message when subjects fail to load"
   },
+  "loadingSubjects": "Loading subjects...",
+  "@loadingSubjects": {
+    "description": "Hint shown in the subject selector slot while the subjects list is still loading"
+  },
   "insufficientAttemptsForWeakAreas": "Need at least {minAttempts} attempted questions for {subjectName} to identify weak areas",
   "@insufficientAttemptsForWeakAreas": {
     "description": "Message shown when user has too few attempts to determine weak areas",
