@@ -8848,6 +8848,22 @@
   "@masteryProgress": {
     "description": "Label for the mastery progress percentage"
   },
+  "lessonsRange": "~{min}-{max} lessons",
+  "@lessonsRange": {
+    "description": "Estimated lessons remaining as a range from pace uncertainty",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "lessonPaceAssumed": "Assuming a typical pace - practice more for a personal estimate",
+  "@lessonPaceAssumed": {
+    "description": "Label shown when the question pace is an assumption (new learner or sparse data)"
+  },
   "activeStudyPlan": "Active study plan",
   "@activeStudyPlan": {
     "description": "Label for the active study plan switcher"

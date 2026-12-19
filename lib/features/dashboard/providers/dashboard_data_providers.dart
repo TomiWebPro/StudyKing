@@ -2,7 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/services/lesson_pace_estimator.dart';
 import 'package:studyking/core/services/remaining_workload_estimator.dart';
+import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -15,7 +17,7 @@ import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dar
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
+    show attemptRepositoryProvider, masteryGraphServiceProvider, spacedRepetitionServiceProvider;
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
@@ -225,7 +227,12 @@ final dashboardWorkloadProvider =
     topicMasteryLevels[state.topicId] = state.accuracy;
   }
 
-  final estimator = RemainingWorkloadEstimator();
+  final paces = await ref.watch(dashboardQuestionPaceProvider(studentId).future);
+  final estimator = RemainingWorkloadEstimator(
+    pace: paces[LessonPaceEstimator.allSubjectsKey] ??
+        const QuestionPace.fallback(),
+    lessonDurationMinutes: ref.watch(dashboardLessonDurationProvider),
+  );
   return estimator.estimateSubjectWorkload(
     subjectId: 'all',
     subjectTitle: 'all',
@@ -233,6 +240,26 @@ final dashboardWorkloadProvider =
     questionsPerTopic: questionsPerTopic,
     topicMasteryLevels: topicMasteryLevels,
   );
+});
+
+/// Lesson duration the student asked for (Settings > Session Duration).
+final dashboardLessonDurationProvider =
+    Provider<int>((ref) => SettingsService.getScheduleDurationMinutes());
+
+/// Observed per-question pace per subject (plus the aggregate under
+/// [LessonPaceEstimator.allSubjectsKey]) from the student's real attempts.
+/// Read failures fall back to the documented assumption and are logged.
+final dashboardQuestionPaceProvider =
+    FutureProvider.family<Map<String, QuestionPace>, String>((ref, studentId) async {
+  await ref.watch(dashboardInitProvider.future);
+  final attemptRepo = ref.watch(attemptRepositoryProvider);
+  final attemptsResult = await attemptRepo.getByStudent(studentId);
+  if (attemptsResult.isFailure) {
+    _dashboardLogger
+        .w('Failed to load attempts for pace estimate: ${attemptsResult.error}');
+    return const LessonPaceEstimator().estimatePaces(const []);
+  }
+  return const LessonPaceEstimator().estimatePaces(attemptsResult.data ?? const []);
 });
 
 final dashboardDueReviewsProvider =
@@ -414,9 +441,13 @@ final dashboardMasteryRemainingLessonsProvider =
     context: 'Failed to load topic count for coverage',
   ).length;
 
+  final paces = await ref.watch(dashboardQuestionPaceProvider(studentId).future);
   final estimateResult = MasteryRemainingLessonsEstimator.estimateForSubject(
     inputs,
     syllabusTopicCount: totalTopics,
+    lessonDurationMinutes: ref.watch(dashboardLessonDurationProvider),
+    pace: paces[LessonPaceEstimator.allSubjectsKey] ??
+        const QuestionPace.fallback(),
   );
   return estimateResult.requireData(
     logger: _dashboardLogger,

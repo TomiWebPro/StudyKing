@@ -6887,6 +6887,15 @@ class AppLocalizationsEs extends AppLocalizations {
   String get masteryProgress => 'Progreso de dominio';
 
   @override
+  String lessonsRange(int min, int max) {
+    return '~$min-$max lecciones';
+  }
+
+  @override
+  String get lessonPaceAssumed =>
+      'Se asume un ritmo típico: practica más para una estimación personal';
+
+  @override
   String get activeStudyPlan => 'Plan de estudio activo';
 
   @override
