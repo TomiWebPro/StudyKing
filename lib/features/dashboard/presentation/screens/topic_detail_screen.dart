@@ -114,8 +114,16 @@ class _TopicDetailScreenState extends ConsumerState<TopicDetailScreen> {
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(topicQuestions);
+      final scoredResult = await scorer.scoreQuestions(topicQuestions);
       if (!mounted) return;
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score topic questions', scoredResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.failedToStartPractice)),
+        );
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
       await Navigator.pushNamed(
         context,

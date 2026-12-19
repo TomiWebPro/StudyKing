@@ -117,6 +117,7 @@ void main() {
           NudgeType.planAdjustment,
           NudgeType.lessonReminder,
           NudgeType.autoRegeneration,
+          NudgeType.weakTopics,
         ]);
       });
     });
@@ -161,12 +162,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = EngagementNudgeModel(
-          id: id, studentId: studentId, nudgeType: nudgeType, message: message,
-        );
-        expect(a.hashCode, a.hashCode);
-      });
     });
 
     group('serialization', () {

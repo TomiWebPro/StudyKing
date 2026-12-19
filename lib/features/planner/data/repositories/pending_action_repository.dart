@@ -146,15 +146,28 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   Future<Result<void>> clearAll(String studentId) async {
     try {
       final actions = filterBy((a) => a.studentId, studentId);
-      for (final action in actions) {
-        final result = await super.delete(action.id);
-        if (result.isFailure) {
-          _logger.w(
-              'Failed to clear pending action ${action.id}', result.error);
-          return result;
+      if (actions.isEmpty) return Result.success(null);
+      final snapshot = <String, PendingActionModel>{
+        for (final action in actions) action.id: action,
+      };
+      try {
+        // One bulk write: Hive applies deleteAll as a single keystore
+        // transaction, so it either lands or it does not.
+        await box.deleteAll(snapshot.keys);
+        await box.flush();
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Bulk clear failed; restoring removed actions', e);
+        // Roll back whatever the failed bulk delete removed so the caller
+        // never sees a half-cleared box.
+        for (final entry in snapshot.entries) {
+          if (!box.containsKey(entry.key)) {
+            await box.put(entry.key, entry.value);
+          }
         }
+        await box.flush();
+        return Result.failure('Failed to clear pending actions: $e');
       }
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to clear pending actions for $studentId', e);
       return Result.failure(e.toString());

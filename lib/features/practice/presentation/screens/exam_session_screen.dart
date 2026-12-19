@@ -1,8 +1,10 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -45,7 +47,6 @@ class ExamSessionScreen extends ConsumerStatefulWidget {
 class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   static final Logger _logger = const Logger('ExamSessionScreen');
   late ExamSessionService _examService;
-  late AnswerValidationService _validationService;
   late QuestionRepository _questionRepo;
   late MasteryRecorder _masteryRecorder;
   late StudentIdService _studentIdService;
@@ -57,6 +58,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   String? _currentAnswer;
   bool _isSubmitted = false;
   bool _isSubmitting = false;
+  bool _gradingUnavailable = false;
   // The in-flight _submitAnswer() future, if any. Exit/auto-submit paths
   // await this instead of calling _submitAnswer() again (which would bail
   // out on the _isSubmitting guard and mis-record the question as skipped).
@@ -94,15 +96,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     _masteryRecorder = ref.read(masteryRecorderProvider);
     _studentIdService = ref.read(studentIdServiceProvider);
     _examService.timeRemainingNotifier.addListener(_onTimeChanged);
-    _loadQuestions();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _validationService = AnswerValidationService(
-      messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
-    );
+    unawaited(_loadQuestions());
   }
 
   @override
@@ -125,6 +119,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   int _totalAvailableQuestions = 0;
+  /// A failed question read is tracked separately from an empty bank so the
+  /// config screen can offer an error + retry instead of the upload hint
+  /// (#1951).
+  bool _questionsLoadFailed = false;
 
   Future<void> _loadQuestions() async {
     try {
@@ -132,14 +130,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       if (!mounted) return;
       if (result.isFailure) {
         _logger.w('Failed to load exam questions', result.error);
-        _totalAvailableQuestions = 0;
-        _pool = [];
+        // Leave the pool untouched (#1951): a failed refresh must not
+        // discard the questions a previous read already produced.
         setState(() {
+          _questionsLoadFailed = true;
           _isLoadingConfig = false;
           _isReloadingQuestions = false;
         });
         _showErrorDialog();
       } else if (result.isSuccess && result.data != null && result.data!.isNotEmpty) {
+        _questionsLoadFailed = false;
         _totalAvailableQuestions = result.data!.length;
         _pool = result.data!;
         _config = _buildConfig();
@@ -153,6 +153,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           _isReloadingQuestions = false;
         });
       } else {
+        _questionsLoadFailed = false;
         _totalAvailableQuestions = 0;
         _pool = [];
         setState(() {
@@ -164,9 +165,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     } catch (e) {
       _logger.w('Failed to load exam questions', e);
       if (!mounted) return;
-      _totalAvailableQuestions = 0;
-      _pool = [];
       setState(() {
+        _questionsLoadFailed = true;
         _isLoadingConfig = false;
         _isReloadingQuestions = false;
       });
@@ -174,16 +174,34 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     }
   }
 
+  /// Re-runs the question read from the error state (#1951).
+  void _retryLoadQuestions() {
+    if (!mounted || _isReloadingQuestions) return;
+    setState(() {
+      _isLoadingConfig = true;
+      _isReloadingQuestions = true;
+      _questionsLoadFailed = false;
+    });
+    _loadQuestions();
+  }
+
   void _showErrorDialog() {
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(l10n.unknownError),
         content: Text(l10n.errorOccurred),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              _retryLoadQuestions();
+            },
+            child: Text(l10n.retry),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text(l10n.ok),
           ),
         ],
@@ -253,24 +271,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   void _onAnswerSelected(String? answer) {
-    setState(() => _currentAnswer = answer);
-  }
-
-  bool _validateAnswer(Question question, String answer) {
-    if (question.markscheme == null ||
-        question.markscheme!.correctAnswer.normalized.isEmpty) {
-      setState(() => _isCorrect = false);
-      return false;
-    }
-    final result = _isRecognizedTextAnswer(question, answer)
-        ? _validationService.validateRecognizedAnswer(question, answer)
-        : _validationService.validateAnswerForQuestion(question, answer);
-    setState(() => _isCorrect = result.isCorrect);
-    return result.isCorrect;
-  }
-
-  bool _isRecognizedTextAnswer(Question question, String answer) {
-    return question.type == QuestionType.canvas && !_validationService.isImageData(answer);
+    if (_isSubmitting || _isSubmitted) return;
+    setState(() {
+      _currentAnswer = answer;
+      _gradingUnavailable = false;
+    });
   }
 
   Future<void> _submitAnswer() async {
@@ -302,11 +307,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Future<void> _submitAnswerInternal() async {
-    _isSubmitting = true;
+    setState(() {
+      _isSubmitting = true;
+      _gradingUnavailable = false;
+    });
     final question = _questions[_currentIndex];
-    final isCorrect = _validateAnswer(question, _currentAnswer!);
-    final timeSpentMs = _computeTimeSpent();
     final userAnswer = _currentAnswer!;
+    final timeSpentMs = _computeTimeSpent();
 
     // A question without an answer key can never be graded; mirror the
     // practice screen and refuse to record it as a wrong mastery/SM-2
@@ -320,10 +327,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       if (!mounted) return;
       _results.add(ExamQuestionResult(
         question: question,
-        userAnswer: userAnswer,
+        userAnswer: answerForHistory(question, userAnswer),
         isCorrect: false,
         timeSpentMs: timeSpentMs,
-        wasSkipped: false,
+        wasSkipped: true,
       ));
       setState(() {
         _isSubmitted = true;
@@ -333,6 +340,20 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       return;
     }
 
+    final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
+    if (!mounted) return;
+    if (isCorrect == null) {
+      setState(() {
+        _isSubmitting = false;
+        _gradingUnavailable = true;
+      });
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${l10n.somethingWentWrong} ${l10n.tryAgain}')),
+      );
+      return;
+    }
+    setState(() => _isCorrect = isCorrect);
     Result<void> recordResult;
     try {
       recordResult = await _masteryRecorder.recordAttempt(
@@ -343,7 +364,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         isCorrect: isCorrect,
         timeSpentMs: timeSpentMs,
         confidence: _currentConfidence,
-        userAnswer: userAnswer,
+        userAnswer: answerForHistory(question, userAnswer),
       );
     } catch (e) {
       _logger.w('Failed to record mastery attempt', e);
@@ -376,7 +397,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
     _results.add(ExamQuestionResult(
       question: question,
-      userAnswer: userAnswer,
+      userAnswer: answerForHistory(question, userAnswer),
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
       wasSkipped: false,
@@ -393,6 +414,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     if (_currentIndex < _questions.length - 1) {
       setState(() {
         _currentIndex++;
+        _gradingUnavailable = false;
         _currentAnswer = null;
         _isSubmitted = false;
         _isSubmitting = false;
@@ -461,14 +483,17 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     // (_isSubmitted, _currentIndex not yet advanced), that question
     // is already in _results with its real answer — skip it here so
     // it is not appended a second time as skipped.
+    final appendedSkipped = <ExamQuestionResult>[];
     for (final q in _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0))) {
-      _results.add(ExamQuestionResult(
+      final skipped = ExamQuestionResult(
         question: q,
         userAnswer: null,
         isCorrect: false,
         timeSpentMs: 0,
         wasSkipped: true,
-      ));
+      );
+      _results.add(skipped);
+      appendedSkipped.add(skipped);
     }
 
     final finishResult = await _examService.finishExam(
@@ -478,6 +503,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     );
     if (!mounted) return;
     if (finishResult.isFailure) {
+      // The exam stays active after a failed save, so roll the skipped
+      // entries back: a retry must not persist a skipped and an answered
+      // entry for the same question (#1352).
+      _results.removeWhere(appendedSkipped.contains);
       _isFinishingExam = false;
       _logger.w('Failed to auto-submit exam', finishResult.error);
       if (mounted) {
@@ -606,12 +635,19 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                     key: ValueKey('question_${question.id}_$_currentIndex'),
                     question: question,
                     currentAnswer: _currentAnswer,
-                    isSubmitted: _isSubmitted,
+                    isSubmitted: _isSubmitted || _isSubmitting,
+                    isCorrect: _isSubmitted && !_results.last.wasSkipped ? _isCorrect : null,
                     isFeedbackVisible: _isFeedbackVisible,
                     onAnswerSelected: _onAnswerSelected,
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                  if (!_isSubmitted)
+                  // The confidence must be chosen before submitting: the
+                  // mastery attempt is recorded with it at submit time, so
+                  // changing it afterwards could never reach the persisted
+                  // attempt (#2105).
+                  if (!_isSubmitted) ...[
+                    _buildConfidenceSelector(),
+                    SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                     FilledButton(
                       onPressed: _currentAnswer != null && !_isSubmitting
                           ? _submitAnswer
@@ -619,15 +655,35 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                       child: Text(l10n.submitAnswer),
                     ),
+                    if (_gradingUnavailable)
+                      TextButton(
+                        onPressed: () {
+                          _results.add(ExamQuestionResult(
+                            question: question,
+                            userAnswer: answerForHistory(question, _currentAnswer!),
+                            isCorrect: false,
+                            timeSpentMs: _computeTimeSpent(),
+                            wasSkipped: true,
+                          ));
+                          setState(() {
+                            _isSubmitted = true;
+                            _gradingUnavailable = false;
+                          });
+                          _nextQuestion();
+                        },
+                        child: Text(l10n.skip),
+                      ),
+                  ],
                     if (_isSubmitted)
                     Column(
                       children: [
-                        PracticeFeedbackWidget(
-                          isCorrect: _isCorrect,
-                          explanation: question.explanation,
-                        ),
-                        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                        _buildConfidenceSelector(),
+                        if (_results.last.wasSkipped)
+                          Text(l10n.markschemeUnavailable)
+                        else
+                          PracticeFeedbackWidget(
+                            isCorrect: _isCorrect,
+                            explanation: question.explanation,
+                          ),
                         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                         PracticeSessionNavButtons(
                           onPrevious: null,
@@ -666,7 +722,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       ),
     );
     if (result == true) {
-      if (_currentAnswer != null && !_isSubmitted) {
+      if (_currentAnswer != null && !_isSubmitted && !_gradingUnavailable) {
         // Await the in-flight submit (or start one now) before deciding
         // the current question's outcome. Previously this returned
         // immediately while a submit was pending, or after a failed
@@ -674,7 +730,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         // question as skipped.
         await _submitAnswer();
         if (!mounted) return false;
-        if (!_isSubmitted) {
+        if (!_isSubmitted && !_gradingUnavailable) {
           // The submit failed (or never recorded): keep the exam open so
           // the student can retry Submit instead of persisting the
           // answered question as skipped.
@@ -699,6 +755,19 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Widget _buildConfigScreen(AppLocalizations l10n) {
+    if (_questionsLoadFailed) {
+      // The read failed, the bank is not empty (#1951): retry the read
+      // instead of offering Upload as if there were no questions.
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),
+        body: ErrorRetryWidget(
+          title: l10n.somethingWentWrong,
+          retryLabel: l10n.retry,
+          retrying: _isReloadingQuestions,
+          onRetry: _retryLoadQuestions,
+        ),
+      );
+    }
     if (_totalAvailableQuestions == 0) {
       return Scaffold(
         appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),
@@ -1058,13 +1127,29 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Widget _buildResultRow(String label, String value) {
+    final textStyle = Theme.of(context).textTheme.bodyLarge;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: Theme.of(context).textTheme.bodyLarge),
-          Text(value, style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: AppWeight.emphasis)),
+          Expanded(
+            child: Text(
+              label,
+              style: textStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              style: textStyle?.copyWith(fontWeight: AppWeight.emphasis),
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -87,13 +88,17 @@ class FakeTranscriptionExtractor extends TranscriptionExtractor {
       const TranscriptionResult(text: '', extractionMethod: 'fake_transcription');
 }
 
-DocumentExtractor buildExtractor(OcrExtractionResult ocrResult) {
+DocumentExtractor buildExtractor(
+  OcrExtractionResult ocrResult, {
+  int? maxInputBytes,
+}) {
   return DocumentExtractor(
     modelId: 'm',
     localeName: 'en',
     ocrExtractor: FakeOcrExtractor(ocrResult),
     pdfExtractor: FakePdfExtractor(),
     transcriptionExtractor: FakeTranscriptionExtractor(),
+    maxInputBytes: maxInputBytes,
   );
 }
 
@@ -132,8 +137,27 @@ DocumentExtractor buildExtractorWithTranscription(
   );
 }
 
+DocumentExtractor buildExtractorWithRealPdf() {
+  // Real PdfExtractor (no fake) so binary/scanned-PDF behaviour is exercised
+  // end to end; OCR/transcription stay faked because those paths are not
+  // reached for pdf/document inputs.
+  return DocumentExtractor(
+    modelId: 'm',
+    localeName: 'en',
+    ocrExtractor: FakeOcrExtractor(
+      const OcrExtractionResult(text: '', extractionMethod: 'x'),
+    ),
+    transcriptionExtractor: FakeTranscriptionExtractor(),
+  );
+}
+
 void main() {
   group('DocumentExtractor.extractText', () {
+    test('constructs default sub-extractors when none are injected', () {
+      final extractor = DocumentExtractor(modelId: 'm', localeName: 'en');
+      expect(extractor, isNotNull);
+    });
+
     test('returns direct text for lecture notes', () async {
       final extractor = buildExtractor(
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
@@ -179,6 +203,40 @@ void main() {
 
       expect(result.extractionMethod, 'pdf_text_direct');
       expect(result.text, 'Plain pdf text content here.');
+    });
+
+    test('rejects an http URL for a pdf source instead of persisting it',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/paper.pdf',
+        sourceType: SourceType.pdf,
+      );
+
+      // A URL is a reference, not readable content (#1393): it must never
+      // be persisted as extractedText and sent to the LLM as study material.
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'pdf_url_unsupported');
+    });
+
+    test('rejects a web data URL for a document source instead of persisting it',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'data:application/pdf;base64,JVBERi0xLjQK',
+        sourceType: SourceType.document,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'pdf_url_unsupported');
     });
 
     test('returns extracted text on a successful OCR image', () async {
@@ -304,7 +362,7 @@ void main() {
       expect(total,
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
       // The persisted JSON payload respects the same ceiling.
-      final persisted = SourceChunk.parse(result.chunksToJson());
+      final persisted = SourceChunk.parse(result.chunksToJson()).chunks;
       expect(
           persisted.fold<int>(0, (sum, c) => sum + c.text.length),
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
@@ -350,6 +408,174 @@ void main() {
       expect(result.truncated, isFalse);
       expect(result.chunks.length, 1);
       expect(result.chunks.single.text, 'Plain pdf text content here.');
+    });
+  });
+
+  // --- #494: oversized local files are rejected before being buffered. ---
+  group('DocumentExtractor input size guard (#494)', () {
+    test('rejects an oversized local file before reading it', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_input_494');
+      try {
+        final path = '${dir.path}/big.txt';
+        await File(path).writeAsString('x' * 4096);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          maxInputBytes: 1024,
+        );
+
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.text, isEmpty);
+        expect(result.text, isNot(contains('file://')));
+        expect(result.errorMessage, contains('4 KB'));
+        expect(result.errorMessage, contains('1 KB'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('reads a local file at or below the ceiling', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_input_494_ok');
+      try {
+        final path = '${dir.path}/notes.txt';
+        const content = 'Below the ceiling, this text still reads fine.';
+        await File(path).writeAsString(content);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          maxInputBytes: 1024,
+        );
+
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, content);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
+  // --- #3355: a .txt upload must not bypass the local-file size ceiling. ---
+  group('DocumentExtractor txt file URI size guard (#3355)', () {
+    test('rejects an oversized txt before reading it for every text source',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_txt_3355');
+      try {
+        final path = '${dir.path}/big-notes.txt';
+        await File(path).writeAsString('x' * 4096);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          maxInputBytes: 1024,
+        );
+
+        for (final sourceType in [
+          SourceType.externalResource,
+          SourceType.lectureNotes,
+        ]) {
+          final result = await extractor.extractText(
+            rawContent: 'file://$path',
+            sourceType: sourceType,
+          );
+
+          expect(result.isError, isTrue, reason: '$sourceType');
+          expect(result.extractionMethod, 'file_too_large',
+              reason: '$sourceType');
+          expect(result.text, isEmpty, reason: '$sourceType');
+          expect(result.text, isNot(contains('file://')),
+              reason: '$sourceType');
+          expect(result.errorMessage, contains('4 KB'), reason: '$sourceType');
+          expect(result.errorMessage, contains('1 KB'), reason: '$sourceType');
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('reads a txt at or below the ceiling', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_txt_3355_ok');
+      try {
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          maxInputBytes: 1024,
+        );
+
+        final belowPath = '${dir.path}/notes.txt';
+        const below = 'Below the ceiling, this text still reads fine.';
+        await File(belowPath).writeAsString(below);
+        final belowResult = await extractor.extractText(
+          rawContent: 'file://$belowPath',
+          sourceType: SourceType.externalResource,
+        );
+        expect(belowResult.isError, isFalse, reason: belowResult.errorMessage);
+        expect(belowResult.text, below);
+
+        // Exactly at the ceiling is still accepted (`<=` in the guard).
+        final atPath = '${dir.path}/at-ceiling.txt';
+        await File(atPath).writeAsString('y' * 1024);
+        final atResult = await extractor.extractText(
+          rawContent: 'file://$atPath',
+          sourceType: SourceType.externalResource,
+        );
+        expect(atResult.isError, isFalse, reason: atResult.errorMessage);
+        expect(atResult.text.length, 1024);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('rejects an oversized txt without reading any of its bytes',
+        () async {
+      if (Platform.isWindows) {
+        markTestSkipped('POSIX file permissions are required');
+        return;
+      }
+      final dir = await Directory.systemTemp.createTemp('sk_txt_3355_noread');
+      try {
+        final path = '${dir.path}/unreadable.txt';
+        await File(path).writeAsString('x' * 4096);
+        final chmod = await Process.run('chmod', ['000', path]);
+        expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
+        try {
+          var readable = true;
+          try {
+            await File(path).readAsBytes();
+          } on FileSystemException {
+            readable = false;
+          }
+          if (readable) {
+            // Running as root: permissions cannot prove the bytes were not
+            // read, so the ceiling assertions above are the only evidence.
+            markTestSkipped('file stays readable (running as root?)');
+            return;
+          }
+
+          final extractor = buildExtractor(
+            const OcrExtractionResult(text: '', extractionMethod: 'x'),
+            maxInputBytes: 1024,
+          );
+          final result = await extractor.extractText(
+            rawContent: 'file://$path',
+            sourceType: SourceType.externalResource,
+          );
+
+          // `length()` is a stat and still works on the unreadable file; any
+          // attempt to buffer the bytes would surface as file_unreadable.
+          expect(result.extractionMethod, 'file_too_large',
+              reason: result.errorMessage);
+        } finally {
+          await Process.run('chmod', ['644', path]);
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
     });
   });
 
@@ -721,7 +947,7 @@ void main() {
         const TranscriptionResult(
           text: '',
           extractionMethod: 'transcription_llm_failed',
-          errorMessage: 'transcription failed',
+          failure: TranscriptionFailure(TranscriptionErrorCode.llmFailed),
         ),
       );
 
@@ -733,7 +959,66 @@ void main() {
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'transcription_llm_failed');
-      expect(result.errorMessage, 'transcription failed');
+      // The data-layer code is localized at the document-extractor boundary.
+      expect(
+        result.errorMessage,
+        'The transcription service failed. Try again later.',
+      );
+    });
+
+    test('falls back to English for an unsupported locale', () async {
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'fr',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: ConfigurableTranscriptionExtractor(
+          const TranscriptionResult(
+            text: '',
+            extractionMethod: 'transcription_llm_failed',
+            failure: TranscriptionFailure(TranscriptionErrorCode.llmFailed),
+          ),
+        ),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/video.mp4',
+        sourceType: SourceType.video,
+      );
+
+      expect(result.isError, isTrue);
+      expect(
+        result.errorMessage,
+        'The transcription service failed. Try again later.',
+      );
+    });
+
+    test('propagates an audio transcription failure to the boundary', () async {
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api_error',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrHttpError,
+            params: {'statusCode': 429},
+          ),
+        ),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/audio.mp3',
+        sourceType: SourceType.audio,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'whisper_api_error');
+      expect(
+        result.errorMessage,
+        'The transcription service failed. Try again later.',
+      );
     });
 
     test('uses transcription text when available, ignoring URL format', () async {
@@ -1201,43 +1486,12 @@ void main() {
       }
     });
 
-    test('extracts PPTX embedded image with page number from slide', () async {
-      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
-      final archive = Archive()
-        ..addFile(ArchiveFile(
-          'ppt/slides/slide1.xml',
-          utf8.encode(
-            '<p:sld xmlns:p="p" xmlns:a="a">'
-            '<p:sp><a:t>Slide 1 text</a:t></p:sp>'
-            '<p:pic><a:blip r:embed="rId2"/></p:pic>'
-            '</p:sld>',
-          ).length,
-          utf8.encode(
-            '<p:sld xmlns:p="p" xmlns:a="a">'
-            '<p:sp><a:t>Slide 1 text</a:t></p:sp>'
-            '<p:pic><a:blip r:embed="rId2"/></p:pic>'
-            '</p:sld>',
-          ),
-        ))
-        ..addFile(ArchiveFile(
-          'ppt/_rels/presentation.xml.rels',
-          utf8.encode(
-            '<Relationships xmlns="r">'
-            '<Relationship Id="rId2" Type="image" Target="media/image1.png"/>'
-            '</Relationships>',
-          ).length,
-          utf8.encode(
-            '<Relationships xmlns="r">'
-            '<Relationship Id="rId2" Type="image" Target="media/image1.png"/>'
-            '</Relationships>',
-          ),
-        ))
-        ..addFile(ArchiveFile(
-          'ppt/media/image1.png',
-          jpegBytes.length,
-          jpegBytes,
-        ));
+    void addTextFile(Archive archive, String name, String content) {
+      final bytes = utf8.encode(content);
+      archive.addFile(ArchiveFile(name, bytes.length, bytes));
+    }
 
+    Future<ExtractionResult> extractPptx(Archive archive) async {
       final dir = await Directory.systemTemp.createTemp('sk_pptx_figure');
       try {
         final zipBytes = ZipEncoder().encode(archive);
@@ -1248,19 +1502,115 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-
-        final result = await extractor.extractText(
+        return await extractor.extractText(
           rawContent: 'file://$path',
           sourceType: SourceType.document,
         );
-
-        expect(result.isError, isFalse);
-        expect(result.figures.length, 1);
-        expect(result.figures[0].pageNumber, 1);
-        expect(result.figures[0].source, 'office');
       } finally {
         await dir.delete(recursive: true);
       }
+    }
+
+    test('extracts PPTX embedded image with page number from slide', () async {
+      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'ppt/slides/slide1.xml',
+        '<p:sld xmlns:p="p" xmlns:a="a">'
+        '<p:sp><a:t>Slide 1 text</a:t></p:sp>'
+        '<p:pic><a:blip r:embed="rId2"/></p:pic>'
+        '</p:sld>',
+      );
+      // Decoy: relationship ids in presentation.xml.rels are scoped to the
+      // presentation part and must never resolve a slide's rId (#1905).
+      addTextFile(
+        archive,
+        'ppt/_rels/presentation.xml.rels',
+        '<Relationships xmlns="r">'
+        '<Relationship Id="rId2" Type="theme" Target="theme/theme1.xml"/>'
+        '</Relationships>',
+      );
+      // Spec-conformant: the slide's own relationship part, with a target
+      // relative to ppt/slides/ (../media/...).
+      addTextFile(
+        archive,
+        'ppt/slides/_rels/slide1.xml.rels',
+        '<Relationships xmlns="r">'
+        '<Relationship Id="rId2" Type="image" Target="../media/image1.jpeg"/>'
+        '</Relationships>',
+      );
+      addTextFile(archive, 'ppt/theme/theme1.xml', '<theme/>');
+      archive.addFile(
+        ArchiveFile('ppt/media/image1.jpeg', jpegBytes.length, jpegBytes),
+      );
+
+      final result = await extractPptx(archive);
+
+      expect(result.isError, isFalse);
+      expect(result.figures.length, 1);
+      expect(result.figures[0].pageNumber, 1);
+      expect(result.figures[0].source, 'office');
+      expect(result.figures[0].bytes, jpegBytes);
+      expect(result.figures[0].mimeType, 'image/jpeg');
+    });
+
+    test('PPTX slide rel targeting a non-image part yields no figure',
+        () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'ppt/slides/slide1.xml',
+        '<p:sld xmlns:p="p" xmlns:a="a">'
+        '<p:sp><a:t>Slide with a theme rel</a:t></p:sp>'
+        '<p:pic><a:blip r:embed="rId3"/></p:pic>'
+        '</p:sld>',
+      );
+      addTextFile(
+        archive,
+        'ppt/slides/_rels/slide1.xml.rels',
+        '<Relationships xmlns="r">'
+        '<Relationship Id="rId3" Type="theme" Target="../theme/theme1.xml"/>'
+        '</Relationships>',
+      );
+      addTextFile(archive, 'ppt/theme/theme1.xml', '<theme>not an image</theme>');
+
+      final result = await extractPptx(archive);
+
+      expect(result.isError, isFalse);
+      expect(result.figures, isEmpty);
+      expect(result.text, contains('Slide with a theme rel'));
+    });
+
+    test('PPTX slide rel with an absolute target resolves to a figure',
+        () async {
+      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'ppt/slides/slide1.xml',
+        '<p:sld xmlns:p="p" xmlns:a="a">'
+        '<p:sp><a:t>Slide with absolute image target</a:t></p:sp>'
+        '<p:pic><a:blip r:embed="rId4"/></p:pic>'
+        '</p:sld>',
+      );
+      addTextFile(
+        archive,
+        'ppt/slides/_rels/slide1.xml.rels',
+        '<Relationships xmlns="r">'
+        '<Relationship Id="rId4" Type="image" Target="/ppt/media/image2.jpeg"/>'
+        '</Relationships>',
+      );
+      archive.addFile(
+        ArchiveFile('ppt/media/image2.jpeg', jpegBytes.length, jpegBytes),
+      );
+
+      final result = await extractPptx(archive);
+
+      expect(result.isError, isFalse);
+      expect(result.figures.length, 1);
+      expect(result.figures[0].bytes, jpegBytes);
+      expect(result.text, contains('Slide with absolute image target'));
     });
   });
 
@@ -1712,6 +2062,21 @@ void main() {
       expect(result.text, isNot(contains('file://')));
     });
 
+    test('unknown text extension above 50 chars is read as plain text',
+        () async {
+      const content = 'Log line one with enough characters to exceed the '
+          'fifty character threshold of the generic decode path.';
+      final result = await extractFromTextFile(
+        'trace.log',
+        content,
+        SourceType.document,
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, content);
+      expect(result.extractionMethod, 'file_read');
+    });
+
     test('missing txt file returns error instead of persisting URI', () async {
       final extractor = buildExtractor(
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
@@ -1935,6 +2300,1001 @@ void main() {
       );
 
       expect(text.split('\n'), ['x', 'y'], reason: text);
+    });
+  });
+
+  // --- #1906: EPUB chapters go through the DOM stripper: entities decoded,
+  // script/style excluded, adjacent blocks keep word boundaries. ---
+  group('DocumentExtractor EPUB chapter text (#1906)', () {
+    Future<ExtractionResult> extractEpub(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_epub_1906');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    void addTextFile(Archive archive, String name, String content) {
+      final bytes = utf8.encode(content);
+      archive.addFile(ArchiveFile(name, bytes.length, bytes));
+    }
+
+    Archive buildEpub(String chapterXhtml) {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'META-INF/container.xml',
+        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+        'version="1.0"><rootfiles>'
+        '<rootfile full-path="OEBPS/content.opf" '
+        'media-type="application/oebps-package+xml"/>'
+        '</rootfiles></container>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/content.opf',
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+        '<manifest>'
+        '<item id="c1" href="chapter1.xhtml" '
+        'media-type="application/xhtml+xml"/>'
+        '</manifest>'
+        '<spine><itemref idref="c1"/></spine></package>',
+      );
+      addTextFile(archive, 'OEBPS/chapter1.xhtml', chapterXhtml);
+      return archive;
+    }
+
+    test('decodes entities, drops script/style and keeps block boundaries',
+        () async {
+      final result = await extractEpub(buildEpub(
+        '<html><head><title>HiddenTitle</title>'
+        '<style>.x{color:red}</style></head><body>'
+        '<p>First paragraph</p><p>Second &amp; third</p>'
+        '<script>window.tracker = true;</script>'
+        '<p>Caf&#233; done</p>'
+        '</body></html>',
+      ));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.extractionMethod, 'epub_parsed');
+      expect(result.text, contains('First paragraph'));
+      expect(result.text, contains('Second & third'));
+      expect(result.text, contains('Café'));
+      expect(result.text, isNot(contains('paragraphSecond')));
+      expect(result.text, isNot(contains('window.tracker')));
+      expect(result.text, isNot(contains('color:red')));
+      expect(result.text, isNot(contains('HiddenTitle')));
+    });
+
+    test('spine fragment without markup keeps its raw text', () async {
+      final result = await extractEpub(buildEpub('Plain chapter text & more'));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Plain chapter text & more'));
+    });
+  });
+
+  // --- #822: one undecodable chapter must not discard the whole book. ---
+  group('DocumentExtractor EPUB per-chapter resilience (#822)', () {
+    Future<ExtractionResult> extractEpub(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_epub_822');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    void addRawFile(Archive archive, String name, List<int> bytes) {
+      archive.addFile(ArchiveFile(name, bytes.length, bytes));
+    }
+
+    Archive buildEpub(Map<String, List<int>> chapters) {
+      final archive = Archive();
+      addRawFile(
+        archive,
+        'META-INF/container.xml',
+        utf8.encode(
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+          'version="1.0"><rootfiles>'
+          '<rootfile full-path="OEBPS/content.opf" '
+          'media-type="application/oebps-package+xml"/>'
+          '</rootfiles></container>',
+        ),
+      );
+      final manifest = StringBuffer();
+      final spine = StringBuffer();
+      var index = 0;
+      for (final name in chapters.keys) {
+        index++;
+        manifest.write(
+          '<item id="c$index" href="$name" '
+          'media-type="application/xhtml+xml"/>',
+        );
+        spine.write('<itemref idref="c$index"/>');
+      }
+      addRawFile(
+        archive,
+        'OEBPS/content.opf',
+        utf8.encode(
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+          '<manifest>$manifest</manifest>'
+          '<spine>$spine</spine></package>',
+        ),
+      );
+      chapters.forEach((name, bytes) {
+        addRawFile(archive, 'OEBPS/$name', bytes);
+      });
+      return archive;
+    }
+
+    test('one malformed chapter does not empty the book and is logged',
+        () async {
+      final malformed = <int>[
+        ...utf8.encode('<html><body><p>Salvaged'),
+        0xFF, // invalid UTF-8 byte
+        ...utf8.encode(' chapter</p></body></html>'),
+      ];
+      final logs = <String>[];
+      final originalPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) =>
+          logs.add(message ?? '');
+      try {
+        final result = await extractEpub(buildEpub({
+          'chapter1.xhtml':
+              utf8.encode('<html><body><p>Good chapter</p></body></html>'),
+          'chapter2.xhtml': malformed,
+          'chapter3.xhtml':
+              utf8.encode('<html><body><p>Last chapter</p></body></html>'),
+        }));
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, contains('Good chapter'));
+        expect(result.text, contains('Salvaged'));
+        expect(result.text, contains('Last chapter'));
+        expect(
+          logs.any((line) => line.contains('not valid UTF-8')),
+          isTrue,
+          reason: logs.join('\n'),
+        );
+      } finally {
+        debugPrint = originalPrint;
+      }
+    });
+
+    test('UTF-16 BOM chapter decodes instead of polluting the result',
+        () async {
+      const utf16Text = 'UTF16 chapter text';
+      final utf16Bytes = <int>[0xFF, 0xFE]; // UTF-16 LE BOM
+      for (final unit in utf16Text.codeUnits) {
+        utf16Bytes
+          ..add(unit & 0xFF)
+          ..add(unit >> 8);
+      }
+
+      final result = await extractEpub(buildEpub({
+        'chapter1.xhtml':
+            utf8.encode('<html><body><p>UTF-8 chapter</p></body></html>'),
+        'chapter2.xhtml': utf16Bytes,
+      }));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('UTF-8 chapter'));
+      expect(result.text, contains(utf16Text));
+    });
+  });
+
+  // --- #1907: inline-string cells (t="inlineStr") carry text in <is><t>.
+  group('DocumentExtractor XLSX inline strings (#1907)', () {
+    Future<String> extractXlsx(
+      String sheetXml, {
+      String? sharedStringsXml,
+    }) async {
+      final archive = Archive();
+      final sheetBytes = utf8.encode(sheetXml);
+      archive.addFile(
+        ArchiveFile('xl/worksheets/sheet1.xml', sheetBytes.length, sheetBytes),
+      );
+      if (sharedStringsXml != null) {
+        final ssBytes = utf8.encode(sharedStringsXml);
+        archive.addFile(
+          ArchiveFile('xl/sharedStrings.xml', ssBytes.length, ssBytes),
+        );
+      }
+      final dir = await Directory.systemTemp.createTemp('sk_xlsx_1907');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.xlsx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('extracts inline strings (rich-text runs), shared strings and numbers',
+        () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData><row>'
+        '<c r="A1" t="inlineStr"><is><t>Inline</t></is></c>'
+        '<c r="B1" t="inlineStr"><is><r><t>Rich</t></r><r><t> Text</t></r></is></c>'
+        '<c r="C1" t="s"><v>0</v></c>'
+        '<c r="D1"><v>42</v></c>'
+        '</row></sheetData></worksheet>',
+        sharedStringsXml: '<sst><si><t>Shared</t></si></sst>',
+      );
+
+      expect(text.split('\t'), ['Inline', 'Rich Text', 'Shared', '42']);
+    });
+  });
+
+  // --- #2584/#2585/#2586/#2588/#2589: office/HTML format edge cases. ---
+  group('DocumentExtractor format edge cases', () {
+    Future<String> extractOffice(
+      String fileName,
+      Map<String, String> parts,
+    ) async {
+      final archive = Archive();
+      parts.forEach((name, content) {
+        archive.addFile(
+          ArchiveFile(name, utf8.encode(content).length, utf8.encode(content)),
+        );
+      });
+      final dir = await Directory.systemTemp.createTemp('sk_formats');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/$fileName';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+  // --- #1908: text nodes inside div/span/section must not be dropped when
+  // terminal block elements exist elsewhere on the page. ---
+  group('DocumentExtractor HTML mixed text nodes (#1908)', () {
+    test('keeps bare div/span text next to terminal blocks', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div>'
+        '<p>First paragraph with enough text to be scored as a candidate block.</p>'
+        '<span>Inline span text directly inside the div without a paragraph.</span>'
+        'Bare div note that has no paragraph wrapper at all.'
+        '</div></body></html>',
+      );
+
+      expect(text, contains('First paragraph'));
+      expect(text, contains('Inline span text'));
+      expect(text, contains('Bare div note'));
+    });
+
+    test('issue example: mixed <p> and bare div text returns both', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><p>Para</p>Important note without p</div></body></html>',
+      );
+
+      expect(text, contains('Para'));
+      expect(text, contains('Important note without p'));
+    });
+
+    test('nested terminal tags are not duplicated', () {
+      const para = 'Nested terminal paragraph text that is long enough to score.';
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><p>$para</p><div><p>$para</p></div></div></body></html>',
+      );
+
+      expect(para.allMatches(text).length, 2, reason: text);
+    });
+  });
+
+  // --- #1909: ZIP bytes must never be UTF-8 decoded and persisted as text. ---
+  group('DocumentExtractor ZIP fallback (#1909)', () {
+    Future<ExtractionResult> extractZip(
+      Archive archive,
+      String extension,
+    ) async {
+      final dir = await Directory.systemTemp.createTemp('sk_zip_1909');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/upload.$extension';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('unhandled ZIP extension returns an error result, not binary text',
+        () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile('word/document.xml', 4, utf8.encode('text')));
+      final result = await extractZip(archive, 'docm');
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'docm_no_text');
+    });
+
+    test('DOCX archive without document.xml returns an error result',
+        () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile('[Content_Types].xml', 4, utf8.encode('<x/>')));
+      final result = await extractZip(archive, 'docx');
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.errorMessage, isNotNull);
+    });
+  });
+
+  // --- #1910: RTF is byte-oriented; non-ASCII text must survive. ---
+  group('DocumentExtractor RTF text (#1910)', () {
+    Future<ExtractionResult> extractRtfBytes(List<int> bytes) async {
+      final dir = await Directory.systemTemp.createTemp('sk_rtf_1910');
+      try {
+        final path = '${dir.path}/notes.rtf';
+        await File(path).writeAsBytes(bytes);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('cp1252 hex escapes and unicode escapes keep accented characters',
+        () async {
+      final bytes = latin1.encode(
+        r"{\rtf1\ansi\ansicpg1252 caf\'e9 na\'efve \'93quoted\'94 \u233?}",
+      );
+      final result = await extractRtfBytes(bytes);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('café'));
+      expect(result.text, contains('naïve'));
+      expect(result.text, contains('“quoted”'));
+      expect(result.text, contains('é'));
+    });
+
+    test('raw cp1252 bytes outside escapes survive decoding', () async {
+      final bytes = <int>[
+        ...latin1.encode(r'{\rtf1\ansi\ansicpg1252 R'),
+        0xE9, // 'é' in cp1252/latin-1, invalid as standalone UTF-8
+        ...latin1.encode(r"sum\'e9 done\par}"),
+      ];
+      final result = await extractRtfBytes(bytes);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Résumé done'));
+      expect(result.text, isNot(contains('\uFFFD')));
+    });
+  });
+
+  // --- #1693: plain-text files fall back to latin-1 instead of U+FFFD. ---
+  group('DocumentExtractor text charset fallback (#1693)', () {
+    Future<ExtractionResult> extractTxtBytes(List<int> bytes) async {
+      final dir = await Directory.systemTemp.createTemp('sk_txt_1693');
+      try {
+        final path = '${dir.path}/notes.txt';
+        await File(path).writeAsBytes(bytes);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.externalResource,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('latin-1 file keeps its accented characters', () async {
+      final result = await extractTxtBytes(latin1.encode('Café résumé naïve'));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, 'Café résumé naïve');
+      expect(result.text, isNot(contains('\uFFFD')));
+    });
+
+    test('UTF-8 file is unchanged', () async {
+      final result = await extractTxtBytes(utf8.encode('Café résumé'));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, 'Café résumé');
+    });
+
+    test('UTF-8 BOM is stripped', () async {
+      final result = await extractTxtBytes(
+        [0xEF, 0xBB, 0xBF, ...utf8.encode('Bom-prefixed text')],
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, 'Bom-prefixed text');
+    });
+  });
+
+    String docxDocument(String bodyXml) =>
+        '<w:document xmlns:w="w" xmlns:r="r">'
+        '<w:body>$bodyXml</w:body></w:document>';
+
+    test('ignores tab-stop definitions in w:pPr (#2584)', () async {
+      final text = await extractOffice('tabs.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Intro</w:t></w:r></w:p>'
+          '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>'
+          '<w:r><w:t>Hello</w:t></w:r></w:p>',
+        ),
+      });
+
+      expect(text, 'Intro\nHello');
+    });
+
+    test('renders w:altChunk HTML parts (#2585)', () async {
+      final text = await extractOffice('altchunk.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="htmlChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="htmlChunk" Type="aFChunk" '
+                'Target="afchunk1.html"/>'
+                '</Relationships>',
+        'word/afchunk1.html': '<html><body><p>ChunkText</p></body></html>',
+      });
+
+      expect(text, contains('ChunkText'));
+      expect('ChunkText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('renders w:altChunk RTF parts (#2585)', () async {
+      final text = await extractOffice('altchunk-rtf.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="rtfChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rtfChunk" Type="aFChunk" '
+                'Target="afchunk2.rtf"/>'
+                '</Relationships>',
+        'word/afchunk2.rtf': r'{\rtf1\ansi RtfChunkText\par}',
+      });
+
+      expect(text, contains('RtfChunkText'));
+    });
+
+    test('altChunk without document relationships is skipped (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-norels.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="missingRels"/>',
+        ),
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('altChunk with an unknown relationship id is skipped (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-unknown-id.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="ghost"/>',
+        ),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="other" Type="aFChunk" '
+                'Target="afchunk1.html"/>'
+                '</Relationships>',
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('altChunk whose target part is missing is skipped (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-missing-part.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="gonePart"/>',
+        ),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="gonePart" Type="aFChunk" '
+                'Target="nope.html"/>'
+                '</Relationships>',
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('altChunk plain-text part is kept as text (#2585)', () async {
+      final text = await extractOffice('altchunk-text.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="txtChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="txtChunk" Type="aFChunk" '
+                'Target="afchunk1.txt"/>'
+                '</Relationships>',
+        'word/afchunk1.txt': 'Plain chunk text',
+      });
+
+      expect(text, contains('Plain chunk text'));
+    });
+
+    test('altChunk with malformed relationships XML does not fail (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-bad-rels.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="broken"/>',
+        ),
+        'word/_rels/document.xml.rels': '<Relationships><unclosed>',
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('keeps figcaption text (#2586)', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><figure><img src="x">'
+        '<figcaption>Growth curve</figcaption></figure></body></html>',
+      );
+
+      expect(text, 'Growth curve');
+    });
+
+    test('keeps ODT columns aligned after a covered cell (#2588)', () async {
+      final text = await extractOffice('covered.odt', {
+        'content.xml':
+            '<office:document-content xmlns:office="urn:o" '
+                'xmlns:text="urn:t" xmlns:table="urn:tbl">'
+                '<office:text><table:table>'
+                '<table:table-row>'
+                '<table:table-cell><text:p>Name</text:p></table:table-cell>'
+                '<table:table-cell table:number-columns-spanned="2">'
+                '<text:p>Score</text:p></table:table-cell>'
+                '<table:covered-table-cell/>'
+                '</table:table-row>'
+                '<table:table-row>'
+                '<table:table-cell><text:p>Ann</text:p></table:table-cell>'
+                '<table:table-cell><text:p>Math</text:p></table:table-cell>'
+                '<table:table-cell><text:p>90</text:p></table:table-cell>'
+                '</table:table-row>'
+                '</table:table></office:text></office:document-content>',
+      });
+
+      final rows = text.split('\n').where((l) => l.startsWith('|')).toList();
+      expect(rows.length, 3, reason: text);
+      expect(rows[0].split('|').length, rows[2].split('|').length,
+          reason: text);
+      expect(rows[2], contains('Math'));
+      expect(rows[2], contains('90'));
+    });
+
+    test('pads DOCX cells by w:gridSpan (#2589)', () async {
+      final text = await extractOffice('span.docx', {
+        'word/document.xml': docxDocument(
+          '<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>'
+          '<w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+        ),
+      });
+
+      expect(text.split('\n').first.trim(), '| A |  | B |');
+    });
+  });
+  // --- Binary-container fallback (issue: failed PDF extraction persists
+  // raw binary as text) ---
+  // A failed/empty PDF or ZIP/office extraction must surface an explicit
+  // error with empty text — never `utf8.decode`d binary — so the pipeline
+  // halts instead of running LLM stages on binary garbage. Plain `.txt`/`.md`
+  // uploads keep working through the UTF-8 fallback.
+  group('DocumentExtractor binary containers never decoded as text', () {
+    test('scanned/image-only PDF returns an error with empty text', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_scan_pdf');
+      try {
+        final path = '${dir.path}/scan.pdf';
+        // PDF header + binary payload with NUL bytes (no text layer), well
+        // over 50 chars so the old `file_read` fallback would have fired.
+        final bytes = <int>[
+          ...utf8.encode('%PDF-1.4\n'),
+          ...List<int>.filled(200, 0),
+          ...List<int>.filled(200, 0xFF),
+        ];
+        await File(path).writeAsBytes(bytes);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, isNotNull);
+        expect(result.extractionMethod, 'pdf_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('empty-text DOCX returns an error instead of ZIP bytes', () async {
+      final docXml = utf8.encode(
+        '<w:document xmlns:w="w"><w:body></w:body></w:document>',
+      );
+      final archive = Archive()
+        ..addFile(ArchiveFile('word/document.xml', docXml.length, docXml));
+
+      final dir = await Directory.systemTemp.createTemp('sk_empty_docx');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/empty.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, isNotNull);
+        expect(result.extractionMethod, 'docx_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('empty-text EPUB returns an error instead of ZIP bytes', () async {
+      final containerXml = utf8.encode(
+        '<container version="1.0" '
+        'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+        '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+        'media-type="application/oebps-package+xml"/>'
+        '</rootfiles></container>',
+      );
+      final opfXml = utf8.encode(
+        '<package xmlns="http://www.idpf.org/2007/opf" version="2.0">'
+        '<manifest></manifest><spine></spine></package>',
+      );
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'META-INF/container.xml',
+          containerXml.length,
+          containerXml,
+        ))
+        ..addFile(ArchiveFile(
+          'OEBPS/content.opf',
+          opfXml.length,
+          opfXml,
+        ));
+
+      final dir = await Directory.systemTemp.createTemp('sk_empty_epub');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/empty.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.textbook,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, isNotNull);
+        expect(result.extractionMethod, 'epub_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('plain .txt file still extracts via the UTF-8 fallback', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_txt_fallback');
+      try {
+        final content = 'These are my study notes on cell biology. ' * 10;
+        final path = '${dir.path}/notes.txt';
+        await File(path).writeAsString(content);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isFalse);
+        expect(result.text, content);
+        expect(result.extractionMethod, 'file_read');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('plain .md file still extracts via the UTF-8 fallback', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_md_fallback');
+      try {
+        final content =
+            '# Study Notes\n\nCell biology covers cells, tissues, and organs. '
+                '* 20';
+        final path = '${dir.path}/notes.md';
+        await File(path).writeAsString(content);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isFalse);
+        expect(result.text, content);
+        expect(result.extractionMethod, 'file_read');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+    test('text-like PDF bytes are still rejected as a binary container',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_textlike_pdf');
+      try {
+        // No NUL bytes and >=85% printable (incl. tab/CR/LF and UTF-8
+        // bytes >= 0x80): the printable-text heuristic alone would let the
+        // gated UTF-8 fallback run, but .pdf is a known binary container, so
+        // the extension must win (gate-1/gate-2 REWORK at 28b3ad19).
+        final content =
+            '%PDF-1.4\r\nCafé notes:\tcell biology covers cells.\n' * 4;
+        final path = '${dir.path}/notes_body.pdf';
+        await File(path).writeAsString(content);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'pdf_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test(
+      'PDF with a printable >4 KB prefix and a binary tail is rejected',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('sk_prefix_pdf');
+        try {
+          // A scanned PDF: printable object dictionaries in the first 4 KB
+          // (the heuristic's whole sample), then the image stream. The old
+          // heuristic-first gate decoded this whole file as latin-1 text.
+          final bytes = <int>[
+            ...utf8.encode('%PDF-1.4\n'),
+            ...utf8.encode('%${' ' * 4200}obj stream /Filter /FlateDecode\n'),
+            ...List<int>.filled(400, 0),
+            ...List<int>.filled(400, 0xFF),
+          ];
+          final path = '${dir.path}/scan.pdf';
+          await File(path).writeAsBytes(bytes);
+
+          final extractor = buildExtractorWithRealPdf();
+          final result = await extractor.extractText(
+            rawContent: 'file://$path',
+            sourceType: SourceType.pdf,
+          );
+
+          expect(result.isError, isTrue);
+          expect(result.text, isEmpty);
+          expect(result.extractionMethod, 'pdf_no_text');
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      },
+    );
+
+    test('printable office container is rejected by its extension', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_textlike_doc');
+      try {
+        // Fully printable bytes, so only the extension can reject it.
+        final path = '${dir.path}/notes.doc';
+        await File(path).writeAsString('cell biology notes ' * 20);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'doc_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('unknown extension with text-like bytes still decodes', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_unknown_ext');
+      try {
+        // The heuristic stays the fallback for extensions that are neither
+        // known text nor known binary containers.
+        final content = 'These are my study notes on cell biology. ' * 10;
+        final path = '${dir.path}/notes.dat';
+        await File(path).writeAsString(content);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, content);
+        expect(result.extractionMethod, 'file_read');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test(
+      'non-printable payload without NULs is rejected by the heuristic',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('sk_lowprint_pdf');
+        try {
+          final path = '${dir.path}/payload.pdf';
+          final bytes = <int>[
+            ...utf8.encode('%PDF-1.4\n'),
+            ...List<int>.filled(200, 0x01),
+            ...utf8.encode('some text'),
+          ];
+          await File(path).writeAsBytes(bytes);
+
+          final extractor = buildExtractorWithRealPdf();
+          final result = await extractor.extractText(
+            rawContent: 'file://$path',
+            sourceType: SourceType.pdf,
+          );
+
+          expect(result.isError, isTrue);
+          expect(result.text, isEmpty);
+          expect(result.extractionMethod, 'pdf_no_text');
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      },
+    );
+
+    test('empty PDF file returns an error instead of decoded text', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_empty_pdf');
+      try {
+        final path = '${dir.path}/empty.pdf';
+        await File(path).writeAsBytes(<int>[]);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'pdf_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('extensionless binary file returns a file-level error', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_noext_blob');
+      try {
+        final path = '${dir.path}/blob.';
+        final bytes = <int>[
+          ...utf8.encode('blob'),
+          ...List<int>.filled(100, 0),
+        ];
+        await File(path).writeAsBytes(bytes);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'file_no_text');
+        expect(result.errorMessage, contains('this file.'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('dotless path is treated as extensionless, not as an extension',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_noext_blob2');
+      try {
+        // No dot at all: `split('.').last` used to return the whole path and
+        // interpolate it into the method name and the error message.
+        final path = '${dir.path}/blob';
+        final bytes = <int>[
+          ...utf8.encode('blob'),
+          ...List<int>.filled(100, 0),
+        ];
+        await File(path).writeAsBytes(bytes);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'file_no_text');
+        expect(result.errorMessage, isNot(contains(dir.path)));
+      } finally {
+        await dir.delete(recursive: true);
+      }
     });
   });
 }

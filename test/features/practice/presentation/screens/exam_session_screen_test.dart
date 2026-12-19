@@ -1,9 +1,8 @@
+import '../../../../helpers/model_grader.dart';
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -14,6 +13,7 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/presentation/screens/exam_session_screen.dart';
+import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
@@ -113,6 +113,24 @@ class _ResultFailureQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Fails the first read with a [Result.failure], then succeeds, counting
+/// calls so a test can prove Retry re-ran the read (#1951).
+class _FlakyQuestionRepository extends QuestionRepository {
+  _FlakyQuestionRepository(this._questions);
+
+  final List<Question> _questions;
+  int calls = 0;
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    calls++;
+    if (calls == 1) return Result.failure('load failed');
+    return Result.success(
+      _questions.where((q) => q.subjectId == subjectId).toList(),
+    );
+  }
+}
+
 Question _canvasQuestion({String id = 'q1'}) {
   final now = DateTime(2024, 1, 1);
   return Question(
@@ -164,6 +182,36 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     required String userAnswer,
     DateTime? timestamp,
   }) async {
+    return Result.success(null);
+  }
+}
+
+/// Records the confidence values the screen hands to [recordAttempt], so a
+/// test can assert the persisted attempt carries the student's selection
+/// (#2105).
+class _CapturingMasteryRecorder extends MasteryRecorder {
+  _CapturingMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionRepo: QuestionRepository(),
+  );
+
+  final List<int> recordedConfidences = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    recordedConfidences.add(confidence);
     return Result.success(null);
   }
 }
@@ -335,6 +383,39 @@ class _CapturingExamSessionService extends _DeterministicExamSessionService {
   }
 }
 
+/// Deterministic service whose [finishExam] fails on demand, so a test can
+/// verify the screen keeps the exam active and does not duplicate results
+/// when a save fails (#1352).
+class _FlakyExamSessionService extends _CapturingExamSessionService {
+  _FlakyExamSessionService({
+    required super.sessionRepo,
+    required super.studentIdService,
+    super.clock,
+  });
+
+  bool shouldFail = true;
+  int finishCalls = 0;
+
+  @override
+  Future<Result<ExamResult>> finishExam({
+    required ExamConfig config,
+    required List<ExamQuestionResult> questionResults,
+    bool autoSubmitted = false,
+  }) {
+    finishCalls++;
+    if (shouldFail) {
+      capturedResults = List<ExamQuestionResult>.from(questionResults);
+      capturedAutoSubmitted = autoSubmitted;
+      return Future.value(Result.failure('save failed'));
+    }
+    return super.finishExam(
+      config: config,
+      questionResults: questionResults,
+      autoSubmitted: autoSubmitted,
+    );
+  }
+}
+
 /// Deterministic service that captures the [ExamConfig] handed to
 /// `startExam`, so tests can assert the config screen's duration and
 /// difficulty choices reach the running exam (not a stale load-time
@@ -364,6 +445,7 @@ Widget _buildStartCaptureApp({
 
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
@@ -407,6 +489,7 @@ Widget _buildTestApp({
 
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
@@ -438,7 +521,10 @@ Future<void> _answerQuestion(WidgetTester tester, String answer) async {
   await tester.pump();
   await tester.enterText(find.byType(TextField), answer);
   await tester.pump();
-  await tester.tap(find.text('Submit Answer'));
+  final submit = find.text('Submit Answer');
+  await tester.ensureVisible(submit);
+  await tester.pump();
+  await tester.tap(submit);
   await tester.pump();
 }
 
@@ -469,23 +555,6 @@ Future<void> _goNext(WidgetTester tester) async {
 }
 
 void main() {
-  late Directory tempDir;
-  setUpAll(() async {
-    tempDir = Directory.systemTemp.createTempSync('exam_widget_test_');
-    try {
-      Hive.init(tempDir.path);
-    } catch (_) {}
-    try {
-      await Hive.openBox('exam_results');
-    } catch (_) {}
-  });
-  tearDownAll(() async {
-    await Hive.deleteFromDisk();
-    try {
-      tempDir.deleteSync(recursive: true);
-    } catch (_) {}
-  });
-
   group('ExamSessionScreen', () {
     testWidgets('shows loading indicator initially', (tester) async {
       await tester.pumpWidget(_buildTestApp(questions: [
@@ -746,6 +815,7 @@ void main() {
     ) {
       return ProviderScope(
         overrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
           questionRepositoryProvider.overrideWithValue(
             _FakeQuestionRepository(questions),
           ),
@@ -801,6 +871,7 @@ void main() {
     }) {
       return ProviderScope(
         overrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
           questionRepositoryProvider.overrideWithValue(
             _FakeQuestionRepository(questions),
           ),
@@ -938,6 +1009,50 @@ void main() {
       expect(skipped, hasLength(1));
       expect(skipped.single.question.id, 'q2');
     });
+
+    testWidgets('failed auto-submit keeps the exam active and drops the appended skipped results (#1352)',
+        (tester) async {
+      final examService = _FlakyExamSessionService(
+        sessionRepo: _FakeSessionRepository(),
+        studentIdService: _FakeStudentIdService(),
+        clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      await tester.pumpWidget(buildAppWithCapturingService(
+        examService,
+        [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+      ));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+
+      // Timer expires: the remaining questions are appended as skipped, but
+      // the save fails.
+      examService.timeRemainingNotifier.value = Duration.zero;
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(examService.finishCalls, 1);
+      expect(examService.capturedResults, hasLength(2));
+      // The exam must stay active: no results screen, question still shown.
+      expect(find.text('Practice Complete!'), findsNothing);
+      expect(find.text('1/2'), findsOneWidget);
+
+      // Retry the auto-submit after the failure: the skipped entries were
+      // rolled back, so each question is persisted exactly once.
+      examService.shouldFail = false;
+      examService.timeRemainingNotifier.value =
+          const Duration(milliseconds: 1);
+      await tester.pump();
+      examService.timeRemainingNotifier.value = Duration.zero;
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(examService.finishCalls, 2);
+      final retried = examService.capturedResults!;
+      expect(retried, hasLength(2));
+      expect(retried.map((r) => r.question.id).toList(), ['q1', 'q2']);
+      expect(retried.every((r) => r.wasSkipped), isTrue);
+      expect(find.text('Practice Complete!'), findsOneWidget);
+    });
   });
 
   group('exit during pending submit (#868)', () {
@@ -948,6 +1063,7 @@ void main() {
     ) {
       return ProviderScope(
         overrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
           questionRepositoryProvider.overrideWithValue(
             _FakeQuestionRepository(questions),
           ),
@@ -1219,13 +1335,41 @@ void main() {
       });
 
       group('confidence selector', () {
-        testWidgets('appears after submission', (tester) async {
+        testWidgets('appears before submission so the recorded value is the choice',
+            (tester) async {
           await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion()]));
           await tester.pumpAndSettle();
           await _startExam(tester);
-          await _answerQuestion(tester, 'Answer q1');
 
           expect(find.text('How confident are you?'), findsOneWidget);
+
+          await _answerQuestion(tester, 'Answer q1');
+
+          // The attempt is persisted with the confidence at submit time, so
+          // the selector is not offered afterwards where changes could not
+          // reach the recorded attempt.
+          expect(find.text('How confident are you?'), findsNothing);
+        });
+
+        testWidgets('recorder receives the confidence picked before submitting (#2105)',
+            (tester) async {
+          final recorder = _CapturingMasteryRecorder();
+          await tester.pumpWidget(_buildTestApp(
+            questions: [_typedQuestion()],
+            masteryRecorder: recorder,
+          ));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+
+          final selector = find.byType(ConfidenceSelector);
+          await tester.ensureVisible(selector);
+          await tester.pump();
+          await tester.tap(find.descendant(of: selector, matching: find.text('5')));
+          await tester.pump();
+
+          await _answerQuestion(tester, 'Answer q1');
+
+          expect(recorder.recordedConfidences, [5]);
         });
       });
 
@@ -1240,6 +1384,7 @@ void main() {
           try {
             await tester.pumpWidget(ProviderScope(
               overrides: [
+                llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
                 questionRepositoryProvider.overrideWithValue(_FailingQuestionRepository()),
                 sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
               ],
@@ -1282,10 +1427,41 @@ void main() {
           expect(find.text('An error occurred. Please try again.'), findsOneWidget);
           expect(find.text('No Questions Available'), findsNothing);
         });
+
+        // #1951: a failed read must offer retry, and retrying must re-run
+        // the read instead of leaving the upload hint behind.
+        testWidgets('failed read offers retry that reloads the questions (#1951)',
+            (tester) async {
+          final questions = [_typedQuestion(id: 'q1')];
+          final repo = _FlakyQuestionRepository(questions);
+          await tester.pumpWidget(_buildTestApp(
+            questions: questions,
+            questionRepository: repo,
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Unknown error'), findsOneWidget);
+
+          // Dismiss the dialog: the config behind it must offer retry,
+          // not the "no questions" upload hint.
+          await tester.tap(find.widgetWithText(TextButton, 'OK'));
+          await tester.pumpAndSettle();
+          expect(find.text('Retry'), findsOneWidget);
+          expect(find.text('Upload Materials'), findsNothing);
+
+          await tester.tap(find.text('Retry'));
+          await tester.pumpAndSettle();
+
+          expect(repo.calls, 2);
+          expect(find.text('Retry'), findsNothing);
+          expect(find.text('Exam Configuration'), findsOneWidget);
+        });
       });
 
       group('null markscheme', () {
-        testWidgets('answer with null markscheme shows Incorrect', (tester) async {
+        testWidgets('answer with null markscheme does not show Incorrect', (tester) async {
           final now = DateTime(2024, 1, 1);
           final q = Question(
             id: 'q-no', text: 'No markscheme?', type: QuestionType.typedAnswer,
@@ -1298,7 +1474,7 @@ void main() {
           await _startExam(tester);
           await _answerQuestion(tester, 'any answer');
 
-          expect(find.text('Incorrect'), findsOneWidget);
+          expect(find.text('Incorrect'), findsNothing);
         });
 
         testWidgets('answer with null markscheme records no mastery attempt (#2787)',
@@ -1321,7 +1497,7 @@ void main() {
 
           // Feedback shows, no mastery/SM-2 attempt was recorded, and the
           // student can move on to the next question.
-          expect(find.text('Incorrect'), findsOneWidget);
+          expect(find.text('Incorrect'), findsNothing);
           expect(recorder.attempts, 0);
           await _goNext(tester);
           expect(find.text('Text question q2?'), findsOneWidget);

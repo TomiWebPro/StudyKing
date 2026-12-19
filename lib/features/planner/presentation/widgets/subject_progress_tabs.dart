@@ -47,9 +47,11 @@ class SubjectProgressTabs extends ConsumerWidget {
               .length;
           final scope = progressForCards[goal.subjectId];
           return Card(
-            margin: const EdgeInsets.only(bottom: 8),
+            margin: EdgeInsets.only(
+              bottom: ResponsiveUtils.verticalSpacing(context),
+            ),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: ResponsiveUtils.cardPadding(context),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

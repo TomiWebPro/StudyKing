@@ -148,20 +148,6 @@ void main() {
       expect(chatData.message.content, 'Study plan for this week');
     });
 
-    test('ChatMessageData hashCode is stable on same instance', () {
-      final message = ConversationMessage(
-        id: 'msg-hc',
-        sessionId: 'session-1',
-        role: MessageRole.mentor,
-        type: MessageType.text,
-        content: 'Hello',
-        timestamp: DateTime(2024, 6, 15),
-      );
-      final a = ChatMessageData(message: message, isComplete: true);
-
-      expect(a.hashCode, a.hashCode);
-    });
-
     test('wraps message with very long content', () {
       final longContent = 'A' * 10000;
       final message = ConversationMessage(
