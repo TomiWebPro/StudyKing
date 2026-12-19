@@ -5788,6 +5788,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get excludeSensitiveData => 'Exclude sensitive data';
 
   @override
+  String get includeSensitiveData => 'Include sensitive data';
+
+  @override
   String get sensitiveDataWillBeExcluded =>
       'Sensitive data will be excluded. You will need to re-enter your API key after restore.';
 

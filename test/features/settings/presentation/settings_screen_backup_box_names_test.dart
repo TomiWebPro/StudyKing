@@ -36,10 +36,8 @@ Future<void> _openExportSummaryDialog(WidgetTester tester, String exportTileText
   await tester.tap(find.widgetWithText(ListTile, exportTileText));
   await tester.pumpAndSettle();
 
-  // Full export (includeSensitive == false) first asks to confirm the
-  // sensitive-data warning, then shows the summary dialog.
-  await tester.tap(find.widgetWithText(FilledButton, exportTileText));
-  await tester.pumpAndSettle();
+  // The primary export action is the safe one (sensitive data excluded), so
+  // it leads straight to the summary/password dialog with no confirmation.
   await tester.tap(find.widgetWithText(FilledButton, exportTileText));
   await tester.pumpAndSettle();
 }

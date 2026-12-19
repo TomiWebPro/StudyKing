@@ -1292,7 +1292,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final l10n = AppLocalizations.of(context)!;
 
     if (!mounted) return;
-    final includeSensitive = await showDialog<bool>(
+    final exportMode = await showDialog<_BackupExportMode>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.exportBackup),
@@ -1303,66 +1303,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             Text(l10n.backupContainsSensitiveData),
             const SizedBox(height: 8),
             Text(
-              l10n.sensitiveDataWillBeExcluded,
+              l10n.apiKeyPlaintextWarning,
               style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                 color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.warning_amber, size: 20, color: Theme.of(ctx).colorScheme.error),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          l10n.sensitiveDataWillBeExcluded,
-                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(ctx).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    l10n.apiKeyPlaintextWarning,
-                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(ctx).colorScheme.error,
-                    ),
-                  ),
-                ],
               ),
             ),
           ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, null),
+            onPressed: () => Navigator.pop(ctx),
             child: Text(l10n.cancel),
           ),
+          // Explicit opt-in for the risky path: the primary action below is
+          // the safe one, so including credentials must be labelled as such.
           TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.excludeSensitiveData),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () =>
+                Navigator.pop(ctx, _BackupExportMode.includeSensitive),
+            child: Text(l10n.includeSensitiveData),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () =>
+                Navigator.pop(ctx, _BackupExportMode.excludeSensitive),
             child: Text(l10n.exportBackup),
           ),
         ],
       ),
     );
 
-    // null = cancelled, false = full export, true = exclude sensitive
-    if (includeSensitive == null || !mounted) return;
+    // null = cancelled; excludeSensitive = primary action (strip credentials);
+    // includeSensitive = explicit opt-in that keeps the second warning.
+    if (exportMode == null || !mounted) return;
 
     try {
       var snapshot = _collectAllBoxData();
@@ -1380,10 +1354,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       var boxData = snapshot.data!.boxData;
 
-      // If user chose to exclude sensitive data, strip only credential
-      // material: dropping the whole settings box also lost theme, font,
-      // accessibility and prep-budget preferences on restore (#2077).
-      if (includeSensitive == true) {
+      // The primary export action excludes sensitive data, stripping only
+      // credential material: dropping the whole settings box also lost theme,
+      // font, accessibility and prep-budget preferences on restore (#2077).
+      if (exportMode == _BackupExportMode.excludeSensitive) {
         DataBackupService.stripSensitiveSettings(boxData);
       } else {
         final proceed = await showDialog<bool>(
@@ -1530,7 +1504,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         ),
                       ),
                       const SizedBox(height: 12),
-                      if (includeSensitive == false) ...[
+                      if (exportMode == _BackupExportMode.excludeSensitive) ...[
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Theme.of(ctx).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.info_outline, size: 16, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  l10n.sensitiveDataWillBeExcluded,
+                                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (exportMode == _BackupExportMode.includeSensitive) ...[
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
@@ -3165,6 +3163,13 @@ class _PrepCategoryRow extends StatelessWidget {
     );
   }
 }
+
+/// User's choice in the backup export dialog.
+///
+/// [excludeSensitive] is the primary action: credential material is stripped
+/// from the settings box before export. [includeSensitive] is an explicit
+/// opt-in that keeps credentials and passes through a second warning.
+enum _BackupExportMode { excludeSensitive, includeSensitive }
 
 String _prepCategoryLabel(PrepCategory category, AppLocalizations l10n) {
   switch (category) {
