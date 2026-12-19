@@ -15,6 +15,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
@@ -69,6 +70,20 @@ class PipelineCancelToken {
   }
 }
 
+/// Local-file byte access used when hashing `file://` content (#3402).
+///
+/// Hashing must never buffer a whole upload: [length] is a metadata stat
+/// (zero bytes read) used to enforce [DocumentExtractor.maxInputBytes]
+/// before reading, and [openRead] streams the bytes in bounded chunks.
+/// Injectable so tests can prove both without multi-megabyte fixtures.
+class ContentHashFileReader {
+  const ContentHashFileReader();
+
+  Future<int> length(String path) => File(path).length();
+
+  Stream<List<int>> openRead(String path) => File(path).openRead();
+}
+
 class ContentPipeline {
   final LlmService _llmService;
   final JevDocumentService? _jev;
@@ -90,6 +105,7 @@ class ContentPipeline {
   final ChunkedContentProcessor _chunkedProcessor;
   final SubjectRepository _subjectRepository;
   final QuestionValidator _questionValidator;
+  final ContentHashFileReader _contentHashFileReader;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ContentPipeline');
@@ -110,6 +126,7 @@ class ContentPipeline {
     ChunkedContentProcessor? chunkedProcessor,
     SubjectRepository? subjectRepository,
     QuestionValidator? questionValidator,
+    ContentHashFileReader? contentHashFileReader,
     required String transcriptionModelId,
     required String localeName,
     AsrEngine? asrEngine,
@@ -134,6 +151,8 @@ class ContentPipeline {
             ),
         _subjectRepository = subjectRepository ?? SubjectRepository(),
         _questionValidator = questionValidator ?? const QuestionValidator(),
+        _contentHashFileReader =
+            contentHashFileReader ?? const ContentHashFileReader(),
         _localeName = localeName,
         _feature = feature;
 
@@ -280,12 +299,28 @@ class ContentPipeline {
   /// duplicate and a moved file looked new. Hash the file bytes instead,
   /// falling back to the URI hash when the file cannot be read (extraction
   /// will surface a readable error for that case anyway).
+  ///
+  /// The upload is never buffered whole (#3402): [DocumentExtractor]'s
+  /// byte ceiling is checked from the file length first - a metadata stat
+  /// that reads zero bytes - and accepted files are hashed from a streamed
+  /// read. A file above the ceiling is hashed by URI only; extraction still
+  /// rejects it with the canonical `file_too_large` message, so the pipeline
+  /// and the extractor cannot disagree about the limit.
   Future<String> _computeContentHash(String content) async {
     if (!kIsWeb && content.startsWith('file://')) {
       final path = content.substring('file://'.length);
       try {
-        final bytes = await File(path).readAsBytes();
-        return sha256.convert(bytes).toString();
+        final length = await _contentHashFileReader.length(path);
+        if (length > _documentExtractor.maxInputBytes) {
+          _logger.w(
+            'Not hashing "${redactPath(path)}" ($length bytes): above the '
+            '${_documentExtractor.maxInputBytes}-byte ingestion ceiling; '
+            'hashing the URI instead',
+          );
+          return sha256.convert(utf8.encode(content)).toString();
+        }
+        return (await sha256.bind(_contentHashFileReader.openRead(path)).first)
+            .toString();
       } catch (e) {
         _logger.w(
           'Failed to read $path for duplicate hashing; hashing the URI instead',
