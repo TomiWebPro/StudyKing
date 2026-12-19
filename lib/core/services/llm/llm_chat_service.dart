@@ -18,7 +18,23 @@ import '../../../features/settings/data/models/settings_model.dart' show UsageRe
 import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
 
-enum LlmProvider { openRouter, ollama, openAI, custom }
+enum LlmProvider {
+  openRouter,
+  ollama,
+  openAI,
+  custom;
+
+  /// Parses a stored provider name, or null when it is unknown.
+  ///
+  /// Callers must fail closed on null instead of guessing a default: the
+  /// stored name is the only record of the student's choice (#977).
+  static LlmProvider? tryParse(String? name) {
+    for (final provider in values) {
+      if (provider.name == name) return provider;
+    }
+    return null;
+  }
+}
 
 /// Why a [LlmConfiguration] cannot be used for an LLM call.
 ///

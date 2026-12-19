@@ -12,29 +12,6 @@ class SessionMigrationService {
 
   static const flag = 'focus_migrated_v1';
 
-  /// Re-runs the legacy session migration after a backup restore.
-  ///
-  /// `db_version` is device state and is not part of a backup, so a
-  /// restored v1 backup can leave the one-shot flag set while its legacy
-  /// `sessions`/`focus_sessions` rows sit unmigrated. Clearing the flag
-  /// and re-running is collision-safe: rows whose IDs already exist in
-  /// `sessions_typed` are kept as-is.
-  static Future<Result<void>> migrateRestoredLegacySessions() async {
-    final cleared = await Result.capture(() async {
-      final versions = await HiveInitializer.box<int>(HiveBoxNames.dbVersion);
-      await versions.delete(flag);
-    }, context: 'migrate restored legacy sessions');
-    if (cleared.isFailure) return cleared;
-    final migrated = await migrateIfNeeded();
-    if (migrated.isFailure) {
-      _logger.w('Restored legacy session migration failed: ${migrated.error}');
-      return Result<void>.failure(
-        migrated.error ?? 'Restored legacy session migration failed',
-      );
-    }
-    return Result<void>.success(null);
-  }
-
   static Future<Result<void>> migrateIfNeeded() => Result.capture(() async {
     final versions = await HiveInitializer.box<int>(HiveBoxNames.dbVersion);
     if (versions.get(flag) == 1) return;

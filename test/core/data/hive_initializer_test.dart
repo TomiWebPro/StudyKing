@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/database_migration.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 
 import '../../helpers/hive_test_utils.dart';
@@ -141,6 +143,62 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('a key-vault failure wins over the aggregated error', () async {
+      // The startup error screen keys its retry copy off the key-vault
+      // exception, so it must not be buried in the aggregated StateError
+      // (#1698/#787), even when another box and the migration also failed.
+      final opens = <String, Future<dynamic> Function()>{
+        'key_vault': () async =>
+            throw const HiveKeyUnavailableException.missingKey(),
+        'broken': () async => throw StateError('broken box'),
+      };
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(
+          opens,
+          migrate: (_) async => throw StateError('migration failed'),
+        ),
+        throwsA(isA<HiveKeyUnavailableException>()),
+      );
+    });
+  });
+
+  group('migrateOpenedBoxes (#976)', () {
+    test('a failed session box skips DatabaseMigration', () async {
+      final versions = Hive.box<int>(HiveBoxNames.dbVersion);
+      await versions.delete('version');
+
+      await HiveInitializer.migrateOpenedBoxes({HiveBoxNames.sessions});
+
+      expect(
+        versions.get('version'),
+        isNull,
+        reason: 'runMigrations must not run while a session box is unavailable',
+      );
+
+      // With every box healthy the same call runs the migrations.
+      await HiveInitializer.migrateOpenedBoxes({});
+      expect(
+        versions.get('version'),
+        equals(DatabaseMigration.currentVersionNum),
+      );
+    });
+
+    test('a failed lesson-recap box skips the recaps45 marker', () async {
+      final versions = Hive.box<int>(HiveBoxNames.dbVersion);
+      await versions.delete('recaps45');
+
+      await HiveInitializer.migrateOpenedBoxes({HiveBoxNames.lessonRecaps});
+
+      expect(
+        versions.get('recaps45'),
+        isNull,
+        reason: 'the rewrite marker must not claim a skipped rewrite',
+      );
+
+      await HiveInitializer.migrateOpenedBoxes({});
+      expect(versions.get('recaps45'), equals(1));
     });
   });
 }

@@ -1166,6 +1166,15 @@
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
   },
+  "importRestoredWithMigrationError": "Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.",
+  "@importRestoredWithMigrationError": {
+    "description": "Shown when the restore wrote data but the follow-up legacy session migration failed",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "clearStudyDataFailed": "Could not clear study data: {error}",
   "@clearStudyDataFailed": {
     "description": "Shown when clearing study data failed, with the boxes that could not be recovered",

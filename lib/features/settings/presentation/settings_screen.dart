@@ -75,7 +75,6 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
-import 'package:studyking/features/sessions/services/session_migration_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
@@ -1900,30 +1899,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
-      // A v1 backup restores legacy session boxes, but db_version (and
-      // its one-shot migration flag) is device state that a restore
-      // neither backs up nor resets, so the restored rows would never
-      // reach sessions_typed. Clear the flag and re-run the migration.
-      final restoredLegacySessions =
-          (filteredData[HiveBoxNames.sessions]?.isNotEmpty ?? false) ||
-          (filteredData[HiveBoxNames.focusSessions]?.isNotEmpty ?? false);
-      if (restoredLegacySessions) {
-        final migration =
-            await SessionMigrationService.migrateRestoredLegacySessions();
-        if (migration.isFailure) {
-          _logger.w(
-            'Failed to migrate restored legacy sessions: ${migration.error}',
-          );
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text(l10n.importFailedWithError(
-                migration.error ?? l10n.somethingWentWrong,
-              )),
-            ));
-          }
-          return;
-        }
-      }
+      // The legacy session migration already ran inside applyRestore
+      // (DatabaseMigration.resumeSessionMigrationAfterRestore): a v1 backup
+      // restores legacy session boxes while db_version is device state, so
+      // the service clears the one-shot flag and re-runs it exactly once.
       final restored = restore.data!;
       if (mounted) {
         ref.invalidate(settingsProvider);
@@ -1938,6 +1917,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           // backup counts as a success would hide the dropped records.
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.importNothingRestored)),
+          );
+          return;
+        }
+        final migrationError = restored.migrationError;
+        if (migrationError != null) {
+          // The data is restored but legacy sessions could not be migrated:
+          // the providers above are already invalidated, so report the
+          // partial success instead of a clean import.
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.importRestoredWithMigrationError(migrationError)),
+            ),
           );
           return;
         }
