@@ -532,14 +532,14 @@ void main() {
 
       test('seeded bare saves are detected (positive control)', () {
         const seeded = '''
-Future<void> f() async {
-  await _planRepository.savePlan(plan);
-  final saveResult = await _planRepository.savePlan(plan);
-  final multi =
-      await roadmapRepo.saveRoadmap(roadmap);
-  await roadmapRepo.saveRoadmap(roadmap);
-}
-''';
+        Future<void> f() async {
+          await _planRepository.savePlan(plan);
+          final saveResult = await _planRepository.savePlan(plan);
+          final multi =
+              await roadmapRepo.saveRoadmap(roadmap);
+          await roadmapRepo.saveRoadmap(roadmap);
+        }
+        ''';
         final hits = uncheckedSaveCalls(seeded);
         expect(hits, hasLength(2));
         expect(hits[0], contains('savePlan'));

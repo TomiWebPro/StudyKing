@@ -802,7 +802,14 @@ void main() {
       });
 
       test('does not throw for non-existent question', () async {
-        await repository.delete('none');
+        await repository.create(createTestQuestion(id: 'keep'));
+
+        final result = await repository.delete('none');
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.get('none')).data, isNull);
+        // The unrelated question must survive the no-op delete.
+        expect((await repository.get('keep')).data, isNotNull);
       });
 
       test('delete does not affect other questions', () async {
