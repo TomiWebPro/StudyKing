@@ -21,6 +21,7 @@ import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider;
 
 /// Injectable clock for practice timing (question start / timeSpentMs),
 /// so widget tests can advance time deterministically instead of relying
@@ -121,6 +122,7 @@ final examSessionServiceProvider = Provider<ExamSessionService>((ref) {
     sessionRepo: ref.watch(sessionRepositoryProvider),
     studentIdService: ref.watch(studentIdServiceProvider),
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
+    planOrchestrator: ref.watch(planOrchestratorProvider),
   );
 });
 
