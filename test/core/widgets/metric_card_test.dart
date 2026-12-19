@@ -3,6 +3,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/stat_tile.dart';
 import 'package:studyking/core/widgets/widgets.dart';
+import 'package:studyking/core/widgets/stat_tile.dart';
 
 Widget wrapApp(Widget child) {
   return MaterialApp(
@@ -170,9 +171,31 @@ void main() {
       );
 
       final valueText = tester.widget<Text>(find.text('100'));
-      final style = valueText.style;
+      final style = valueText.textSpan?.style;
       expect(style?.color, equals(Colors.orange));
       expect(style?.fontWeight, equals(FontWeight.bold));
+    });
+
+    testWidgets('forwards the unit and includes it in the semantics label', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        wrapApp(
+          const MetricCard(
+            icon: Icons.timer,
+            value: '12.5',
+            unit: 'h',
+            label: 'Study Time',
+            accent: Colors.blue,
+          ),
+        ),
+      );
+
+      expect(find.text('12.5h'), findsOneWidget);
+      expect(find.bySemanticsLabel('Study Time 12.5h'), findsOneWidget);
+      final tile = tester.widget<StatTile>(find.byType(StatTile));
+      expect(tile.unit, 'h');
+      expect(tile.value, '12.5');
     });
 
     testWidgets('renders label text with style', (tester) async {

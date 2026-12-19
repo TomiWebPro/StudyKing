@@ -122,6 +122,35 @@ void main() {
       expect(executorA.queuedTasks, contains(taskA));
     });
 
+    test('cancel fires owner cancellation handlers through the executor',
+        () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      addTearDown(executor.dispose);
+      final service = PrepQueueService(executors: [executor]);
+      addTearDown(service.dispose);
+
+      final cancelled = <IdleTask>[];
+      executor.addTaskCancellationHandler(cancelled.add);
+
+      await executor.enqueue('ingest chemistry pdf', () async {});
+      final queued = service.queuedTasks.single;
+      expect(service.cancel(queued), isTrue);
+
+      expect(cancelled, hasLength(1));
+      expect(cancelled.single, same(queued),
+          reason: 'the owner handler must receive the cancelled task');
+      expect(service.queuedTasks, isEmpty);
+
+      final unknown = IdleTask(
+        id: 'does-not-exist',
+        description: 'never queued',
+        createdAt: DateTime.now(),
+      );
+      expect(service.cancel(unknown), isFalse);
+      expect(cancelled, hasLength(1),
+          reason: 'a failed cancel must not notify owners');
+    });
+
     test('try now runs deferred work once the gate clears', () async {
       var quietHours = true;
       var ran = false;

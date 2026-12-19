@@ -654,7 +654,14 @@ class ConversationManager {
     }
   }
 
-  Stream<String> processImage(String base64Image) async* {
+  /// Submits a base64-encoded image for tutor analysis.
+  ///
+  /// [mediaType] declares the payload's MIME type when the caller knows it
+  /// (the drawing canvas always encodes PNG); when omitted it is sniffed
+  /// from the payload's magic bytes, so a PNG drawing is no longer declared
+  /// as JPEG and a picked photo keeps its real type. Unknown or undecodable
+  /// payloads keep the historical `image/jpeg` fallback.
+  Stream<String> processImage(String base64Image, {String? mediaType}) async* {
     _stopRequested = false;
     { final memResult = await _memory.addUserMessage('[Image submitted for analysis]'); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
@@ -663,7 +670,8 @@ class ConversationManager {
       phase = ConversationPhase.teaching;
     }
 
-    final imageData = 'data:image/jpeg;base64,$base64Image';
+    final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
+    final imageData = 'data:$mimeType;base64,$base64Image';
     final l10n = lookupAppLocalizations(Locale(localeName));
     // The image travels as a real multimodal content part (#2427); the text
     // prompt must not embed the base64 payload. The localized template keeps
@@ -1398,4 +1406,59 @@ class ConversationManager {
     if (result.isFailure) return null;
     return result.data;
   }
+}
+
+/// MIME type declared for a base64 image payload, derived from its magic
+/// bytes.
+///
+/// Only the signature prefix is decoded (a padded 24-character slice is
+/// always a whole number of base64 quanta), so sniffing a multi-MB drawing
+/// costs nothing. Falls back to `image/jpeg` - the type every image used to
+/// be declared as - when the payload is not decodable or not a recognized
+/// image format.
+String _imageMediaTypeFromBase64(String base64Image) {
+  final prefix =
+      base64Image.length >= 24 ? base64Image.substring(0, 24) : base64Image;
+  List<int> bytes;
+  try {
+    bytes = base64.decode(base64.normalize(prefix));
+  } catch (_) {
+    return 'image/jpeg';
+  }
+  bool startsWith(List<int> signature) {
+    if (bytes.length < signature.length) return false;
+    for (var i = 0; i < signature.length; i++) {
+      if (bytes[i] != signature[i]) return false;
+    }
+    return true;
+  }
+
+  if (startsWith(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
+    return 'image/png';
+  }
+  if (startsWith(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+  if (startsWith(const [0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+  if (startsWith(const [0x52, 0x49, 0x46, 0x46]) &&
+      bytes.length >= 12 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return 'image/webp';
+  }
+  if (startsWith(const [0x42, 0x4D])) return 'image/bmp';
+  // HEIF/HEIC photos share the ISO-BMFF `ftyp` box; only the HEIF brands
+  // are images, so a video (e.g. `isom`) keeps the JPEG fallback.
+  if (bytes.length >= 12 &&
+      bytes[4] == 0x66 &&
+      bytes[5] == 0x74 &&
+      bytes[6] == 0x79 &&
+      bytes[7] == 0x70) {
+    final brand = String.fromCharCodes(bytes.sublist(8, 12));
+    if (const {'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'}
+        .contains(brand)) {
+      return 'image/heic';
+    }
+  }
+  return 'image/jpeg';
 }

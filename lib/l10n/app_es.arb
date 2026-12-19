@@ -5202,6 +5202,10 @@
       }
     }
   },
+  "hoursUnit": "\u00a0h",
+  "@hoursUnit": {
+    "description": "Short hours unit suffix, painted smaller than the KPI number"
+  },
   "tokensLabel": "{count} fichas",
   "@tokensLabel": {
     "description": "Token count label with formatted number",
