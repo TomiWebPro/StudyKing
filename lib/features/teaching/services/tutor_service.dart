@@ -1706,9 +1706,23 @@ class TutorService {
     return Result.success(sessions.isNotEmpty ? sessions.first : null);
   }
 
-  Future<void> cancelActiveSession() async {
-    if (_currentManager == null) return;
-    final session = _currentManager!.toSession();
+  /// Cancels the active tutor session and restores a booked scheduled
+  /// session to `planned`.
+  ///
+  /// [sessionId] scopes the cancel to one lesson: when it is provided and the
+  /// active manager belongs to a different session (a newer lesson may have
+  /// started while an abandoned start was still resolving), nothing is
+  /// cancelled (#1449).
+  Future<void> cancelActiveSession({String? sessionId}) async {
+    final manager = _currentManager;
+    if (manager == null) return;
+    if (sessionId != null && manager.sessionId != sessionId) {
+      _logger.i(
+        'Skipping cancel of $sessionId: active session is ${manager.sessionId}',
+      );
+      return;
+    }
+    final session = manager.toSession();
     final cancelled = session.copyWith(
       status: SessionStatus.cancelled,
     );

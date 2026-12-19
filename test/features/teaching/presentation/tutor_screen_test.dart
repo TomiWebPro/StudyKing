@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,7 @@ import 'package:studyking/features/teaching/providers/lesson_feedback_providers.
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/features/teaching/presentation/tutor_screen.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
 import 'package:studyking/features/teaching/services/conversation_manager.dart';
@@ -326,6 +328,7 @@ class _FakeTutorService extends TutorService {
   final List<ConversationManager> managers = [];
   String? lastOpenedLessonId;
   int cancelCalls = 0;
+  final List<String?> cancelledSessionIds = [];
   int endLessonCalls = 0;
 
   /// Number of initial `endLesson` calls that return a failure (#1008).
@@ -384,8 +387,9 @@ class _FakeTutorService extends TutorService {
   }
 
   @override
-  Future<void> cancelActiveSession() async {
+  Future<void> cancelActiveSession({String? sessionId}) async {
     cancelCalls++;
+    cancelledSessionIds.add(sessionId);
   }
 
   @override
@@ -570,6 +574,17 @@ class _GatedReadXFile extends XFile {
     _readStarted.complete();
     await _readGate.future;
     return Uint8List(4);
+  }
+}
+
+/// XFile whose `readAsBytes` fails, mirroring a picked temp file that was
+/// already cleaned up or is unreadable (#1454).
+class _ThrowingReadXFile extends XFile {
+  _ThrowingReadXFile() : super('missing-image.jpg');
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    throw const FileSystemException('Picked image is gone');
   }
 }
 
@@ -1547,6 +1562,172 @@ void main() {
       expect(service.lastManager, isNotNull);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'cancelling during startup cancels the late-started session instead of '
+      'orphaning it (#1449)',
+      (tester) async {
+        final service = _FakeTutorService(startDelay: const Duration(seconds: 1));
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: service,
+          ),
+        ));
+        await tester.pump();
+
+        // The start is still in flight: Cancel leaves the route.
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
+        await tester.pump();
+        expect(service.cancelCalls, 0);
+
+        // The delayed start resolves afterwards: its session is cancelled
+        // (scoped to the started session id) instead of being left
+        // `inProgress`.
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(service.cancelCalls, 1);
+        expect(service.cancelledSessionIds, ['test-session']);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'system back during startup cancels the late-started session (#1449)',
+      (tester) async {
+        final service = _FakeTutorService(startDelay: const Duration(seconds: 1));
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: service,
+          ),
+        ));
+        await tester.pump();
+
+        // PopScope vetoes the raw pop and routes back through the screen.
+        await tester.state<NavigatorState>(find.byType(Navigator)).maybePop();
+        await tester.pump();
+        expect(service.cancelCalls, 0);
+
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(service.cancelCalls, 1);
+        expect(service.cancelledSessionIds, ['test-session']);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a failed image byte read clears the sending state and keeps the '
+      'composer usable (#1454)',
+      (tester) async {
+        final previousPlatform = ImagePickerPlatform.instance;
+        ImagePickerPlatform.instance = _GatedReadImagePickerPlatform(
+          pickedFile: _ThrowingReadXFile(),
+        );
+        addTearDown(() {
+          ImagePickerPlatform.instance = previousPlatform;
+        });
+
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: _FakeTutorService(),
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Open the image source dialog and pick from the gallery.
+        await tester.tap(find.byIcon(Icons.image_outlined));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.text('Gallery'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // The read failed: no uncaught error, no sending control left behind
+        // and the composer accepts input again.
+        expect(tester.takeException(), isNull);
+        expect(find.byIcon(Icons.stop_rounded), findsNothing);
+        expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+      },
+    );
+
+    testWidgets(
+      'barrier tap does not dismiss the summary and the ended lesson stays '
+      'inert (#1455)',
+      (tester) async {
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: _FakeTutorService(),
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        expect(find.text('Lesson Complete'), findsOneWidget);
+
+        // Barrier tap must not close the summary.
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pump();
+        expect(find.text('Lesson Complete'), findsOneWidget);
+
+        // The ended lesson is inert: no further message, voice, image or
+        // drawing action can be started.
+        expect(
+          tester
+              .widget<TextField>(
+                find.descendant(
+                  of: find.byType(ConversationInput),
+                  matching: find.byType(TextField),
+                ),
+              )
+              .enabled,
+          isFalse,
+        );
+        expect(
+          tester
+              .widget<IconButton>(
+                find.widgetWithIcon(IconButton, Icons.image_outlined),
+              )
+              .onPressed,
+          isNull,
+        );
+        expect(
+          tester
+              .widget<IconButton>(
+                find.widgetWithIcon(IconButton, Icons.draw_outlined),
+              )
+              .onPressed,
+          isNull,
+        );
+      },
+    );
 
     testWidgets('streaming loops stop consuming after the route is popped mid-stream', (tester) async {
       final tutorService = _FakeTutorService(llmService: _SlowStreamLlmService());
