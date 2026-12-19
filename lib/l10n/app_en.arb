@@ -2999,18 +2999,6 @@
   "@semanticsMessageInput": {
     "description": "Semantic label for message input field"
   },
-  "fallbackExplainResponse": "Sure! I can help explain concepts. What topic would you like me to explain?",
-  "@fallbackExplainResponse": {
-    "description": "Fallback AI response when user asks for explanation"
-  },
-  "fallbackQuizResponse": "I can help with questions! Ask away and I'll do my best.",
-  "@fallbackQuizResponse": {
-    "description": "Fallback AI response when user asks for quiz"
-  },
-  "fallbackMathResponse": "I'd be happy to help with math! What specific problem or topic would you like to work on?",
-  "@fallbackMathResponse": {
-    "description": "Fallback AI response when user asks for math help"
-  },
   "fallbackGeneralResponse": "That's an interesting question! Let me help you understand it better.",
   "@fallbackGeneralResponse": {
     "description": "Fallback AI response for general questions"

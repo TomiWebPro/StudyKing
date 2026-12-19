@@ -3940,24 +3940,6 @@ abstract class AppLocalizations {
   /// **'Message input for Quick Guide'**
   String get semanticsMessageInput;
 
-  /// Fallback AI response when user asks for explanation
-  ///
-  /// In en, this message translates to:
-  /// **'Sure! I can help explain concepts. What topic would you like me to explain?'**
-  String get fallbackExplainResponse;
-
-  /// Fallback AI response when user asks for quiz
-  ///
-  /// In en, this message translates to:
-  /// **'I can help with questions! Ask away and I\'ll do my best.'**
-  String get fallbackQuizResponse;
-
-  /// Fallback AI response when user asks for math help
-  ///
-  /// In en, this message translates to:
-  /// **'I\'d be happy to help with math! What specific problem or topic would you like to work on?'**
-  String get fallbackMathResponse;
-
   /// Fallback AI response for general questions
   ///
   /// In en, this message translates to:
