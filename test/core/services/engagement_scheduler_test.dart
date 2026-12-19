@@ -8,6 +8,7 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/engagement_scheduler.dart';
+import 'package:studyking/core/services/display_name_resolver.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -24,6 +25,7 @@ import 'package:studyking/core/data/repositories/engagement_nudge_repository.dar
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -296,9 +298,31 @@ class _RecordingSessionRepo extends SessionRepository {
   List<Session> get savedSessions => List.unmodifiable(_saved);
 }
 
+/// Topic-repository fake backing the display-name resolver in scheduler
+/// tests: ids map to titles, unknown ids resolve to "not found".
+class _FakeTopicRepositoryForNames extends TopicRepository {
+  final Map<String, String> titlesById = {};
+  bool failGet = false;
+
+  @override
+  Future<Result<Topic?>> get(String key) async {
+    if (failGet) return Result.failure('simulated topic read failure');
+    final title = titlesById[key];
+    if (title == null) return Result.success(null);
+    return Result.success(Topic(
+      id: key,
+      subjectId: 'subject-1',
+      title: title,
+      description: '',
+      syllabusText: '',
+    ));
+  }
+}
+
 class _FakeNotificationService extends NotificationService {
   final List<double> overworkHoursStudied = [];
   final List<String> revisionTopicNames = [];
+  final List<String?> revisionTopicIds = [];
   final List<int> revisionDaysSinceLastPractice = [];
   final List<int> planAdjustmentLowDays = [];
   final List<({int id, String title, String body})> mentorMessages = [];
@@ -339,9 +363,11 @@ class _FakeNotificationService extends NotificationService {
   Future<Result<void>> showRevisionNudge({
     required int id,
     required String topicName,
+    String? topicId,
     required int daysSinceLastPractice,
   }) async {
     revisionTopicNames.add(topicName);
+    revisionTopicIds.add(topicId);
     revisionDaysSinceLastPractice.add(daysSinceLastPractice);
     return Result.success(null);
   }
@@ -4203,6 +4229,154 @@ void main() {
 
         expect(planner.reconcileCalls, 1);
         s.dispose();
+      });
+    });
+
+    group('display names in user-facing nudge text (#319)', () {
+      late _FakeNudgeRepository namesNudgeRepo;
+      late _FakeTopicRepositoryForNames topicRepo;
+
+      setUp(() {
+        namesNudgeRepo = _FakeNudgeRepository();
+        topicRepo = _FakeTopicRepositoryForNames()
+          ..titlesById['topic-a'] = 'Algebra'
+          ..titlesById['topic-b'] = 'Biology';
+      });
+
+      EngagementScheduler buildNamesScheduler({
+        _FakeMasteryForScheduler? mastery,
+        NotificationService? notif,
+        PlannerService? planner,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: mastery ?? _FakeMasteryForScheduler(),
+          notificationService: notif ?? _FakeNotificationService(),
+          nudgeRepository: namesNudgeRepo,
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          displayNameResolver: DisplayNameResolver(topicRepository: topicRepo),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('weak-topic nudge shows titles, never ids, and keeps ids on the model',
+          () async {
+        final notif = _FakeNotificationService();
+        final mastery = _FakeMasteryForScheduler()
+          ..weakTopics.add(
+            MasteryState.initial(studentId: 'test-student', topicId: 'topic-b'),
+          )
+          ..weakTopics.add(
+            MasteryState.initial(studentId: 'test-student', topicId: 'topic-a'),
+          );
+
+        await buildNamesScheduler(mastery: mastery, notif: notif)
+            .runDailyChecksNow();
+
+        // Resolved after sorting by id: topic-a < topic-b.
+        expect(notif.lowMasteryWarnings.single, ['Algebra', 'Biology']);
+        final stored = namesNudgeRepo.storedNudges
+            .singleWhere((n) => n.nudgeType == NudgeType.weakTopics.name);
+        expect(stored.message, contains('Algebra'));
+        expect(stored.message, contains('Biology'));
+        expect(stored.message, isNot(contains('topic-a')));
+        expect(stored.message, isNot(contains('topic-b')));
+        expect(stored.topicId, 'topic-a,topic-b',
+            reason: 'targeting keeps the ids');
+      });
+
+      test('revision nudge shows the title in body and persisted message, '
+          'keeps the id for the payload', () async {
+        final notif = _FakeNotificationService();
+        final mastery = _FakeMasteryForScheduler()
+          ..topicsNeedingReview.add(MasteryState(
+            studentId: 'test-student',
+            topicId: 'topic-a',
+            lastAttempt: DateTime.now().subtract(const Duration(days: 5)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+          ));
+
+        await buildNamesScheduler(mastery: mastery, notif: notif)
+            .runDailyChecksNow();
+
+        expect(notif.revisionTopicNames, ['Algebra']);
+        expect(notif.revisionTopicIds, ['topic-a'],
+            reason: 'the tap payload keeps the id');
+        final stored = namesNudgeRepo.storedNudges
+            .singleWhere((n) => n.nudgeType == NudgeType.revision.name);
+        expect(stored.message, contains('Algebra'));
+        expect(stored.message, isNot(contains('topic-a')));
+        expect(stored.topicId, 'topic-a');
+      });
+
+      test('lesson reminder resolves the topic id fallback', () async {
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-1',
+            studentId: 'test-student',
+            topicId: 'topic-a',
+            startTime: DateTime.now().add(const Duration(minutes: 25)),
+            status: SessionStatus.planned,
+          ));
+        final notif = _LessonReminderRecordingNotificationService();
+
+        await buildNamesScheduler(planner: planner, notif: notif)
+            .runDailyChecksNow();
+
+        expect(notif.lessonReminders.single.lessonTitle, 'Algebra');
+      });
+
+      test('a deleted topic falls back to the localized unknown label, never the id',
+          () async {
+        final notif = _FakeNotificationService();
+        final mastery = _FakeMasteryForScheduler()
+          ..topicsNeedingReview.add(MasteryState(
+            studentId: 'test-student',
+            topicId: 'deleted-topic',
+            lastAttempt: DateTime.now().subtract(const Duration(days: 5)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+          ));
+
+        await buildNamesScheduler(mastery: mastery, notif: notif)
+            .runDailyChecksNow();
+
+        expect(notif.revisionTopicNames, ['Unknown']);
+        final stored = namesNudgeRepo.storedNudges
+            .singleWhere((n) => n.nudgeType == NudgeType.revision.name);
+        expect(stored.message, contains('Unknown'));
+        expect(stored.message, isNot(contains('deleted-topic')));
+        expect(stored.topicId, 'deleted-topic');
+      });
+
+      test('a resolver read failure still delivers the nudge with the fallback',
+          () async {
+        topicRepo.failGet = true;
+        final notif = _FakeNotificationService();
+        final mastery = _FakeMasteryForScheduler()
+          ..topicsNeedingReview.add(MasteryState(
+            studentId: 'test-student',
+            topicId: 'topic-a',
+            lastAttempt: DateTime.now().subtract(const Duration(days: 5)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+          ));
+
+        await buildNamesScheduler(mastery: mastery, notif: notif)
+            .runDailyChecksNow();
+
+        expect(notif.revisionTopicNames, ['Unknown']);
+        expect(
+          namesNudgeRepo.storedNudges
+              .where((n) => n.nudgeType == NudgeType.revision.name),
+          hasLength(1),
+          reason: 'a display-name failure never drops the nudge',
+        );
       });
     });
   });
