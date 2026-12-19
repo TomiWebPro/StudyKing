@@ -2719,7 +2719,7 @@ class _PrepBudgetSection extends ConsumerWidget {
 
     if (!budget.enabled) {
       return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           loadErrorBanner,
           saveErrorBanner,
@@ -2747,7 +2747,7 @@ class _PrepBudgetSection extends ConsumerWidget {
     final costs = service.costByCategory();
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         loadErrorBanner,
         saveErrorBanner,
@@ -2817,85 +2817,89 @@ class _QuietHoursSection extends ConsumerWidget {
     final hasQuietHours =
         budget.quietHoursStart != null && budget.quietHoursEnd != null;
 
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.quietHours,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.medium,
-                    )),
-            const SizedBox(height: 4),
-            Text(l10n.quietHoursDesc,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    )),
-            if (hasQuietHours) ...[
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: l10n.quietHoursStart,
-                        border: const OutlineInputBorder(),
-                      ),
-                      child: DropdownButton<int>(
-                        value: budget.quietHoursStart,
-                        items: _hourItems,
-                        onChanged: enabled
-                            ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
-                            : null,
-                        isExpanded: true,
-                        underline: const SizedBox.shrink(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: l10n.quietHoursEnd,
-                        border: const OutlineInputBorder(),
-                      ),
-                      child: DropdownButton<int>(
-                        value: budget.quietHoursEnd,
-                        items: _hourItems,
-                        onChanged: enabled
-                            ? (v) =>
-                                onQuietHoursChanged(budget.quietHoursStart, v)
-                            : null,
-                        isExpanded: true,
-                        underline: const SizedBox.shrink(),
+    return SizedBox(
+      width: double.infinity,
+      child: Card(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.quietHours,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.medium,
+                      )),
+              const SizedBox(height: 4),
+              Text(l10n.quietHoursDesc,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      )),
+              if (hasQuietHours) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: l10n.quietHoursStart,
+                          border: const OutlineInputBorder(),
+                        ),
+                        child: DropdownButton<int>(
+                          value: budget.quietHoursStart,
+                          items: _hourItems,
+                          onChanged: enabled
+                              ? (v) =>
+                                  onQuietHoursChanged(v, budget.quietHoursEnd)
+                              : null,
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              TextButton.icon(
-                icon: const Icon(Icons.clear),
-                label: Text(l10n.clearQuietHours),
-                onPressed: enabled
-                    ? () => onQuietHoursChanged(null, null)
-                    : null,
-              ),
-            ],
-            if (!hasQuietHours)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: TextButton.icon(
-                  icon: const Icon(Icons.schedule),
-                  label: Text(l10n.setQuietHours),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: l10n.quietHoursEnd,
+                          border: const OutlineInputBorder(),
+                        ),
+                        child: DropdownButton<int>(
+                          value: budget.quietHoursEnd,
+                          items: _hourItems,
+                          onChanged: enabled
+                              ? (v) =>
+                                  onQuietHoursChanged(budget.quietHoursStart, v)
+                              : null,
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  icon: const Icon(Icons.clear),
+                  label: Text(l10n.clearQuietHours),
                   onPressed: enabled
-                      ? () => _showStartHourPicker(context)
+                      ? () => onQuietHoursChanged(null, null)
                       : null,
                 ),
-              ),
-          ],
+              ],
+              if (!hasQuietHours)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.schedule),
+                    label: Text(l10n.setQuietHours),
+                    onPressed: enabled
+                        ? () => _showStartHourPicker(context)
+                        : null,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -2963,56 +2967,59 @@ class _PerSubjectPrepSection extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final subjectsAsync = ref.watch(subjectListProvider);
 
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.perSubjectPrep,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.medium,
-                    )),
-            const SizedBox(height: 4),
-            Text(l10n.perSubjectPrepDesc,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    )),
-            const SizedBox(height: 8),
-            subjectsAsync.when(
-              data: (subjects) {
-                if (subjects.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(l10n.noSubjectsAdded,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            )),
-                  );
-                }
-                return Column(
-                  children: subjects.map((subject) {
-                    final isEnabled = budget.isPrepEnabledForSubject(subject.id);
-                    return SwitchListTile(
-                      title: Text(subject.name),
-                      value: isEnabled,
-                      onChanged: onSubjectToggled == null
-                          ? null
-                          : (v) => onSubjectToggled!(subject.id, v),
-                    );
-                  }).toList(),
-                );
-              },
-              loading: () => const Center(child: LoadingIndicator()),
-              error: (e, st) => Text(l10n.failedToLoadSubjects,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.error,
+    return SizedBox(
+      width: double.infinity,
+      child: Card(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.perSubjectPrep,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.medium,
                       )),
-            ),
-          ],
+              const SizedBox(height: 4),
+              Text(l10n.perSubjectPrepDesc,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      )),
+              const SizedBox(height: 8),
+              subjectsAsync.when(
+                data: (subjects) {
+                  if (subjects.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(l10n.noSubjectsAdded,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              )),
+                    );
+                  }
+                  return Column(
+                    children: subjects.map((subject) {
+                      final isEnabled = budget.isPrepEnabledForSubject(subject.id);
+                      return SwitchListTile(
+                        title: Text(subject.name),
+                        value: isEnabled,
+                        onChanged: onSubjectToggled == null
+                            ? null
+                            : (v) => onSubjectToggled!(subject.id, v),
+                      );
+                    }).toList(),
+                  );
+                },
+                loading: () => const Center(child: LoadingIndicator()),
+                error: (e, st) => Text(l10n.failedToLoadSubjects,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        )),
+              ),
+            ],
+          ),
         ),
       ),
     );

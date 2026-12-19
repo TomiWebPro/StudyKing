@@ -692,5 +692,55 @@ void main() {
       final mathSwitch = tester.widget<SwitchListTile>(mathTile);
       expect(mathSwitch.value, isTrue);
     });
+
+    testWidgets(
+        'quiet hours and per-subject preparation cards span equal full width',
+        (tester) async {
+      for (final subjects in [
+        [Subject(id: 'physics', name: 'Physics')],
+        const <Subject>[],
+      ]) {
+        await pumpWithSettings(tester, subjects: subjects);
+        await scrollToWidget(tester, find.text('Per-subject preparation'));
+
+        final quietHoursCard = find.ancestor(
+          of: find.text('Quiet Hours'),
+          matching: find.byType(Card),
+        );
+        final perSubjectCard = find.ancestor(
+          of: find.text('Per-subject preparation'),
+          matching: find.byType(Card),
+        );
+        final masterToggle = find.ancestor(
+          of: find.text("Prepare while I'm away"),
+          matching: find.byType(SwitchListTile),
+        );
+
+        final quietRect = tester.getRect(quietHoursCard);
+        final perSubjectRect = tester.getRect(perSubjectCard);
+        final masterRect = tester.getRect(masterToggle);
+
+        expect(quietRect.width, perSubjectRect.width);
+        expect(quietRect.left, perSubjectRect.left);
+        expect(quietRect.right, perSubjectRect.right);
+        expect(quietRect.width, masterRect.width);
+
+        // Card applies its 16px horizontal margin to its inner Material.
+        final quietMaterialRect = tester.getRect(
+          find.descendant(
+            of: quietHoursCard,
+            matching: find.byType(Material),
+          ).first,
+        );
+        final perSubjectMaterialRect = tester.getRect(
+          find.descendant(
+            of: perSubjectCard,
+            matching: find.byType(Material),
+          ).first,
+        );
+        expect(quietMaterialRect.width, perSubjectMaterialRect.width);
+        expect(quietMaterialRect.width, masterRect.width - 32);
+      }
+    });
   });
 }
