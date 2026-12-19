@@ -37,11 +37,13 @@ import 'package:studyking/features/lessons/data/repositories/lesson_repository.d
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
+import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/services/action_executor.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -199,11 +201,29 @@ class _FailingPlanLoadPlannerService extends PlannerService {
       Result.failure('plan storage unavailable');
 }
 
+/// In-memory pending-action store: the shared fake covers reads/transitions
+/// but not `create`, which would write to the real Hive box.
+class _InMemoryPendingActionRepository
+    extends shared_fakes.FakePendingActionRepository {
+  @override
+  Future<Result<void>> create(PendingActionModel action) async {
+    addAction(action);
+    return Result.success(null);
+  }
+}
+
 /// Planner fake that counts bookings, so the rebuilt-tool confirmation test
 /// can prove a lesson is scheduled exactly once (#3351).
 class _RecordingSchedulePlannerService extends PlannerService {
-  _RecordingSchedulePlannerService({required TopicRepository topicRepository})
-      : super(localeName: 'en', topicRepository: topicRepository);
+  _RecordingSchedulePlannerService({
+    required TopicRepository topicRepository,
+    required PendingActionRepository pendingActionRepo,
+  }) : super(
+          localeName: 'en',
+          topicRepository: topicRepository,
+          pendingActionRepo: pendingActionRepo,
+          fixedStudentId: 'student-1',
+        );
 
   int scheduleLessonCallCount = 0;
 
@@ -428,7 +448,7 @@ void main() {
     });
 
     test(
-        'a pending schedule_lesson confirmation survives a registry rebuild '
+        'a pending schedule_lesson proposal survives a registry rebuild '
         '(#3351)', () async {
       final topics = shared_fakes.FakeTopicRepository()
         ..addTopic(Topic(
@@ -438,8 +458,14 @@ void main() {
           description: '',
           syllabusText: '',
         ));
-      final planner =
-          _RecordingSchedulePlannerService(topicRepository: topics);
+      // Master's #166 design records the proposal in the planner's shared
+      // pending-action store (confirmed by a UI tap), so that store is the
+      // state that must survive the rebuild - not tool instance state.
+      final pendingRepo = _InMemoryPendingActionRepository();
+      final planner = _RecordingSchedulePlannerService(
+        topicRepository: topics,
+        pendingActionRepo: pendingRepo,
+      );
       final container = _createContainer(plannerService: planner);
       addTearDown(() => container.dispose());
 
@@ -456,8 +482,8 @@ void main() {
       };
 
       final proposal = await toolBefore.execute(args);
-      final token = proposal['confirmationToken'] as String;
-      expect(token, isNotEmpty);
+      final pendingActionId = proposal['pendingActionId'] as String;
+      expect(pendingActionId, isNotEmpty);
       expect(planner.scheduleLessonCallCount, 0);
 
       // Any LLM config change (e.g. SwitchProviderTool) rebuilds
@@ -472,14 +498,19 @@ void main() {
       expect(identical(toolBefore, toolAfter), isFalse,
           reason: 'the rebuild must actually construct a new tool instance');
 
-      final confirmed = await toolAfter.execute(
-        {...args, 'confirmationToken': token},
-      );
+      final reProposal = await toolAfter.execute(args);
 
-      expect(confirmed['success'], isTrue,
-          reason: 'the confirmation made before the rebuild must book');
-      expect(confirmed['confirmationToken'], isNull,
-          reason: 'a successful confirmation must never silently re-propose');
+      expect(reProposal['pendingActionId'], pendingActionId,
+          reason: 'the rebuilt tool must reuse the recorded proposal, never '
+              'silently record a duplicate');
+      final pending = await pendingRepo.getPending('student-1');
+      expect(pending.data, hasLength(1));
+
+      // The student's UI confirmation is the only path that books, exactly
+      // once for the single surviving proposal.
+      final executor = ActionExecutor(plannerService: planner);
+      final confirmed = await executor.execute(pending.data!.single);
+      expect(confirmed.isSuccess, isTrue);
       expect(planner.scheduleLessonCallCount, 1);
     });
 

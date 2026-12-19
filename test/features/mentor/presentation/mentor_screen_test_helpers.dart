@@ -570,6 +570,12 @@ class FakeControllableVoiceService extends VoiceService {
 
   @override
   Stream<String> get transcribedText => _transcriptionStream.stream;
+
+  @override
+  void dispose() {
+    unawaited(_transcriptionStream.close());
+    super.dispose();
+  }
 }
 
 class NudgeThrowingRepo extends EngagementNudgeRepository {

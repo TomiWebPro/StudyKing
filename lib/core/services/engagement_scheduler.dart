@@ -13,6 +13,7 @@ import '../utils/time_utils.dart';
 import '../errors/result.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../services/study_progress_tracker.dart';
+import '../services/display_name_resolver.dart';
 import '../services/mastery_graph_service.dart';
 import '../services/notification_service.dart';
 import '../services/plan_adherence_orchestrator.dart';
@@ -82,6 +83,12 @@ class EngagementScheduler {
   final PlanAdherenceRepository _adherenceRepository;
   final PlanAdherenceOrchestrator? _planOrchestrator;
   final SessionRepository? _sessionRepository;
+
+  /// Resolves entity ids to display names for user-facing nudge and
+  /// notification text. Optional: when absent the raw id is kept (the
+  /// previous behavior), which only unit tests rely on - production wiring
+  /// always provides it.
+  final DisplayNameResolver? _displayNameResolver;
   final EngagementSchedulerConfig _config;
   AppLocalizations _l10n;
   SettingsBox? _settingsBox;
@@ -144,6 +151,26 @@ class EngagementScheduler {
   void _forgetNotifiedLesson(String lessonId) {
     _notifiedLessonKeys.removeWhere((key) => key.startsWith('$lessonId|'));
   }
+
+  /// Best display name for [topicId] in user-facing text.
+  ///
+  /// With a [DisplayNameResolver] wired the title is resolved and a
+  /// missing/deleted topic or a failed read falls back to the localized
+  /// "unknown" label - an internal id is never shown. Without a resolver
+  /// (unit tests that do not exercise text) the id is kept unchanged.
+  Future<String> _topicDisplayName(String topicId) async {
+    final resolver = _displayNameResolver;
+    if (resolver == null) return topicId;
+    final result = await resolver.topicTitle(topicId);
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to resolve topic display name for "$topicId"',
+        result.error,
+      );
+      return _l10n.unknown;
+    }
+    return result.data ?? _l10n.unknown;
+  }
   /// The daily-reminder spec last successfully applied to the OS alarm.
   ///
   /// The identity is the resolved zone id plus the local wall-clock time and
@@ -193,6 +220,7 @@ class EngagementScheduler {
     PlanAdherenceRepository? adherenceRepository,
     PlanAdherenceOrchestrator? planOrchestrator,
     SessionRepository? sessionRepository,
+    DisplayNameResolver? displayNameResolver,
     EngagementSchedulerConfig? config,
     required AppLocalizations l10n,
     SettingsBox? settingsBox,
@@ -207,6 +235,7 @@ class EngagementScheduler {
         _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
         _planOrchestrator = planOrchestrator,
         _sessionRepository = sessionRepository,
+        _displayNameResolver = displayNameResolver,
         _config = config ?? const EngagementSchedulerConfig(),
         _l10n = l10n,
         _settingsBox = settingsBox,
@@ -773,7 +802,10 @@ class EngagementScheduler {
         // every 5-minute tick matches the same lesson for up to 30
         // minutes, so re-notifying would stack duplicates.
         if (_notifiedLessonKeys.contains(lessonKey)) continue;
-        final title = lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? 'Lesson';
+        final title = lesson.tutorMetadata?.topicTitle ??
+            (lesson.topicId == null
+                ? _l10n.lesson
+                : await _topicDisplayName(lesson.topicId!));
         final notifResult = await _notificationService.showLessonReminder(
           id: _notificationIdCounter++,
           lessonTitle: title,
@@ -854,7 +886,9 @@ class EngagementScheduler {
           final days = nudge.dayCount ?? 3;
           final notifResult = await _notificationService.showRevisionNudge(
             id: _notificationIdCounter++,
-            topicName: nudge.topicId!,
+            topicName: await _topicDisplayName(nudge.topicId!),
+            // Keep the id for the tap payload: the title is display-only.
+            topicId: nudge.topicId,
             daysSinceLastPractice: days,
           );
           if (notifResult.isFailure) {
@@ -913,6 +947,13 @@ class EngagementScheduler {
       final weakTopics = weakResult.data ?? const [];
       if (weakTopics.isEmpty) return;
       final topicIds = weakTopics.map((s) => s.topicId).toList()..sort();
+      // Resolve after sorting so the message order stays deterministic, and
+      // resolve every id (not just the first three) so the "and more" count
+      // in the notification still matches the sorted set.
+      final topicNames = <String>[];
+      for (final id in topicIds) {
+        topicNames.add(await _topicDisplayName(id));
+      }
       final now = _clock.now();
       // Persist before notifying: the repository's per-day dedupe key
       // (type + cause + topic set) is what keeps a second check in the same
@@ -924,8 +965,9 @@ class EngagementScheduler {
         id: 'weak_${now.millisecondsSinceEpoch}_$studentId',
         studentId: studentId,
         nudgeType: NudgeType.weakTopics.name,
-        message: _l10n.notifBodyLowMastery(topicIds.take(3).join(', ')),
+        message: _l10n.notifBodyLowMastery(topicNames.take(3).join(', ')),
         severity: NudgeSeverity.medium.name,
+        // Persisted targeting stays ids; only the message is a display name.
         topicId: topicIds.join(','),
         sentAt: now,
       ));
@@ -935,7 +977,7 @@ class EngagementScheduler {
       }
       final notifResult = await _notificationService.showLowMasteryWarning(
         id: _notificationIdCounter++,
-        weakTopics: topicIds,
+        weakTopics: topicNames,
       );
       if (notifResult.isFailure) {
         _logger.w('Failed to show low mastery warning notification: ${notifResult.error}');
@@ -1101,8 +1143,12 @@ class EngagementScheduler {
               id: 'revision_${now.millisecondsSinceEpoch}_${studentId}_${state.topicId}_$i',
               studentId: studentId,
               nudgeType: NudgeType.revision.name,
-              message: _l10n.nudgeRevision(daysSince, state.topicId),
+              message: _l10n.nudgeRevision(
+                daysSince,
+                await _topicDisplayName(state.topicId),
+              ),
               severity: daysSince >= 7 ? NudgeSeverity.high.name : NudgeSeverity.low.name,
+              // Targeting/navigation keeps the id; the message is display.
               topicId: state.topicId,
               dayCount: daysSince,
             ));

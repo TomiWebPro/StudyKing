@@ -204,12 +204,12 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         ));
       },
     ),
-    // Shared gate (#3351): the pending lesson confirmation must survive a
-    // registry rebuild, exactly like the other gated mutating tools (#1681).
+    // Same pending-action box as the Planner UI (like CreatePlanTool), so the
+    // proposal the tool records is exactly the one the student confirms.
     ScheduleLessonTool(
       plannerService: plannerService,
       localeName: localeName,
-      confirmationGate: confirmationGate,
+      pendingActionRepo: plannerService.pendingActionRepo,
     ),
     ScheduleRestDayTool(
       plannerService: plannerService,
