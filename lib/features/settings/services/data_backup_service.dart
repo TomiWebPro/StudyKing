@@ -71,6 +71,7 @@ import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/secret_redaction.dart';
 import '../../../core/utils/share_outcome.dart';
 
 /// Where an exported backup is written.
@@ -719,7 +720,7 @@ class DataBackupService {
       final file = File(filePath);
       if (await file.exists()) await file.delete();
     } on FileSystemException catch (e) {
-      _logger.w('Could not delete shared backup file $filePath', e);
+      _logger.w('Could not delete shared backup file ${redactPath(filePath)}', e);
     }
   }
 

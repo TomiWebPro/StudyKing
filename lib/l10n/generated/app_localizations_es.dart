@@ -4028,6 +4028,9 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get hoursUnit => ' h';
+
+  @override
   String tokensLabel(String count) {
     return '$count fichas';
   }
@@ -7441,4 +7444,19 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get transcriptionDownloadTimeout =>
       'Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo.';
+
+  @override
+  String get mentorCheckinFrequency => 'Frecuencia de contacto del mentor';
+
+  @override
+  String mentorCheckinFrequencyDaysValue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Cada $count días',
+      one: 'Cada día',
+      zero: 'Desactivado',
+    );
+    return '$_temp0';
+  }
 }

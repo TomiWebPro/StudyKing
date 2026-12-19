@@ -6644,6 +6644,12 @@ abstract class AppLocalizations {
   /// **'{hours}h'**
   String hoursAbbreviation(String hours);
 
+  /// Short hours unit suffix, painted smaller than the KPI number
+  ///
+  /// In en, this message translates to:
+  /// **'h'**
+  String get hoursUnit;
+
   /// Token count label with formatted number
   ///
   /// In en, this message translates to:
@@ -11918,6 +11924,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Timed out downloading the audio. Try again, or download the file locally and import it.'**
   String get transcriptionDownloadTimeout;
+
+  /// Settings tile for how often the proactive mentor wellbeing check runs
+  ///
+  /// In en, this message translates to:
+  /// **'Mentor check-in frequency'**
+  String get mentorCheckinFrequency;
+
+  /// Mentor check-in cadence value; 0 disables the check
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=0{Off} =1{Every day} other{Every {count} days}}'**
+  String mentorCheckinFrequencyDaysValue(int count);
 }
 
 class _AppLocalizationsDelegate

@@ -1602,6 +1602,92 @@ void main() {
       });
     });
 
+    group('cancelActiveSession', () {
+      test(
+        'cancels the active session and restores the scheduled session to '
+        'planned (#1449)',
+        () async {
+          await fakeSessionRepo.save(
+            'scheduled-1',
+            Session(
+              id: 'scheduled-1',
+              studentId: 'student-1',
+              subjectId: 'math',
+              topicId: 'topic-1',
+              type: SessionType.tutoring,
+              startTime: DateTime.now(),
+              completed: false,
+            ),
+          );
+          final manager = (await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            scheduledSessionId: 'scheduled-1',
+            localeName: 'en',
+          )).data!;
+
+          await tutorService.cancelActiveSession(sessionId: manager.sessionId);
+
+          expect(tutorService.currentManager, isNull);
+          final tutorSaves = tutorSessionRepo.savedSessions
+              .where((s) => s.id == manager.sessionId)
+              .toList();
+          expect(tutorSaves, isNotEmpty);
+          expect(tutorSaves.last.status, SessionStatus.cancelled);
+          expect(
+            fakeSessionRepo.savedSessions
+                .where((s) => s.id == 'scheduled-1')
+                .last
+                .status,
+            SessionStatus.planned,
+          );
+        },
+      );
+
+      test(
+        'does not cancel a newer lesson when scoped to a stale session id '
+        '(#1449)',
+        () async {
+          final first = (await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            durationMinutes: 45,
+            localeName: 'en',
+          )).data!;
+          // Session ids are timestamp-based; keep the two starts apart.
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+          final second = (await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            durationMinutes: 45,
+            localeName: 'en',
+          )).data!;
+
+          // A late cancel from the abandoned first start must not touch the
+          // lesson that replaced it.
+          await tutorService.cancelActiveSession(
+            sessionId: first.sessionId,
+          );
+
+          expect(tutorService.currentManager, same(second));
+          final secondSaves = tutorSessionRepo.savedSessions
+              .where((s) => s.id == second.sessionId)
+              .toList();
+          expect(secondSaves, isNotEmpty);
+          expect(
+            secondSaves.every((s) => s.status != SessionStatus.cancelled),
+            isTrue,
+          );
+        },
+      );
+    });
+
     group('startLesson with pre-generated lesson', () {
       /// A pre-generated lesson with multiple block types, persisted by the
       /// planner / PreGenerateLessonTool ahead of the scheduled time.
@@ -2788,7 +2874,15 @@ void main() {
       test(
           'booked lesson leaves one completed Session and counts its '
           'duration once (#1445)', () async {
-        final clock = MutableClock(DateTime.now());
+        // Pin to mid-day of the current local day: getTodayDurationMs() uses
+        // the repository's real clock for the day bounds, so the lesson must
+        // stay inside today - a now()-anchored clock advanced by 30 minutes
+        // crosses local midnight when the suite runs in the last 30 minutes
+        // of the day and the day-overlap split then reports only a fraction
+        // of the duration (#3410).
+        final now = DateTime.now();
+        final clock =
+            MutableClock(DateTime(now.year, now.month, now.day, 12));
         final service = TutorService(
           database: database,
           llmService: llmService,
