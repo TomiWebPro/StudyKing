@@ -678,7 +678,7 @@ void main() {
         void cb(int elapsed) => calls.add(elapsed);
 
         fakeAsync((async) {
-          svc.startSession(plannedDurationMinutes: 25);
+          unawaited(svc.startSession(plannedDurationMinutes: 25));
           async.flushMicrotasks();
 
           // Like Flutter's ChangeNotifier.addListener, addOnTick does not
@@ -702,7 +702,7 @@ void main() {
           async.elapse(const Duration(seconds: 1));
           expect(calls, isEmpty);
 
-          svc.dispose();
+          unawaited(svc.dispose());
         });
       });
     });
