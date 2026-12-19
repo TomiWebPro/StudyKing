@@ -691,13 +691,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
   }
 
-  void _startFullPracticeSession(Subject subject) async {
-    await Navigator.pushNamed(context, AppRoutes.practiceSession,
-      arguments: PracticeSessionArgs(subjectId: subject.id),
-    );
-    _loadDueCounts();
-  }
-
   Future<void> _startWeakAreasPractice() async {
     if (_hubLaunching || _subjects.isEmpty) return;
     // Synchronous latch: both hub launchers await mastery/question reads
@@ -753,7 +746,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         );
       }
       if (mounted) {
+        // The practice screen persisted a session: refresh both the due
+        // counts and the summary stats so they are not stale on return
+        // (#622).
         _loadDueCounts();
+        await _loadStats();
       }
     } catch (e) {
       _logger.w('Failed to start weak-areas practice', e);
@@ -792,7 +789,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             isSpacedRepetition: true,
           ),
         );
+        // The practice screen persisted a session: refresh both the due
+        // counts and the summary stats so they are not stale on return
+        // (#622).
         _loadDueCounts();
+        await _loadStats();
       }
     } catch (e) {
       _logger.w('Failed to start spaced repetition session', e);
@@ -1388,12 +1389,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               },
             ),
             ListTile(
-              leading: const Icon(Icons.open_in_new),
+              leading: const Icon(Icons.replay),
               title: Text(l10n.spacedRepetition),
-              subtitle: Text(l10n.fullPracticeSubtitle),
+              subtitle: Text(l10n.dueForReviewSubtitle),
               onTap: () {
                 Navigator.pop(ctx);
-                _startFullPracticeSession(subject);
+                _startSpacedRepetition(subject);
               },
             ),
             const SizedBox(height: 8),
@@ -1478,9 +1479,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       if (currentWeakTopics.isSuccess && currentWeakTopics.data != null) {
         for (final topic in currentWeakTopics.data!) {
           final tid = topic.topicId;
-          final beforeValue = masteryBefore[tid] ?? 0.0;
-          final afterValue = topic.accuracy;
-          masteryChanges[tid] = afterValue - beforeValue;
+          final beforeValue = masteryBefore[tid];
+          // Only topics that were weak before practice have a measured
+          // baseline. A topic that only appears now (e.g. it dropped during
+          // practice) has no before value, and defaulting it to 0.0 would
+          // report its absolute accuracy as a fabricated gain (#619).
+          if (beforeValue == null) continue;
+          masteryChanges[tid] = topic.accuracy - beforeValue;
         }
       }
     } catch (e) {
@@ -1516,17 +1521,26 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final saveResult = await repo.save(focusSession);
       if (saveResult.isFailure) {
         _logger.w('Failed to persist focus session', saveResult.error);
-        if (mounted) {
-          final l10n = AppLocalizations.of(context)!;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.somethingWentWrong)),
-          );
-        }
       } else {
         saved = true;
       }
     } catch (e) {
       _logger.w('Failed to persist focus session', e);
+    }
+
+    if (!saved && mounted) {
+      // Surface the failure with a retry: the session is never shown in
+      // the summary until it actually persisted (#1165).
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.somethingWentWrong),
+          action: SnackBarAction(
+            label: l10n.retry,
+            onPressed: () => _retrySaveFocusSession(focusSession),
+          ),
+        ),
+      );
     }
 
     if (mounted) {
@@ -1543,6 +1557,33 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       await _loadDueCounts();
     }
     _savingSummary = false;
+  }
+
+  /// Retries persisting a completed inline-practice session after a failed
+  /// save. The summary card only shows the session once it persisted
+  /// (#1165).
+  Future<void> _retrySaveFocusSession(FocusSession session) async {
+    if (!mounted) return;
+    try {
+      final repo = await ref.read(focusSessionRepositoryProvider.future);
+      final saveResult = await repo.save(session);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to persist focus session on retry', saveResult.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+            ),
+          );
+        }
+        return;
+      }
+      if (mounted) {
+        setState(() => _lastFocusSession = session);
+      }
+    } catch (e) {
+      _logger.w('Failed to persist focus session on retry', e);
+    }
   }
 
   Widget _buildBreakView(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
@@ -1705,6 +1746,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     _inlinePracticeActive = false;
                     _inlinePracticeSubject = null;
                     _inlinePracticeStartedAt = null;
+                    // The baseline belongs to this practice only: closing
+                    // early must not leave it for a later session (#619).
+                    _masteryBeforeValues = {};
                   }),
                 ),
               ],
