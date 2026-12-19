@@ -45,6 +45,8 @@ logs/
 # Test coverage
 coverage/
 .lcov.info
+test/coverage_gen/
+quickguide_coverage/
 
 # Environment
 .env
