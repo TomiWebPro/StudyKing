@@ -2402,6 +2402,56 @@ void main() {
       executor.dispose();
     });
 
+    test('try-now with a task id runs only the tapped task', () async {
+      var quietHours = true;
+      final ran = <String>[];
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+
+      await executor.enqueue('first prep', () async {
+        ran.add('first');
+      });
+      await executor.enqueue('second prep', () async {
+        ran.add('second');
+      });
+      final secondId = executor.queuedTasks
+          .firstWhere((t) => t.description == 'second prep')
+          .id;
+
+      quietHours = false;
+      await executor.retryDeferredNow(taskId: secondId);
+
+      expect(ran, ['second'],
+          reason: 'try-now must run the tapped card, not the oldest task');
+      expect(
+        executor.queuedTasks.map((t) => t.description),
+        ['first prep'],
+      );
+
+      executor.dispose();
+    });
+
+    test('try-now with an unknown task id is a no-op', () async {
+      var quietHours = true;
+      var ran = false;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+
+      await executor.enqueue('waiting prep', () async {
+        ran = true;
+      });
+
+      quietHours = false;
+      await executor.retryDeferredNow(taskId: 'missing-task');
+
+      expect(ran, isFalse);
+      expect(executor.queuedTasks, hasLength(1));
+
+      executor.dispose();
+    });
+
     test('cancelQueuedTask removes deferred work and rejects unknown ids',
         () async {
       var ran = false;
