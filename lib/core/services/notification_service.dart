@@ -643,24 +643,14 @@ class NotificationService {
     }
   }
 
-  /// [base] plus [hash], folded so the plugin's int32 limit is never passed.
-  /// Ids that already fitted are unchanged (#4031).
-  static int _inBand(int base, int hash) =>
-      base + hash % (0x7FFFFFFF - base + 1);
-
   /// Derives a stable OS notification ID for a lesson session.
   ///
   /// Uses a deterministic string hash (not Dart's runtime-salted
   /// [String.hashCode]) so an alarm scheduled in one process can be
   /// cancelled from a later process (e.g. after an app restart killed
   /// the Dart isolate).
-  static int lessonNotificationId(String sessionId) {
-    var hash = 5381;
-    for (final c in sessionId.codeUnits) {
-      hash = ((hash << 5) + hash + c) & 0x7FFFFFFF;
-    }
-    return _inBand(NotificationIds.lessonReminderBase, hash);
-  }
+  static int lessonNotificationId(String sessionId) =>
+      NotificationIds.lessonReminderId(sessionId);
 
   /// Derives a stable OS notification ID for a "lesson ready" notification
   /// from the lesson id (see [lessonNotificationId] for the hashing rationale).
@@ -669,13 +659,8 @@ class NotificationService {
   /// notification idempotent per lesson: re-running off-period prep for the
   /// same lesson replaces the previous "lesson ready" notification instead of
   /// stacking duplicates (Vision Next-Term §4.1 prep-to-live handoff).
-  static int lessonReadyNotificationId(String lessonId) {
-    var hash = 5381;
-    for (final c in lessonId.codeUnits) {
-      hash = ((hash << 5) + hash + c) & 0x7FFFFFFF;
-    }
-    return _inBand(NotificationIds.lessonReadyBase, hash);
-  }
+  static int lessonReadyNotificationId(String lessonId) =>
+      NotificationIds.lessonReadyId(lessonId);
 
   /// Schedules a one-shot OS-level lesson-reminder alarm via
   /// `zonedSchedule` so it fires while the app is backgrounded or

@@ -1064,6 +1064,9 @@ class DataBackupService {
       'srDailyReviewLimit',
       'mentorCheckinFrequencyDays',
       'apiKeyBannerDismissedTime',
+      // Persisted rolling scheduler notification counter (#477), read back
+      // as an int by EngagementScheduler._nextNotificationId.
+      'notification_id_counter',
     ])
       key: _isInt,
     for (final key in <String>['fontSize', 'srMinEaseFactor']) key: _isNum,
