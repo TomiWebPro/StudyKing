@@ -1,4 +1,4 @@
-// ignore_for_file: discarded_futures, unawaited_futures
+// ignore_for_file: discarded_futures, unawaited_futures, unused_result
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';

@@ -1,3 +1,4 @@
+import 'package:meta/meta.dart' show useResult;
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -88,6 +89,7 @@ class ConversationMemory {
     return true;
   }
 
+  @useResult
   Future<Result<void>> addMessage(String role, String content) {
     final result = _mutationChain.then((_) => _addMessage(role, content));
     // Keep the chain alive even if a mutation errors, so later calls run.
@@ -266,8 +268,11 @@ class ConversationMemory {
     }
   }
 
+  @useResult
   Future<Result<void>> addUserMessage(String content) => addMessage('user', content);
+  @useResult
   Future<Result<void>> addAssistantMessage(String content) => addMessage('assistant', content);
+  @useResult
   Future<Result<void>> addSystemMessage(String content) => addMessage('system', content);
 
   List<ConversationMessage> getHistory() => List.from(messages);

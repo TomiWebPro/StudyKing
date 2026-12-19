@@ -15,6 +15,7 @@ import 'package:studyking/core/providers/app_providers.dart' show llmProviderPro
 import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/result_extensions.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/mode_navigation_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/message_list_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/suggested_prompts_widget.dart';
@@ -288,7 +289,8 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       if (userResult.isFailure) {
         _logger.w('Failed to persist quick guide message: ${userResult.error}');
       }
-      await _getMemory().addAssistantMessage(buffer.toString());
+      await _getMemory().addAssistantMessage(buffer.toString()).logFailure(
+          _logger, 'Failed to persist quick guide reply');
     }
     _scrollToBottom();
   }
