@@ -20,11 +20,9 @@ class PracticeSheetTemplate extends StatelessWidget {
   }) {
     return showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: AppTheme.bottomSheetShape,
-      builder: (_) => PracticeSheetTemplate(
-        title: title,
-        children: children,
-      ),
+      builder: (_) => PracticeSheetTemplate(title: title, children: children),
     );
   }
 
@@ -34,22 +32,32 @@ class PracticeSheetTemplate extends StatelessWidget {
     return SafeArea(
       child: Container(
         padding: screenPad,
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+        ),
         child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: AppWeight.emphasis,
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: AppWeight.emphasis),
+            ),
+            const SizedBox(height: 16),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: children,
                 ),
               ),
-              const SizedBox(height: 16),
-              ...children,
-              const SizedBox(height: 16),
-            ],
-          ),
+            ),
+            const SizedBox(height: 16),
+          ],
         ),
-      );
+      ),
+    );
   }
 }

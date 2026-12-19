@@ -6,20 +6,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/core/data/models/mastery_state_model.dart';
-import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
-import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
+import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusPracticeServiceProvider;
@@ -30,13 +25,7 @@ import 'package:studyking/features/questions/providers/question_providers.dart' 
 import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-class _FakeSessionRepository extends SessionRepository {
-  @override
-  Future<Result<void>> save(String key, Session item) async => Result.success(null);
-
-  @override
-  Future<Result<List<Session>>> getAll() async => Result.success([]);
-}
+import '../../../../helpers/fakes.dart';
 
 class _FakeAttemptRepository extends AttemptRepository {
   final List<StudentAttempt> _attempts = [];
@@ -89,20 +78,15 @@ class _FakeQuestionRepository extends QuestionRepository {
 class _FakeMasteryRecorder extends MasteryRecorder {
   int recordAttemptCallCount = 0;
   bool? lastIsCorrect;
+  final List<int> recordedConfidences = [];
+  final List<String> recordedQuestionIds = [];
   Completer<void>? recordAttemptGate;
 
   _FakeMasteryRecorder()
       : super(
-          masteryGraphService: MasteryGraphService(
-            masteryStateRepo: null,
-            questionMasteryRepo: null,
-            topicDependencyRepo: null,
-            questionEvaluationRepo: null,
-            calculationService: null,
-          ),
+          masteryGraphService: InMemoryMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: _FakeAttemptRepository(),
-          questionMasteryRepo: _FakeQuestionMasteryStateRepository(),
           questionRepo: _FakeQuestionRepository([]),
         );
 
@@ -123,52 +107,9 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     }
     recordAttemptCallCount++;
     lastIsCorrect = isCorrect;
+    recordedConfidences.add(confidence);
+    recordedQuestionIds.add(questionId);
     return Result.success(null);
-  }
-}
-
-class _FakeMasteryGraphService extends MasteryGraphService {
-  @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
-    return Result.success([]);
-  }
-}
-
-class _FakeQuestionMasteryStateRepository extends QuestionMasteryStateRepository {
-  final Map<String, QuestionMasteryState> _states = {};
-
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<QuestionMasteryState>> getQuestionMasteryState(
-    String studentId,
-    String questionId,
-  ) async {
-    final key = '${studentId}_$questionId';
-    final existing = _states[key];
-    if (existing != null) return Result.success(existing);
-    final newState = QuestionMasteryState.initial(
-      studentId: studentId,
-      questionId: questionId,
-      now: DateTime.now(),
-    );
-    _states[key] = newState;
-    return Result.success(newState);
-  }
-
-  @override
-  Future<Result<void>> updateQuestionMasteryState(QuestionMasteryState state) async {
-    final key = '${state.studentId}_${state.questionId}';
-    _states[key] = state;
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<List<QuestionMasteryState>>> getAllForStudent(String studentId) async {
-    return Result.success(
-      _states.values.where((s) => s.studentId == studentId).toList(),
-    );
   }
 }
 
@@ -179,7 +120,7 @@ Widget _buildTestApp(
 }) {
   final fakeQRepo = questionRepo ?? _FakeQuestionRepository([]);
   final srService = _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
-  final mgService = _FakeMasteryGraphService();
+  final mgService = InMemoryMasteryGraphService();
   return ProviderScope(
     overrides: [
       questionRepositoryProvider.overrideWithValue(fakeQRepo),
@@ -192,7 +133,6 @@ Widget _buildTestApp(
         FocusPracticeService(
           srService: srService,
           masteryGraphService: mgService,
-          sessionRepository: _FakeSessionRepository(),
           questionRepository: fakeQRepo,
         ),
       ),
@@ -211,13 +151,15 @@ Question typedQuestion({
   String correctAnswer = 'Paris',
   String explanation = 'Paris is the capital of France.',
   DateTime? nextReview,
+  String topicId = 'top-1',
+  String text = 'What is the capital of France?',
 }) {
   return Question(
     id: id,
-    text: 'What is the capital of France?',
+    text: text,
     type: QuestionType.typedAnswer,
     subjectId: 'sub-1',
-    topicId: 'top-1',
+    topicId: topicId,
     markscheme: Markscheme(
       correctAnswer: correctAnswer,
       explanation: explanation,
@@ -455,9 +397,46 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      expect(find.text('Correct!'), findsOneWidget);
+      expect(find.text('Practice Complete!'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
       expect(find.textContaining('1 / 1'), findsOneWidget);
       expect(find.text('Close'), findsOneWidget);
+    });
+
+    // #1284: the completion card title must not be the per-answer
+    // "Correct!" feedback string when the score is mixed.
+    testWidgets('mixed-score completion card is titled Practice Complete, not Correct! (#1284)', (tester) async {
+      final questions = [
+        typedQuestion(id: 'q1', correctAnswer: 'Paris'),
+        typedQuestion(id: 'q2', correctAnswer: 'Paris'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      // First question answered correctly.
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      // Second question answered wrong (clear the uncontrolled field first).
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'London');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Practice Complete!'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
+      expect(find.textContaining('1 / 2'), findsOneWidget);
     });
 
     testWidgets('records all attempts (correct and incorrect) via MasteryRecorder', (tester) async {
@@ -479,6 +458,57 @@ void main() {
 
       expect(recorder.recordAttemptCallCount, 1);
       expect(recorder.lastIsCorrect, false);
+    });
+
+    testWidgets('confidence rating resets to 3 for the next question (#990)', (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(id: 'q2'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      // Q1: answer, pick confidence 1, advance.
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byType(ConfidenceSelector), matching: find.text('1')),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<ConfidenceSelector>(find.byType(ConfidenceSelector)).value, 1);
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(recorder.recordedConfidences, [1]);
+
+      // Q2 left untouched: selector must show the default 3 again.
+      // The uncontrolled TextField keeps Q1's text, so clear it first or
+      // re-entering the same text fires no onChanged.
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<ConfidenceSelector>(
+          find.byType(ConfidenceSelector, skipOffstage: false),
+        ).value,
+        3,
+      );
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      // Question order is shuffled by the practice service; confidences
+      // must still be [chosen 1 on Q1, default 3 untouched on Q2].
+      expect(recorder.recordedQuestionIds, unorderedEquals(['q1', 'q2']));
+      expect(recorder.recordedConfidences, [1, 3]);
     });
 
     testWidgets('avoids setState after dispose when popped while recordAttempt is in flight', (tester) async {
@@ -556,6 +586,112 @@ void main() {
         find.byType(LinearProgressIndicator),
       );
       expect(progress.value, closeTo(1 / 10, 0.01));
+    });
+
+    // #2671: topic-scoped practice must return up to questionCount
+    // questions from that topic, not the intersection of a truncated
+    // subject-wide sample with the topic.
+    testWidgets('topic-scoped practice is not truncated before topic filtering (#2671)', (tester) async {
+      final questions = <Question>[
+        for (var i = 0; i < 8; i++)
+          typedQuestion(id: 'other$i', topicId: 'top-other', text: 'Other question $i'),
+        typedQuestion(id: 'target1', topicId: 'top-target', text: 'Target question A'),
+        typedQuestion(id: 'target2', topicId: 'top-target', text: 'Target question B'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          topicId: 'top-target',
+          questionCount: 2,
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      // Both questions of the set come from the target topic (progress
+      // denominator is 2) and the visible question is a target one.
+      expect(find.textContaining('Target question'), findsOneWidget);
+      expect(find.textContaining('Other question'), findsNothing);
+      final progress = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(progress.value, closeTo(1 / 2, 0.01));
+    });
+
+    // #2700: a double tap on Close must invoke onComplete exactly once.
+    testWidgets('double tap on Close calls onComplete only once (#2700)', (tester) async {
+      var completeCalls = 0;
+      final questions = [typedQuestion(id: 'q1')];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: (correct, total, accuracies) => completeCalls++,
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      final closeFinder = find.widgetWithText(FilledButton, 'Close');
+      expect(closeFinder, findsOneWidget);
+      await tester.tap(closeFinder);
+      await tester.pump();
+      expect(completeCalls, 1);
+      // Button is disabled while completion is in flight.
+      expect(tester.widget<FilledButton>(closeFinder).onPressed, isNull);
+
+      await tester.tap(closeFinder);
+      await tester.pump();
+      expect(completeCalls, 1);
+    });
+
+    // #2013: a double tap on Next while the mastery write is in flight
+    // must record the attempt once and advance exactly one question.
+    testWidgets('double tap on Next records one attempt and advances one question', (tester) async {
+      final gate = Completer<void>();
+      final recorder = _FakeMasteryRecorder()..recordAttemptGate = gate;
+      final questions = [
+        typedQuestion(id: 'q1', text: 'First question'),
+        typedQuestion(id: 'q2', text: 'Second question'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+
+      final nextFinder = find.widgetWithText(FilledButton, 'Next');
+      expect(nextFinder, findsOneWidget);
+      await tester.tap(nextFinder);
+      await tester.pump();
+
+      // While the record write is pending the button is disabled, so a
+      // second tap cannot re-enter.
+      expect(tester.widget<FilledButton>(nextFinder).onPressed, isNull);
+      await tester.tap(nextFinder, warnIfMissed: false);
+      await tester.pump();
+
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordAttemptCallCount, 1);
+      expect(recorder.recordedQuestionIds, hasLength(1));
+      // Exactly one step: Q2 is shown ('2 / 2'), the completion card is not.
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(find.text('Close'), findsNothing);
     });
   });
 }

@@ -103,6 +103,30 @@ void main() {
       expect(find.byKey(_painterKey), findsOneWidget);
     });
 
+    testWidgets('repaints after in-place stroke mutation on same list', (tester) async {
+      final stroke = Stroke(points: [DrawingPoint(point: const Offset(20, 20))]);
+      final strokes = [stroke];
+      await tester.pumpWidget(buildDrawingPainterWidget(strokes: strokes));
+      final painterBefore = tester.widget<CustomPaint>(find.byKey(_painterKey)).painter! as DrawingPainter;
+
+      stroke.points.add(DrawingPoint(point: const Offset(60, 60)));
+      await tester.pumpWidget(buildDrawingPainterWidget(strokes: strokes));
+
+      final painterAfter = tester.widget<CustomPaint>(find.byKey(_painterKey)).painter! as DrawingPainter;
+      expect(painterAfter.shouldRepaint(painterBefore), isTrue);
+    });
+
+    testWidgets('does not repaint when same strokes list is unmutated', (tester) async {
+      final strokes = [Stroke(points: [DrawingPoint(point: const Offset(20, 20))])];
+      await tester.pumpWidget(buildDrawingPainterWidget(strokes: strokes));
+      final painterBefore = tester.widget<CustomPaint>(find.byKey(_painterKey)).painter! as DrawingPainter;
+
+      await tester.pumpWidget(buildDrawingPainterWidget(strokes: strokes));
+
+      final painterAfter = tester.widget<CustomPaint>(find.byKey(_painterKey)).painter! as DrawingPainter;
+      expect(painterAfter.shouldRepaint(painterBefore), isFalse);
+    });
+
     testWidgets('renders with pressure data', (tester) async {
       final strokes = [
         Stroke(

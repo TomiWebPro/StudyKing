@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -898,8 +899,10 @@ void main() {
         expect(capturedModel, 'gpt-4');
       });
 
-      test('does not call onTokenUsage when usage data is absent', () async {
-        bool callbackCalled = false;
+      test('calls onTokenUsage with estimates when usage data is absent',
+          () async {
+        int? capturedInput;
+        int? capturedOutput;
 
         final mockClient = MockClient((_) async {
           return http.Response(
@@ -917,13 +920,20 @@ void main() {
           provider: LlmProvider.openRouter,
           apiKey: 'key',
           onTokenUsage: (input, output, model) {
-            callbackCalled = true;
+            capturedInput = input;
+            capturedOutput = output;
           },
         );
         final service = LlmService(config: config, httpClient: mockClient);
         await service.chat(message: 'Hi', modelId: 'm');
 
-        expect(callbackCalled, isFalse);
+        // Usage-less replies are metered with chars/4 estimates (#389).
+        expect(
+          capturedInput,
+          (LlmService.defaultSystemPromptForLocale('en').length + 'Hi'.length) ~/
+              4,
+        );
+        expect(capturedOutput, 'No usage data'.length ~/ 4);
       });
     });
 

@@ -18,12 +18,11 @@ class Logger {
     final ts = DateTime.now().toIso8601String();
     final output = '[$ts][$prefix][$tag] $message';
     if (error != null) {
-      final errorOutput = '$output\nError: $error';
-      if (stack != null) {
-        debugPrint('$errorOutput\nStack: $stack');
-      } else {
-        debugPrint(errorOutput);
-      }
+      // Callers commonly log a caught exception as `logger.w('msg', e)`
+      // without forwarding the caught stack. Fall back to the current stack
+      // so the trace is never silently dropped (#1283).
+      final effectiveStack = stack ?? StackTrace.current;
+      debugPrint('$output\nError: $error\nStack: $effectiveStack');
     } else {
       debugPrint(output);
     }

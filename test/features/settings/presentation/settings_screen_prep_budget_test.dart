@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -101,6 +103,53 @@ void main() {
       expect(
           find.text('Preparation budget is off — prep tasks are paused'),
           findsNothing);
+    });
+
+    // Issue #1557: the switch must never show a value that was not persisted.
+    testWidgets('failed save reverts the master toggle and shows an error',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      final toggle = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+
+      fakePrepRepo.shouldFail = true;
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue,
+          reason: 'a failed save must revert the optimistic toggle');
+      expect(fakePrepRepo.current.enabled, isTrue);
+      expect(find.byIcon(Icons.error_outline), findsWidgets,
+          reason: 'the failed save must be surfaced to the student');
+    });
+
+    // Issue #1557: no edits may land while the initial load is in flight.
+    testWidgets('master toggle is disabled until the budget load finishes',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository()
+        ..initGate = Completer<void>();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      final toggle = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull,
+          reason: 'controls must be disabled while the load is in flight');
+
+      fakePrepRepo.initGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNotNull);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
     });
 
     testWidgets('shows category rows with labels and percentages',
@@ -210,6 +259,66 @@ void main() {
       // The spendingByCategory from the service should display these values
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
       expect(find.textContaining('50K'), findsWidgets);
+    });
+
+    // Issue #2387: each category row must show its own remaining tokens and
+    // its own cost label - never the app-wide "Total Cost" string.
+    testWidgets('category row shows remaining tokens and a category cost label',
+        (tester) async {
+      final fakeMeter = FakeLlmUsageMeter(
+        perTaskTypeTokens: {'pdf_ingestion': 50000},
+        perTaskTypeCost: {'pdf_ingestion': 0.05},
+      );
+      await pumpWithSettings(
+        tester,
+        usageMeter: fakeMeter,
+      );
+
+      await scrollToWidget(tester, find.text('PDF → Knowledge base'));
+
+      // 200K cap - 50K spent = 150K remaining, rendered next to spent / cap.
+      expect(
+        find.text('50K tokens / 200K tokens · 150K remaining'),
+        findsOneWidget,
+      );
+
+      // The per-category cost is labelled as such; "Total Cost" now only
+      // labels the app-wide total tile.
+      expect(find.text('Category cost'), findsOneWidget);
+      expect(find.text('Total Cost'), findsOneWidget);
+    });
+
+    // Issue #1068: a failing repository must surface the error with a retry
+    // and must not present the permissive defaults (switch on).
+    testWidgets(
+        'failed budget load shows error and retry, switch stays off, '
+        'retry recovers', (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository()..shouldFail = true;
+      await pumpWithSettings(
+        tester,
+        prepBudgetRepository: fakePrepRepo,
+      );
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      expect(find.text('Something went wrong'), findsWidgets);
+      expect(find.text('Retry'), findsWidgets);
+      final tile = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      expect(tester.widget<SwitchListTile>(tile).value, isFalse,
+          reason: 'failed load must not re-enable preparation');
+
+      // Storage recovers; tapping Retry loads the persisted budget
+      // (defaults: switch on) and clears the error.
+      fakePrepRepo.shouldFail = false;
+      fakePrepRepo.current = PrepBudget.defaults;
+      await tester.ensureVisible(find.text('Retry').first);
+      await tester.tap(find.text('Retry').first);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+      expect(find.text('Something went wrong'), findsNothing);
     });
 
     testWidgets('hides disabled caption when budget is enabled', (tester) async {
