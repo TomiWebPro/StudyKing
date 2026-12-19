@@ -220,6 +220,28 @@ class QuestionVariantService {
         }
       }
 
+      // A concurrent writer may have already given the family a group id
+      // (#2892). The variants above were built with the pre-LLM [groupId], so
+      // adopt the merged id on every generated variant too: a split family
+      // silently loses mastery aggregation, family dedupe and retry
+      // selection (#3417).
+      for (var i = 0; i < generated.length; i++) {
+        final variant = generated[i];
+        if (variant.variantGroupId == mergedGroupId) continue;
+        final regrouped = variant.copyWith(variantGroupId: mergedGroupId);
+        final regroupSave = await _questionRepo.save(variant.id, regrouped);
+        if (regroupSave.isFailure) {
+          _logger.w(
+            'Failed to regroup variant ${variant.id} into $mergedGroupId',
+            regroupSave.error,
+          );
+          return Result.failure(
+            regroupSave.error ?? 'Failed to regroup generated variants',
+          );
+        }
+        generated[i] = regrouped;
+      }
+
       return Result.success(generated);
     } catch (e) {
       _logger.w('Unexpected error generating variants for ${source.id}', e);

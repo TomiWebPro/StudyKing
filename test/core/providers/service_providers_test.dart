@@ -8,6 +8,12 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import '../../helpers/fakes.dart';
 
+/// Exercises the shared student-id resolver through the [Ref] extension.
+/// Widget call sites use the same implementation via the [WidgetRef]
+/// extension (covered by the migrated screens' widget tests).
+final _requireStudentIdProvider =
+    FutureProvider<String>((ref) => ref.requireStudentId());
+
 void main() {
   group('service_providers', () {
     test('voiceServiceProvider creates VoiceService', () {
@@ -64,6 +70,52 @@ void main() {
       final a = container.read(studentIdServiceProvider);
       final b = container.read(studentIdServiceProvider);
       expect(identical(a, b), isTrue);
+    });
+
+    group('requireStudentId (#765)', () {
+      test('fast path returns the synchronous id without touching the async load', () async {
+        final container = ProviderContainer(
+          overrides: [
+            studentIdValueProvider.overrideWithValue('sync-student'),
+            studentIdProvider.overrideWith(
+              (ref) async => throw StateError('async load must not be read'),
+            ),
+          ],
+        );
+        addTearDown(() => container.dispose());
+        expect(await container.read(_requireStudentIdProvider.future),
+            'sync-student');
+      });
+
+      test('awaits the future only when the synchronous id is empty', () async {
+        final fakeIdService = FakeStudentIdService()
+          ..setStudentId('async-student');
+        final container = ProviderContainer(
+          overrides: [
+            studentIdServiceProvider.overrideWithValue(fakeIdService),
+          ],
+        );
+        expect(container.read(studentIdValueProvider), '',
+            reason: 'the async load has not resolved yet');
+        addTearDown(() => container.dispose());
+        expect(await container.read(_requireStudentIdProvider.future),
+            'async-student');
+        expect(fakeIdService.initCalled, isTrue,
+            reason: 'the empty fast path must await the async load');
+        expect(container.read(studentIdValueProvider), 'async-student',
+            reason: 'the async load warms the synchronous view');
+      });
+
+      test('returns empty when the id cannot be resolved (no throw)', () async {
+        final container = ProviderContainer(
+          overrides: [
+            studentIdValueProvider.overrideWithValue(''),
+            studentIdProvider.overrideWith((ref) async => ''),
+          ],
+        );
+        addTearDown(() => container.dispose());
+        expect(await container.read(_requireStudentIdProvider.future), '');
+      });
     });
 
     test('masteryImprovementTrackerProvider returns one shared tracker (#2448)', () {

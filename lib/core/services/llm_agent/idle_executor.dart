@@ -555,8 +555,14 @@ class IdleExecutor with InitGate {
   /// Runs the next queued task immediately if every gate now allows it - the
   /// portal's "try now" action for a student who wants to resume deferred prep
   /// instead of waiting for quiet hours to end or the polling timer to fire.
-  /// No-op while another task is executing (the poll will pick it up).
-  Future<void> retryDeferredNow() => _tryExecuteNext();
+  ///
+  /// When [taskId] is given, only that waiting task is considered: the
+  /// student tapped one card, so the oldest task in the queue must never run
+  /// instead (issue #2006). Gates still apply to the tapped task; an unknown
+  /// or no-longer-waiting id is ignored. No-op while another task is
+  /// executing (the poll will pick it up).
+  Future<void> retryDeferredNow({String? taskId}) =>
+      _tryExecuteNext(onlyTaskId: taskId);
 
   /// Re-queues the idle task that produced [task] after a portal Retry.
   ///
@@ -713,7 +719,7 @@ class IdleExecutor with InitGate {
   @visibleForTesting
   Future<void> processNext() => _tryExecuteNext();
 
-  Future<void> _tryExecuteNext() async {
+  Future<void> _tryExecuteNext({String? onlyTaskId}) async {
     if (_disposed || _isExecuting) return;
     // Never pick work while the init restore is still in flight: restored
     // (older) tasks must enter the queue before anything is picked, so
@@ -721,8 +727,24 @@ class IdleExecutor with InitGate {
     // or was never called.
     if (initStarted && !_initDone) await ready;
     if (_disposed || _isExecuting) return;
-    final next = _queue.where((t) => !t.isCompleted && !t.isRunning).firstOrNull;
-    if (next == null) return;
+    // A targeted "try now" (issue #2006) only considers the card the student
+    // tapped - never the oldest task in the queue - and is a no-op when that
+    // task already ran or is running.
+    final next = onlyTaskId == null
+        ? _queue.where((t) => !t.isCompleted && !t.isRunning).firstOrNull
+        : _queue
+            .where(
+                (t) => t.id == onlyTaskId && !t.isCompleted && !t.isRunning)
+            .firstOrNull;
+    if (next == null) {
+      if (onlyTaskId != null) {
+        _logger.d(
+          'Try-now requested for idle task "$onlyTaskId" but it is no longer '
+          'waiting; ignoring',
+        );
+      }
+      return;
+    }
 
     // Vision Next-Term §4.2 quiet-hours: defer ALL off-period prep tasks when
     // the student has configured a quiet-hours window and the current time is

@@ -158,6 +158,31 @@ class _ThrowingQuestionRepository extends QuestionRepository {
       throw StateError('offline');
 }
 
+/// Attempt repository whose read reports a failed result (#3369).
+class _FailingAttemptRepository extends AttemptRepository {
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
+      Result.failure('Attempt box not open');
+}
+
+/// Mastery service whose weak-topic read reports a failed result (#3369).
+class _FailingWeakTopicsMasteryService extends _FakeMasteryGraphService {
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(
+    String studentId, {
+    String? subjectId,
+  }) async => Result.failure('Mastery box not open');
+}
+
+/// Mastery service whose at-risk read reports a failed result (#3369).
+class _FailingAtRiskMasteryService extends _FakeMasteryGraphService {
+  @override
+  Future<Result<List<QuestionMasteryState>>> getAtRiskQuestions(
+    String studentId, {
+    double threshold = 0.5,
+  }) async => Result.failure('Mastery box not open');
+}
+
 /// Question repository whose read fails once, then succeeds (#1809).
 class _FlakyQuestionRepository extends _FakeQuestionRepository {
   _FlakyQuestionRepository(super.questions);
@@ -255,6 +280,12 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
+  Future<Result<List<QuestionMasteryState>>> getAllQuestionMastery(
+    String studentId,
+  ) async =>
+      Result.success(const []);
+
+  @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
     return Result.success(weakTopics);
   }
@@ -322,11 +353,12 @@ class _RetryTracker extends _FakeStudyProgressTracker {
 }
 
 class _FakeSessionRepository extends SessionRepository {
-  _FakeSessionRepository() : super();
+  _FakeSessionRepository([this.sessions = const []]);
+  final List<Session> sessions;
   @override
-  Future<Result<List<Session>>> getByStudent(String studentId) async => Result.success([]);
+  Future<Result<List<Session>>> getByStudent(String studentId) async => Result.success(sessions);
   @override
-  Future<Result<List<Session>>> getAll() async => Result.success([]);
+  Future<Result<List<Session>>> getAll() async => Result.success(sessions);
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -405,6 +437,7 @@ Widget _buildTestApp({
   bool showNoQuestionsBanner = false,
   PrerequisiteCheckService? prerequisiteService,
   SourceRepository? sourceRepo,
+  SessionRepository? sessionRepo,
 }) {
   final dueCounts = srDueCounts ?? <String, int>{};
   final effectiveSrService = srService ?? _FakeSpacedRepetitionService(dueCounts);
@@ -424,7 +457,7 @@ Widget _buildTestApp({
       attemptRepositoryProvider.overrideWithValue(attemptRepo ?? _FakeAttemptRepository()),
       if (scorer != null) readinessScorerProvider.overrideWithValue(scorer),
       masteryGraphServiceProvider.overrideWithValue(masteryService ?? _FakeMasteryGraphService()),
-      sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+      sessionRepositoryProvider.overrideWithValue(sessionRepo ?? _FakeSessionRepository()),
       studyProgressTrackerProvider.overrideWithValue(tracker ?? _FakeStudyProgressTracker()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
     ],
@@ -1912,6 +1945,167 @@ void main() {
       });
     });
 
+    // #3369: a failed launcher read must surface an error, not an empty
+    // state that tells the student there is nothing to practise.
+    group('failure-as-empty (#3369)', () {
+      Future<List<String>> tapAndCollectLogs(
+        WidgetTester tester, {
+        required String launcher,
+      }) async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          await tester.ensureVisible(find.textContaining(launcher));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining(launcher));
+          await tester.pump();
+          await tester.pumpAndSettle();
+        } finally {
+          debugPrint = original;
+        }
+        return logs;
+      }
+
+      testWidgets('at-risk read failure shows error, not no-weak-areas',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FailingAtRiskMasteryService(),
+        ));
+        await tester.pumpAndSettle();
+
+        final logs = await tapAndCollectLogs(tester, launcher: 'At-Risk');
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') &&
+              l.contains('Failed to load at-risk questions')),
+          isNotEmpty,
+        );
+      });
+
+      testWidgets('attempts read failure shows error, not insufficient',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          attemptRepo: _FailingAttemptRepository(),
+        ));
+        await tester.pumpAndSettle();
+
+        final logs = await tapAndCollectLogs(tester, launcher: 'Weak Areas');
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(find.textContaining('Need at least'), findsNothing);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') &&
+              l.contains('Failed to load attempts for weak-areas practice')),
+          isNotEmpty,
+        );
+      });
+
+      testWidgets('weak-topics read failure shows error, not empty state',
+          (tester) async {
+        final now = DateTime.now();
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FailingWeakTopicsMasteryService(),
+          attemptRepo: _FakeAttemptRepository([
+            for (var i = 0; i < 3; i++)
+              StudentAttempt(
+                id: 'a$i',
+                studentId: 'test-student-id',
+                questionId: 'q1',
+                subjectId: '1',
+                isCorrect: false,
+                timestamp: now,
+              ),
+          ]),
+        ));
+        await tester.pumpAndSettle();
+
+        final logs = await tapAndCollectLogs(tester, launcher: 'Weak Areas');
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(find.textContaining('Need at least'), findsNothing);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') &&
+              l.contains('Failed to load weak topics')),
+          isNotEmpty,
+        );
+      });
+
+      testWidgets('successful empty at-risk read keeps the empty message',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FakeMasteryGraphService(),
+        ));
+        await tester.pumpAndSettle();
+
+        await tapAndCollectLogs(tester, launcher: 'At-Risk');
+
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsOneWidget,
+        );
+        expect(find.text('An error occurred. Please try again.'), findsNothing);
+      });
+
+      testWidgets('successful weak-topics read keeps the insufficient message',
+          (tester) async {
+        final now = DateTime.now();
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FakeMasteryGraphService(),
+          attemptRepo: _FakeAttemptRepository([
+            for (var i = 0; i < 3; i++)
+              StudentAttempt(
+                id: 'a$i',
+                studentId: 'test-student-id',
+                questionId: 'q1',
+                subjectId: '1',
+                isCorrect: false,
+                timestamp: now,
+              ),
+          ]),
+        ));
+        await tester.pumpAndSettle();
+
+        await tapAndCollectLogs(tester, launcher: 'Weak Areas');
+
+        expect(find.textContaining('Need at least'), findsOneWidget);
+        expect(find.text('An error occurred. Please try again.'), findsNothing);
+      });
+    });
+
     // #637: Source Practice used to ignore the selected source and serve an
     // arbitrary set of the whole subject.
     group('source practice (#637)', () {
@@ -2152,6 +2346,110 @@ void main() {
         }
         expect(tester.takeException(), isNull);
       });
+    });
+  });
+
+  group('PracticeScreen - Recent Sessions row (#231)', () {
+    Session recentSession() => Session(
+          id: 'session-recent-1',
+          studentId: 'test-student-id',
+          subjectId: '1',
+          startTime: DateTime(2025, 1, 3, 9),
+          endTime: DateTime(2025, 1, 3, 9, 30),
+          completed: true,
+          questionsAnswered: 10,
+          correctAnswers: 8,
+        );
+
+    Future<void> pumpWithSession(WidgetTester tester, Size size) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final box = _FakeSubjectBox()
+        ..addSubject(_subject(id: '1', name: 'Mathematics'));
+      await tester.pumpWidget(_buildTestApp(
+        subjectRepo: _FakeSubjectRepository(box),
+        sessionRepo: _FakeSessionRepository([recentSession()]),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Finder recentRow() => find
+        .ancestor(of: find.text('80%'), matching: find.byType(Row))
+        .first;
+
+    testWidgets(
+        'desktop groups metadata with the subject and emphasizes the score',
+        (tester) async {
+      await pumpWithSession(tester, const Size(1200, 2000));
+
+      expect(find.text('Recent Sessions'), findsOneWidget);
+      expect(find.text('80%'), findsOneWidget);
+
+      final texts = find
+          .descendant(of: recentRow(), matching: find.byType(Text))
+          .evaluate()
+          .map((e) => e.widget as Text)
+          .toList();
+      // Subject, date and score in reading order.
+      expect(texts, hasLength(3));
+      expect(texts.first.data, 'Mathematics');
+
+      final subjectStyle = texts[0].style!;
+      final dateStyle = texts[1].style!;
+      final scoreStyle = texts[2].style!;
+      expect(subjectStyle.color, isNot(dateStyle.color));
+      expect(dateStyle.fontWeight, isNot(FontWeight.w600));
+      expect(scoreStyle.fontWeight, FontWeight.w600);
+      expect(
+        scoreStyle.fontFeatures,
+        contains(const FontFeature.tabularFigures()),
+      );
+
+      // Metadata follows the subject instead of the far edge.
+      final dateDx = tester.getTopLeft(find.text(texts[1].data!)).dx;
+      expect(dateDx, lessThan(600));
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('phone keeps the metadata right-aligned', (tester) async {
+      await pumpWithSession(tester, const Size(375, 2000));
+
+      expect(find.text('80%'), findsOneWidget);
+      final dateText = find
+          .descendant(of: recentRow(), matching: find.byType(Text))
+          .at(1);
+      final dateDx = tester.getTopLeft(dateText).dx;
+      expect(dateDx, greaterThan(187));
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('large text stacks a demoted date under an emphasized score',
+        (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpWithSession(tester, const Size(375, 2000));
+
+      final scoreFinder = find.text('80%');
+      expect(scoreFinder, findsOneWidget);
+      final scoreStyle = tester.widget<Text>(scoreFinder).style!;
+
+      final wrap = find
+          .ancestor(of: scoreFinder, matching: find.byType(Wrap))
+          .first;
+      final dateStyle = tester
+          .widget<Text>(
+            find.descendant(of: wrap, matching: find.byType(Text)).first,
+          )
+          .style!;
+
+      expect(scoreStyle.fontWeight, FontWeight.w600);
+      expect(dateStyle.fontWeight, isNot(FontWeight.w600));
+      expect(dateStyle.color, scoreStyle.color);
+      expect(tester.takeException(), isNull);
     });
   });
 }

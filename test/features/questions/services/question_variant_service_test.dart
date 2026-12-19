@@ -1070,6 +1070,39 @@ void main() {
     });
 
     test(
+        'keeps the whole variant family in one group after a concurrent '
+        'source update (#3417)', () async {
+      final repo = InterleavingQuestionRepository(
+        sourceId: 'q1',
+        externalVariantId: 'qv-external',
+      );
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+      await repo.create(source);
+
+      final result = await service.generateVariants(source, count: 2);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotEmpty);
+      final savedSource = repo.store['q1']!;
+      expect(savedSource.variantGroupId, isNotEmpty);
+      for (final variant in result.data!) {
+        expect(
+          repo.store[variant.id]!.variantGroupId,
+          savedSource.variantGroupId,
+          reason: 'family member ${variant.id} must share the family group',
+        );
+      }
+    });
+
+    test(
         'does not resurrect a source deleted during generation (#3441)',
         () async {
       final repo = DeletingSourceRepository(sourceId: 'q1');

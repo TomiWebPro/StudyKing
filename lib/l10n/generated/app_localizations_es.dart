@@ -492,11 +492,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get accuracy => 'Exactitud';
+  String get accuracy => 'Precisión';
 
   @override
   String topicAccuracySemantics(String percent) {
-    return '$percent de exactitud';
+    return '$percent de precisión';
   }
 
   @override
@@ -1254,6 +1254,15 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pieChart => 'Gráfico circular';
+
+  @override
+  String get tableChart => 'Tabla';
+
+  @override
+  String get flowchart => 'Diagrama de flujo';
+
+  @override
+  String get noData => 'Sin datos';
 
   @override
   String get llmValidation => 'Validación con LLM';
@@ -2342,18 +2351,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get semanticsMessageInput => 'Campo de mensaje para guía rápida';
 
   @override
-  String get fallbackExplainResponse =>
-      '¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?';
-
-  @override
-  String get fallbackQuizResponse =>
-      '¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.';
-
-  @override
-  String get fallbackMathResponse =>
-      '¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?';
-
-  @override
   String get fallbackGeneralResponse =>
       '¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.';
 
@@ -2798,7 +2795,7 @@ class AppLocalizationsEs extends AppLocalizations {
       '¡Listo! Los cambios se han realizado en su horario.';
 
   @override
-  String get mentorAccuracy => 'Exactitud';
+  String get mentorAccuracy => 'Precisión';
 
   @override
   String get mentorBadges => 'Insignias';
@@ -4186,6 +4183,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get failedToLoadSubjects => 'Error al cargar las materias';
 
   @override
+  String get loadingSubjects => 'Cargando materias...';
+
+  @override
   String insufficientAttemptsForWeakAreas(String subjectName, int minAttempts) {
     return 'Se necesitan al menos $minAttempts preguntas intentadas para $subjectName para identificar áreas débiles';
   }
@@ -4828,6 +4828,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupPartialWarning(String boxes) {
     return 'No se pudieron abrir estas secciones de datos y faltarán en esta copia: $boxes. ¿Exportar de todos modos?';
+  }
+
+  @override
+  String backupUnreadableRecordsWarning(String records) {
+    return 'No se pudieron leer estos registros y faltarán en esta copia: $records. ¿Exportar de todos modos?';
   }
 
   @override
@@ -6165,7 +6170,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get inlinePracticeSubtitle =>
-      'Practique directamente en modo de enfoque — el temporizador sigue corriendo';
+      'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica';
 
   @override
   String get fullPracticeSubtitle =>
@@ -6903,6 +6908,15 @@ class AppLocalizationsEs extends AppLocalizations {
   String get masteryProgress => 'Progreso de dominio';
 
   @override
+  String lessonsRange(int min, int max) {
+    return '~$min-$max lecciones';
+  }
+
+  @override
+  String get lessonPaceAssumed =>
+      'Se asume un ritmo típico: practica más para una estimación personal';
+
+  @override
   String get activeStudyPlan => 'Plan de estudio activo';
 
   @override
@@ -7112,6 +7126,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pipelineErrorCancelled => 'El procesamiento fue cancelado.';
 
   @override
+  String get pipelineErrorSyllabusTopicExtractionFailed =>
+      'La extracción de temas del programa falló; no se creó ningún tema.';
+
+  @override
   String get cancelling => 'Cancelando...';
 
   @override
@@ -7218,6 +7236,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get prepTryNow => 'Probar ahora';
+
+  @override
+  String get prepTryNowFailed =>
+      'No se pudo iniciar esta tarea; se reintentará automáticamente';
 
   @override
   String get tokenAllocation => 'Distribución de tokens';
@@ -7475,4 +7497,33 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get resetLocalData => 'Restablecer datos locales';
+
+  @override
+  String get resetLocalDataTitle => '¿Restablecer los datos locales?';
+
+  @override
+  String get resetLocalDataBody =>
+      'Esto elimina permanentemente la clave de almacenamiento local y todos los datos de estudio locales de este dispositivo. No se puede deshacer. Si tiene una copia de seguridad, téngala lista para restaurarla después.';
+
+  @override
+  String resetLocalDataTypeToConfirm(String word) {
+    return 'Escriba $word para confirmar.';
+  }
+
+  @override
+  String get resetLocalDataConfirmWord => 'BORRAR';
+
+  @override
+  String get resetLocalDataFailed =>
+      'No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.';
+
+  @override
+  String get localDataResetRestoreHint =>
+      'Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.';
+
+  @override
+  String get restoreBackup => 'Restaurar copia';
 }
