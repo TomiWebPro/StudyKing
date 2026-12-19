@@ -2351,18 +2351,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get semanticsMessageInput => 'Campo de mensaje para guía rápida';
 
   @override
-  String get fallbackExplainResponse =>
-      '¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?';
-
-  @override
-  String get fallbackQuizResponse =>
-      '¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.';
-
-  @override
-  String get fallbackMathResponse =>
-      '¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?';
-
-  @override
   String get fallbackGeneralResponse =>
       '¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.';
 
