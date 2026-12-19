@@ -101,6 +101,7 @@ class FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
     callCount++;
