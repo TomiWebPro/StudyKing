@@ -1726,16 +1726,29 @@ class TutorService {
     return Result.success(sessions.isNotEmpty ? sessions.first : null);
   }
 
-  /// Cancels the active lesson, persisting the cancelled status.
+  /// Cancels the active tutor session and restores a booked scheduled
+  /// session to `planned`.
+  ///
+  /// [sessionId] scopes the cancel to one lesson: when it is provided and the
+  /// active manager belongs to a different session (a newer lesson may have
+  /// started while an abandoned start was still resolving), nothing is
+  /// cancelled (#1449).
   ///
   /// Returns a failure when the cancelled status (or the restore of the
   /// booked scheduled session) does not persist. In that case the in-memory
   /// state (manager, scheduled session, lesson) is retained so the caller can
   /// surface the error and retry, instead of dropping the only handle while
   /// the TutorSession stays `inProgress` in storage (#1583, #2398).
-  Future<Result<void>> cancelActiveSession() async {
-    if (_currentManager == null) return Result.success(null);
-    final session = _currentManager!.toSession();
+  Future<Result<void>> cancelActiveSession({String? sessionId}) async {
+    final manager = _currentManager;
+    if (manager == null) return Result.success(null);
+    if (sessionId != null && manager.sessionId != sessionId) {
+      _logger.i(
+        'Skipping cancel of $sessionId: active session is ${manager.sessionId}',
+      );
+      return Result.success(null);
+    }
+    final session = manager.toSession();
     final cancelled = session.copyWith(
       status: SessionStatus.cancelled,
     );
