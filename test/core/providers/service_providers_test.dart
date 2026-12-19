@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import '../../helpers/fakes.dart';
@@ -114,6 +118,66 @@ void main() {
       expect(streamClosed, isTrue,
           reason: 'container teardown must close the service StreamControllers');
       await subscription.cancel();
+    });
+  });
+
+  group('studentIdValueProvider cold-start first read (#410)', () {
+    late String hivePath;
+
+    setUp(() async {
+      hivePath = (await Directory.systemTemp.createTemp('service_providers_test_')).path;
+      Hive.init(hivePath);
+    });
+
+    tearDown(() async {
+      await Hive.close();
+      if (hivePath.isNotEmpty) {
+        await Directory(hivePath).delete(recursive: true);
+      }
+    });
+
+    test('first synchronous read returns the persisted id when the box is already open', () async {
+      final box = await Hive.openBox(HiveBoxNames.studentId);
+      await box.put('id', 'persisted-student');
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      // No await: exactly the cold-start race from #410. Startup has opened
+      // the box, so the first synchronous read must not yield ''.
+      expect(container.read(studentIdValueProvider), 'persisted-student');
+      expect(await container.read(studentIdProvider.future), 'persisted-student',
+          reason: 'the async path must agree with the synchronous fallback');
+    });
+
+    test('fallback reads through the injected student id service (behavioral wiring)', () async {
+      await Hive.openBox(HiveBoxNames.studentId);
+      final fakeIdService = FakeStudentIdService()..setStudentId('injected-student');
+      final container = ProviderContainer(
+        overrides: [
+          studentIdServiceProvider.overrideWithValue(fakeIdService),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(studentIdValueProvider), 'injected-student',
+          reason: 'the fallback must use the injected service, not the singleton');
+      await container.read(studentIdProvider.future);
+    });
+
+    test('first read stays empty when the box is not open (async contract unchanged)', () async {
+      final fakeIdService = FakeStudentIdService();
+      final container = ProviderContainer(
+        overrides: [
+          studentIdServiceProvider.overrideWithValue(fakeIdService),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(studentIdValueProvider), '');
+      expect(await container.read(studentIdProvider.future), 'test-student');
+      expect(container.read(studentIdValueProvider), 'test-student',
+          reason: 'after resolution the synchronous provider is warm');
     });
   });
 }
