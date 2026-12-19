@@ -9,6 +9,57 @@ class AppLocalizationsEs extends AppLocalizations {
   AppLocalizationsEs([String locale = 'es']) : super(locale);
 
   @override
+  String get lessonByCall => 'Clase por llamada';
+
+  @override
+  String get callConsent =>
+      '¿Iniciar una llamada de pago por internet? El proveedor recibirá el audio, los objetivos, el tema y hasta seis mensajes de texto recientes. La transcripción se añadirá al historial de la clase. Si sale de StudyKing, la llamada finalizará.';
+
+  @override
+  String get liveMute => 'Silenciar';
+
+  @override
+  String get liveUnmute => 'Activar micrófono';
+
+  @override
+  String get liveMuted =>
+      'Micrófono silenciado · La llamada sigue generando cargos.';
+
+  @override
+  String get liveVoice => 'Voz en directo';
+
+  @override
+  String get liveUnavailable =>
+      'Use la aplicación nativa y configure en Ajustes una clave de API directa de OpenAI con acceso a GPT-Live. Puede continuar en el chat.';
+
+  @override
+  String get liveConsent =>
+      '¿Iniciar una llamada de pago? El proveedor recibirá el audio del micrófono, el tema y hasta seis mensajes de texto recientes. Puede interrumpir en cualquier momento. La llamada no modificará el chat, las calificaciones ni el plan.';
+
+  @override
+  String get liveConnecting => 'Conectando el micrófono…';
+
+  @override
+  String get liveActive => 'Micrófono activo · Hable cuando esté listo.';
+
+  @override
+  String get liveFailed =>
+      'La voz en directo se detuvo. Revise los permisos del micrófono, la conexión y los límites de la API.';
+
+  @override
+  String get liveDenied => 'Revise su clave de API y el acceso al modelo.';
+
+  @override
+  String get liveEnd => 'Finalizar llamada';
+
+  @override
+  String get liveEnded => 'Llamada finalizada';
+
+  @override
+  String get liveBusy =>
+      'Detenga la grabación antes de iniciar la voz en directo.';
+
+  @override
   String get lessonsLoadFailed => 'No se pudieron cargar las lecciones.';
 
   @override
