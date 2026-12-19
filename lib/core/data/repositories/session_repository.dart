@@ -196,6 +196,7 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<bool>> hasSchedulingConflict({
+    required String studentId,
     required DateTime startTime,
     required int durationMinutes,
     String? excludeSessionId,
@@ -204,6 +205,7 @@ class SessionRepository extends Repository<Session> {
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       final all = box.values.toList();
       for (final s in all) {
+        if (s.studentId != studentId) continue;
         if (excludeSessionId != null && s.id == excludeSessionId) continue;
         final sEnd = s.endTime ??
             (s.plannedDurationMinutes != null
