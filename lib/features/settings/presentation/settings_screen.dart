@@ -344,6 +344,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: SegmentedButton<OcrMode>(
                   showSelectedIcon: false,
+                  direction:
+                      ResponsiveUtils.breakpointOf(context).isXs ||
+                              MediaQuery.textScalerOf(context).scale(14) > 21
+                          ? Axis.vertical
+                          : Axis.horizontal,
                   selected: {ref.watch(ocrModeProvider)},
                   onSelectionChanged: (selected) async {
                     if (selected.isEmpty) return;
