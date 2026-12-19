@@ -3,7 +3,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
@@ -270,6 +269,7 @@ class ConversationManager {
         _agentLoop = agentLoop,
         _intentResolver = intentResolver ??
             LlmConversationIntentResolver(
+              syllabusTitles: availableSyllabi.map((g) => g.subjectTitle).toList(),
               llmService: llmService,
               modelId: modelId,
             ),
@@ -405,28 +405,6 @@ class ConversationManager {
       content,
       availableTitles: _availableSyllabi.map((g) => g.subjectTitle).toList(),
     );
-    if (switchResult.matched) {
-      { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-      final l10n = lookupAppLocalizations(Locale(localeName));
-      if (switchResult.syllabusTitle == null) {
-        _currentSyllabusId = null;
-        _currentSyllabusTitle = null;
-        { final memResult = await _memory.addAssistantMessage(l10n.tutorSyllabusSwitchedAll); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-        yield l10n.tutorSyllabusSwitchedAll;
-      } else {
-        final goal = _availableSyllabi.firstWhere(
-          (g) => g.subjectTitle.normalized == switchResult.syllabusTitle!.normalized,
-          orElse: () => SyllabusGoal(subjectId: '', subjectTitle: switchResult.syllabusTitle!),
-        );
-        _currentSyllabusId = goal.subjectId;
-        _currentSyllabusTitle = goal.subjectTitle;
-        final ack = l10n.tutorSyllabusSwitched(goal.subjectTitle);
-        { final memResult = await _memory.addAssistantMessage(ack); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-        yield ack;
-      }
-      return;
-    }
-
     // Turn markers for #2251. A retry after a failed reply stream re-sends
     // the same student message; keying idempotence to the turn itself (not
     // to a caller-supplied flag) keeps the message persisted and the
@@ -466,7 +444,30 @@ class ConversationManager {
       // (AGENTS.md binding rule; architect marker
       // keyword-intent-conversation-phase). A failed/unavailable decision is
       // no-match: the message flows on untouched and nothing is guessed.
-      final studentIntent = await _classifyStudentMessage(content);
+      final studentIntent = switchResult.matched
+          ? ConversationIntentDecision({}, syllabusIndex: switchResult.syllabusTitle == null
+              ? -1 : _availableSyllabi.indexWhere((g) => g.subjectTitle == switchResult.syllabusTitle))
+          : await _classifyStudentMessage(content);
+      final target = studentIntent.syllabusIndex;
+      if (!studentIntent.ambiguous && target != null && target >= -1 && target < _availableSyllabi.length) {
+        final l10n = lookupAppLocalizations(Locale(localeName));
+        if (target == -1) {
+          _currentSyllabusId = null;
+          _currentSyllabusTitle = null;
+          { final memResult = await _memory.addAssistantMessage(l10n.tutorSyllabusSwitchedAll); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+          yield l10n.tutorSyllabusSwitchedAll;
+        } else {
+          final goal = _availableSyllabi[target];
+          _currentSyllabusId = goal.subjectId;
+          _currentSyllabusTitle = goal.subjectTitle;
+          final ack = l10n.tutorSyllabusSwitched(goal.subjectTitle);
+          { final memResult = await _memory.addAssistantMessage(ack); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+          yield ack;
+        }
+        _unfinishedTurn = null;
+        return;
+      }
+
       final isUnderstandingSignal =
           studentIntent.has(ConversationIntent.continueConversation);
       final isConfusionSignal =

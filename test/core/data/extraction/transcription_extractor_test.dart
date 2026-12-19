@@ -20,6 +20,19 @@ class _FakeLlmService extends LlmService {
           ),
         );
 
+  String? mediaFormat;
+
+  @override
+  Future<Result<String>> transcribeMedia({
+    required String modelId,
+    required String format,
+    required List<int> bytes,
+  }) async {
+    mediaFormat = format;
+    if (_onChat != null) return _onChat();
+    return Result.success('transcribed text');
+  }
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -305,7 +318,7 @@ void main() {
         extractor.dispose();
       });
 
-      test('transcribes audio URL via LLM', () async {
+      test('does not ask a text model to transcribe a bare audio URL', () async {
         final llm = _FakeLlmService(
           onChat: () async => Result.success('url transcription'),
         );
@@ -320,8 +333,8 @@ void main() {
           sourceUrl: null,
         );
 
-        expect(result.text, 'url transcription');
-        expect(result.extractionMethod, 'transcribed_llm');
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'audio_url_requires_download');
         extractor.dispose();
       });
     });
@@ -896,7 +909,7 @@ void main() {
     });
 
     group('transcribeVideo with http URL and LLM', () {
-      test('transcribes via LLM for non-YouTube URL', () async {
+      test('requires a guarded download for non-YouTube video URLs', () async {
         final llm = _FakeLlmService(
           onChat: () async => Result.success('video transcript'),
         );
@@ -911,8 +924,8 @@ void main() {
           sourceUrl: null,
         );
 
-        expect(result.text, 'video transcript');
-        expect(result.extractionMethod, 'transcribed_llm');
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'video_url_requires_download');
         extractor.dispose();
       });
     });

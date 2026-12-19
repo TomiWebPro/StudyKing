@@ -11,7 +11,6 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -2783,13 +2782,6 @@ void main() {
       expect(markscheme.markschemePoints, 3);
       expect(markscheme.steps.map((s) => s.requiredAnswer).toList(),
           ['x + 2 = 5', 'x = 3']);
-      // Still graded by the preserved steps after the edit.
-      final validation = QuestionAnswerValidator.validateStepByStep(
-        'x + 2 = 5 then x = 3',
-        markscheme,
-        messages: ValidationMessages.english,
-      );
-      expect(validation.isCorrect, isTrue);
     });
 
     testWidgets('editing the answer key keeps the stored steps', (tester) async {

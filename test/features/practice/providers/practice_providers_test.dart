@@ -720,7 +720,8 @@ void main() {
       expect(result.data!.feedback, 'Slope and intercept are correct');
     });
 
-    test('llmAnswerEvaluatorProvider transcribes audio answers through the configured ASR engine', () async {
+    test('llmAnswerEvaluatorProvider requires a model verdict even for exact Whisper matches', () async {
+      final client = _FakeChatHttpClient(responseBody: '{}');
       final asrEngine = _FakeAsrEngine(
         result: const TranscriptionResult(
           text: ' photosynthesis ',
@@ -734,7 +735,7 @@ void main() {
               provider: LlmProvider.openRouter,
               apiKey: 'unused',
             ),
-            httpClient: _FakeChatHttpClient(responseBody: '{}'),
+            httpClient: client,
           )),
           whisperAsrEngineProvider.overrideWithValue(asrEngine),
         ],
@@ -748,8 +749,9 @@ void main() {
       );
 
       expect(result.isSuccess, isTrue);
-      expect(result.data!.isCorrect, isTrue);
-      expect(result.data!.needsManualReview, isFalse);
+      expect(client.calls, 1);
+      expect(result.data!.isCorrect, isFalse);
+      expect(result.data!.needsManualReview, isTrue);
       expect(asrEngine.lastFilePath, '/tmp/recording.m4a');
     });
 
@@ -1023,11 +1025,13 @@ class FakeAttemptRepositoryWithSeed extends AttemptRepository {
 
 class _FakeChatHttpClient extends http.BaseClient {
   final String responseBody;
+  int calls = 0;
 
   _FakeChatHttpClient({required this.responseBody});
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    calls++;
     return http.StreamedResponse(
       Stream.value(utf8.encode(responseBody)),
       200,
