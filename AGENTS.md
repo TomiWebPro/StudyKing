@@ -1,5 +1,12 @@
 # StudyKing Conventions
 
+## Model decisions (binding, #3589)
+
+- Invoke a model for grading, intent, classification, interpretation and other semantic decisions. Use Jev for supported decisions with LLM fallback, or call the configured LLM directly. Use Whisper/ASR for speech and a capable multimodal or live model for visual and audiovisual understanding. Send the actual content through the configured provider.
+- Never infer a verdict locally, even as a shortcut or fallback. This includes exact answer matches, keyword lists, regex intent rules, word overlap, similarity thresholds, transcript matching, filenames and payload presence. A transcript alone cannot establish what appeared on screen.
+- Local code may validate structure, permissions, model response schemas and confidence, route requests and compute metrics from confirmed outcomes. When a model fails or is uncertain, preserve an unknown outcome and offer retry or review. Never write a guessed grade to mastery.
+- Test model invocation with injected clients, including exact matches, contradictory evidence, missing configuration, and unavailable or uncertain results.
+
 ## Test File Placement
 
 Every source file in `lib/features/*/` must have a corresponding test file following this convention:

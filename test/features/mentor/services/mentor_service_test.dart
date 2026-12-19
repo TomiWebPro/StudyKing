@@ -139,6 +139,24 @@ class FakeLlmService extends LlmService {
           ),
         );
 
+  String? searchMessage;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    searchMessage = message;
+    return Result.success('{"queries":["aldol condensation"]}');
+  }
+
   @override
   Stream<String> chatStream({
     required String message,
@@ -1616,6 +1634,7 @@ void main() {
         await service
             .chat('What did my textbook say about aldol condensation?')
             .toList();
+        expect(llm.searchMessage, contains('my textbook'));
         expect(llm.capturedMessage, contains('Relevant source excerpts'));
         expect(llm.capturedMessage, contains('Aldol condensation is a carbon-carbon'));
         expect(llm.capturedMessage, contains('p.102-105'));

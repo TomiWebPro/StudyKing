@@ -9,6 +9,7 @@ import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/transcription_failure_message.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -129,7 +130,7 @@ class DocumentExtractor {
         // A `file://` URI (e.g. a picked .txt upload) is not readable content
         // either (#2327): read the referenced file instead of storing its path.
         if (_isFileUri(rawContent)) {
-          result = _extractTextFile(rawContent);
+          result = await _extractTextFile(rawContent);
         } else {
           result = _looksLikeUrl(rawContent)
               ? ExtractionResult(
@@ -228,11 +229,34 @@ class DocumentExtractor {
   /// the URI path as `extractedText`.
   static bool _isFileUri(String value) => value.startsWith('file://');
 
+  /// Rejects a local file above [maxInputBytes] before any of its bytes are
+  /// buffered (#494, #3355). Returns null when the file is within the ceiling.
+  /// The caller must have checked that [file] exists; a stat failure
+  /// propagates to the caller's error handling.
+  Future<ExtractionResult?> _rejectOversizedFile(
+    File file,
+    String filePath,
+  ) async {
+    final fileLength = await file.length();
+    if (fileLength <= maxInputBytes) return null;
+    _logger.w(
+      'Rejecting "$filePath": $fileLength bytes exceeds the '
+      '$maxInputBytes-byte ingestion ceiling',
+    );
+    return ExtractionResult(
+      text: '',
+      extractionMethod: 'file_too_large',
+      errorMessage: 'This file is ${_formatBytes(fileLength)}, above '
+          'the ${_formatBytes(maxInputBytes)} limit for a single '
+          'source. Split or compress it and try again.',
+    );
+  }
+
   /// Reads the plain-text file referenced by the `file://` URI [rawContent]
   /// (#2327). Short files are returned verbatim — there is no minimum-length
   /// gate — while a missing, empty, or unreadable file yields an explicit
   /// error result with empty text rather than the URI itself.
-  ExtractionResult _extractTextFile(String rawContent) {
+  Future<ExtractionResult> _extractTextFile(String rawContent) async {
     if (kIsWeb) {
       return ExtractionResult(
         text: '',
@@ -253,8 +277,12 @@ class DocumentExtractor {
       );
     }
     try {
+      // #3355: the same ceiling as every other local file path - a .txt pick
+      // must not bypass the #494 guard by reading its bytes before any cap.
+      final oversized = await _rejectOversizedFile(file, filePath);
+      if (oversized != null) return oversized;
       final content = _decodeTextBytes(
-        file.readAsBytesSync(),
+        await file.readAsBytes(),
         context: 'Text file "$filePath"',
       );
       if (content.trim().isEmpty) {
@@ -535,20 +563,8 @@ class DocumentExtractor {
         try {
           // #494: reject oversized inputs before buffering the whole file
           // (and before the PDF parser makes its second full copy).
-          final fileLength = await file.length();
-          if (fileLength > maxInputBytes) {
-            _logger.w(
-              'Rejecting "$filePath": $fileLength bytes exceeds the '
-              '$maxInputBytes-byte ingestion ceiling',
-            );
-            return ExtractionResult(
-              text: '',
-              extractionMethod: 'file_too_large',
-              errorMessage: 'This file is ${_formatBytes(fileLength)}, above '
-                  'the ${_formatBytes(maxInputBytes)} limit for a single '
-                  'source. Split or compress it and try again.',
-            );
-          }
+          final oversized = await _rejectOversizedFile(file, filePath);
+          if (oversized != null) return oversized;
           final bytes = await file.readAsBytes();
           final isZip = bytes.length >= 4 &&
               bytes[0] == 0x50 && bytes[1] == 0x4B &&
@@ -674,7 +690,9 @@ class DocumentExtractor {
           if (!_plainTextExtensions.contains(extension) &&
               (isBinaryContainer || !_looksLikeText(bytes))) {
             final label = extension.isEmpty ? 'file' : '$extension file';
-            _logger.w('No readable text in binary $label: $filePath');
+            _logger.w(
+              'No readable text in binary $label: ${redactPath(filePath)}',
+            );
             return ExtractionResult(
               text: '',
               extractionMethod:
@@ -900,7 +918,9 @@ class DocumentExtractor {
         durationSeconds: result.durationSeconds,
       );
     }
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
     if (isYouTubeUrl(effectiveUrl)) {
       return ExtractionResult(
         text: '',
@@ -956,7 +976,9 @@ class DocumentExtractor {
         durationSeconds: result.durationSeconds,
       );
     }
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
     if (effectiveUrl.startsWith('http://') || effectiveUrl.startsWith('https://')) {
       return ExtractionResult(
         text: '',
