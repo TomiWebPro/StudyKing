@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -63,14 +65,26 @@ final studentIdProvider = FutureProvider<String>((ref) async {
   return service.getStudentId().data ?? '';
 });
 
-/// Synchronous view of the student id. Returns `''` until
-/// [studentIdProvider]'s future resolves (e.g. on the very first read
-/// after a fresh launch), so async callbacks must not trust a single
-/// synchronous read: read this first and, when empty, await
-/// `ref.read(studentIdProvider.future)` (#765). Synchronous `watch`
-/// consumers rebuild automatically once the future resolves.
+/// Synchronous view of the student id.
+///
+/// Startup opens the student-id box before the first frame (`main.dart`
+/// awaits `studentIdService.init()`), so when the box is already open the
+/// persisted id is read synchronously instead of returning `''` while
+/// [studentIdProvider]'s future is pending (#410). An empty id here would
+/// make cold-start flows record adherence, badge checks, mastery snapshots
+/// and tutor sessions under the wrong student.
+///
+/// Only falls back to `''` when the box is not open yet; async callbacks
+/// must still not trust a single synchronous read in that case and should
+/// await `ref.read(studentIdProvider.future)` when empty (#765).
+/// Synchronous `watch` consumers rebuild automatically once the future
+/// resolves.
 final studentIdValueProvider = Provider<String>((ref) {
-  return ref.watch(studentIdProvider).valueOrNull ?? '';
+  final async = ref.watch(studentIdProvider);
+  final value = async.valueOrNull;
+  if (value != null) return value;
+  if (!Hive.isBoxOpen(HiveBoxNames.studentId)) return '';
+  return ref.watch(studentIdServiceProvider).getStudentId().data ?? '';
 });
 
 /// The analytics service is created lazily without touching Hive: every
