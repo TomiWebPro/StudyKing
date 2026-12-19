@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/color_utils.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 void main() {
@@ -48,6 +49,123 @@ void main() {
           );
         }
       });
+    });
+
+    group('contrastRatio', () {
+      test('black on white is the WCAG maximum 21:1', () {
+        expect(
+          ColorUtils.contrastRatio(Colors.black, Colors.white),
+          closeTo(21, 0.01),
+        );
+      });
+
+      test('a colour against itself is 1:1', () {
+        final color = ColorUtils.stringToColor('#FFC107');
+        expect(ColorUtils.contrastRatio(color, color), closeTo(1, 0.001));
+      });
+
+      test('is symmetric', () {
+        final a = ColorUtils.stringToColor('#2196F3');
+        final b = ColorUtils.stringToColor('#FFC107');
+        expect(
+          ColorUtils.contrastRatio(a, b),
+          closeTo(ColorUtils.contrastRatio(b, a), 0.0001),
+        );
+      });
+    });
+
+    group('contrastingTextColorFor', () {
+      test('single background matches contrastingTextColor', () {
+        for (final hex in ColorUtils.availableColors) {
+          final background = ColorUtils.stringToColor(hex);
+          expect(
+            ColorUtils.contrastingTextColorFor([background]),
+            ColorUtils.contrastingTextColor(background),
+            reason: hex,
+          );
+        }
+      });
+
+      test('keeps >= 4.5:1 on the worse of two gradient stops', () {
+        final backgrounds = [
+          ColorUtils.stringToColor('#00BCD4').withValues(alpha: 0.8),
+          ColorUtils.stringToColor('#00BCD4').withValues(alpha: 0.6),
+        ];
+        final ink = ColorUtils.contrastingTextColorFor(backgrounds);
+        for (final background in backgrounds) {
+          expect(
+            ColorUtils.contrastRatio(ink, background),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+      });
+    });
+
+    group('subjectHeroBackgrounds', () {
+      test('mirrors the hero gradient: 0.8/0.6 subject tint over the app-bar tint', () {
+        final subjectColor = ColorUtils.stringToColor('#FFC107');
+        const surface = Color(0xFFFEF7FF);
+        final base = Color.alphaBlend(
+          subjectColor.withValues(alpha: 0.1),
+          surface,
+        );
+        expect(
+          ColorUtils.subjectHeroBackgrounds(subjectColor, surface),
+          [
+            Color.alphaBlend(subjectColor.withValues(alpha: 0.8), base),
+            Color.alphaBlend(subjectColor.withValues(alpha: 0.6), base),
+          ],
+        );
+      });
+
+      test('high contrast collapses to the solid subject colour', () {
+        final subjectColor = ColorUtils.stringToColor('#4CAF50');
+        expect(
+          ColorUtils.subjectHeroBackgrounds(
+            subjectColor,
+            Colors.white,
+            highContrast: true,
+          ),
+          [subjectColor],
+        );
+      });
+
+      for (final brightness in Brightness.values) {
+        test('hero ink keeps >= 3:1 for every availableColor ($brightness)', () {
+          final theme = brightness == Brightness.light
+              ? AppTheme.lightTheme()
+              : AppTheme.darkTheme();
+          final surface = theme.colorScheme.surface;
+          // The avatar initial sits on the surface-backed circle, the
+          // overflow icon sits on the hero decoration: both must clear 3:1
+          // (WCAG 1.4.3/1.4.11 for large text and icons).
+          final avatarInk = ColorUtils.contrastingTextColor(surface);
+          expect(
+            ColorUtils.contrastRatio(avatarInk, surface),
+            greaterThanOrEqualTo(3.0),
+            reason: 'avatar initial on $surface ($brightness)',
+          );
+          for (final hex in ColorUtils.availableColors) {
+            final subjectColor = ColorUtils.stringToColor(hex);
+            for (final highContrast in [false, true]) {
+              final backgrounds = ColorUtils.subjectHeroBackgrounds(
+                subjectColor,
+                surface,
+                highContrast: highContrast,
+              );
+              final ink = ColorUtils.contrastingTextColorFor(backgrounds);
+              for (final background in backgrounds) {
+                expect(
+                  ColorUtils.contrastRatio(ink, background),
+                  greaterThanOrEqualTo(3.0),
+                  reason: '$hex $brightness highContrast=$highContrast '
+                      'ink=$ink bg=$background',
+                );
+              }
+            }
+          }
+        });
+      }
     });
 
     group('stringToColor', () {

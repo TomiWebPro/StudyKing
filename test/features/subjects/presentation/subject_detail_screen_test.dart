@@ -5,6 +5,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -367,6 +368,89 @@ void main() {
       await tester.pump();
 
       expect(find.byIcon(Icons.more_vert), findsOneWidget);
+    });
+
+    // Representative hues: amber/cyan are the reported worst cases and blue
+    // is the default. The exhaustive all-colours x both-themes matrix lives
+    // in test/core/utils/color_utils_test.dart.
+    Future<void> checkHeroInks(WidgetTester tester, Brightness brightness) async {
+      final theme = brightness == Brightness.light
+          ? AppTheme.lightTheme()
+          : AppTheme.darkTheme();
+      for (final hex in ['#FFC107', '#00BCD4', '#2196F3']) {
+        final subject = Subject(
+          id: 'test-id',
+          name: 'Mathematics',
+          color: hex,
+          topicIds: const [],
+          createdAt: DateTime(2024, 1, 1),
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: theme,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              onGenerateRoute: _testRoute,
+              home: SubjectDetailScreen(
+                key: ValueKey(hex),
+                subject: subject,
+                fixedStudentId: 'student-1',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final avatar = tester.widget<CircleAvatar>(
+          find.descendant(
+            of: find.byType(SliverAppBar),
+            matching: find.byType(CircleAvatar),
+          ),
+        );
+        final initial = tester.widget<Text>(
+          find.descendant(
+            of: find.byType(CircleAvatar),
+            matching: find.byType(Text),
+          ),
+        );
+        expect(
+          ColorUtils.contrastRatio(initial.style!.color!, avatar.backgroundColor!),
+          greaterThanOrEqualTo(3.0),
+          reason: '$hex $brightness avatar initial',
+        );
+
+        final iconButton = tester.widget<IconButton>(
+          find.ancestor(
+            of: find.byIcon(Icons.more_vert),
+            matching: find.byType(IconButton),
+          ),
+        );
+        final backgrounds = ColorUtils.subjectHeroBackgrounds(
+          ColorUtils.stringToColor(hex),
+          theme.colorScheme.surface,
+        );
+        expect(
+          iconButton.color,
+          ColorUtils.contrastingTextColorFor(backgrounds),
+          reason: '$hex $brightness overflow icon ink',
+        );
+        for (final background in backgrounds) {
+          expect(
+            ColorUtils.contrastRatio(iconButton.color!, background),
+            greaterThanOrEqualTo(3.0),
+            reason: '$hex $brightness overflow icon on $background',
+          );
+        }
+      }
+    }
+
+    testWidgets('hero inks are contrast-safe in the light theme', (tester) async {
+      await checkHeroInks(tester, Brightness.light);
+    });
+
+    testWidgets('hero inks are contrast-safe in the dark theme', (tester) async {
+      await checkHeroInks(tester, Brightness.dark);
     });
 
     testWidgets('tab labels are present on TabBar', (tester) async {
