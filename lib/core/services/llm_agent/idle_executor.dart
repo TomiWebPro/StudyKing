@@ -614,6 +614,38 @@ class IdleExecutor with InitGate {
     _idleCheckTimer = null;
   }
 
+  /// Hard cap on the in-memory idle queue. Overflow is handled by
+  /// [_evictOverflow], never by dropping arbitrary entries.
+  static const int _maxQueueLength = 50;
+
+  /// Enforces [_maxQueueLength] without losing work that can still make
+  /// progress (issue #407).
+  ///
+  /// Only *completed* tasks are evicted. A running task must survive (its
+  /// completion and token spend would otherwise never be persisted), and a
+  /// task owned by a durable job ([IdleTask.jobId]) must survive so its owner
+  /// can still resume or retry it through the portal. Pending tasks - including
+  /// ones a gate is deferring - are kept too, because eviction would silently
+  /// discard prep the student is still waiting for. When nothing is evictable
+  /// the queue is allowed to exceed the cap (correctness over the memory
+  /// bound) and the overflow is logged.
+  void _evictOverflow() {
+    while (_queue.length > _maxQueueLength) {
+      final index = _queue.indexWhere(
+        (t) => t.isCompleted && !t.isRunning && t.jobId == null,
+      );
+      if (index == -1) {
+        _logger.w(
+          'Idle queue holds ${_queue.length} tasks but none is evictable '
+          '(no completed, unowned task); keeping pending/running work',
+        );
+        return;
+      }
+      final evicted = _queue.removeAt(index);
+      _logger.d('Evicted completed idle task "${evicted.description}"');
+    }
+  }
+
   Future<void> enqueue(
     String description,
     Future<void> Function() task, {
@@ -636,9 +668,7 @@ class IdleExecutor with InitGate {
       jobId: jobId,
       payload: payload,
     ));
-    if (_queue.length > 50) {
-      _queue.removeAt(0);
-    }
+    _evictOverflow();
     _persist();
     _tryExecuteNext();
   }
@@ -673,9 +703,7 @@ class IdleExecutor with InitGate {
       jobId: jobId,
       payload: payload,
     ));
-    if (_queue.length > 50) {
-      _queue.removeAt(0);
-    }
+    _evictOverflow();
     _persist();
     _tryExecuteNext();
   }
