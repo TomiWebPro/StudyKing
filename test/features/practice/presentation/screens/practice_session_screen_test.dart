@@ -588,6 +588,59 @@ void main() {
         expect(find.text(_l10n.next), findsOneWidget);
       });
 
+      testWidgets('FAB does not cover the next button at the end of the list (375x800)', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(375, 800);
+        addTearDown(tester.view.reset);
+
+        Question longQuestion(String id, String prefix) => question(
+              id: id,
+              text: '$prefix question text so the session list overflows the viewport at '
+                  '375x800 and the next button reaches the floating action button region '
+                  'when scrolled to the end. ' * 6,
+              type: QuestionType.typedAnswer,
+              markschemeText: 'a',
+            );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([longQuestion('q1', 'First'), longQuestion('q2', 'Second')]),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        await tester.enterText(find.byType(TextField).first, 'a');
+        await tester.pump();
+
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Scroll to the end of the session list.
+        await tester.drag(find.byType(ListView), const Offset(0, -2000));
+        await tester.pumpAndSettle();
+
+        double sessionProgress() => tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value!;
+        expect(sessionProgress(), 0.5);
+
+        final fabRect = tester.getRect(find.byType(FloatingActionButton));
+        final nextRect = tester.getRect(find.ancestor(
+          of: find.text(_l10n.next),
+          matching: find.byType(ElevatedButton),
+        ));
+        expect(fabRect.overlaps(nextRect), isFalse, reason: 'FAB $fabRect must not overlap Next $nextRect');
+
+        // Tap the right side of Next at the FAB's horizontal centre - exactly
+        // the point the FAB intercepts when there is no bottom clearance.
+        await tester.tapAt(Offset(fabRect.center.dx, nextRect.center.dy));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing, reason: 'tapping Next must not open the create-question dialog');
+        expect(sessionProgress(), 1.0, reason: 'tapping Next must advance to the second question');
+      });
+
       testWidgets('completes session after last question', (tester) async {
         final questions = [
           question(id: 'q1', text: 'Only question', type: QuestionType.typedAnswer, markschemeText: 'answer'),
@@ -1877,7 +1930,10 @@ void main() {
           await tester.tap(find.text(_l10n.submitAnswer));
           await tester.pumpAndSettle();
 
-          // Change confidence to 5
+          // Change confidence to 5 (scroll first - the FAB clearance pushes
+          // the selector below the fold at the default 800x600 surface).
+          await tester.ensureVisible(find.text('5'));
+          await tester.pumpAndSettle();
           await tester.tap(find.text('5'));
           await tester.pump();
 
@@ -2213,6 +2269,10 @@ void main() {
       await tester.tap(find.text(_l10n.submitAnswer));
       await tester.pumpAndSettle();
 
+      // Reserving FAB clearance pushes the selector below the fold at the
+      // default 800x600 test surface; scroll to it as a user would.
+      await tester.ensureVisible(find.text('5'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('5'));
       await tester.pump();
 

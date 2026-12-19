@@ -1181,7 +1181,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
             Expanded(
               child: FocusTraversalGroup(
                 child: Padding(
-                  padding: ResponsiveUtils.screenPadding(context),
+                  // Keep the last row (Submit/Skip or Next) inside a
+                  // viewport that ends above the create-question FAB, as the
+                  // sibling practice screen does.
+                  padding: ResponsiveUtils.screenPadding(context)
+                      .add(const EdgeInsets.only(bottom: 80)),
                   child: ListView(
                     children: [
                       Consumer(
