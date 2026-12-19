@@ -140,6 +140,9 @@ void main() {
         'lib/features/subjects/presentation/widgets/subject_topics_tab.dart',
         'lib/features/subjects/presentation/widgets/subject_lessons_tab.dart',
         'lib/features/subjects/presentation/subject_detail_screen.dart',
+        // #374: subject deletion owns the cascade policy for every store
+        // that references a subject, including the lesson-owned box.
+        'lib/features/subjects/data/repositories/subject_repository.dart',
         'lib/features/practice/providers/practice_providers.dart',
         'lib/features/practice/services/mastery_recorder.dart',
         'lib/features/practice/services/mistake_review_service.dart',
@@ -633,6 +636,82 @@ void main() {
           tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);'),
           isEmpty,
         );
+      });
+    });
+
+    group('Log identifier/path leaks (#208)', () {
+      // debugPrint still prints outside debug builds, so interpolating a
+      // student id or a storage path into a log message persists identifiers
+      // and locations in device logs and pasted bug reports. Redact with
+      // redactIdentifier/redactPath (lib/core/utils/secret_redaction.dart)
+      // instead. Baselines measured on master 2026-12-18 with the same rule
+      // as below: 82 studentId + 25 path sites before adopting the named
+      // export sites; 60 + 23 remain after progress_export_service,
+      // question_export_utils and data_backup_service were adopted. Lower the
+      // numbers when a file is cleaned up; never raise them.
+      //
+      // Known limits of a static rule: a leak that renames the variable
+      // (`$sid`), splits the message into adjacent literals, or logs through
+      // a non-`...logger` receiver is not counted here. The ratchet stops
+      // the common shapes, not every possible one.
+      const studentIdBaseline = 60;
+      const pathBaseline = 23;
+
+      final loggerCall = RegExp(
+        r'''[A-Za-z_]\w*[Ll]ogger\.(?:d|i|w|e)\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")''',
+        dotAll: true,
+      );
+      final interpolation = RegExp(r'\$(?:\{([^}]*)\}|([A-Za-z_]\w*))');
+      final studentIdExpression = RegExp(r'^studentId\b');
+      final pathExpression = RegExp(r'path$', caseSensitive: false);
+
+      ({int studentIds, int paths}) countLeaks(String content) {
+        var studentIds = 0;
+        var paths = 0;
+        for (final call in loggerCall.allMatches(content)) {
+          final message = call.group(1) ?? call.group(2)!;
+          for (final match in interpolation.allMatches(message)) {
+            final expression = match.group(1) ?? match.group(2)!;
+            // Already-redacted interpolations are the fix, not a leak.
+            if (expression.startsWith('redactIdentifier(') ||
+                expression.startsWith('redactPath(')) {
+              continue;
+            }
+            if (studentIdExpression.hasMatch(expression)) studentIds++;
+            if (pathExpression.hasMatch(expression)) paths++;
+          }
+        }
+        return (studentIds: studentIds, paths: paths);
+      }
+
+      test('no new student id or path interpolations in log messages', () {
+        var studentIds = 0;
+        var paths = 0;
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final counts = countLeaks(entity.readAsStringSync());
+          studentIds += counts.studentIds;
+          paths += counts.paths;
+        }
+        expect(studentIds, lessThanOrEqualTo(studentIdBaseline),
+            reason: 'Log a redacted fingerprint (redactIdentifier), not the raw student id');
+        expect(paths, lessThanOrEqualTo(pathBaseline),
+            reason: 'Log a basename (redactPath), not the full storage path');
+      });
+
+      test('seeded leak fixture is detected', () {
+        final counts = countLeaks(
+          "void f(String studentId, String filePath) {\n"
+          "  _logger.w('failed for \$studentId');\n"
+          "  _focusModeLogger.i(\"could not delete \${filePath}\");\n"
+          "  _logger.d(\n"
+          "    'multiline \$studentId'\n"
+          "  );\n"
+          "  _logger.w('safe \${redactIdentifier(studentId)} \${redactPath(filePath)}');\n"
+          "}\n",
+        );
+        expect(counts.studentIds, 2);
+        expect(counts.paths, 1);
       });
     });
   });

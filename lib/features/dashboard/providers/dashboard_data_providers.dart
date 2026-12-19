@@ -138,6 +138,35 @@ final dashboardFocusStatsProvider =
   }
 });
 
+/// Weekly focus time for the dashboard "This week" tile (#375).
+///
+/// Deliberately separate from [dashboardFocusStatsProvider]: the today card
+/// is null when no focus session happened today, but the week tile must still
+/// show time from earlier this week. Delegates to the repository so the tile
+/// shares the canonical calendar week (Monday to Monday) with the digest,
+/// adherence and focus-screen summaries instead of a rolling 7x24h window.
+final dashboardWeeklyFocusMsProvider =
+    FutureProvider.family<int, String>((ref, studentId) async {
+  await ref.watch(dashboardInitProvider.future);
+  try {
+    final sessionRepo = ref.watch(sessionRepositoryProvider);
+    final result = await sessionRepo.getWeeklyDurationMs(
+      studentId: studentId,
+      type: SessionType.focus,
+    );
+    return result.fold<int>(
+      (ms) => ms,
+      (error) {
+        _dashboardLogger.w('Failed to get weekly focus duration', error);
+        return 0;
+      },
+    );
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get weekly focus duration', e, st);
+    return 0;
+  }
+});
+
 final dashboardAdherenceDataProvider =
     FutureProvider.family<AdherenceData, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);

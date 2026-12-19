@@ -263,13 +263,18 @@ class StudyProgressTracker {
 
       // [now] is injectable so tests can pin the trend to fixed
       // dates (including DST-zone dates); production callers omit
-      // it and get the wall clock.
-      final effectiveNow = now ?? DateTime.now();
+      // it and get the injected Clock (SystemClock in production).
+      final effectiveNow = now ?? _clock.now();
+      // Every bucket is one calendar week anchored on the canonical
+      // Monday start (startOfWeek), not a rolling 7×24h span: a rolling
+      // window straddled two calendar weeks (so a week's attempts could
+      // be split across buckets) and its `weekStart` was "now minus 6
+      // days", which only happened to be a Monday when now was a Sunday.
+      final currentWeekStart = startOfWeek(effectiveNow);
 
       bool hasPriorData = false;
       for (final a in allAttempts) {
-        if (a.timestamp
-            .isBefore(effectiveNow.subtract(const Duration(days: 7)))) {
+        if (a.timestamp.isBefore(currentWeekStart)) {
           hasPriorData = true;
           break;
         }
@@ -282,17 +287,19 @@ class StudyProgressTracker {
       final weekAccuracies = <double>[];
 
       for (var i = 0; i < weeks; i++) {
-        final weekStart = effectiveNow.subtract(Duration(days: i * 7 + 6));
-        final windowStart = effectiveNow.subtract(Duration(days: (i + 1) * 7));
-        final windowEnd = effectiveNow.subtract(Duration(days: i * 7));
+        // One Monday-to-Monday calendar week per entry, walking back
+        // from the week containing [effectiveNow].
+        final weekStart = addCalendarDays(currentWeekStart, -7 * i);
+        final windowEnd = addCalendarDays(weekStart, 7);
 
-        // Half-open (windowStart, windowEnd] windows keep consecutive
+        // Half-open [weekStart, windowEnd) windows keep consecutive
         // weeks disjoint: an attempt on a boundary day lands in exactly
         // one bucket, and future-dated attempts (clock skew) are never
         // counted in the current week.
         final weekAttempts = allAttempts.where((a) {
-          return a.timestamp.isAfter(windowStart) &&
-                 !a.timestamp.isAfter(windowEnd);
+          return !a.timestamp.isBefore(weekStart) &&
+                 a.timestamp.isBefore(windowEnd) &&
+                 !a.timestamp.isAfter(effectiveNow);
         }).toList();
 
         final correct = weekAttempts.where((a) => a.isCorrect).length;

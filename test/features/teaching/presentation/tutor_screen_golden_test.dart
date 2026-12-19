@@ -304,6 +304,7 @@ class _FakeTutorService extends TutorService {
       topicId: topicId,
       exerciseEvaluator: _FakeExerciseEvaluator(),
       localeName: localeName,
+      intentResolver: FakeConversationIntentResolver(),
     );
     await manager.initialize();
     lastManager = manager;

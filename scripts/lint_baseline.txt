@@ -65,7 +65,6 @@ lib/features/teaching/services/conversation_manager.dart 3
 lib/features/teaching/services/tutor_service.dart 3
 lib/main.dart 6
 packages/flutter_to_image/lib/src/golden_matrix.dart 1
-test/core/data/hive_initializer_test.dart 1
 test/core/services/engagement_scheduler_test.dart 3
 test/core/services/llm/llm_chat_service_test.dart 5
 test/core/services/llm_agent/agent_loop_test.dart 4

@@ -290,6 +290,23 @@ void main() {
         expect(updated.isCorrect, isTrue);
         expect(updated.confidence, 5);
         expect(updated.timeSpentMs, 10000);
+        expect(updated.subjectId, 'sub1');
+      });
+
+      test('clearSubjectId unlinks the attempt from its subject', () {
+        final attempt = StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          timestamp: DateTime(2026, 5, 12),
+        );
+
+        final unlinked = attempt.copyWith(clearSubjectId: true);
+
+        expect(unlinked.subjectId, isEmpty);
+        // An explicit subjectId still wins when the clear flag is off.
+        expect(attempt.copyWith(subjectId: 'sub2').subjectId, 'sub2');
       });
 
       test('can set all fields at once', () {

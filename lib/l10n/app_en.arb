@@ -1293,6 +1293,19 @@
   "@deleteSubjectConfirmation": {
     "description": "Confirmation text for subject deletion"
   },
+  "deleteSubjectDependents": "Delete this subject?\n\nContent to delete - topics: {topics}, lessons: {lessons}, questions: {questions}, sources: {sources}, mastery records: {masteryStates}\n\nHistory kept without the subject link - sessions: {sessions}, attempts: {attempts}",
+  "@deleteSubjectDependents": {
+    "description": "Confirmation text for subject deletion when dependent rows exist",
+    "placeholders": {
+      "topics": {"type": "int"},
+      "lessons": {"type": "int"},
+      "questions": {"type": "int"},
+      "sources": {"type": "int"},
+      "masteryStates": {"type": "int"},
+      "sessions": {"type": "int"},
+      "attempts": {"type": "int"}
+    }
+  },
   "sessionDetails": "Session Details",
   "@sessionDetails": {
     "description": "Title for session details dialog"
@@ -1494,6 +1507,18 @@
   "pieChart": "Pie Chart",
   "@pieChart": {
     "description": "Pie chart type option"
+  },
+  "tableChart": "Table",
+  "@tableChart": {
+    "description": "Table chart title fallback"
+  },
+  "flowchart": "Flowchart",
+  "@flowchart": {
+    "description": "Flowchart diagram title fallback"
+  },
+  "noData": "No data",
+  "@noData": {
+    "description": "Empty state for a chart with no data points"
   },
   "llmValidation": "LLM Validation",
   "@llmValidation": {
@@ -2712,6 +2737,10 @@
   "blockTypeSummary": "Summary",
   "@blockTypeSummary": {
     "description": "Label for summary block type"
+  },
+  "blockTypeText": "Text",
+  "@blockTypeText": {
+    "description": "Label for text block type"
   },
   "blockTypeVisual": "Visual",
   "@blockTypeVisual": {
@@ -7960,9 +7989,9 @@
        "topicNames": { "type": "String" }
      }
    },
-   "inlinePracticeSubtitle": "Practice directly in focus mode — timer keeps running",
+   "inlinePracticeSubtitle": "Practice directly in focus mode — no timer during practice",
    "@inlinePracticeSubtitle": {
-     "description": "Subtitle for inline practice option in focus mode"
+     "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
     "fullPracticeSubtitle": "Navigate to full practice session screen",
     "@fullPracticeSubtitle": {
@@ -8752,7 +8781,7 @@
   "@providerChangedTitle": {
     "description": "AlertDialog title when switching AI provider"
   },
-  "providerChangedBody": "Changing the provider will clear the selected model. You'll need to select a new model.",
+  "providerChangedBody": "Changing the provider clears the selected model and switches the API key to the one saved for the new provider.",
   "@providerChangedBody": {
     "description": "AlertDialog body when changing AI provider"
   },
@@ -9237,6 +9266,10 @@
   "@prepTryNow": {
     "description": "Button that asks the prep queue to run a deferred job immediately"
   },
+  "prepTryNowFailed": "Couldn't start this task — it will retry automatically",
+  "@prepTryNowFailed": {
+    "description": "Snackbar shown when trying to run a queued prep job now fails unexpectedly"
+  },
   "tokenAllocation": "Token allocation",
   "@tokenAllocation": {
     "description": "Section title for the prep-vs-live token allocation split"
@@ -9514,5 +9547,18 @@
   "transcriptionDownloadTimeout": "Timed out downloading the audio. Try again, or download the file locally and import it.",
   "@transcriptionDownloadTimeout": {
     "description": "Error when downloading audio from a URL stalls"
+  },
+  "mentorCheckinFrequency": "Mentor check-in frequency",
+  "@mentorCheckinFrequency": {
+    "description": "Settings tile for how often the proactive mentor wellbeing check runs"
+  },
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Off} =1{Every day} other{Every {count} days}}",
+  "@mentorCheckinFrequencyDaysValue": {
+    "description": "Mentor check-in cadence value; 0 disables the check",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }
