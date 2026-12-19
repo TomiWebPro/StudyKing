@@ -42,11 +42,15 @@ class FakeGenerationPlanService extends PersonalLearningPlanService {
           questionRepository: QuestionRepository(),
         );
 
+  int generatePlanCalls = 0;
+  int generatePlanFromSyllabusCalls = 0;
+
   @override
   Future<Result<PersonalLearningPlan>> generatePlan(
     String studentId, {
     String courseName = '',
   }) async {
+    generatePlanCalls++;
     return Result.success(_samplePlan(
       studentId: studentId,
       planId: 'generated-$courseName',
@@ -59,6 +63,7 @@ class FakeGenerationPlanService extends PersonalLearningPlanService {
     required String studentId,
     required List<SyllabusGoal> syllabusGoals,
   }) async {
+    generatePlanFromSyllabusCalls++;
     return Result.success(_samplePlan(
       studentId: studentId,
       planId: 'generated-syllabus',
@@ -410,6 +415,103 @@ void main() {
 
       await service.setActivePlanId('plan-b');
       expect((await service.loadExistingPlan()).data?.planId, equals('plan-b'));
+    });
+  });
+
+  group('PlannerService daily-cap gate on generation', () {
+    late FakePlanRepository planRepo;
+    late FakePlanContextRepository contextRepo;
+    late FakeGenerationPlanService planService;
+
+    setUp(() {
+      planRepo = FakePlanRepository();
+      contextRepo = FakePlanContextRepository();
+      planService = FakeGenerationPlanService();
+    });
+
+    PlannerService cappedService(int cap) => createPlannerService(
+          planRepo: planRepo,
+          planContextRepo: contextRepo,
+          planService: planService,
+          roadmapRepo: FakeRoadmapRepository(),
+          sessionRepo: FakeSessionRepository(),
+          pendingActionRepo: FakePendingActionRepository(),
+          adherenceRepo: FakeAdherenceRepo(),
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          dailyCapMinutesProvider: () => cap,
+        );
+
+    Future<void> expectNothingPersisted() async {
+      final plans = await planRepo.getAllPlansForStudent('test-student');
+      expect(plans.data, isEmpty);
+    }
+
+    test('generatePlan above the daily cap is refused before generating',
+        () async {
+      final result = await cappedService(120)
+          .generatePlan(course: 'Math', daysValue: 30, hoursValue: 3);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('daily study cap'));
+      expect(planService.generatePlanCalls, 0);
+      await expectNothingPersisted();
+    });
+
+    test('generatePlan at exactly the daily cap still generates', () async {
+      final result = await cappedService(120)
+          .generatePlan(course: 'Math', daysValue: 30, hoursValue: 2);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotNull);
+      expect(planService.generatePlanCalls, 1);
+    });
+
+    test('generatePlan is not blocked when the cap is disabled (0)',
+        () async {
+      final result = await cappedService(0)
+          .generatePlan(course: 'Math', daysValue: 30, hoursValue: 25);
+
+      expect(result.isSuccess, isTrue);
+      expect(planService.generatePlanCalls, 1);
+    });
+
+    test('generatePlanFromSyllabus above the daily cap is refused before '
+        'generating', () async {
+      final result = await cappedService(60).generatePlanFromSyllabus(
+        syllabusGoals: [
+          SyllabusGoal(
+            subjectId: 's1',
+            subjectTitle: 'Math',
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('daily study cap'));
+      expect(planService.generatePlanFromSyllabusCalls, 0);
+      await expectNothingPersisted();
+    });
+
+    test('generatePlanFromSyllabus at exactly the daily cap still generates',
+        () async {
+      final result = await cappedService(120).generatePlanFromSyllabus(
+        syllabusGoals: [
+          SyllabusGoal(
+            subjectId: 's1',
+            subjectTitle: 'Math',
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotNull);
+      expect(planService.generatePlanFromSyllabusCalls, 1);
     });
   });
 
