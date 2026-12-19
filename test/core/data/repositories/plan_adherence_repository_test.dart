@@ -75,11 +75,23 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   @override
   Future<Result<double>> getAverageAdherence(String studentId) async {
     final result = await getByStudent(studentId);
-    if (result.isFailure) return Result.success(0.0);
+    if (result.isFailure) return Result.failure(result.error);
     final metrics = result.data!;
     if (metrics.isEmpty) return Result.success(0.0);
-    return Result.success(metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
-        metrics.length);
+    // Mirror of the real implementation: one mean per calendar day, then
+    // the day-weighted average (#521).
+    final dayTotals = <DateTime, double>{};
+    final dayCounts = <DateTime, int>{};
+    for (final metric in metrics) {
+      final day = DateTime(metric.date.year, metric.date.month, metric.date.day);
+      dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
+      dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+    }
+    final dayScores = [
+      for (final day in dayTotals.keys) dayTotals[day]! / dayCounts[day]!,
+    ];
+    return Result.success(
+        dayScores.fold<double>(0.0, (sum, v) => sum + v) / dayScores.length);
   }
 
   @override
@@ -258,6 +270,23 @@ void main() {
 
       test('returns 0.0 when no records', () async {
         expect((await repository.getAverageAdherence('none')).data, 0.0);
+      });
+
+      test('weights each calendar day once, not each session', () async {
+        final dayA = DateTime(2024, 6, 1);
+        final dayB = DateTime(2024, 6, 2);
+        await repository.create(createTestAdherence(
+            id: 'a1', studentId: 's1', date: dayA, adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+            id: 'b1', studentId: 's1', date: dayB, adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+            id: 'b2', studentId: 's1', date: dayB, adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+            id: 'b3', studentId: 's1', date: dayB, adherenceScore: 0.2));
+
+        // Raw-row mean would be 0.375; the canonical day mean is 0.55.
+        expect((await repository.getAverageAdherence('s1')).data,
+            closeTo(0.55, 0.001));
       });
     });
 
@@ -508,12 +537,13 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test('getAverageAdherence returns 0.0 when box throws', () async {
+    test('getAverageAdherence returns failure when box throws', () async {
       final repo = PlanAdherenceRepository();
       repo.attachBox(_ThrowingAdherenceBox());
       final result = await repo.getAverageAdherence('test');
-      expect(result.isSuccess, isTrue);
-      expect(result.data, 0.0);
+      // A failed read is unknown adherence, never a valid 0.0 (#521).
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
     });
 
     test('getConsecutiveLowAdherenceDays returns failure when box throws',
