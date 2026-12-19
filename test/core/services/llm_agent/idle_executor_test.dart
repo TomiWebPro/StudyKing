@@ -33,6 +33,146 @@ void main() {
     });
   });
 
+  group('IdleExecutor queue cap eviction (#407)', () {
+    test('a running task is never evicted when the queue overflows', () async {
+      final executor = IdleExecutor();
+      final gate = Completer<void>();
+      final run = executor.enqueue('running task', () async {
+        await gate.future;
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        executor.queue.single.isRunning,
+        isTrue,
+        reason: 'precondition: the long task must be running',
+      );
+
+      for (var i = 0; i < 60; i++) {
+        await executor.enqueue('queued $i', () async {});
+      }
+
+      expect(
+        executor.queue.any(
+          (t) => t.description == 'running task' && t.isRunning,
+        ),
+        isTrue,
+        reason: 'evicting a running task would lose its completion/spend',
+      );
+
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      await run;
+      executor.dispose();
+    });
+
+    test('completed tasks are evicted first and the cap holds', () async {
+      final executor = IdleExecutor();
+      for (var i = 0; i < 55; i++) {
+        await executor.enqueue('task $i', () async {});
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(executor.queue.length, lessThanOrEqualTo(50));
+      expect(
+        executor.queue.any((t) => t.description == 'task 0'),
+        isFalse,
+        reason: 'the oldest completed task is the eviction victim',
+      );
+      expect(
+        executor.queue.any((t) => t.description == 'task 54'),
+        isTrue,
+        reason: 'new work must still be admitted',
+      );
+      executor.dispose();
+    });
+
+    test('pending and deferred tasks are never evicted', () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      for (var i = 0; i < 55; i++) {
+        await executor.enqueue('pending $i', () async {});
+      }
+
+      expect(
+        executor.queue,
+        hasLength(55),
+        reason: 'nothing is completed, so the cap must not drop work',
+      );
+      expect(executor.queue.every((t) => !t.isCompleted), isTrue);
+      executor.dispose();
+    });
+
+    test(
+      'job-owned tasks survive while completed unowned tasks are evicted',
+      () async {
+        var defer = false;
+        final executor = IdleExecutor(shouldDeferForQuietHours: (_) => defer);
+        await executor.enqueue('completed unowned', () async {});
+        await Future<void>.delayed(Duration.zero);
+        expect(executor.queue.single.isCompleted, isTrue);
+
+        defer = true;
+        await executor.enqueue(
+          'job-owned pending',
+          () async {},
+          jobId: 'job-1',
+        );
+        for (var i = 0; i < 48; i++) {
+          await executor.enqueue('pending $i', () async {});
+        }
+        expect(executor.queue, hasLength(50));
+
+        await executor.enqueue('overflow', () async {});
+        expect(executor.queue, hasLength(50));
+        expect(
+          executor.queue.any((t) => t.description == 'completed unowned'),
+          isFalse,
+        );
+        expect(
+          executor.queue.any((t) => t.description == 'job-owned pending'),
+          isTrue,
+          reason: 'a durable job owner must still find and retry its task',
+        );
+        executor.dispose();
+      },
+    );
+
+    test('enqueuePrepTool overflow also keeps a running task', () async {
+      final executor = IdleExecutor();
+      final gate = Completer<void>();
+      unawaited(
+        executor.enqueue('running task', () async {
+          await gate.future;
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(executor.queue.single.isRunning, isTrue);
+
+      for (var i = 0; i < 55; i++) {
+        await executor.enqueuePrepTool(
+          'prep $i',
+          () async => {'success': true},
+          requiresHeavy: false,
+          feature: 'pdf_ingestion',
+          taskType: 'pdf_ingestion',
+        );
+      }
+
+      expect(
+        executor.queue.any(
+          (t) => t.description == 'running task' && t.isRunning,
+        ),
+        isTrue,
+        reason: 'both enqueue paths must share the safe eviction policy',
+      );
+
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      executor.dispose();
+    });
+  });
+
   group('IdleExecutor quiet-hours deferral', () {
     test('defers task when shouldDeferForQuietHours returns true', () async {
       // Simulates a 2am time inside a 22:00–08:00 quiet-hours window.
