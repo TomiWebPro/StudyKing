@@ -164,6 +164,16 @@ void main() {
       expect(result.error, contains('l10n not initialized'));
     });
 
+    test('showWellbeingReminder returns failure when l10n is not set', () async {
+      final service = NotificationService();
+      final result = await service.showWellbeingReminder(
+        id: 1, title: 'T', body: 'B', remindAt: TimeOfDay.now(),
+      );
+      expect(result, isA<Result<void>>());
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('l10n not initialized'));
+    });
+
     group('showDailyReminder scheduling semantics', () {
       final List<MethodCall> notificationCalls = [];
 
@@ -288,6 +298,34 @@ void main() {
         final scheduled = DateTime.parse(args['scheduledDateTime'] as String);
         expect(scheduled.hour, 9);
         expect(scheduled.minute, 30);
+      });
+
+      test('arms a wellbeing reminder on the wellbeing channel', () async {
+        final service = serviceWithLocalizations();
+
+        final result = await service.showWellbeingReminder(
+          id: NotificationIds.wellbeingReminderTypeIds['break']!,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 15, minute: 0),
+          payload: 'wellbeing_break',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final zonedCalls =
+            notificationCalls.where((c) => c.method == 'zonedSchedule').toList();
+        expect(zonedCalls, hasLength(1));
+        final args = zonedCalls.single.arguments as Map<Object?, Object?>;
+        expect(args['payload'], 'wellbeing_break');
+        expect(args['matchDateTimeComponents'], DateTimeComponents.time.index);
+        // The alarm must deliver on the wellbeing channel, not the daily one.
+        // On Android the serialized `platformSpecifics` is the flattened
+        // AndroidNotificationDetails map (see the plugin's zonedSchedule).
+        final specifics =
+            args['platformSpecifics'] as Map<Object?, Object?>?;
+        expect(specifics, isNotNull);
+        expect(specifics!['channelId'], NotificationChannelIds.wellbeing);
+        expect(specifics['channelName'], 'Wellbeing Alerts');
       });
 
       test('falls back to the daily interval when zonedSchedule is '

@@ -682,6 +682,8 @@ class _OverworkTracker extends StudyProgressTracker {
 class _RecordingNotificationService extends NotificationService {
   final List<({int id, int hour, int minute, String? payload, String? zoneId})>
       dailyReminders = [];
+  final List<({int id, int hour, int minute, String? payload, String? zoneId})>
+      wellbeingReminders = [];
   final List<int> cancelledIds = [];
   int initCount = 0;
 
@@ -689,6 +691,11 @@ class _RecordingNotificationService extends NotificationService {
   /// simulate the device zone changing while the app is running (#1576).
   String zoneId = 'UTC';
   bool failZoneResolution = false;
+
+  /// When set, a wellbeing arm/cancel fails without being recorded, used
+  /// to verify a failed sync is retried instead of being cached as applied.
+  bool failWellbeingArm = false;
+  bool failWellbeingCancel = false;
 
   @override
   Future<Result<tz.Location>> resolveLocalLocation() async {
@@ -724,7 +731,33 @@ class _RecordingNotificationService extends NotificationService {
   }
 
   @override
+  Future<Result<void>> showWellbeingReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+    tz.Location? location,
+  }) async {
+    if (failWellbeingArm) {
+      return Result.failure('simulated wellbeing arm failure');
+    }
+    wellbeingReminders.add((
+      id: id,
+      hour: remindAt.hour,
+      minute: remindAt.minute,
+      payload: payload,
+      zoneId: location?.name,
+    ));
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> cancelNotification(int id) async {
+    if (failWellbeingCancel &&
+        NotificationIds.wellbeingReminderTypeIds.containsValue(id)) {
+      return Result.failure('simulated wellbeing cancel failure');
+    }
     cancelledIds.add(id);
     return Result.success(null);
   }
@@ -3398,6 +3431,202 @@ void main() {
 
         expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
         expect(notif.dailyReminders, hasLength(1));
+      });
+    });
+
+    group('wellbeing reminder schedule sync', () {
+      EngagementScheduler wellbeingScheduler(
+        NotificationService notif,
+        List<Map<String, dynamic>> Function() reminders,
+      ) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator:
+              _FakePlanAdherenceOrchestrator(adherenceRepo: _FakeAdherenceRepo()),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          wellbeingReminders: reminders,
+        );
+      }
+
+      Map<String, dynamic> reminder(
+        String type,
+        String time, {
+        bool enabled = true,
+      }) =>
+          {'reminderType': type, 'time': time, 'enabled': enabled};
+
+      /// Wellbeing ids among the fake's mixed cancel log (the daily-reminder
+      /// sync also cancels its own id on the first settings update).
+      List<int> wellbeingCancels(_RecordingNotificationService notif) => notif
+          .cancelledIds
+          .where(NotificationIds.wellbeingReminderTypeIds.containsValue)
+          .toList();
+
+      setUpAll(() {
+        tz_data.initializeTimeZones();
+      });
+
+      test('enabling bedtime and break arms exactly two alarms with stable ids and times',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = wellbeingScheduler(notif, () => [
+              reminder('bedtime', '22:00'),
+              reminder('break', '15:00'),
+            ]);
+
+        await scheduler.updateSettings(SettingsBox());
+
+        expect(notif.wellbeingReminders, hasLength(2));
+        final bedtime = notif.wellbeingReminders.singleWhere(
+          (r) => r.id == NotificationIds.wellbeingReminderTypeIds['bedtime'],
+        );
+        expect(bedtime.hour, 22);
+        expect(bedtime.minute, 0);
+        expect(bedtime.payload, 'wellbeing_bedtime');
+        expect(bedtime.zoneId, 'UTC');
+        final breakCall = notif.wellbeingReminders.singleWhere(
+          (r) => r.id == NotificationIds.wellbeingReminderTypeIds['break'],
+        );
+        expect(breakCall.hour, 15);
+        expect(breakCall.minute, 0);
+        expect(wellbeingCancels(notif), isEmpty);
+      });
+
+      test('disabling one reminder cancels only its id', () async {
+        final notif = _RecordingNotificationService();
+        var stored = [
+          reminder('bedtime', '22:00'),
+          reminder('break', '15:00'),
+        ];
+        final scheduler = wellbeingScheduler(notif, () => stored);
+        await scheduler.updateSettings(SettingsBox());
+        notif.wellbeingReminders.clear();
+
+        stored = [
+          reminder('bedtime', '22:00'),
+          reminder('break', '15:00', enabled: false),
+        ];
+        await scheduler.updateSettings(SettingsBox());
+
+        expect(
+          wellbeingCancels(notif),
+          [NotificationIds.wellbeingReminderTypeIds['break']],
+        );
+        expect(notif.wellbeingReminders, isEmpty);
+      });
+
+      test('an unchanged spec does not re-arm on unrelated settings updates',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = wellbeingScheduler(
+          notif,
+          () => [reminder('pacing', '10:30')],
+        );
+
+        await scheduler.updateSettings(SettingsBox());
+        await scheduler.updateSettings(SettingsBox(fontSize: 18));
+
+        expect(notif.wellbeingReminders, hasLength(1));
+      });
+
+      test('a fresh scheduler re-arms alarms the OS dropped (restore)',
+          () async {
+        final notif = _RecordingNotificationService();
+        final stored = [reminder('bedtime', '22:00')];
+
+        await wellbeingScheduler(notif, () => stored)
+            .updateSettings(SettingsBox());
+        // A new process has no applied-spec memory: after a reboot dropped
+        // the alarm, the next startup must arm it again.
+        await wellbeingScheduler(notif, () => stored)
+            .updateSettings(SettingsBox());
+
+        expect(notif.wellbeingReminders, hasLength(2));
+      });
+
+      test('a failed arm is retried by the next updateSettings', () async {
+        final notif = _RecordingNotificationService()
+          ..failWellbeingArm = true;
+        final scheduler = wellbeingScheduler(
+          notif,
+          () => [reminder('pacing', '10:30')],
+        );
+
+        await scheduler.updateSettings(SettingsBox());
+        expect(notif.wellbeingReminders, isEmpty);
+
+        notif.failWellbeingArm = false;
+        await scheduler.updateSettings(SettingsBox());
+
+        expect(notif.wellbeingReminders, hasLength(1));
+      });
+
+      test('a failed cancel is retried by the next updateSettings', () async {
+        final notif = _RecordingNotificationService();
+        var stored = [reminder('break', '15:00')];
+        final scheduler = wellbeingScheduler(notif, () => stored);
+        await scheduler.updateSettings(SettingsBox());
+
+        notif.failWellbeingCancel = true;
+        stored = [reminder('break', '15:00', enabled: false)];
+        await scheduler.updateSettings(SettingsBox());
+        expect(wellbeingCancels(notif), isEmpty);
+
+        notif.failWellbeingCancel = false;
+        await scheduler.updateSettings(SettingsBox());
+        expect(
+          wellbeingCancels(notif),
+          [NotificationIds.wellbeingReminderTypeIds['break']],
+        );
+      });
+
+      test('malformed, unknown and disabled entries arm nothing', () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = wellbeingScheduler(notif, () => [
+              {'reminderType': 'bedtime', 'time': '25:99', 'enabled': true},
+              {'reminderType': 'unknown', 'time': '10:00', 'enabled': true},
+              reminder('pacing', '09:00', enabled: false),
+              {'enabled': true},
+            ]);
+
+        await scheduler.updateSettings(SettingsBox());
+
+        expect(notif.wellbeingReminders, isEmpty);
+        // The malformed enabled entry and the disabled entry may have armed
+        // alarms in an earlier process, so the sync cancels their ids; the
+        // unknown type and the type-less entry are ignored entirely.
+        expect(wellbeingCancels(notif).toSet(), {
+          NotificationIds.wellbeingReminderTypeIds['bedtime'],
+          NotificationIds.wellbeingReminderTypeIds['pacing'],
+        });
+      });
+
+      test('a timezone change re-arms the alarms in the new zone', () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = wellbeingScheduler(
+          notif,
+          () => [reminder('break', '15:00')],
+        );
+
+        await scheduler.updateSettings(SettingsBox());
+        expect(notif.wellbeingReminders.single.zoneId, 'UTC');
+
+        notif.zoneId = 'America/New_York';
+        await scheduler.updateSettings(SettingsBox(fontSize: 18));
+
+        expect(notif.wellbeingReminders, hasLength(2));
+        expect(notif.wellbeingReminders.last.zoneId, 'America/New_York');
+        expect(notif.wellbeingReminders.last.hour, 15);
       });
     });
 

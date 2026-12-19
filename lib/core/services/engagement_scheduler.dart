@@ -106,6 +106,11 @@ class EngagementScheduler {
   /// threshold without a Hive settings box.
   final int Function() _dailyCapMinutes;
 
+  /// Reads the persisted wellbeing reminders (bedtime/break/pacing).
+  /// Defaults to [SettingsService.getWellbeingReminders]; injectable so
+  /// unit tests can exercise the alarm sync without a Hive settings box.
+  final List<Map<String, dynamic>> Function() _wellbeingReminders;
+
   Timer? _dailyTimer;
   Timer? _eveningTimer;
   Timer? _lessonCheckTimer;
@@ -182,6 +187,14 @@ class EngagementScheduler {
   ({bool enabled, int hour, int minute, String zoneId})?
       _lastAppliedDailyReminder;
 
+  /// The wellbeing-reminder spec last successfully applied to the OS alarms:
+  /// one entry per armed reminder type, sorted by its stable notification id,
+  /// with the resolved zone id. Recorded only after every arm/cancel of the
+  /// sync succeeded, so a transient failure is retried by the next
+  /// [updateSettings] instead of being cached as applied.
+  List<({String type, int hour, int minute, String zoneId})>?
+      _lastAppliedWellbeingReminders;
+
   /// Settings-box key holding the ISO timestamp of the last delivered weekly
   /// digest. Persisting it (rather than keeping a process-local field) means a
   /// restarted app does not re-send the same week's digest on every launch.
@@ -228,6 +241,7 @@ class EngagementScheduler {
     MentorService? mentorService,
     Clock? clock,
     int Function()? dailyCapMinutes,
+    List<Map<String, dynamic>> Function()? wellbeingReminders,
   })  :         _tracker = tracker,
         _masteryService = masteryService,
         _notificationService = notificationService ?? NotificationService(),
@@ -242,11 +256,14 @@ class EngagementScheduler {
         _plannerService = plannerService,
         _mentorService = mentorService,
         _clock = clock ?? SystemClock(),
-        _dailyCapMinutes = dailyCapMinutes ?? SettingsService.getDailyCapMinutes;
+        _dailyCapMinutes = dailyCapMinutes ?? SettingsService.getDailyCapMinutes,
+        _wellbeingReminders =
+            wellbeingReminders ?? SettingsService.getWellbeingReminders;
 
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
     await _syncDailyReminderSchedule();
+    await _syncWellbeingReminderSchedule();
     return Result.success(null);
   }
 
@@ -356,6 +373,174 @@ class EngagementScheduler {
     } catch (e) {
       _logger.w('Failed to sync daily reminder schedule', e);
     }
+  }
+
+  /// Keeps the OS wellbeing-reminder alarms (bedtime/break/pacing) in sync
+  /// with the persisted reminders: every enabled entry owns exactly one
+  /// repeating alarm at its `HH:MM`, and a disabled, removed or malformed
+  /// entry leaves no alarm armed.
+  ///
+  /// The mentor tool only persists the reminders ([SettingsService]); this
+  /// scheduler is the single delivery owner, so startup, resume and settings
+  /// updates all reconcile the alarms through [updateSettings]. The applied
+  /// spec is recorded only after every arm and cancel succeeded, so a
+  /// transient failure is retried instead of being cached as applied.
+  Future<void> _syncWellbeingReminderSchedule() async {
+    if (_disposed) return;
+    final stored = _wellbeingReminders();
+    // Last entry per type wins, matching saveWellbeingReminder's replace
+    // semantics; malformed types/times are skipped with a log.
+    final enabledByType = <String, TimeOfDay>{};
+    final storedTypes = <String>{};
+    for (final reminder in stored) {
+      final type = reminder['reminderType'];
+      if (type is! String ||
+          !NotificationIds.wellbeingReminderTypeIds.containsKey(type)) {
+        _logger.w('Skipping wellbeing reminder with unknown type: $reminder');
+        continue;
+      }
+      storedTypes.add(type);
+      if (reminder['enabled'] != true) {
+        enabledByType.remove(type);
+        continue;
+      }
+      final time = _parseWellbeingTime(reminder['time']);
+      if (time == null) {
+        _logger.w('Skipping wellbeing reminder with invalid time: $reminder');
+        enabledByType.remove(type);
+        continue;
+      }
+      enabledByType[type] = time;
+    }
+
+    String zoneId = '';
+    tz.Location? location;
+    if (enabledByType.isNotEmpty) {
+      final locationResult = await _notificationService.resolveLocalLocation();
+      final resolved = locationResult.data;
+      if (locationResult.isFailure || resolved == null) {
+        _logger.w(
+          'Failed to resolve local time zone for wellbeing reminders: '
+          '${locationResult.error ?? 'no location'}',
+        );
+        return;
+      }
+      location = resolved;
+      zoneId = resolved.name;
+    }
+
+    // Canonical order (stable id order) so a reordered stored list is not
+    // mistaken for a schedule change.
+    final spec = <({String type, int hour, int minute, String zoneId})>[];
+    for (final type in NotificationIds.wellbeingReminderTypeIds.keys) {
+      final time = enabledByType[type];
+      if (time == null) continue;
+      spec.add((
+        type: type,
+        hour: time.hour,
+        minute: time.minute,
+        zoneId: zoneId,
+      ));
+    }
+    if (_sameWellbeingSpec(spec, _lastAppliedWellbeingReminders)) return;
+
+    try {
+      _notificationService.setAppLocalizations(_l10n);
+      final initResult = await _notificationService.init();
+      if (initResult.isFailure) {
+        _logger.w('NotificationService init failed: ${initResult.error}');
+        return;
+      }
+      final armedTypes = {for (final entry in spec) entry.type};
+      final previousByType = {
+        for (final entry in _lastAppliedWellbeingReminders ?? const [])
+          entry.type: entry,
+      };
+      final previouslyArmed = previousByType.keys.toSet();
+      // Cancel entries the student turned off or removed. storedTypes covers
+      // a fresh process (a disabled entry is still persisted);
+      // previouslyArmed covers an entry deleted from the stored list while
+      // its alarm was armed in this process.
+      for (final type in {...storedTypes, ...previouslyArmed}) {
+        if (armedTypes.contains(type)) continue;
+        final id = NotificationIds.wellbeingReminderTypeIds[type];
+        if (id == null) continue;
+        final cancelResult = await _notificationService.cancelNotification(id);
+        if (cancelResult.isFailure) {
+          _logger.w(
+            'Failed to cancel wellbeing reminder $type: '
+            '${cancelResult.error}',
+          );
+          return;
+        }
+      }
+      for (final entry in spec) {
+        // Re-arm only entries that are new or changed (time or zone); an
+        // unchanged alarm is already correct and must not be touched.
+        final previous = previousByType[entry.type];
+        if (previous != null &&
+            previous.hour == entry.hour &&
+            previous.minute == entry.minute &&
+            previous.zoneId == entry.zoneId) {
+          continue;
+        }
+        final scheduleResult =
+            await _notificationService.showWellbeingReminder(
+          id: NotificationIds.wellbeingReminderTypeIds[entry.type]!,
+          title: _l10n.wellbeingReminderNotificationTitle,
+          body: _wellbeingReminderBody(entry.type),
+          remindAt: TimeOfDay(hour: entry.hour, minute: entry.minute),
+          payload: 'wellbeing_${entry.type}',
+          location: location,
+        );
+        if (scheduleResult.isFailure) {
+          _logger.w(
+            'Failed to schedule wellbeing reminder ${entry.type}: '
+            '${scheduleResult.error}',
+          );
+          return;
+        }
+      }
+      _lastAppliedWellbeingReminders = spec;
+    } catch (e) {
+      _logger.w('Failed to sync wellbeing reminder schedule', e);
+    }
+  }
+
+  /// Parses a stored `HH:MM` wellbeing reminder time; null when malformed.
+  static TimeOfDay? _parseWellbeingTime(Object? raw) {
+    if (raw is! String) return null;
+    final match = RegExp(r'^([01]?[0-9]|2[0-3]):([0-5][0-9])$').firstMatch(raw);
+    if (match == null) return null;
+    return TimeOfDay(
+      hour: int.parse(match.group(1)!),
+      minute: int.parse(match.group(2)!),
+    );
+  }
+
+  /// Localized notification body for a wellbeing reminder [type].
+  String _wellbeingReminderBody(String type) => switch (type) {
+        'bedtime' => _l10n.wellbeingReminderBedtimeBody,
+        'break' => _l10n.wellbeingReminderBreakBody,
+        _ => _l10n.wellbeingReminderPacingBody,
+      };
+
+  static bool _sameWellbeingSpec(
+    List<({String type, int hour, int minute, String zoneId})> spec,
+    List<({String type, int hour, int minute, String zoneId})>? applied,
+  ) {
+    if (applied == null || spec.length != applied.length) return false;
+    for (var i = 0; i < spec.length; i++) {
+      final a = spec[i];
+      final b = applied[i];
+      if (a.type != b.type ||
+          a.hour != b.hour ||
+          a.minute != b.minute ||
+          a.zoneId != b.zoneId) {
+        return false;
+      }
+    }
+    return true;
   }
 
   Future<Result<void>> updateLocalization(AppLocalizations l10n) async {

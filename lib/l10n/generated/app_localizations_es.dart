@@ -5155,6 +5155,21 @@ class AppLocalizationsEs extends AppLocalizations {
       '¡Hora de estudiar! Tiene tareas de estudio planificadas para hoy.';
 
   @override
+  String get wellbeingReminderNotificationTitle => 'Recordatorio de bienestar';
+
+  @override
+  String get wellbeingReminderBedtimeBody =>
+      'Es hora de bajar el ritmo y descansar. El estudio de mañana será más fácil así.';
+
+  @override
+  String get wellbeingReminderBreakBody =>
+      'Tome una pausa breve: estírese, hidrátese y respire.';
+
+  @override
+  String get wellbeingReminderPacingBody =>
+      'Revise su ritmo. La constancia rinde más que el agotamiento.';
+
+  @override
   String get addSubjectsForFocusHint =>
       'Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.';
 
