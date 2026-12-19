@@ -139,6 +139,20 @@ class _FailingInitAdherenceRepo extends PlanAdherenceRepository {
       Result.failure('simulated adherence box open failure');
 }
 
+/// Adherence repository whose first [init] throws and whose later calls
+/// succeed, used to verify that a failed attempt is cleared and the next
+/// [EngagementScheduler.init] runs the full sequence again (#315).
+class _ThrowOnceAdherenceRepo extends PlanAdherenceRepository {
+  int initCalls = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    if (initCalls == 1) throw StateError('simulated transient init failure');
+    return Result.success(null);
+  }
+}
+
 class _FakeAdherenceRepo extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records = [];
   bool failConsecutiveLow = false;
@@ -916,6 +930,68 @@ void main() {
         expect(result.error, contains('simulated adherence box open failure'));
         // A failed init must not leave the scheduler claiming to be ready.
         expect(s.isInitialized, isFalse);
+        s.dispose();
+      });
+    });
+
+    group('init retry after failure (#315)', () {
+      EngagementScheduler schedulerWith(
+        PlanAdherenceRepository adherenceRepo,
+      ) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: adherenceRepo,
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('a thrown init is retried by the next init and arms the timers',
+          () async {
+        final adherence = _ThrowOnceAdherenceRepo();
+        final s = schedulerWith(adherence);
+
+        final first = await s.init();
+        expect(first.isFailure, isTrue);
+        expect(s.isInitialized, isFalse);
+        expect(s.hasActiveTimers, isFalse);
+
+        final second = await s.init();
+        expect(second.isSuccess, isTrue);
+        expect(adherence.initCalls, 2);
+        expect(s.isInitialized, isTrue);
+        expect(s.hasActiveTimers, isTrue);
+
+        // A completed init is not repeated.
+        final third = await s.init();
+        expect(third.isSuccess, isTrue);
+        expect(adherence.initCalls, 2);
+
+        s.dispose();
+        expect(s.isInitialized, isFalse);
+      });
+
+      test('concurrent init calls share one attempt', () async {
+        final adherence = _ThrowOnceAdherenceRepo();
+        final s = schedulerWith(adherence);
+
+        final results = await Future.wait([s.init(), s.init()]);
+        expect(results.every((r) => r.isFailure), isTrue);
+        expect(adherence.initCalls, 1);
+        expect(s.isInitialized, isFalse);
+
+        final retry = await s.init();
+        expect(retry.isSuccess, isTrue);
+        expect(adherence.initCalls, 2);
+        expect(s.isInitialized, isTrue);
         s.dispose();
       });
     });
