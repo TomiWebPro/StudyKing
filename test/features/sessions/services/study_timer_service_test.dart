@@ -1,9 +1,13 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 
@@ -30,7 +34,7 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
     final list = _store.values.where((s) =>
@@ -40,14 +44,14 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getTodayDurationMs() async {
-    final todayResult = await getByDate(DateTime.now());
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
+    final todayResult = await getByDate(studentId, DateTime.now());
     final today = todayResult.data!;
     return Result.success(today.fold<int>(0, (sum, s) => sum + s.actualDurationMs));
   }
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async {
+  Future<Result<int>> getWeeklyDurationMs({required String studentId, required SessionType? type}) async {
     final weekAgo = DateTime.now().subtract(const Duration(days: 7));
     final week = _store.values
         .where((s) => s.startTime.isAfter(weekAgo))
@@ -58,23 +62,23 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getTodaySessionCount() async {
-    final todayResult = await getByDate(DateTime.now());
+  Future<Result<int>> getTodaySessionCount(String studentId) async {
+    final todayResult = await getByDate(studentId, DateTime.now());
     final today = todayResult.data!;
     return Result.success(today.length);
   }
 
   @override
-  Future<Result<int>> getTodayCompletedSessionCount() async {
-    final todayResult = await getByDate(DateTime.now());
+  Future<Result<int>> getTodayCompletedSessionCount(String studentId) async {
+    final todayResult = await getByDate(studentId, DateTime.now());
     final today = todayResult.data!;
     return Result.success(today.where((s) => s.completed).length);
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async {
     final now = DateTime.now();
-    final sessionsResult = await getByDate(now);
+    final sessionsResult = await getByDate(studentId, now);
     final sessions = sessionsResult.data!;
     final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     final completed = sessions.where((s) => s.completed).length;
@@ -89,12 +93,23 @@ class FakeSessionRepository extends SessionRepository {
 class TestableStudyTimerService extends StudyTimerService {
   int _dailyCapMinutes = 0;
 
-  TestableStudyTimerService({required super.repository});
+  TestableStudyTimerService({required super.repository, super.studentIdService});
 
   void setDailyCapMinutes(int value) => _dailyCapMinutes = value;
 
   @override
   Future<Result<int>> getDailyCapMinutes() async => Result.success(_dailyCapMinutes);
+}
+
+/// Counts activity refreshes so completion tests can assert the
+/// lastActivityAt heartbeat without touching Hive.
+class _CountingStudentIdService extends StudentIdService {
+  int updateLastActivityCalls = 0;
+
+  @override
+  Future<void> updateLastActivity() async {
+    updateLastActivityCalls++;
+  }
 }
 
 /// A point in time [ago] before now, clamped to the current calendar
@@ -282,6 +297,24 @@ void main() {
         expect(storedResult.data!.completed, isTrue);
       });
 
+      // #1370: a completed session must carry its real elapsed time, not 0,
+      // or today-stats and the summary card under-count study time.
+      test('records the elapsed time as actualDurationMs on completion', () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        );
+        svc.reconcileElapsedMs(120000);
+        final result = await svc.completeSession();
+        expect(result.isSuccess, true);
+        expect(result.data!.actualDurationMs, 120000);
+        final storedResult = await repository.get(result.data!.id);
+        expect(storedResult.data!.actualDurationMs, 120000);
+      });
+
       test('fires onSessionComplete callback', () async {
         Session? captured;
         service.addOnSessionComplete((session) {
@@ -311,6 +344,19 @@ void main() {
         expect(service.currentSession, isNull);
         expect(service.elapsedMs, 0);
         expect(service.isPaused, isFalse);
+      });
+
+      test('refreshes lastActivityAt when a session completes', () async {
+        final studentIdService = _CountingStudentIdService();
+        final svc = TestableStudyTimerService(
+          repository: repository,
+          studentIdService: studentIdService,
+        );
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        final result = await svc.completeSession();
+        expect(result.isSuccess, isTrue);
+        expect(studentIdService.updateLastActivityCalls, 1);
       });
       test('shows the session-complete notification with the elapsed minutes',
           () async {
@@ -353,29 +399,6 @@ void main() {
         await svc.completeSession();
         expect(fakeNotifications.showSessionCompleteCalls, 0);
       });
-
-      test('is idempotent under concurrent calls', () async {
-        await service.startSession(plannedDurationMinutes: 25);
-        var completions = 0;
-        service.addOnSessionComplete((_) => completions++);
-        final results = await Future.wait([
-          service.completeSession(),
-          service.completeSession(),
-        ]);
-        expect(results.where((r) => r.isSuccess).length, 1);
-        expect(completions, 1);
-        expect(service.hasActiveSession, isFalse);
-      });
-
-      test('concurrent calls persist the session only once', () async {
-        final countingRepo = _CountingSaveRepository();
-        final svc = TestableStudyTimerService(repository: countingRepo);
-        addTearDown(svc.dispose);
-        await svc.startSession(plannedDurationMinutes: 25);
-        await Future.wait([svc.completeSession(), svc.completeSession()]);
-        // One save for startSession plus exactly one for the completion.
-        expect(countingRepo.saveCalls, 2);
-      });
     });
 
     group('cancelSession', () {
@@ -410,29 +433,6 @@ void main() {
         expect(service.elapsedMs, 0);
         expect(service.isPaused, isFalse);
       });
-
-      test('is idempotent under concurrent calls', () async {
-        await service.startSession(plannedDurationMinutes: 25);
-        final results = await Future.wait([
-          service.cancelSession(),
-          service.cancelSession(),
-        ]);
-        expect(results.where((r) => r.isSuccess).length, 1);
-        expect(service.hasActiveSession, isFalse);
-      });
-
-      test('a racing complete and cancel finishes only once', () async {
-        await service.startSession(plannedDurationMinutes: 25);
-        var completions = 0;
-        service.addOnSessionComplete((_) => completions++);
-        final results = await Future.wait([
-          service.completeSession(),
-          service.cancelSession(),
-        ]);
-        expect(results.where((r) => r.isSuccess).length, 1);
-        expect(completions, lessThanOrEqualTo(1));
-        expect(service.hasActiveSession, isFalse);
-      });
     });
 
     group('reconcileElapsedMs', () {
@@ -451,7 +451,9 @@ void main() {
       test('increments elapsedMs when active and not paused', () async {
         await service.startSession(plannedDurationMinutes: 25);
         service.reconcileElapsedMs(5000);
-        expect(service.elapsedMs, 5000);
+        // Credited time is never lost; the running segment can add sub-ms
+        // clock drift on top.
+        expect(service.elapsedMs, inInclusiveRange(5000, 5500));
       });
 
       test('auto-completes session when elapsed exceeds planned duration', () async {
@@ -484,29 +486,11 @@ void main() {
         expect(service.hasActiveSession, isTrue);
       });
 
-      test('resume past the planned duration completes exactly once', () async {
-        await service.startSession(
-          plannedDurationMinutes: 1,
-          studentId: 'student-1',
-        );
-        var completions = 0;
-        service.addOnSessionComplete((_) => completions++);
-        // Screen path: reconcile first, then the screen's own
-        // completeSession call for the same boundary.
-        final reconcileResult = service.reconcileElapsedMs(120000);
-        expect(reconcileResult.data, isTrue);
-        final secondResult = await service.completeSession();
-        await Future<void>.delayed(Duration.zero);
-        expect(secondResult.isFailure, isTrue);
-        expect(completions, 1);
-        expect(service.hasActiveSession, isFalse);
-      });
-
       test('does not double-count a background gap on the next tick', () {
         final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
         final svc = StudyTimerService(repository: repository, clock: clock);
         fakeAsync((async) {
-          svc.startSession(plannedDurationMinutes: 25);
+          unawaited(svc.startSession(plannedDurationMinutes: 25));
           async.flushMicrotasks();
           expect(svc.hasActiveSession, isTrue);
 
@@ -515,21 +499,23 @@ void main() {
           async.elapse(const Duration(seconds: 1));
           expect(svc.elapsedMs, 1000);
 
-          // Simulate the app backgrounded: the event loop (and the
-          // periodic timer) is suspended while 60 seconds pass, then
-          // the screen reconciles the gap on resume.
-          clock.advance(const Duration(seconds: 60));
-          svc.reconcileElapsedMs(60000);
-          expect(svc.elapsedMs, 61000);
+          // The app leaves the foreground: the lifecycle observer pauses
+          // the measurement, folding the running segment.
+          svc.pauseSession();
 
-          // The next tick must measure only post-resume time, not
-          // re-add the background gap via the stale tick (which
-          // would clamp to 5000 ms of extra elapsed time).
+          // 60 suspended seconds are not study time.
+          clock.advance(const Duration(seconds: 60));
+          async.elapse(const Duration(seconds: 60));
+          expect(svc.elapsedMs, 1000);
+
+          // Resume continues from the folded total; the next tick adds
+          // only real foreground time (no after-the-fact wall-clock gap).
+          svc.resumeSession();
           clock.advance(const Duration(seconds: 1));
           async.elapse(const Duration(seconds: 1));
-          expect(svc.elapsedMs, 62000);
+          expect(svc.elapsedMs, 2000);
 
-          svc.dispose();
+          unawaited(svc.dispose());
         });
       });
     });
@@ -795,6 +781,166 @@ void main() {
         await repository.save(existing.id, existing);
         expect((await service.isDailyCapReached(30)).data, isFalse);
       });
+
+      // #814: today's already-booked (planned) lessons count toward the
+      // cap before they happen, not only their actual minutes afterwards.
+      test("includes today's planned lessons in the cap check", () async {
+        service.setDailyCapMinutes(60);
+        final planned = Session(
+          id: 'planned-lesson-today',
+          studentId: 'student-1',
+          startTime: DateTime.now(),
+          plannedDurationMinutes: 40,
+          type: SessionType.tutoring,
+        );
+        await repository.save(planned.id, planned);
+
+        // 40 planned + 30 more > 60 cap, despite 0 actual minutes so far.
+        expect((await service.isDailyCapReached(30)).data, isTrue);
+        // 40 planned + 20 more == 60 cap: not over.
+        expect((await service.isDailyCapReached(20)).data, isFalse);
+      });
+
+      test("does not double-count a completed session's planned minutes",
+          () async {
+        service.setDailyCapMinutes(60);
+        final completed = Session(
+          id: 'completed-lesson-today',
+          studentId: 'student-1',
+          startTime: DateTime.now(),
+          plannedDurationMinutes: 40,
+          actualDurationMs: 1200000, // 20 actual minutes
+          completed: true,
+          type: SessionType.tutoring,
+        );
+        await repository.save(completed.id, completed);
+
+        // Only the 20 actual minutes count: 20 + 30 <= 60.
+        expect((await service.isDailyCapReached(30)).data, isFalse);
+      });
+
+      test('cap 0 stays disabled even with planned lessons today', () async {
+        service.setDailyCapMinutes(0);
+        final planned = Session(
+          id: 'planned-lesson-today',
+          studentId: 'student-1',
+          startTime: DateTime.now(),
+          plannedDurationMinutes: 480,
+          type: SessionType.tutoring,
+        );
+        await repository.save(planned.id, planned);
+
+        expect((await service.isDailyCapReached(480)).data, isFalse);
+      });
+
+      test("getRemainingDailyCapMinutes subtracts today's planned lessons",
+          () async {
+        service.setDailyCapMinutes(60);
+        final planned = Session(
+          id: 'planned-lesson-today',
+          studentId: 'student-1',
+          startTime: DateTime.now(),
+          plannedDurationMinutes: 40,
+          type: SessionType.tutoring,
+        );
+        await repository.save(planned.id, planned);
+
+        expect((await service.getRemainingDailyCapMinutes()).data, 20);
+      });
+    });
+
+    group('daily cap canonical day attribution (#1458)', () {
+      late _DailyCapRepository capRepository;
+      late TestableStudyTimerService capService;
+
+      setUp(() {
+        capRepository = _DailyCapRepository();
+        capService = TestableStudyTimerService(repository: capRepository);
+      });
+
+      tearDown(() async {
+        await capService.dispose();
+      });
+
+      test('counts an overnight running session by its today portion',
+          () async {
+        capService.setDailyCapMinutes(60);
+        // 25 minutes actually studied since midnight.
+        capRepository.todayDurationMs = 25 * 60000;
+        // Start-day filtering attributes nothing to today: it began
+        // yesterday 23:40 and is still running.
+        capRepository.todaySessions = [
+          Session(
+            id: 'overnight',
+            studentId: 'student-1',
+            startTime: DateTime.now().subtract(const Duration(hours: 2)),
+            plannedDurationMinutes: 90,
+            status: SessionStatus.inProgress,
+            type: SessionType.focus,
+          ),
+        ];
+
+        // Old code read 0 actual + 90 planned and saw the cap as reached.
+        expect((await capService.isDailyCapReached(0)).data, isFalse);
+        expect((await capService.getRemainingDailyCapMinutes()).data, 35);
+      });
+
+      test('a session started today counts only its today portion', () async {
+        capService.setDailyCapMinutes(30);
+        // 50 minutes spanned midnight, only 10 of them fall inside today.
+        capRepository.todayStats = {'totalMs': 50 * 60000};
+        capRepository.todayDurationMs = 10 * 60000;
+
+        expect((await capService.isDailyCapReached(0)).data, isFalse);
+        expect((await capService.getRemainingDailyCapMinutes()).data, 20);
+      });
+
+      test('a running session is not double counted as planned minutes',
+          () async {
+        capService.setDailyCapMinutes(30);
+        capRepository.todayDurationMs = 10 * 60000;
+        capRepository.todaySessions = [
+          Session(
+            id: 'running',
+            studentId: 'student-1',
+            startTime: DateTime.now(),
+            plannedDurationMinutes: 50,
+            status: SessionStatus.inProgress,
+            type: SessionType.focus,
+          ),
+        ];
+
+        // Its 10 elapsed minutes already count via getTodayDurationMs:
+        // 10 + 50 planned minutes would wrongly exceed the cap.
+        expect((await capService.isDailyCapReached(0)).data, isFalse);
+        expect((await capService.getRemainingDailyCapMinutes()).data, 20);
+      });
+
+      test('booked planned lessons still count toward the cap', () async {
+        capService.setDailyCapMinutes(60);
+        capRepository.todaySessions = [
+          Session(
+            id: 'booked',
+            studentId: 'student-1',
+            startTime: DateTime.now(),
+            plannedDurationMinutes: 40,
+            type: SessionType.tutoring,
+          ),
+        ];
+
+        expect((await capService.isDailyCapReached(30)).data, isTrue);
+        expect((await capService.getRemainingDailyCapMinutes()).data, 20);
+      });
+
+      test('propagates getTodayDurationMs failures', () async {
+        capService.setDailyCapMinutes(60);
+        capRepository.failOnTodayDurationMs = true;
+        expect((await capService.isDailyCapReached(0)).isFailure, isTrue);
+        expect(
+          (await capService.getRemainingDailyCapMinutes()).isFailure,
+          isTrue,
+        );
+      });
     });
 
     group('today stats delegation', () {
@@ -815,7 +961,7 @@ void main() {
       });
 
       test('getWeeklyDurationMs returns 0 when no sessions', () async {
-        expect((await service.getWeeklyDurationMs()).data, 0);
+        expect((await service.getWeeklyDurationMs(type: null)).data, 0);
       });
 
       test('getWeeklyDurationMs delegates to repository', () async {
@@ -827,7 +973,7 @@ void main() {
           type: SessionType.focus,
         );
         await repository.save(sess.id, sess);
-        expect((await service.getWeeklyDurationMs()).data, 5000);
+        expect((await service.getWeeklyDurationMs(type: null)).data, 5000);
       });
 
       test('getWeeklyDurationMs sums the last 7 days, not just today',
@@ -851,7 +997,7 @@ void main() {
         await repository.save(earlierThisWeek.id, earlierThisWeek);
         await repository.save(todaySession.id, todaySession);
         // Weekly includes sessions before today; today-only would be 2500.
-        expect((await service.getWeeklyDurationMs()).data, 7500);
+        expect((await service.getWeeklyDurationMs(type: null)).data, 7500);
         expect((await service.getTodayDurationMs()).data, 2500);
       });
 
@@ -866,7 +1012,7 @@ void main() {
           type: SessionType.focus,
         );
         await repository.save(staleSession.id, staleSession);
-        expect((await service.getWeeklyDurationMs()).data, 0);
+        expect((await service.getWeeklyDurationMs(type: null)).data, 0);
       });
 
       test('getTodaySessionCount delegates to repository', () async {
@@ -912,7 +1058,7 @@ void main() {
       });
 
       test('getTodayStats returns empty map when no sessions', () async {
-        final stats = (await service.getTodayStats()).data!;
+        final stats = (await service.getTodayStats(type: null)).data!;
         expect(stats, isA<Map<String, dynamic>>());
         expect(stats['totalMs'], 0);
         expect(stats['totalSessions'], 0);
@@ -937,7 +1083,7 @@ void main() {
         );
         await repository.save(s1.id, s1);
         await repository.save(s2.id, s2);
-        final stats = (await service.getTodayStats()).data!;
+        final stats = (await service.getTodayStats(type: null)).data!;
         expect(stats['totalMs'], 30000);
         expect(stats['totalSessions'], 2);
         expect(stats['completedSessions'], 1);
@@ -982,18 +1128,35 @@ void main() {
         );
         expect(result.isFailure, isTrue);
         expect(result.error, contains('StudyTimerService.startSession'));
+        // A failed start never leaves a phantom active session (#618, #642).
+        expect(throwingService.hasActiveSession, isFalse);
+        expect(throwingService.currentSession, isNull);
+        expect(throwingService.elapsedMs, 0);
       });
 
-      test('completeSession propagates exception when repository save throws', () async {
+      test('completeSession returns failure and restores state when save throws', () async {
         final session = (await throwingService.startSession(
           plannedDurationMinutes: 25,
         )).data!;
         expect(session, isNotNull);
+        throwingService.reconcileElapsedMs(5000);
         throwingRepo.throwOnSave = true;
-        await expectLater(
-          () => throwingService.completeSession(),
-          throwsA(isA<Exception>()),
-        );
+
+        final result = await throwingService.completeSession();
+
+        expect(result.isFailure, isTrue);
+        // The pre-completion session is restored (not the completed
+        // copy) so the caller can retry.
+        expect(throwingService.hasActiveSession, isTrue);
+        expect(throwingService.currentSession!.id, session.id);
+        expect(throwingService.currentSession!.completed, isFalse);
+        expect(throwingService.currentSession!.endTime, isNull);
+        expect(throwingService.elapsedMs, inInclusiveRange(5000, 5500));
+
+        throwingRepo.throwOnSave = false;
+        final retry = await throwingService.completeSession();
+        expect(retry.isSuccess, isTrue);
+        expect(throwingService.hasActiveSession, isFalse);
       });
 
       test('getTodayDurationMs returns failure when repository throws', () async {
@@ -1005,7 +1168,7 @@ void main() {
       test('getWeeklyDurationMs returns failure when repository throws',
           () async {
         throwingRepo.throwOnGetWeeklyDurationMs = true;
-        final result = await throwingService.getWeeklyDurationMs();
+        final result = await throwingService.getWeeklyDurationMs(type: null);
         expect(result.isFailure, isTrue);
       });
 
@@ -1023,7 +1186,7 @@ void main() {
 
       test('getTodayStats returns failure when repository throws', () async {
         throwingRepo.throwOnGetTodayStats = true;
-        final result = await throwingService.getTodayStats();
+        final result = await throwingService.getTodayStats(type: null);
         expect(result.isFailure, isTrue);
       });
 
@@ -1061,13 +1224,13 @@ void main() {
 
       test('getWeeklyDurationMs propagates inner Result.failure', () async {
         failingResultRepo.failOnGetWeeklyDurationMs = true;
-        final result = await failingResultService.getWeeklyDurationMs();
+        final result = await failingResultService.getWeeklyDurationMs(type: null);
         expect(result.isFailure, isTrue);
       });
 
       test('getWeeklyDurationMs succeeds with 0 when inner succeeds empty',
           () async {
-        final result = await failingResultService.getWeeklyDurationMs();
+        final result = await failingResultService.getWeeklyDurationMs(type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
       });
@@ -1086,12 +1249,12 @@ void main() {
 
       test('getTodayStats propagates inner failure', () async {
         failingResultRepo.failOnGetTodayStats = true;
-        final result = await failingResultService.getTodayStats();
+        final result = await failingResultService.getTodayStats(type: null);
         expect(result.isFailure, isTrue);
       });
 
       test('getTodayStats succeeds with empty map when inner succeeds empty', () async {
-        final result = await failingResultService.getTodayStats();
+        final result = await failingResultService.getTodayStats(type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, isA<Map<String, dynamic>>());
       });
@@ -1136,6 +1299,32 @@ void main() {
         expect(result.error, 'save failed');
       });
 
+      test('failed start leaves no active session and no ticking timer', () {
+        fakeAsync((async) {
+          failingSaveRepo.failOnSave = true;
+          final ticks = <int>[];
+          failingSaveService.addOnTick(ticks.add);
+
+          Result<Session>? result;
+          unawaited(failingSaveService
+              .startSession(plannedDurationMinutes: 25)
+              .then((r) => result = r));
+          async.flushMicrotasks();
+
+          expect(result!.isFailure, isTrue);
+          expect(result!.error, 'save failed');
+          expect(failingSaveService.hasActiveSession, isFalse);
+          expect(failingSaveService.currentSession, isNull);
+          expect(failingSaveService.elapsedMs, 0);
+          expect(failingSaveService.isPaused, isFalse);
+
+          // The periodic ticker must not survive the failed start.
+          async.elapse(const Duration(seconds: 5));
+          expect(ticks, isEmpty);
+          expect(failingSaveService.elapsedMs, 0);
+        });
+      });
+
       test('completeSession returns failure when save fails', () async {
         await failingSaveService.startSession(plannedDurationMinutes: 25);
         failingSaveRepo.failOnSave = true;
@@ -1150,6 +1339,26 @@ void main() {
         final result = await failingSaveService.cancelSession();
         expect(result.isFailure, isTrue);
         expect(result.error, 'save failed');
+      });
+
+      test('startSession aborts when cancelling the previous session fails',
+          () async {
+        final first = (await failingSaveService.startSession(
+          plannedDurationMinutes: 25,
+        )).data!;
+        failingSaveService.reconcileElapsedMs(1000);
+        failingSaveRepo.failOnSave = true;
+
+        final result = await failingSaveService.startSession(
+          plannedDurationMinutes: 30,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'save failed');
+        // The old session stays current with its elapsed time intact;
+        // the new session must not overwrite it.
+        expect(failingSaveService.currentSession!.id, first.id);
+        expect(failingSaveService.elapsedMs, inInclusiveRange(1000, 1500));
       });
 
       test('completeSession does not fire onSessionComplete callbacks when save fails',
@@ -1179,6 +1388,210 @@ void main() {
         expect(fakeNotifications.showSessionCompleteCalls, 1);
         expect(fakeNotifications.lastSessionCompleteMinutes, 1);
       });
+
+      test('failed save restores session, elapsed and pause state for retry',
+          () async {
+        final started = (await failingSaveService.startSession(
+          plannedDurationMinutes: 25,
+        )).data!;
+        failingSaveService.reconcileElapsedMs(60000);
+        failingSaveService.pauseSession();
+        failingSaveRepo.failOnSave = true;
+
+        final result = await failingSaveService.completeSession();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'save failed');
+        expect(failingSaveService.hasActiveSession, isTrue);
+        expect(failingSaveService.currentSession!.id, started.id);
+        expect(failingSaveService.currentSession!.completed, isFalse);
+        expect(failingSaveService.currentSession!.endTime, isNull);
+        expect(failingSaveService.elapsedMs, inInclusiveRange(60000, 60500));
+        expect(failingSaveService.isPaused, isTrue);
+
+        // Not stuck: the coalescing guard cleared on failure, so a
+        // retry after the save recovers completes the session.
+        failingSaveRepo.failOnSave = false;
+        final retry = await failingSaveService.completeSession();
+        expect(retry.isSuccess, isTrue);
+        expect(failingSaveService.hasActiveSession, isFalse);
+        expect(failingSaveService.elapsedMs, 0);
+      });
+
+      test('overlapping completeSession calls persist once and never throw',
+          () async {
+        final started = (await failingSaveService.startSession(
+          plannedDurationMinutes: 25,
+        )).data!;
+        failingSaveService.reconcileElapsedMs(60000);
+        final calls = <Session>[];
+        failingSaveService.addOnSessionComplete((s) => calls.add(s));
+
+        // Hold the completion save open so both calls overlap, the
+        // way a timer-driven completion races a UI completion.
+        failingSaveRepo.saveGate = Completer<void>();
+        failingSaveRepo.saveCalls = 0;
+        final first = failingSaveService.completeSession();
+        final second = failingSaveService.completeSession();
+        expect(identical(first, second), isTrue);
+        expect(failingSaveRepo.saveCalls, 1);
+
+        failingSaveRepo.saveGate!.complete();
+        failingSaveRepo.saveGate = null;
+        final results = await Future.wait([first, second]);
+
+        expect(results[0].isSuccess, isTrue);
+        expect(results[1].isSuccess, isTrue);
+        expect(results[0].data!.id, started.id);
+        expect(results[1].data!.id, started.id);
+        expect(results[0].data!.completed, isTrue);
+        expect(failingSaveRepo.saveCalls, 1);
+        expect(calls, hasLength(1));
+        expect(fakeNotifications.showSessionCompleteCalls, 1);
+        expect(failingSaveService.hasActiveSession, isFalse);
+
+        // A call after completion is a clean failure, not a crash.
+        final after = await failingSaveService.completeSession();
+        expect(after.isFailure, isTrue);
+        expect(after.error, 'No_active_session');
+      });
+
+      test('overlapping cancelSession calls persist once and never throw',
+          () async {
+        final started = (await failingSaveService.startSession(
+          plannedDurationMinutes: 25,
+        )).data!;
+        failingSaveService.reconcileElapsedMs(60000);
+
+        // Hold the cancel save open so both calls overlap, as a
+        // double-tapped End button does.
+        failingSaveRepo.saveGate = Completer<void>();
+        failingSaveRepo.saveCalls = 0;
+        final first = failingSaveService.cancelSession();
+        final second = failingSaveService.cancelSession();
+        expect(identical(first, second), isTrue);
+        expect(failingSaveRepo.saveCalls, 1);
+
+        failingSaveRepo.saveGate!.complete();
+        failingSaveRepo.saveGate = null;
+        final results = await Future.wait([first, second]);
+
+        expect(results[0].isSuccess, isTrue);
+        expect(results[1].isSuccess, isTrue);
+        expect(results[0].data!.id, started.id);
+        expect(results[1].data!.id, started.id);
+        expect(results[0].data!.status, SessionStatus.cancelled);
+        expect(failingSaveRepo.saveCalls, 1);
+        expect(failingSaveService.hasActiveSession, isFalse);
+
+        // A call after cancellation is a clean failure, not a crash.
+        final after = await failingSaveService.cancelSession();
+        expect(after.isFailure, isTrue);
+        expect(after.error, 'No_active_session');
+      });
+
+      test('cancelSession joins an in-flight completion instead of racing it',
+          () async {
+        await failingSaveService.startSession(plannedDurationMinutes: 25);
+        failingSaveRepo.saveGate = Completer<void>();
+        failingSaveRepo.saveCalls = 0;
+
+        final completing = failingSaveService.completeSession();
+        final cancelling = failingSaveService.cancelSession();
+        expect(identical(completing, cancelling), isTrue);
+        expect(failingSaveRepo.saveCalls, 1);
+
+        failingSaveRepo.saveGate!.complete();
+        failingSaveRepo.saveGate = null;
+        final results = await Future.wait([completing, cancelling]);
+
+        expect(results[0].isSuccess, isTrue);
+        expect(results[1].isSuccess, isTrue);
+        expect(results[0].data!.completed, isTrue);
+        expect(failingSaveRepo.saveCalls, 1);
+        expect(failingSaveService.hasActiveSession, isFalse);
+      });
+
+      test('reconcile-triggered auto-complete failure restores the session',
+          () async {
+        final started = (await failingSaveService.startSession(
+          plannedDurationMinutes: 1,
+        )).data!;
+        failingSaveRepo.failOnSave = true;
+
+        // Timer-driven completion: fire-and-forget, save fails.
+        failingSaveService.reconcileElapsedMs(120000);
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(failingSaveService.hasActiveSession, isTrue);
+        expect(failingSaveService.currentSession!.id, started.id);
+        expect(failingSaveService.currentSession!.completed, isFalse);
+        // At least the credited 120 s: the canonical measurement also folds
+        // the real running segment, so the total can exceed it by sub-ms
+        // clock drift but never lose credited time.
+        expect(failingSaveService.elapsedMs, greaterThanOrEqualTo(120000));
+
+        failingSaveRepo.failOnSave = false;
+        final retry = await failingSaveService.completeSession();
+        expect(retry.isSuccess, isTrue);
+        expect(failingSaveService.hasActiveSession, isFalse);
+      });
+
+      test('persistently failing auto-complete backs off and stops (#2253)',
+          () {
+        fakeAsync((async) {
+          final repo = _SaveFailingRepository();
+          final svc = StudyTimerService(repository: repo);
+          unawaited(svc.startSession(plannedDurationMinutes: 1));
+          async.flushMicrotasks();
+          expect(svc.hasActiveSession, isTrue);
+          repo.failOnSave = true;
+          repo.saveCalls = 0;
+
+          // Reach the planned duration: the tick path triggers completion.
+          svc.reconcileElapsedMs(120000);
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 1);
+          expect(svc.hasActiveSession, isTrue);
+
+          // One second later there is no retry: the old bug retried on
+          // every tick because the timer was re-armed at planned duration.
+          async.elapse(const Duration(seconds: 1));
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 1);
+
+          // Bounded exponential backoff: 2s, then 4s, then 8s.
+          async.elapse(const Duration(seconds: 1));
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 2);
+          async.elapse(const Duration(seconds: 4));
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 3);
+          async.elapse(const Duration(seconds: 8));
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 4);
+
+          // Exhausted: no further attempts (4 total), session kept and
+          // paused so the user can retry visibly.
+          async.elapse(const Duration(minutes: 2));
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 4);
+          expect(svc.hasActiveSession, isTrue);
+          expect(svc.isPaused, isTrue);
+
+          // Still retryable manually once the repository recovers.
+          repo.failOnSave = false;
+          Result<Session>? manual;
+          svc.completeSession().then((r) => manual = r);
+          async.flushMicrotasks();
+          expect(manual!.isSuccess, isTrue);
+          expect(svc.hasActiveSession, isFalse);
+
+          svc.dispose();
+          async.flushMicrotasks();
+        });
+      });
     });
   });
 }
@@ -1205,31 +1618,31 @@ class _ThrowingFakeRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getTodayDurationMs() async {
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
     if (throwOnGetTodayDurationMs) throw Exception('getTodayDurationMs failed');
     return Result.success(0);
   }
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async {
+  Future<Result<int>> getWeeklyDurationMs({required String studentId, required SessionType? type}) async {
     if (throwOnGetWeeklyDurationMs) throw Exception('getWeeklyDurationMs failed');
     return Result.success(0);
   }
 
   @override
-  Future<Result<int>> getTodaySessionCount() async {
+  Future<Result<int>> getTodaySessionCount(String studentId) async {
     if (throwOnGetTodaySessionCount) throw Exception('getTodaySessionCount failed');
     return Result.success(0);
   }
 
   @override
-  Future<Result<int>> getTodayCompletedSessionCount() async {
+  Future<Result<int>> getTodayCompletedSessionCount(String studentId) async {
     if (throwOnGetTodayCompletedSessionCount) throw Exception('getTodayCompletedSessionCount failed');
     return Result.success(0);
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async {
     if (throwOnGetTodayStats) throw Exception('getTodayStats failed');
     return Result.success({});
   }
@@ -1253,31 +1666,31 @@ class _FailingResultRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getTodayDurationMs() async {
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
     if (failOnGetTodayDurationMs) return Result.failure('getTodayDurationMs failed');
     return Result.success(0);
   }
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async {
+  Future<Result<int>> getWeeklyDurationMs({required String studentId, required SessionType? type}) async {
     if (failOnGetWeeklyDurationMs) return Result.failure('getWeeklyDurationMs failed');
     return Result.success(0);
   }
 
   @override
-  Future<Result<int>> getTodaySessionCount() async {
+  Future<Result<int>> getTodaySessionCount(String studentId) async {
     if (failOnGetTodaySessionCount) return Result.failure('getTodaySessionCount failed');
     return Result.success(0);
   }
 
   @override
-  Future<Result<int>> getTodayCompletedSessionCount() async {
+  Future<Result<int>> getTodayCompletedSessionCount(String studentId) async {
     if (failOnGetTodayCompletedSessionCount) return Result.failure('getTodayCompletedSessionCount failed');
     return Result.success(0);
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async {
     if (failOnGetTodayStats) return Result.failure('getTodayStats failed');
     return Result.success({});
   }
@@ -1288,10 +1701,15 @@ class _FailingResultRepository extends SessionRepository {
 
 class _SaveFailingRepository extends SessionRepository {
   bool failOnSave = false;
+  int saveCalls = 0;
+  Completer<void>? saveGate;
   final Map<String, Session> _store = {};
 
   @override
   Future<Result<void>> save(String key, Session session) async {
+    saveCalls++;
+    final gate = saveGate;
+    if (gate != null) await gate.future;
     if (failOnSave) return Result.failure('save failed');
     _store[session.id] = session;
     return Result.success(null);
@@ -1305,33 +1723,46 @@ class _SaveFailingRepository extends SessionRepository {
       Result.success(_store.values.toList());
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(0);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(0);
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async => Result.success(0);
+  Future<Result<int>> getWeeklyDurationMs({required String studentId, required SessionType? type}) async => Result.success(0);
 
   @override
-  Future<Result<int>> getTodaySessionCount() async => Result.success(0);
+  Future<Result<int>> getTodaySessionCount(String studentId) async => Result.success(0);
 
   @override
-  Future<Result<int>> getTodayCompletedSessionCount() async =>
+  Future<Result<int>> getTodayCompletedSessionCount(String studentId) async =>
       Result.success(0);
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async =>
+  Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async =>
       Result.success({});
 }
 
-/// Counts save calls so tests can assert a session is persisted once
-/// even when completion is requested concurrently.
-class _CountingSaveRepository extends FakeSessionRepository {
-  int saveCalls = 0;
+/// Configurable repository for the daily-cap day-attribution tests
+/// (#1458): each read can answer with a different notion of "today", so a
+/// test can prove which one the service trusts.
+class _DailyCapRepository extends SessionRepository {
+  int todayDurationMs = 0;
+  List<Session> todaySessions = const [];
+  Map<String, dynamic> todayStats = const {};
+  bool failOnTodayDurationMs = false;
 
   @override
-  Future<Result<void>> save(String key, Session session) async {
-    saveCalls++;
-    return super.save(key, session);
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
+    if (failOnTodayDurationMs) return Result.failure('today duration failed');
+    return Result.success(todayDurationMs);
   }
+
+  @override
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async =>
+      Result.success(todaySessions);
+
+  @override
+  Future<Result<Map<String, dynamic>>> getTodayStats(
+          {required String studentId, required SessionType? type}) async =>
+      Result.success(todayStats);
 }
 
 class _FakeNotificationService extends NotificationService {

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -113,7 +114,13 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
 });
 
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return NotificationService();
+  return NotificationService(
+    // #1221: the master "Enable Notifications" switch must gate every
+    // delivery path, not only the scheduler's per-channel checks. Read
+    // lazily so toggling the switch takes effect without rebuilding the
+    // service (and so construction touches no Hive box).
+    isDeliveryEnabled: () => ref.read(settingsProvider).studyRemindersEnabled,
+  );
 });
 
 final badgeRepositoryProvider = Provider<BadgeRepository>((ref) {
@@ -124,6 +131,9 @@ final badgeServiceProvider = Provider<BadgeService>((ref) {
   final l10n = ref.watch(l10nProvider);
   final service = BadgeService(
     repository: ref.watch(badgeRepositoryProvider),
+    // Without getStats every definition evaluates against an empty map
+    // and no badge can ever unlock; wire the tracker's real stats.
+    getStats: ref.watch(studyProgressTrackerProvider).getOverallStats,
     notificationService: ref.watch(notificationServiceProvider),
     l10n: l10n ?? lookupAppLocalizations(const Locale('en')),
   );

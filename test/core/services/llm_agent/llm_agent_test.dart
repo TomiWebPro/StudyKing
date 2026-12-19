@@ -1,9 +1,11 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
@@ -63,8 +65,9 @@ class FakeAgentMemoryStore extends AgentMemoryStore {
   String? recallFact(String studentId, String key) => _facts['${studentId}_$key'];
 
   @override
-  Future<void> rememberFact(String studentId, String key, String value) async {
+  Future<Result<void>> rememberFact(String studentId, String key, String value) async {
     _facts['${studentId}_$key'] = value;
+    return Result.success(null);
   }
 }
 
@@ -278,8 +281,9 @@ void main() {
     });
 
     test('rememberFact delegates to memoryStore', () async {
-      await agent.rememberFact('color', 'red');
+      final result = await agent.rememberFact('color', 'red');
 
+      expect(result.isSuccess, isTrue);
       expect(agent.recallFact('color'), 'red');
     });
 
@@ -317,8 +321,9 @@ void main() {
       await Hive.close();
       try {
         await Directory(hivePath).delete(recursive: true);
-      } catch (_) {
+      } catch (e, stack) {
         // Best-effort temp cleanup.
+        printOnFailure('Failed to delete temp Hive directory: $e\n$stack');
       }
     });
 
@@ -360,6 +365,24 @@ void main() {
       );
 
       expect(agent.idleExecutor.hasPendingTasks, isFalse);
+    });
+
+    test('initMemory opens the store so writes persist (issue #384)', () async {
+      await Hive.openBox(HiveBoxNames.agentMemory);
+      final agent = AgentFactory.create(
+        llmService: _FakeLlmService(),
+        modelId: 'gpt-4',
+        studentId: 'student1',
+      );
+
+      // Before init, writes fail loudly instead of vanishing.
+      expect((await agent.rememberFact('color', 'red')).isFailure, isTrue);
+
+      await agent.initMemory();
+
+      final result = await agent.rememberFact('color', 'red');
+      expect(result.isSuccess, isTrue);
+      expect(agent.recallFact('color'), 'red');
     });
 
     test(

@@ -37,16 +37,27 @@ class SearchQuestionsTool extends AgentTool {
     final subjectId = args['subjectId'] as String?;
     final topicId = args['topicId'] as String?;
     final keyword = args['keyword'] as String?;
-    final limit = AgentTool.intArg(args, 'limit') ?? 10;
+    final limit = AgentTool.boundedIntArg(
+      args,
+      'limit',
+      fallback: 10,
+      min: 1,
+      max: 50,
+    );
 
-    List<Question> questions = [];
-    if (subjectId != null && subjectId.isNotEmpty) {
-      final result = await _questionRepo.getBySubject(subjectId);
-      questions = result.data ?? [];
-    } else {
-      final result = await _questionRepo.getAll();
-      questions = result.data ?? [];
+    final result = subjectId != null && subjectId.isNotEmpty
+        ? await _questionRepo.getBySubject(subjectId)
+        : await _questionRepo.getAll();
+    if (result.isFailure) {
+      // An unreadable question bank must not look like "0 questions found".
+      return {
+        'success': false,
+        'error': result.error ?? 'Failed to search questions',
+        'count': 0,
+        'questions': <Map<String, dynamic>>[],
+      };
     }
+    List<Question> questions = result.data ?? [];
 
     if (topicId != null && topicId.isNotEmpty) {
       questions = questions.where((q) => q.topicId == topicId).toList();

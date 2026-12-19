@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
 
 class FakeLlmForEvaluator extends LlmService {
@@ -64,6 +65,108 @@ void main() {
       expect(result.data!.explanation, contains('Excellent'));
       expect(result.data!.partialCredit, equals(0.0));
       expect(result.data!.conceptBreakdown, isNotNull);
+    });
+
+    test('evaluate parses a fenced ```json reply successfully', () async {
+      llmService.responseJson =
+          '```json\n{"score": 0.9, "explanation": "Excellent work!"}\n```';
+
+      final result = await evaluator.evaluate(
+        question: 'What is 2+2?',
+        studentAnswer: '4',
+        subjectId: 'math',
+        topicTitle: 'Addition',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.score, equals(0.9));
+      expect(result.data!.explanation, contains('Excellent'));
+    });
+
+    test('evaluate parses a fenced reply without a language tag', () async {
+      llmService.responseJson =
+          '```\n{"score": 0.3, "explanation": "Partial."}\n```';
+
+      final result = await evaluator.evaluate(
+        question: 'Q?',
+        studentAnswer: 'A.',
+        subjectId: 's',
+        topicTitle: 't',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.score, equals(0.3));
+    });
+
+    test('evaluate reports a reply without a score as unevaluable, not 0.5', () async {
+      llmService.responseJson = '{"explanation": "Looks plausible."}';
+
+      final result = await evaluator.evaluate(
+        question: 'Q?',
+        studentAnswer: 'A.',
+        subjectId: 's',
+        topicTitle: 't',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotEmpty);
+    });
+
+    test('evaluate reports a fenced reply without a score as unevaluable', () async {
+      llmService.responseJson = '```json\n{"explanation": "Looks plausible."}\n```';
+
+      final result = await evaluator.evaluate(
+        question: 'Q?',
+        studentAnswer: 'A.',
+        subjectId: 's',
+        topicTitle: 't',
+      );
+
+      expect(result.isFailure, isTrue);
+    });
+
+    test('evaluate reports a non-numeric score as unevaluable', () async {
+      llmService.responseJson = '{"score": "high", "explanation": "x"}';
+
+      final result = await evaluator.evaluate(
+        question: 'Q?',
+        studentAnswer: 'A.',
+        subjectId: 's',
+        topicTitle: 't',
+      );
+
+      expect(result.isFailure, isTrue);
+    });
+
+    group('out-of-range scores are unevaluable (#2110)', () {
+      Future<Result<EvaluationResult>> evaluateScore(num score) {
+        llmService.responseJson =
+            '{"score": $score, "explanation": "x"}';
+        return evaluator.evaluate(
+          question: 'Q?',
+          studentAnswer: 'A.',
+          subjectId: 's',
+          topicTitle: 't',
+        );
+      }
+
+      test('a 0-100 scale score (85) is rejected, not graded correct',
+          () async {
+        final result = await evaluateScore(85);
+        expect(result.isFailure, isTrue);
+        expect(result.error, isNotEmpty);
+      });
+
+      test('a negative score (-1) is rejected', () async {
+        final result = await evaluateScore(-1);
+        expect(result.isFailure, isTrue);
+      });
+
+      test('valid scores are still accepted', () async {
+        final result = await evaluateScore(0.4);
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.score, 0.4);
+      });
     });
 
     test('evaluate returns failure when LLM returns non-JSON (no false mastery)', () async {

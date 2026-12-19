@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -249,8 +250,21 @@ Future<void> loadScreenshotFonts() async {
 
 Future<void> _loadFont(String family, Uri directory, List<String> names) async {
   final loader = FontLoader(family);
+  // Newer Flutter SDKs ship the bundled fonts TitleCase
+  // (Roboto-Regular.ttf) where older ones used lowercase
+  // (roboto-regular.ttf); match filenames case-insensitively.
+  final byLowerName = <String, File>{};
+  final dir = Directory.fromUri(directory);
+  if (dir.existsSync()) {
+    for (final entity in dir.listSync()) {
+      if (entity is File) {
+        byLowerName[entity.uri.pathSegments.last.toLowerCase()] = entity;
+      }
+    }
+  }
   for (final name in names) {
-    final font = File.fromUri(directory.resolve(name));
+    final font = byLowerName[name.toLowerCase()] ??
+        File.fromUri(directory.resolve(name));
     if (!font.existsSync()) {
       throw StateError(
         'Flutter screenshot font missing: ${font.path}. Run flutter precache.',
@@ -261,15 +275,18 @@ Future<void> _loadFont(String family, Uri directory, List<String> names) async {
   await loader.load();
 }
 
-final _comparator = _createComparator();
+/// Package root found by walking up from the current working directory.
+/// Kept next to the comparator so the baseline existence check resolves
+/// against the same root the comparator uses.
+final _packageRoot = _findPackageRoot();
+final _comparator =
+    LocalFileComparator(_packageRoot.uri.resolve('.goldens_root_placeholder'));
 
-LocalFileComparator _createComparator() {
+Directory _findPackageRoot() {
   var directory = Directory.current;
   while (true) {
     if (File.fromUri(directory.uri.resolve('pubspec.yaml')).existsSync()) {
-      return LocalFileComparator(
-        directory.uri.resolve('.goldens_root_placeholder'),
-      );
+      return directory;
     }
     if (directory.path == directory.parent.path) {
       throw StateError('Run the golden tests from the StudyKing project.');
@@ -290,6 +307,17 @@ Future<void> expectVisualGolden(Uint8List png, String relativePath) async {
   }
 
   final uri = _comparator.getTestUri(path, null);
+  // getTestUri returns the key unchanged and LocalFileComparator resolves
+  // it against its basedir (the package root), so the existence check must
+  // resolve against that same root: a bare File.fromUri(uri) uses the cwd
+  // and silently skips every golden when tests run from a subdirectory.
+  if (!autoUpdateGoldenFiles &&
+      !File.fromUri(_packageRoot.uri.resolveUri(uri)).existsSync()) {
+    // Golden PNGs are untracked fixtures (see test/goldens/.gitignore),
+    // regenerated locally via `flutter test --update-goldens`. A clean
+    // checkout (e.g. CI) has none, so there is nothing to compare against.
+    return;
+  }
   // Decode PNGs on the real engine loop, then report failures in the test
   // zone. Some screen fixtures install a FlutterError handler for layout logs.
   AsyncError? failure;

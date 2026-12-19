@@ -71,10 +71,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               SnackBar(
                 content: Text(l10n.aiTaskFailedNotification(task.feature)),
                 duration: Timeouts.animationMedium,
-                action: SnackBarAction(
-                  label: l10n.retry,
-                  onPressed: () => taskService.retryTask(task.id),
-                ),
+                // No retry handler registered means a retry could not re-run
+                // the work, so the action is hidden (#2127).
+                action: taskService.canRetry
+                    ? SnackBarAction(
+                        label: l10n.retry,
+                        onPressed: () => taskService.retryTask(task.id),
+                      )
+                    : null,
               ),
             );
           });
@@ -83,10 +87,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
             SnackBar(
               content: Text(l10n.aiTaskFailedNotification(task.feature)),
               duration: Timeouts.animationMedium,
-              action: SnackBarAction(
-                label: l10n.retry,
-                onPressed: () => taskService.retryTask(task.id),
-              ),
+              action: taskService.canRetry
+                  ? SnackBarAction(
+                      label: l10n.retry,
+                      onPressed: () => taskService.retryTask(task.id),
+                    )
+                  : null,
             ),
           );
         }
@@ -110,51 +116,46 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     // pausing.
     final prepQueue = ref.watch(prepQueueServiceProvider);
     final queuedPrep = prepQueue.queuedTasks;
+    final filteredTasks = _filteredTasks(tasks);
+    // Phone widths (#895): two fixed 140dp filters plus the active chip
+    // overflow the non-wrapping AppBar actions Row at 320-360dp, squeezing
+    // the title to zero and pushing controls off-screen. Below 600dp the
+    // filters/active chip move to a wrapping toolbar below the app bar.
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final useCompactFilterLayout = screenWidth < 600;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.llmTaskManager),
-        actions: [
-          // Task-type filter dropdown (Vision Next-Term section 4.2)
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 8),
-            child: SizedBox(
-              width: 140,
-              child: _TaskTypeFilterDropdown(
-                taskType: _selectedTaskType,
-                onChanged: (String? newValue) {
-                  setState(() => _selectedTaskType = newValue);
-                },
-                allTasks: tasks,
-              ),
-            ),
-          ),
-          // Session filter dropdown (Vision Next-Term section 0 steerability)
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 8),
-            child: SizedBox(
-              width: 140,
-              child: _SessionFilterDropdown(
-                sessionId: _selectedSessionId,
-                onChanged: (String? newValue) {
-                  setState(() => _selectedSessionId = newValue);
-                },
-                allTasks: tasks,
-              ),
-            ),
-          ),
-          if (activeTasks.isNotEmpty)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: 12),
-              child: Chip(
-                label: Text(l10n.activeCount(activeTasks.length)),
-                backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-              ),
-            ),
-        ],
+        actions: useCompactFilterLayout
+            ? const []
+            : [
+                // Task-type filter dropdown (Vision Next-Term section 4.2)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: SizedBox(width: 140, child: _buildTaskTypeFilter(tasks)),
+                ),
+                // Session filter dropdown (Vision Next-Term section 0 steerability)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: SizedBox(width: 140, child: _buildSessionFilter(tasks)),
+                ),
+                if (activeTasks.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 12),
+                    child: _buildActiveChip(context, l10n, activeTasks),
+                  ),
+              ],
       ),
-      body: tasks.isEmpty && queuedPrep.isEmpty
-          ? Center(
+      body: Column(
+        children: [
+          if (useCompactFilterLayout) ...[
+            _buildCompactFilterToolbar(context, l10n, tasks, activeTasks),
+            const Divider(height: 1),
+          ],
+          Expanded(
+            child: tasks.isEmpty && queuedPrep.isEmpty
+                ? Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -166,27 +167,104 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 ],
               ),
             )
-          : Column(
-              children: [
+          // #2002: headers + task list share one scroll view so the
+          // queued-prep section (up to 50 waiting jobs), the budget bars
+          // and the token meter can never overflow the fixed-height
+          // Expanded on phone sizes — everything scrolls as slivers.
+          : CustomScrollView(
+              slivers: [
                 if (queuedPrep.isNotEmpty)
-                  _buildQueuedPrepSection(context, l10n, prepQueue, queuedPrep),
-                if (queuedPrep.isNotEmpty) const Divider(height: 1),
-                _buildPrepBudgetBars(context, l10n, budgetService),
-                const Divider(height: 1),
-                if (hasTokenData) _buildTokenUsageMeter(context, tasks, l10n, budgetService),
-                if (hasTokenData) const Divider(height: 1),
-                Expanded(
-                  child: ListView.builder(
-                    padding: ResponsiveUtils.listPadding(context),
-                    itemCount: _filteredTasks(tasks).length,
+                  SliverToBoxAdapter(
+                    child: _buildQueuedPrepSection(
+                        context, l10n, prepQueue, queuedPrep),
+                  ),
+                if (queuedPrep.isNotEmpty)
+                  const SliverToBoxAdapter(child: Divider(height: 1)),
+                SliverToBoxAdapter(
+                  child: _buildPrepBudgetBars(context, l10n, budgetService),
+                ),
+                const SliverToBoxAdapter(child: Divider(height: 1)),
+                if (hasTokenData)
+                  SliverToBoxAdapter(
+                    child: _buildTokenUsageMeter(
+                        context, tasks, l10n, budgetService, taskService),
+                  ),
+                if (hasTokenData)
+                  const SliverToBoxAdapter(child: Divider(height: 1)),
+                SliverPadding(
+                  padding: ResponsiveUtils.listPadding(context),
+                  sliver: SliverList.builder(
+                    itemCount: filteredTasks.length,
                     itemBuilder: (context, index) {
-                      final task = _filteredTasks(tasks)[_filteredTasks(tasks).length - 1 - index];
+                      final task =
+                          filteredTasks[filteredTasks.length - 1 - index];
                       return _buildTaskCard(context, task, l10n, taskManager);
                     },
                   ),
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTaskTypeFilter(List<LlmTask> tasks) {
+    return _TaskTypeFilterDropdown(
+      taskType: _selectedTaskType,
+      onChanged: (String? newValue) {
+        setState(() => _selectedTaskType = newValue);
+      },
+      allTasks: tasks,
+    );
+  }
+
+  Widget _buildSessionFilter(List<LlmTask> tasks) {
+    return _SessionFilterDropdown(
+      sessionId: _selectedSessionId,
+      onChanged: (String? newValue) {
+        setState(() => _selectedSessionId = newValue);
+      },
+      allTasks: tasks,
+    );
+  }
+
+  Widget _buildActiveChip(
+    BuildContext context,
+    AppLocalizations l10n,
+    List<LlmTask> activeTasks,
+  ) {
+    return Chip(
+      label: Text(l10n.activeCount(activeTasks.length)),
+      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+    );
+  }
+
+  /// Compact-width filter toolbar (#895): a wrapping row below the app
+  /// bar holding both fixed-width filters and the active-count chip, so
+  /// every control stays reachable on 320-360dp phones (the chip wraps
+  /// to a second line when it does not fit beside the filters).
+  Widget _buildCompactFilterToolbar(
+    BuildContext context,
+    AppLocalizations l10n,
+    List<LlmTask> tasks,
+    List<LlmTask> activeTasks,
+  ) {
+    return Container(
+      width: double.infinity,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+      padding: const EdgeInsets.all(12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(width: 140, child: _buildTaskTypeFilter(tasks)),
+          SizedBox(width: 140, child: _buildSessionFilter(tasks)),
+          if (activeTasks.isNotEmpty) _buildActiveChip(context, l10n, activeTasks),
+        ],
+      ),
     );
   }
 
@@ -207,11 +285,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     List<LlmTask> tasks,
     AppLocalizations l10n,
     PrepBudgetService budgetService,
+    LlmTaskService taskService,
   ) {
-    final totalTokens =
-        tasks.fold<int>(0, (sum, t) => sum + (t.tokensUsed > 0 ? t.tokensUsed : 0));
-    final totalCost = tasks.fold<double>(
-        0, (sum, t) => sum + (t.estimatedCost > 0 ? t.estimatedCost : 0));
+    // Portal totals come from LlmTaskService (#889), which excludes
+    // aggregated parent tasks whose summed spend duplicates their per-call
+    // children; folding every task here would double-count agent turns and
+    // prep runs.
+    final totalTokens = taskService.totalTokenUsage;
+    final totalCost = taskService.totalEstimatedCost;
     final completedTasks = tasks.where((t) => t.status == LlmTaskStatus.done).length;
     final failedTasks = tasks.where((t) => t.status == LlmTaskStatus.failed).length;
 
@@ -543,7 +624,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                       label: Text(l10n.prepTryNow),
                     ),
                   TextButton.icon(
-                    onPressed: () => queue.cancel(task.id),
+                    onPressed: () => queue.cancel(task),
                     icon: const Icon(Icons.close, size: 18),
                     label: Text(l10n.cancelTask),
                     style: TextButton.styleFrom(foregroundColor: cs.error),
@@ -648,12 +729,16 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                _prepCategoryLabel(category, l10n),
-                style: Theme.of(context).textTheme.bodySmall,
+              Expanded(
+                child: Text(
+                  _prepCategoryLabel(category, l10n),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '${formatCompactNumber(spent, l10n.localeName)} / ${formatCompactNumber(cap, l10n.localeName)}',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -862,7 +947,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   ),
                 ),
               ),
-            if (task.status == LlmTaskStatus.failed)
+            if (task.status == LlmTaskStatus.failed && taskManager.canRetry)
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(

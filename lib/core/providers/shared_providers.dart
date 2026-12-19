@@ -1,6 +1,8 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -16,12 +18,38 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
+
+final _sharedProvidersLogger = const Logger('shared_providers');
 
 DatabaseService? _databaseService;
 
-final databaseProvider = Provider<DatabaseService>((ref) {
-  return _databaseService ?? DatabaseService(
+// Instance installed by [initDatabaseService] into every live
+// container that already created [databaseProvider] (#2283). Riverpod
+// caches a Provider's value per container, so merely replacing the
+// global left early readers serving the uninitialized fallback
+// forever; watching this state provider lets init swap the instance
+// in-place. (A provider may not invalidate itself, hence the hop
+// through a separate state provider.)
+final _databaseServiceStateProvider =
+    StateProvider<DatabaseService?>((ref) => null);
+final _databaseSetters = <void Function(DatabaseService)>{};
+
+final Provider<DatabaseService> databaseProvider =
+    Provider<DatabaseService>((ref) {
+  final injected = ref.watch(_databaseServiceStateProvider);
+  // Register a setter for this container before returning, so a
+  // later init reaches readers that already hold the fallback.
+  void setDatabase(DatabaseService db) =>
+      ref.read(_databaseServiceStateProvider.notifier).state = db;
+  _databaseSetters.add(setDatabase);
+  ref.onDispose(() => _databaseSetters.remove(setDatabase));
+  if (injected != null) return injected;
+  // Cache the fallback into the global (#2283): every pre-init reader
+  // shares one instance, and init replaces it below.
+  return _databaseService ??= DatabaseService(
     topicRepository: TopicRepository(),
     questionRepository: QuestionRepository(),
     attemptRepository: AttemptRepository(),
@@ -35,26 +63,53 @@ final databaseProvider = Provider<DatabaseService>((ref) {
 
 void initDatabaseService(DatabaseService db) {
   _databaseService = db;
+  _notifySetters(_databaseSetters, db, 'databaseProvider');
 }
 
 SettingsRepository? _settingsRepo;
 
-final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
-  if (_settingsRepo != null) return _settingsRepo!;
-  return SettingsRepository();
+final _settingsRepositoryStateProvider =
+    StateProvider<SettingsRepository?>((ref) => null);
+final _settingsRepoSetters = <void Function(SettingsRepository)>{};
+
+final Provider<SettingsRepository> settingsRepositoryProvider =
+    Provider<SettingsRepository>((ref) {
+  final injected = ref.watch(_settingsRepositoryStateProvider);
+  void setRepository(SettingsRepository repo) =>
+      ref.read(_settingsRepositoryStateProvider.notifier).state = repo;
+  _settingsRepoSetters.add(setRepository);
+  ref.onDispose(() => _settingsRepoSetters.remove(setRepository));
+  if (injected != null) return injected;
+  // Cache the fallback into the global (#2283), same as databaseProvider.
+  return _settingsRepo ??= SettingsRepository();
 });
 
 void initSettingsRepository(SettingsRepository repo) {
   _settingsRepo = repo;
+  _notifySetters(_settingsRepoSetters, repo, 'settingsRepositoryProvider');
 }
 
-SettingsBox? _preloadedSettings;
-
-/// Eagerly pre-load settings before the [SettingsController] is created.
-/// This eliminates the async race where the widget tree renders with default
-/// settings while [SettingsController._loadSettings] is still in flight.
-void preloadSettings(SettingsBox settings) {
-  _preloadedSettings = settings;
+/// Installs [value] into every live container that created the
+/// provider behind [name], so the next read/watch yields the instance
+/// just installed by init (#2283). In production init runs before
+/// `runApp`, so no setters are registered yet and this is a no-op
+/// there (later containers read the global directly).
+void _notifySetters<T>(
+  Set<void Function(T)> setters,
+  T value,
+  String name,
+) {
+  for (final setter in Set<void Function(T)>.from(setters)) {
+    try {
+      setter(value);
+    } catch (e, stackTrace) {
+      _sharedProvidersLogger.w(
+        'Failed to install initialized instance into $name',
+        e,
+        stackTrace,
+      );
+    }
+  }
 }
 
 class SettingsController extends StateNotifier<SettingsBox> {
@@ -62,34 +117,73 @@ class SettingsController extends StateNotifier<SettingsBox> {
   final SettingsRepository _repository;
   bool _hasLoadedOnce = false;
 
-  SettingsController(this._repository)
-      : super(_preloadedSettings ?? SettingsBox()) {
-    final hadPreloadedData = _preloadedSettings != null;
-    _preloadedSettings = null; // consume the preloaded value
-    if (!hadPreloadedData) {
-      // No preloaded data — load settings asynchronously
-      _loadSettings();
+  Future<void>? _loadFuture;
+
+  /// Incremented when settings are supplied explicitly, so a load that was
+  /// already in flight cannot overwrite them when it eventually returns.
+  int _loadGeneration = 0;
+
+  /// Creates a controller, optionally starting from [initialSettings].
+  ///
+  /// Startup passes its already-loaded settings explicitly (via
+  /// [initialSettings] or [applyPreloadedSettings]) instead of relying on
+  /// a mutable file-global, so the preloaded values are applied
+  /// deterministically regardless of whether this controller is created
+  /// before or after they are loaded.
+  SettingsController(this._repository, {SettingsBox? initialSettings})
+      : super(initialSettings ?? SettingsBox()) {
+    if (initialSettings != null) {
+      _hasLoadedOnce = true;
+      _loadFuture = Future.value();
+    } else {
+      // No explicit settings — load settings asynchronously
+      loadSettings();
     }
+  }
+
+  /// Applies settings loaded during startup to this controller.
+  ///
+  /// Works whether the controller already exists (possibly with a load
+  /// still in flight, whose result is discarded via [_loadGeneration]) or
+  /// is created on demand by the caller. Later [loadSettings] calls are
+  /// no-ops, matching the load-exactly-once contract.
+  void applyPreloadedSettings(SettingsBox settings) {
+    _loadGeneration++;
+    _hasLoadedOnce = true;
+    _loadFuture = Future.value();
+    state = settings;
   }
 
   SettingsBox get currentState => state;
 
+  /// Loads persisted settings once; concurrent and later callers await the
+  /// same load instead of reading pre-load defaults. A failed load is not
+  /// memoized: the next call retries it (#2017).
+  Future<void> loadSettings() {
+    return _loadFuture ??= _loadSettings();
+  }
+
   Future<void> _loadSettings() async {
     if (_hasLoadedOnce) return;
-    _hasLoadedOnce = true;
+    final generation = _loadGeneration;
     final result = await _repository.getSettings();
+    if (generation != _loadGeneration) return;
     if (result.isSuccess && result.data != null) {
+      _hasLoadedOnce = true;
       state = result.data!;
     } else {
       _logger.w('Error loading settings: ${result.error}');
+      // Drop the completed future so the next loadSettings() retries instead
+      // of returning the cached failure forever (#2017).
+      _loadFuture = null;
     }
   }
 
-  Future<void> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
     final updateResult = await _repository.updateSettings(update);
     if (updateResult.isFailure) {
       _logger.w('Error updating settings: ${updateResult.error}');
-      return;
+      return Result.failure(updateResult.error);
     }
     if (llmProvider != null) {
       await _repository.saveProvider(llmProvider);
@@ -97,8 +191,10 @@ class SettingsController extends StateNotifier<SettingsBox> {
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       state = settingsResult.data!;
+      return Result.success(null);
     } else {
       _logger.w('Error loading settings after update: ${settingsResult.error}');
+      return Result.failure(settingsResult.error);
     }
   }
 
@@ -151,16 +247,31 @@ void setInitialLanguageCode(String code) {
 
 final _localeLogger = const Logger('localeProvider');
 
+/// Sanitises a persisted language tag at the locale boundary so every
+/// consumer of [localeProvider] receives a locale that
+/// `lookupAppLocalizations` understands. Logs the discarded value when the
+/// saved tag is not itself a supported language code (`fr`, `es-MX`).
+Locale _resolveSupportedLocale(String rawLanguageCode, String source) {
+  final resolved = AppLocale.resolveSupportedLocale(rawLanguageCode);
+  if (resolved.languageCode != rawLanguageCode.normalized) {
+    _localeLogger.w(
+      'Discarding unsupported language "$rawLanguageCode" from $source; '
+      'using "${resolved.languageCode}".',
+    );
+  }
+  return resolved;
+}
+
 final localeProvider = StateProvider<Locale>((ref) {
   try {
     if (_initialLanguageCode != null && _initialLanguageCode!.isNotEmpty) {
-      return Locale(_initialLanguageCode!);
+      return _resolveSupportedLocale(_initialLanguageCode!, 'initial language');
     }
     if (Hive.isBoxOpen(HiveBoxNames.profile)) {
       final box = Hive.box(HiveBoxNames.profile);
       final lang = box.get('language', defaultValue: '') as String;
       if (lang.isNotEmpty) {
-        return Locale(lang);
+        return _resolveSupportedLocale(lang, 'saved profile');
       }
     }
     final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;

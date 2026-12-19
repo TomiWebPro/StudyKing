@@ -92,6 +92,54 @@ void main() {
     });
   });
 
+  group('isAllowedEndpoint localService', () {
+    test('allows plain HTTP to localhost for local services', () {
+      expect(
+        isAllowedEndpoint(
+          'http://localhost:8080/v1/audio/transcriptions',
+          localService: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('allows plain HTTP to LAN addresses for local services', () {
+      expect(
+        isAllowedEndpoint('http://192.168.1.20:8080/v1', localService: true),
+        isTrue,
+      );
+      expect(
+        isAllowedEndpoint('http://myhost.local:8080/v1', localService: true),
+        isTrue,
+      );
+    });
+
+    test('still rejects public plain HTTP for local services', () {
+      expect(
+        isAllowedEndpoint(
+          'http://api.example.com/v1',
+          localService: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('rejects plain HTTP localhost without the local flag', () {
+      expect(isAllowedEndpoint('http://localhost:8080/v1'), isFalse);
+    });
+
+    test('allows HTTPS regardless of the local flag', () {
+      expect(isAllowedEndpoint('https://api.example.com/v1'), isTrue);
+      expect(
+        isAllowedEndpoint(
+          'https://api.example.com/v1',
+          localService: true,
+        ),
+        isTrue,
+      );
+    });
+  });
+
   group('ApiConfig', () {
     test('constructor works', () {
       final config = ApiConfig(

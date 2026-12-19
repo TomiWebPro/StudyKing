@@ -7,110 +7,6 @@ import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
 
-class _FakeMasteryStateRepository extends MasteryStateRepository {
-  final Map<String, MasteryState> _storage = {};
-
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<MasteryState>> getMasteryState(
-    String studentId,
-    String topicId, {
-    String? subjectId,
-  }) async {
-    final key = '${studentId}_$topicId';
-    final state = _storage[key];
-    if (state != null) {
-      return Result.success(state);
-    }
-    final newState = MasteryState.initial(
-      studentId: studentId,
-      topicId: topicId,
-      subjectId: subjectId ?? '',
-    );
-    _storage[key] = newState;
-    return Result.success(newState);
-  }
-
-  @override
-  Future<Result<void>> updateMasteryState(MasteryState state) async {
-    final key = '${state.studentId}_${state.topicId}';
-    _storage[key] = state;
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async {
-    final states = _storage.values
-        .where((s) => s.studentId == studentId)
-        .toList();
-    return Result.success(states);
-  }
-
-  @override
-  Future<Result<List<MasteryState>>> getTopicsNeedingReview(
-      String studentId) async {
-    final states = _storage.values
-        .where((s) => s.studentId == studentId && s.reviewUrgency > 0.5)
-        .toList();
-    states.sort((a, b) => b.reviewUrgency.compareTo(a.reviewUrgency));
-    return Result.success(states);
-  }
-
-  @override
-  Future<Result<List<MasteryState>>> getWeakTopics(
-    String studentId, {
-    String? subjectId,
-  }) async {
-    final states = _storage.values
-        .where((s) => s.studentId == studentId && s.accuracy < 0.7)
-        .where((s) => subjectId == null || s.subjectId == subjectId)
-        .toList();
-    states.sort((a, b) => a.accuracy.compareTo(b.accuracy));
-    return Result.success(states);
-  }
-
-  @override
-  Future<Result<Map<String, dynamic>>> getMasterySnapshot(
-      String studentId) async {
-    final statesResult = await getAllMasteryStates(studentId);
-    if (statesResult.isFailure) return Result.failure(statesResult.error);
-
-    final topicStates = statesResult.data!;
-    final avgAccuracy = topicStates.isEmpty
-        ? 0.0
-        : topicStates.map((s) => s.accuracy).reduce((a, b) => a + b) /
-            topicStates.length;
-
-    final masteredTopics =
-        topicStates.where((s) => s.masteryLevel.index >= 3).length;
-    final weakTopics = topicStates.where((s) => s.accuracy < 0.6).length;
-    final totalAttempts =
-        topicStates.fold<int>(0, (sum, s) => sum + s.totalAttempts);
-
-    return Result.success({
-      'totalTopics': topicStates.length,
-      'masteredTopics': masteredTopics,
-      'weakTopics': weakTopics,
-      'averageAccuracy': avgAccuracy,
-      'totalAttempts': totalAttempts,
-      'avgReadiness': topicStates.isEmpty
-          ? 0.0
-          : topicStates
-                  .map((s) => s.readinessScore)
-                  .reduce((a, b) => a + b) /
-              topicStates.length,
-      'avgReviewUrgency': topicStates.isEmpty
-          ? 0.0
-          : topicStates
-                  .map((s) => s.reviewUrgency)
-                  .reduce((a, b) => a + b) /
-              topicStates.length,
-    });
-  }
-}
-
 MasteryState _createState({
   String studentId = 's1',
   String topicId = 't1',
@@ -137,11 +33,23 @@ MasteryState _createState({
 }
 
 void main() {
-  group('MasteryStateRepository', () {
-    late _FakeMasteryStateRepository repository;
+  setUpAll(() {
+    Hive.registerAdapter(MasteryStateAdapter());
+  });
 
-    setUp(() {
-      repository = _FakeMasteryStateRepository();
+  group('MasteryStateRepository', () {
+    late MasteryStateRepository repository;
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('ms_repo_test_');
+      Hive.init(dir.path);
+      repository = MasteryStateRepository();
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk('mastery_states');
     });
 
     group('getMasteryState', () {
@@ -252,13 +160,13 @@ void main() {
     group('getWeakTopics', () {
       test('returns topics with accuracy < 0.7 sorted ascending', () async {
         await repository.updateMasteryState(
-            _createState(topicId: 't1', accuracy: 0.5));
+            _createState(topicId: 't1', accuracy: 0.5, totalAttempts: 10));
         await repository.updateMasteryState(
-            _createState(topicId: 't2', accuracy: 0.8));
+            _createState(topicId: 't2', accuracy: 0.8, totalAttempts: 10));
         await repository.updateMasteryState(
-            _createState(topicId: 't3', accuracy: 0.3));
+            _createState(topicId: 't3', accuracy: 0.3, totalAttempts: 10));
         await repository.updateMasteryState(
-            _createState(topicId: 't4', accuracy: 0.6));
+            _createState(topicId: 't4', accuracy: 0.6, totalAttempts: 10));
 
         final result = await repository.getWeakTopics('s1');
         expect(result.data?.length, 3);
@@ -267,25 +175,39 @@ void main() {
         expect(result.data![2].accuracy, 0.6);
       });
 
+      test('excludes never-attempted topics', () async {
+        await repository.updateMasteryState(
+            _createState(topicId: 'untouched', accuracy: 0.0));
+        await repository.updateMasteryState(
+            _createState(topicId: 'struggling', accuracy: 0.2, totalAttempts: 5));
+
+        final result = await repository.getWeakTopics('s1');
+        expect(result.data?.map((s) => s.topicId), ['struggling']);
+      });
+
       test('returns empty when no weak topics', () async {
         await repository.updateMasteryState(
-            _createState(topicId: 't1', accuracy: 0.9));
+            _createState(topicId: 't1', accuracy: 0.9, totalAttempts: 10));
         await repository.updateMasteryState(
-            _createState(topicId: 't2', accuracy: 0.95));
+            _createState(topicId: 't2', accuracy: 0.95, totalAttempts: 10));
 
         final result = await repository.getWeakTopics('s1');
         expect(result.data, isEmpty);
       });
 
       test('scopes by subjectId when provided', () async {
-        await repository.updateMasteryState(
-            _createState(topicId: 't1', subjectId: 'math', accuracy: 0.5));
-        await repository.updateMasteryState(
-            _createState(topicId: 't2', subjectId: 'math', accuracy: 0.3));
-        await repository.updateMasteryState(
-            _createState(topicId: 't3', subjectId: 'chem', accuracy: 0.4));
-        await repository.updateMasteryState(
-            _createState(topicId: 't4', subjectId: 'chem', accuracy: 0.6));
+        await repository.updateMasteryState(_createState(
+            topicId: 't1', subjectId: 'math', accuracy: 0.5,
+            totalAttempts: 10));
+        await repository.updateMasteryState(_createState(
+            topicId: 't2', subjectId: 'math', accuracy: 0.3,
+            totalAttempts: 10));
+        await repository.updateMasteryState(_createState(
+            topicId: 't3', subjectId: 'chem', accuracy: 0.4,
+            totalAttempts: 10));
+        await repository.updateMasteryState(_createState(
+            topicId: 't4', subjectId: 'chem', accuracy: 0.6,
+            totalAttempts: 10));
 
         final all = await repository.getWeakTopics('s1');
         expect(all.data?.length, 4);
@@ -348,22 +270,17 @@ void main() {
         expect(snapshot['totalAttempts'], 0);
         expect(snapshot['avgReadiness'], 0.0);
         expect(snapshot['avgReviewUrgency'], 0.0);
+        expect(snapshot['lastUpdated'], isNull);
       });
     });
   });
 
   group('MasteryStateRepository (init with real Hive)', () {
     late MasteryStateRepository repository;
-    late String hivePath;
-
-    setUpAll(() {
-      Hive.registerAdapter(MasteryStateAdapter());
-    });
 
     setUp(() async {
       final dir = await Directory.systemTemp.createTemp('ms_repo_test_');
-      hivePath = dir.path;
-      Hive.init(hivePath);
+      Hive.init(dir.path);
       repository = MasteryStateRepository();
       await repository.init();
     });
@@ -397,5 +314,277 @@ void main() {
       expect(result.data?['totalTopics'], 2);
       expect(result.data?['totalAttempts'], 15);
     });
+
+    test(
+        'a 65%-accuracy topic is weak in both getWeakTopics and the mastery snapshot',
+        () async {
+      expect(MasteryStateRepository.weakTopicAccuracyThreshold, 0.7);
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't65',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.65,
+          totalAttempts: 10));
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't75',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.75,
+          totalAttempts: 10));
+
+      final weak = await repository.getWeakTopics('s1');
+      expect(weak.data!.map((s) => s.topicId), ['t65']);
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['weakTopics'], weak.data!.length);
+      expect(snapshot.data!['weakTopics'], 1);
+    });
+
+    test(
+        'the weak boundary is strict: exactly 70% is not weak, 69% is, in both getWeakTopics and the snapshot',
+        () async {
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't70',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.7,
+          totalAttempts: 10));
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't69',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.69,
+          totalAttempts: 10));
+
+      final weak = await repository.getWeakTopics('s1');
+      expect(weak.data!.map((s) => s.topicId), ['t69']);
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['weakTopics'], 1);
+    });
+
+    test('a read miss leaves the box empty', () async {
+      final result = await repository.getMasteryState('s1', 'ghost');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.topicId, 'ghost');
+      expect(repository.box.isEmpty, isTrue);
+    });
+
+    test('a lookup that knows the subject repairs a stored state without one',
+        () async {
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now));
+
+      final result =
+          await repository.getMasteryState('s1', 't1', subjectId: 'math');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.subjectId, 'math');
+      expect(repository.box.get('s1_t1')?.subjectId, 'math');
+    });
+
+    test('never-attempted topics are not weak in getWeakTopics or the snapshot',
+        () async {
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 'untouched',
+          lastAttempt: now,
+          lastUpdated: now));
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 'struggling',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.2,
+          totalAttempts: 5));
+
+      final weak = await repository.getWeakTopics('s1');
+      expect(weak.data!.map((s) => s.topicId), ['struggling']);
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['weakTopics'], 1);
+    });
+
+    test('the snapshot age comes from the states, not the read clock',
+        () async {
+      final lastUpdate = DateTime(2025, 1, 2);
+      final olderAttempt = DateTime(2024, 12, 31);
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't1',
+          lastAttempt: olderAttempt,
+          lastUpdated: lastUpdate,
+          totalAttempts: 2));
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't2',
+          lastAttempt: DateTime(2024, 6, 1),
+          lastUpdated: DateTime(2024, 7, 1)));
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['lastUpdated'], lastUpdate.toIso8601String());
+    });
+
+    test('the snapshot age folds lastAttempt when it is newer', () async {
+      final lastUpdate = DateTime(2025, 1, 1);
+      final newerAttempt = DateTime(2025, 3, 1);
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't1',
+          lastAttempt: newerAttempt,
+          lastUpdated: lastUpdate,
+          totalAttempts: 1));
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['lastUpdated'], newerAttempt.toIso8601String());
+    });
+
+    test('an existing subject is not overwritten by a later lookup', () async {
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't1',
+          subjectId: 'math',
+          lastAttempt: now,
+          lastUpdated: now));
+
+      final result =
+          await repository.getMasteryState('s1', 't1', subjectId: 'chem');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.subjectId, 'math');
+      expect(repository.box.get('s1_t1')?.subjectId, 'math');
+    });
+
+    test('a saved state is visible to a fresh repository handle', () async {
+      await repository
+          .updateMasteryState(_createState(topicId: 't1', accuracy: 0.42));
+
+      final fresh = MasteryStateRepository();
+      await fresh.init();
+      final result = await fresh.getMasteryState('s1', 't1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.accuracy, 0.42);
+    });
   });
+
+  group('MasteryStateRepository save-failure propagation', () {
+    test('updateMasteryState surfaces a failed write', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(null),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result =
+          await repository.updateMasteryState(_createState());
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+    });
+
+    test('does not write on a read miss and returns a transient initial state',
+        () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(null),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result = await repository.getMasteryState('s1', 't1');
+
+      // A miss must not save: if it did, the failing save would surface.
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.topicId, 't1');
+    });
+
+    test('backfills a missing subjectId from the caller', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(_createState(subjectId: '')),
+        saveResult: Result.success(null),
+      );
+
+      final result =
+          await repository.getMasteryState('s1', 't1', subjectId: 'math');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.subjectId, 'math');
+    });
+
+    test('getMasteryState surfaces a failed backfill write', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(_createState(subjectId: '')),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result =
+          await repository.getMasteryState('s1', 't1', subjectId: 'math');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+    });
+
+    test('getMasteryState surfaces a failed read instead of a fresh state',
+        () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.failure('Failed to get: box closed'),
+        saveResult: Result.success(null),
+      );
+
+      final result = await repository.getMasteryState('s1', 't1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('box closed'));
+    });
+
+    test('does not rewrite a state that already has a subject', () async {
+      // If the backfill tried to save, the failing save would surface.
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(_createState(subjectId: 'math')),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result =
+          await repository.getMasteryState('s1', 't1', subjectId: 'chem');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.subjectId, 'math');
+    });
+
+    test('does not backfill when the caller has no subject', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(_createState(subjectId: '')),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result = await repository.getMasteryState('s1', 't1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.subjectId, isEmpty);
+    });
+  });
+}
+
+class _FailingBoxMasteryStateRepository extends MasteryStateRepository {
+  _FailingBoxMasteryStateRepository({
+    required this.getResult,
+    required this.saveResult,
+  });
+
+  final Result<MasteryState?> getResult;
+  final Result<void> saveResult;
+
+  @override
+  Future<Result<MasteryState?>> get(String key) async => getResult;
+
+  @override
+  Future<Result<void>> save(String key, MasteryState item) async => saveResult;
 }
