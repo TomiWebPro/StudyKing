@@ -24,11 +24,13 @@ Widget buildWidget({
   bool showInputModeSelector = false,
   Locale locale = const Locale('en'),
   Future<Uint8List?> Function()? captureOverride,
+  ThemeData? theme,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: locale,
+    theme: theme,
     home: Scaffold(
       body: CanvasDrawingWidget(
         instruction: instruction,
@@ -45,6 +47,50 @@ Widget buildWidget({
       ),
     ),
   );
+}
+
+double _contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final lighter = la > lb ? la : lb;
+  final darker = la > lb ? lb : la;
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+DrawingPainter _drawingPainter(WidgetTester tester) => tester
+    .widgetList<CustomPaint>(find.byType(CustomPaint))
+    .map((paint) => paint.painter)
+    .whereType<DrawingPainter>()
+    .single;
+
+Color _canvasSurface(WidgetTester tester) =>
+    Theme.of(tester.element(find.byType(CanvasDrawingWidget))).colorScheme.surface;
+
+List<Color> _swatchColors(WidgetTester tester) {
+  final colors = <Color>[];
+  for (final container in tester.widgetList<Container>(find.byType(Container))) {
+    final decoration = container.decoration;
+    if (decoration is BoxDecoration &&
+        decoration.shape == BoxShape.circle &&
+        decoration.color != null) {
+      colors.add(decoration.color!);
+    }
+  }
+  return colors;
+}
+
+Finder _swatch(Color color) => find.byWidgetPredicate((widget) =>
+    widget is Container &&
+    widget.decoration is BoxDecoration &&
+    (widget.decoration as BoxDecoration?)?.color == color);
+
+Future<void> _drawStroke(WidgetTester tester) async {
+  final canvas = find.byWidgetPredicate(
+      (widget) => widget is CustomPaint && widget.painter is DrawingPainter);
+  final gesture = await tester.startGesture(tester.getCenter(canvas));
+  await gesture.moveBy(const Offset(50, 50));
+  await gesture.up();
+  await tester.pump();
 }
 
 void main() {
@@ -1026,6 +1072,55 @@ void main() {
 
         expect(captured, isNull);
         expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
+      });
+    });
+
+    group('ink visibility', () {
+      testWidgets('fresh stroke stays visible on the dark canvas', (tester) async {
+        await tester.pumpWidget(buildWidget(theme: ThemeData.dark()));
+        await _drawStroke(tester);
+
+        final stroke = _drawingPainter(tester).strokes.single;
+        expect(
+          _contrastRatio(stroke.color, _canvasSurface(tester)),
+          greaterThanOrEqualTo(3.0),
+        );
+      });
+
+      testWidgets('fresh stroke stays visible on the light canvas', (tester) async {
+        await tester.pumpWidget(buildWidget());
+        await _drawStroke(tester);
+
+        final stroke = _drawingPainter(tester).strokes.single;
+        expect(
+          _contrastRatio(stroke.color, _canvasSurface(tester)),
+          greaterThanOrEqualTo(3.0),
+        );
+      });
+
+      testWidgets('every colour swatch stays visible in dark theme', (tester) async {
+        await tester.pumpWidget(buildWidget(showColorPicker: true, theme: ThemeData.dark()));
+        final surface = _canvasSurface(tester);
+        final swatches = _swatchColors(tester);
+
+        expect(swatches, isNotEmpty);
+        expect(swatches, isNot(contains(Colors.black)));
+        for (final swatch in swatches) {
+          expect(
+            _contrastRatio(swatch, surface),
+            greaterThanOrEqualTo(3.0),
+            reason: 'swatch $swatch on $surface',
+          );
+        }
+      });
+
+      testWidgets('picking a swatch changes the stroke colour', (tester) async {
+        await tester.pumpWidget(buildWidget(showColorPicker: true));
+        await tester.tap(_swatch(Colors.red));
+        await tester.pump();
+        await _drawStroke(tester);
+
+        expect(_drawingPainter(tester).strokes.single.color, Colors.red);
       });
     });
   });
