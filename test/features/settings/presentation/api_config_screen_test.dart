@@ -1570,6 +1570,65 @@ void main() {
       });
     });
 
+    group('Backup Provider Selection', () {
+      testWidgets('backup dropdown is headed by Backup Provider, not AI Model',
+          (tester) async {
+        await pumpApiConfigScreen(tester);
+
+        // Only the primary model selector keeps the "AI Model" heading.
+        expect(find.text('AI Model'), findsOneWidget);
+        // Page heading + the section heading above the backup dropdown.
+        expect(find.text('Backup Provider'), findsNWidgets(2));
+      });
+
+      testWidgets('switching backup provider clears the backup model and warns',
+          (tester) async {
+        await pumpApiConfigScreen(tester, initialBackupModel: 'gpt-4o-mini');
+
+        final backupProviderDropdown =
+            find.byType(DropdownButtonFormField<LlmProvider>).last;
+        final backupModelField = find.byType(TextField).at(4);
+        expect(
+          tester.widget<TextField>(backupModelField).controller!.text,
+          'gpt-4o-mini',
+        );
+
+        await scrollToWidget(tester, backupProviderDropdown);
+        await tester.tap(backupProviderDropdown);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Ollama').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Provider Changed'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(backupModelField).controller!.text,
+          isEmpty,
+        );
+      });
+
+      testWidgets('re-picking the current backup provider keeps the backup model',
+          (tester) async {
+        await pumpApiConfigScreen(tester, initialBackupModel: 'gpt-4o-mini');
+
+        final backupProviderDropdown =
+            find.byType(DropdownButtonFormField<LlmProvider>).last;
+        await scrollToWidget(tester, backupProviderDropdown);
+        await tester.tap(backupProviderDropdown);
+        await tester.pumpAndSettle();
+
+        // OpenRouter is already selected; picking it again must be a no-op.
+        await tester.tap(find.text('OpenRouter').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Provider Changed'), findsNothing);
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(4)).controller!.text,
+          'gpt-4o-mini',
+        );
+      });
+    });
+
     group('Test Connection', () {
       testWidgets('test connection with empty API key shows error', (tester) async {
         tester.view.devicePixelRatio = 1.0;
@@ -2033,8 +2092,9 @@ void main() {
       testWidgets('shows backup provider section with all fields', (tester) async {
         await pumpApiConfigScreen(tester);
 
-        await scrollToWidget(tester, find.text('Backup Provider'));
-        expect(find.text('Backup Provider'), findsOneWidget);
+        await scrollToWidget(tester, find.byType(DropdownButtonFormField<LlmProvider>).last);
+        // Page heading + the section heading above the backup dropdown.
+        expect(find.text('Backup Provider'), findsNWidgets(2));
 
         await scrollToWidget(tester, find.text('Backup API Key'));
         expect(find.text('Backup API Key'), findsOneWidget);
@@ -2057,7 +2117,8 @@ void main() {
       testWidgets('renders backup provider section', (tester) async {
         await pumpApiConfigScreen(tester);
 
-        expect(find.text('Backup Provider'), findsOneWidget);
+        // Page heading + the section heading above the backup dropdown.
+        expect(find.text('Backup Provider'), findsNWidgets(2));
         expect(find.textContaining('Optional secondary AI provider'), findsAtLeastNWidgets(1));
       });
 
@@ -2446,6 +2507,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenAI').last);
       await tester.pumpAndSettle();
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
 
       expect(
         tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,
