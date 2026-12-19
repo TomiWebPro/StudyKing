@@ -176,6 +176,7 @@ class PlannerService {
   /// an unknown schedule (#2048).
   Future<Result<int>> _plannedMinutesOn(DateTime day,
       {String? excludeSessionId}) async {
+    final owner = studentId;
     final result = await sessionRepo.getAll();
     if (result.isFailure) {
       _logger.w(
@@ -188,6 +189,7 @@ class PlannerService {
     final target = day.dateOnly;
     var total = 0;
     for (final s in result.data ?? const <Session>[]) {
+      if (s.studentId != owner) continue;
       if (s.id == excludeSessionId) continue;
       if (s.completed ||
           s.endTime != null ||
@@ -1862,6 +1864,7 @@ class PlannerService {
   }) async {
     try {
       await sessionRepo.init();
+      final owner = studentId;
       final result = await sessionRepo.getAll();
       if (result.isFailure) {
         _logger.w(
@@ -1874,6 +1877,7 @@ class PlannerService {
       final sessions = result.data!;
       final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
       for (final session in sessions) {
+        if (session.studentId != owner) continue;
         if (_isInactiveLesson(session)) continue;
         if (session.id == excludeSessionId) continue;
         final plannedDur = session.plannedDurationMinutes ?? durationMinutes;

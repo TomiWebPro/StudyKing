@@ -145,27 +145,6 @@ class InMemorySessionRepository extends SessionRepository {
   // tests below exercise running/cross-midnight sessions.
 
   @override
-  Future<Result<bool>> hasSchedulingConflict({
-    required DateTime startTime,
-    required int durationMinutes,
-    String? excludeSessionId,
-  }) async {
-    final proposedEnd = startTime.add(Duration(minutes: durationMinutes));
-    for (final s in _store.values) {
-      if (excludeSessionId != null && s.id == excludeSessionId) continue;
-      final sEnd = s.endTime ??
-          (s.plannedDurationMinutes != null
-              ? s.startTime.add(Duration(minutes: s.plannedDurationMinutes!))
-              : null);
-      if (sEnd == null) continue;
-      if (s.startTime.isBefore(proposedEnd) && sEnd.isAfter(startTime)) {
-        return Result.success(true);
-      }
-    }
-    return Result.success(false);
-  }
-
-  @override
   Future<Result<List<Session>>> getScheduledLessons(String studentId) async {
     return Result.success(_store.values.where((s) => s.status == SessionStatus.planned).toList());
   }
@@ -646,45 +625,6 @@ void main() {
       });
     });
 
-    group('hasSchedulingConflict', () {
-      test('returns false when no overlap', () async {
-        await repo.save('s1', createSession(
-          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
-          endTime: DateTime(2024, 1, 1, 11, 0),
-        ));
-        final conflict = await repo.hasSchedulingConflict(
-          startTime: DateTime(2024, 1, 1, 11, 30),
-          durationMinutes: 30,
-        );
-        expect(conflict.data, isFalse);
-      });
-
-      test('returns true when overlapping', () async {
-        await repo.save('s1', createSession(
-          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
-          endTime: DateTime(2024, 1, 1, 11, 0),
-        ));
-        final conflict = await repo.hasSchedulingConflict(
-          startTime: DateTime(2024, 1, 1, 10, 30),
-          durationMinutes: 30,
-        );
-        expect(conflict.data, isTrue);
-      });
-
-      test('excludes session by id', () async {
-        await repo.save('s1', createSession(
-          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
-          endTime: DateTime(2024, 1, 1, 11, 0),
-        ));
-        final conflict = await repo.hasSchedulingConflict(
-          startTime: DateTime(2024, 1, 1, 10, 30),
-          durationMinutes: 30,
-          excludeSessionId: 's1',
-        );
-        expect(conflict.data, isFalse);
-      });
-    });
-
     group('getTodaySessionCount', () {
       test('returns count of today sessions', () async {
         final today = clock.now();
@@ -1141,6 +1081,64 @@ void main() {
       final day2 = await repository.getByDate('stu1', DateTime(2025, 10, 27));
       expect(day1.data!.map((s) => s.id).toSet(), {'a', 'b'});
       expect(day2.data!.map((s) => s.id).toSet(), {'c', 'd'});
+    });
+
+    group('hasSchedulingConflict', () {
+      test('returns false when no overlap', () async {
+        await repository.save('s1', createSession(
+          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
+          endTime: DateTime(2024, 1, 1, 11, 0),
+        ));
+        final conflict = await repository.hasSchedulingConflict(
+          studentId: 'stu1',          startTime: DateTime(2024, 1, 1, 11, 30),
+          durationMinutes: 30,
+        );
+        expect(conflict.data, isFalse);
+      });
+
+      test('returns true when overlapping', () async {
+        await repository.save('s1', createSession(
+          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
+          endTime: DateTime(2024, 1, 1, 11, 0),
+        ));
+        final conflict = await repository.hasSchedulingConflict(
+          studentId: 'stu1',          startTime: DateTime(2024, 1, 1, 10, 30),
+          durationMinutes: 30,
+        );
+        expect(conflict.data, isTrue);
+      });
+
+      test('excludes session by id', () async {
+        await repository.save('s1', createSession(
+          id: 's1', startTime: DateTime(2024, 1, 1, 10, 0),
+          endTime: DateTime(2024, 1, 1, 11, 0),
+        ));
+        final conflict = await repository.hasSchedulingConflict(
+          studentId: 'stu1',          startTime: DateTime(2024, 1, 1, 10, 30),
+          durationMinutes: 30,
+          excludeSessionId: 's1',
+        );
+        expect(conflict.data, isFalse);
+      });
+    });
+
+    test('only the student booked at 10 has a conflict', () async {
+      final ten = DateTime(2025, 1, 1, 10);
+      await repository.save('a', createSession(
+        id: 'a', studentId: 'A', startTime: ten, plannedDurationMinutes: 30,
+      ));
+      await repository.save('b', createSession(
+        id: 'b', studentId: 'B', startTime: ten.add(const Duration(hours: 1)),
+        plannedDurationMinutes: 30,
+      ));
+      for (final student in ['A', 'B']) {
+        final result = await repository.hasSchedulingConflict(
+          studentId: student,
+          startTime: ten,
+          durationMinutes: 30,
+        );
+        expect(result.data, student == 'A');
+      }
     });
 
     test('two-student box: per-student reads never mix profiles, even after a restore',
