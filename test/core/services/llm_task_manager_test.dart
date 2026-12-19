@@ -1114,6 +1114,126 @@ void main() {
       }
     });
   });
+
+  group('LlmTaskManager.attributeRunSpend (#2211)', () {
+    late LlmTaskManager manager;
+
+    setUp(() async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      manager = LlmTaskManager();
+      await manager.init();
+    });
+
+    String addChild(
+      String attributionId, {
+      int tokens = 0,
+      double cost = 0.0,
+      int input = 0,
+      int output = 0,
+    }) {
+      final id = manager.createTask(
+        feature: 'lesson_agent',
+        modelId: 'gpt-4',
+        sessionId: attributionId,
+      );
+      manager.startTask(id);
+      manager.completeTaskWithTokenSplit(
+        id,
+        tokensUsed: tokens,
+        inputTokens: input,
+        outputTokens: output,
+        estimatedCost: cost,
+      );
+      return id;
+    }
+
+    test('sums only the children matching the attribution predicate', () {
+      final parent = manager.createTask(feature: 'idle', modelId: 'background');
+      manager.startTask(parent);
+      final own1 = addChild(parent, tokens: 100, cost: 0.001, input: 60, output: 40);
+      final own2 = addChild(parent, tokens: 50, cost: 0.0005, input: 30, output: 20);
+      // Excluded: a foreground task with its own session id.
+      addChild('lesson_other', tokens: 999, cost: 1.0);
+
+      final usage = manager.attributeRunSpend(
+        parent,
+        attributionSessionId: parent,
+      );
+
+      expect(usage.tokensUsed, 150);
+      expect(usage.estimatedCost, closeTo(0.0015, 1e-9));
+      expect(usage.inputTokens, 90);
+      expect(usage.outputTokens, 60);
+      expect(usage.childTaskIds, containsAll(<String>[own1, own2]));
+      expect(usage.childTaskIds, hasLength(2));
+      final parentTask = manager.tasks.firstWhere((t) => t.id == parent);
+      expect(parentTask.status, LlmTaskStatus.done);
+      expect(parentTask.tokensUsed, 150);
+      expect(parentTask.estimatedCost, closeTo(0.0015, 1e-9));
+      expect(parentTask.isAggregatedParent, isTrue);
+    });
+
+    test('no children: completes the parent with zero totals', () {
+      final parent = manager.createTask(feature: 'idle', modelId: 'background');
+      manager.startTask(parent);
+
+      final usage = manager.attributeRunSpend(
+        parent,
+        attributionSessionId: parent,
+      );
+
+      expect(usage.tokensUsed, 0);
+      expect(usage.childTaskIds, isEmpty);
+      final parentTask = manager.tasks.firstWhere((t) => t.id == parent);
+      expect(parentTask.status, LlmTaskStatus.done);
+      expect(parentTask.isAggregatedParent, isTrue);
+    });
+
+    test('cancelled parent keeps its status but records the spend', () {
+      final parent = manager.createTask(feature: 'idle', modelId: 'background');
+      manager.startTask(parent);
+      addChild(parent, tokens: 70);
+      manager.cancelTask(parent);
+
+      final usage = manager.attributeRunSpend(
+        parent,
+        attributionSessionId: parent,
+      );
+
+      expect(usage.tokensUsed, 70);
+      final parentTask = manager.tasks.firstWhere((t) => t.id == parent);
+      expect(parentTask.status, LlmTaskStatus.cancelled);
+      expect(parentTask.tokensUsed, 70);
+      expect(parentTask.isAggregatedParent, isTrue);
+    });
+
+    test('completeParent false records totals without changing status', () {
+      final parent = manager.createTask(feature: 'idle', modelId: 'background');
+      manager.startTask(parent);
+      addChild(parent, tokens: 25, input: 10, output: 15);
+
+      final usage = manager.attributeRunSpend(
+        parent,
+        attributionSessionId: parent,
+        completeParent: false,
+      );
+
+      expect(usage.tokensUsed, 25);
+      final parentTask = manager.tasks.firstWhere((t) => t.id == parent);
+      expect(parentTask.status, LlmTaskStatus.running);
+      expect(parentTask.tokensUsed, 25);
+      expect(parentTask.inputTokens, 10);
+      expect(parentTask.outputTokens, 15);
+      expect(parentTask.isAggregatedParent, isTrue);
+      // A later failure keeps the recorded usage and aggregated flag.
+      manager.failTask(parent, 'kaput');
+      final failed = manager.tasks.firstWhere((t) => t.id == parent);
+      expect(failed.status, LlmTaskStatus.failed);
+      expect(failed.tokensUsed, 25);
+      expect(failed.isAggregatedParent, isTrue);
+    });
+  });
 }
 
 /// Hand-written fake Hive box for the task-manager save/reconcile tests.

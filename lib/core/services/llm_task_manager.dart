@@ -164,6 +164,39 @@ class LlmTask {
 /// its own children's tokens instead of every task created mid-run.
 const Symbol prepAttributionKey = #studykingPrepAttribution;
 
+/// Totals of the per-call child tasks attributed to one agent run (#2211).
+///
+/// Returned by [LlmTaskManager.attributeRunSpend] so callers can bridge the
+/// same totals into the usage meter without re-sweeping the task list with a
+/// divergent predicate.
+class AttributedTaskUsage {
+  const AttributedTaskUsage({
+    this.tokensUsed = 0,
+    this.estimatedCost = 0.0,
+    this.inputTokens = 0,
+    this.outputTokens = 0,
+    this.childTaskIds = const <String>[],
+  });
+
+  /// Summed tokens of the attributed children.
+  final int tokensUsed;
+
+  /// Summed estimated cost of the attributed children.
+  final double estimatedCost;
+
+  /// Summed input tokens of the attributed children (real split, #1289).
+  final int inputTokens;
+
+  /// Summed output tokens of the attributed children (real split, #1289).
+  final int outputTokens;
+
+  /// Ids of the children that were attributed, for the caller's meter bridge.
+  final List<String> childTaskIds;
+
+  /// Whether any attributed child spent tokens.
+  bool get hasSpend => tokensUsed > 0;
+}
+
 class LlmTaskManager with InitGate {
   static final Logger _logger = const Logger('LlmTaskManager');
   final List<LlmTask> _tasks = [];
@@ -496,6 +529,86 @@ class LlmTaskManager with InitGate {
   }) {
     completeTask(taskId, tokensUsed: tokensUsed, estimatedCost: estimatedCost);
     markAggregatedParent(taskId);
+  }
+
+  /// Attributes the spend of [parentTaskId]'s per-call children to it and
+  /// returns the totals for the caller's meter bridge (#2211).
+  ///
+  /// A child is any task whose [LlmTask.sessionId] equals
+  /// [attributionSessionId] - the id stamped from [prepAttributionKey] on
+  /// tasks created inside the run (#575) - excluding the parent itself. This
+  /// is the single attribution predicate shared by the agent surfaces;
+  /// callers must not re-implement the sweep.
+  ///
+  /// When [completeParent] is true the parent is completed through
+  /// [completeAggregatedTask] (#889). When false the parent keeps its
+  /// current status - a run that ends in failure must stay failed - but
+  /// still receives the totals and the aggregated-parent flag, so portal
+  /// totals count the children once instead of parent + children.
+  AttributedTaskUsage attributeRunSpend(
+    String parentTaskId, {
+    required String attributionSessionId,
+    bool completeParent = true,
+  }) {
+    var tokensUsed = 0;
+    var estimatedCost = 0.0;
+    var inputTokens = 0;
+    var outputTokens = 0;
+    final childTaskIds = <String>[];
+    for (final task in _tasks) {
+      if (task.id == parentTaskId ||
+          task.sessionId != attributionSessionId) {
+        continue;
+      }
+      tokensUsed += task.tokensUsed;
+      estimatedCost += task.estimatedCost;
+      inputTokens += task.inputTokens;
+      outputTokens += task.outputTokens;
+      childTaskIds.add(task.id);
+    }
+    final usage = AttributedTaskUsage(
+      tokensUsed: tokensUsed,
+      estimatedCost: estimatedCost,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      childTaskIds: List.unmodifiable(childTaskIds),
+    );
+    final idx = _tasks.indexWhere((t) => t.id == parentTaskId);
+    if (idx == -1) {
+      _logger.w(
+        'attributeRunSpend called for unknown task $parentTaskId; '
+        'returning child totals only',
+      );
+      if (completeParent) {
+        // Keep the old idle-prep contract: completion is still delegated to
+        // [completeTask] so subclasses/fakes observe it (it logs and no-ops
+        // for a truly unknown id).
+        completeAggregatedTask(
+          parentTaskId,
+          tokensUsed: tokensUsed,
+          estimatedCost: estimatedCost,
+        );
+      }
+      return usage;
+    }
+    if (completeParent) {
+      completeAggregatedTask(
+        parentTaskId,
+        tokensUsed: tokensUsed,
+        estimatedCost: estimatedCost,
+      );
+    } else {
+      _tasks[idx] = _tasks[idx].copyWith(
+        tokensUsed: tokensUsed,
+        estimatedCost: estimatedCost,
+        inputTokens: inputTokens,
+        outputTokens: outputTokens,
+        isAggregatedParent: true,
+      );
+      _persist();
+      _notify();
+    }
+    return usage;
   }
 
   void failTask(String taskId, String error) {
