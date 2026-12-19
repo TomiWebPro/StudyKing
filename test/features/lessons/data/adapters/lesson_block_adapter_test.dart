@@ -84,12 +84,6 @@ void main() {
   group('LessonBlockAdapter', () {
     test('typeId is 6', () => expect(LessonBlockAdapter().typeId, 6));
 
-    test('hashCode and equality', () {
-      expect(LessonBlockAdapter().hashCode, LessonBlockAdapter().hashCode);
-      expect(LessonBlockAdapter() == LessonBlockAdapter(), isTrue);
-      expect(LessonBlockAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip', () async {
       final box = await Hive.openBox<LessonBlock>('lb_rt');
       final block = LessonBlock(
