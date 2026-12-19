@@ -115,6 +115,37 @@ void main() {
         addTearDown(() => container.dispose());
         expect(container.read(localeProvider), const Locale('es'));
       });
+
+      test('resolvedInitialLocale is null until a language is resolved (#3339)',
+          () {
+        expect(resolvedInitialLocale, isNull);
+        setInitialLanguageCode('es');
+        expect(resolvedInitialLocale, const Locale('es'));
+      });
+
+      test('resolvedInitialLocale sanitises like the provider create (#3339)',
+          () {
+        setInitialLanguageCode('es-MX');
+        expect(resolvedInitialLocale, const Locale('es'));
+        setInitialLanguageCode('fr');
+        expect(resolvedInitialLocale, const Locale('en'));
+      });
+
+      test(
+          'applying resolvedInitialLocale after the provider was created '
+          'updates it (#3339)', () {
+        // The provider is created from the device fallback on the splash
+        // frame; startup resolves the saved language afterwards.
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+        expect(container.read(localeProvider), const Locale('en'));
+
+        setInitialLanguageCode('es');
+        container.read(localeProvider.notifier).state =
+            resolvedInitialLocale!;
+
+        expect(container.read(localeProvider), const Locale('es'));
+      });
     });
 
     group('l10nProvider', () {

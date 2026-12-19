@@ -245,6 +245,20 @@ void setInitialLanguageCode(String code) {
   _initialLanguageCode = code;
 }
 
+/// The locale resolved during startup, sanitised exactly like
+/// [localeProvider]'s create path, or null while no language is resolved
+/// yet (#3339).
+///
+/// [localeProvider] is created on the splash frame, before startup resolves
+/// the persisted language, so its one-shot create() never sees a language
+/// resolved later. The startup owner reads this getter once startup
+/// succeeds and writes the result into [localeProvider].
+Locale? get resolvedInitialLocale {
+  final code = _initialLanguageCode;
+  if (code == null || code.isEmpty) return null;
+  return _resolveSupportedLocale(code, 'initial language');
+}
+
 final _localeLogger = const Logger('localeProvider');
 
 /// Sanitises a persisted language tag at the locale boundary so every
