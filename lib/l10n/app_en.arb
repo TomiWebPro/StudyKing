@@ -8642,6 +8642,18 @@
     "@profileDeleted": {
       "description": "Snackbar message after profile deletion"
     },
+    "restartRequiredTitle": "Restart required",
+    "@restartRequiredTitle": {
+      "description": "Title of the non-dismissible screen shown after the account purge closed local storage"
+    },
+    "restartRequiredBody": "Your account data was deleted. Close and reopen StudyKing to continue.",
+    "@restartRequiredBody": {
+      "description": "Explains why the app must restart after the account purge closed Hive"
+    },
+    "closeApp": "Close app",
+    "@closeApp": {
+      "description": "Button that leaves the app from the restart-required screen"
+    },
     "restoreBackupPassword": "Backup password",
     "backupEncryptionPassword": "Encryption password (optional)",
     "@backupEncryptionPassword": {
