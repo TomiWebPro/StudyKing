@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1038,6 +1039,68 @@ void main() {
           ),
           findsOneWidget,
         );
+      }
+    });
+
+    testWidgets('start button grows with its 2x label instead of clipping it (#3459)',
+        (tester) async {
+      const expectations = {
+        'en': 'Focus for 25 minutes',
+        'es': 'Enfóquese por 25 minutos',
+      };
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      for (final entry in expectations.entries) {
+        // Reset the tree so the next locale starts from the study hub.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          _buildTestApp(
+            // The text scaler sits below MaterialApp: an outer
+            // MediaQuery override is shadowed by the app's own
+            // view-based one.
+            const MediaQuery(
+              data: MediaQueryData(
+                size: Size(360, 800),
+                textScaler: TextScaler.linear(2.0),
+              ),
+              child: FocusTimerScreen(),
+            ),
+            locale: Locale(entry.key),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await _scrollTap(tester, find.byType(Switch));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final label = find.text(entry.value);
+        expect(label, findsOneWidget, reason: 'locale ${entry.key}');
+        await tester.ensureVisible(label);
+        await tester.pump();
+        expect(tester.takeException(), isNull,
+            reason: 'start button overflowed for ${entry.key}');
+
+        // The Text's own render box is clamped to the available height,
+        // so containment of that rect cannot see the clipped lines. The
+        // paragraph's line boxes carry the real painted extent.
+        final paragraph = tester.renderObject<RenderParagraph>(label);
+        final plain = (paragraph.text as TextSpan).toPlainText();
+        final lineBoxes = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: plain.length),
+        );
+        expect(lineBoxes, isNotEmpty);
+        final labelTop = tester.getTopLeft(label).dy;
+        final paintedBottom = lineBoxes
+                .map((box) => box.bottom)
+                .reduce((a, b) => a > b ? a : b) +
+            labelTop;
+        final buttonRect = tester.getRect(
+          find.ancestor(of: label, matching: find.byType(FilledButton)),
+        );
+        expect(paintedBottom, lessThanOrEqualTo(buttonRect.bottom + 0.01),
+            reason: 'label paints below the button for ${entry.key}');
       }
     });
 

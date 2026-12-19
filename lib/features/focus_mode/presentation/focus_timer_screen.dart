@@ -1792,8 +1792,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,
-              height: 56,
               child: FilledButton.icon(
+                // Minimum height only: the button must grow with its
+                // label instead of clipping it at large text scales
+                // (#3459).
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(56),
+                ),
                 onPressed: _starting ? null : _startFocus,
                 icon: const Icon(Icons.play_arrow),
                 label: Text(
