@@ -865,13 +865,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final MentorService? liveMentorService = liveStudentId.isNotEmpty
         ? ref.watch(mentorServiceProvider(liveStudentId))
         : null;
-    // Only hand a mentor that can actually reach the LLM to the
-    // scheduler; without a usable key the proactive nudges must fall
-    // back to their non-LLM checks instead of failing every call.
-    final MentorService? schedulerMentor =
-        liveMentorService != null && liveMentorService.hasApiKey
-            ? liveMentorService
-            : null;
+    // The scheduler's only mentor use is the local wellbeing check, which
+    // needs no LLM. Hand it the live mentor even without a usable key so
+    // keyless students still get late-night/streak/inactivity nudges
+    // (#3343); LLM-backed mentor chat gates itself on `hasApiKey` at its
+    // own call sites.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       // engagementSchedulerProvider owns the single EngagementScheduler:
       // apply settings before init() (init delivers the weekly digest and
@@ -889,7 +887,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         }
       }
       if (liveStudentId.isNotEmpty) {
-        scheduler.updateMentorService(schedulerMentor);
+        scheduler.updateMentorService(liveMentorService);
       }
       if (!_providersInited) {
         _providersInited = true;
