@@ -69,7 +69,7 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   });
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async => Result.success(QuestionEvaluation(questionId: questionId, correctAnswer: ''));
@@ -633,6 +633,44 @@ void main() {
       final adherence = result.data!['planAdherence'] as Map;
       expect(adherence['weeklyMetricsCount'], equals(1));
       expect(adherence['averageAdherence'], greaterThan(0.0));
+    });
+  });
+
+  group('InstrumentationService - shared tracker (#2448)', () {
+    test('a fresh service instance sharing the tracker persists the metric',
+        () async {
+      final changingRepo = _ChangingAccuracyRepository();
+      final tracker = MasteryImprovementTracker();
+      await tracker.init();
+
+      // First session: the tracker only remembers accuracy 0.5.
+      final first = InstrumentationService(
+        repository: changingRepo,
+        improvementTracker: tracker,
+      );
+      await first.init();
+      final firstResult =
+          await first.trackMasteryImprovement('student1', 'topic1');
+      expect(firstResult.isSuccess, isTrue);
+      expect(first.getImprovementHistory('student1').data, isEmpty);
+
+      // Second session builds a fresh service (as the screen does per
+      // session) but reads the same long-lived tracker from the provider,
+      // so the previous state is still there and the change 0.5 -> 0.8 is
+      // persisted instead of silently dropped.
+      final second = InstrumentationService(
+        repository: changingRepo,
+        improvementTracker: tracker,
+      );
+      await second.init();
+      final secondResult =
+          await second.trackMasteryImprovement('student1', 'topic1');
+      expect(secondResult.isSuccess, isTrue);
+
+      final improvements = second.getImprovementHistory('student1').data!;
+      expect(improvements, hasLength(1));
+      expect(improvements.single.previousAccuracy, 0.5);
+      expect(improvements.single.currentAccuracy, 0.8);
     });
   });
 

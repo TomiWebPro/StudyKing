@@ -25,11 +25,15 @@ class FakeLlmService extends LlmService {
   String? capturedFeature;
   ConversationMemory? capturedMemory;
 
-  FakeLlmService({String apiKey = 'fake-key-for-testing'})
-      : super(
+  FakeLlmService({
+    String apiKey = 'fake-key-for-testing',
+    LlmProvider provider = LlmProvider.openRouter,
+    String baseUrl = '',
+  }) : super(
           config: LlmConfiguration(
-            provider: LlmProvider.openRouter,
+            provider: provider,
             apiKey: apiKey,
+            baseUrl: baseUrl,
           ),
         );
 
@@ -44,6 +48,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     chatStreamCalls++;
     if (shouldThrow) throw Exception('Simulated LLM error');
@@ -56,6 +61,36 @@ class FakeLlmService extends LlmService {
       yield chunk;
     }
     streamConsumed = true;
+  }
+
+  /// The screen consumes typed events; wrap [chatStream] so every fake that
+  /// controls the text stream (including subclasses overriding it) keeps
+  /// working unchanged.
+  @override
+  Stream<LlmStreamEvent> chatStreamEvents({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+  }) {
+    return chatStream(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
+    ).map<LlmStreamEvent>((chunk) => LlmStreamContent(chunk));
   }
 }
 

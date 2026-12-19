@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -14,6 +12,7 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/presentation/screens/exam_session_screen.dart';
+import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
@@ -113,6 +112,24 @@ class _ResultFailureQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Fails the first read with a [Result.failure], then succeeds, counting
+/// calls so a test can prove Retry re-ran the read (#1951).
+class _FlakyQuestionRepository extends QuestionRepository {
+  _FlakyQuestionRepository(this._questions);
+
+  final List<Question> _questions;
+  int calls = 0;
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    calls++;
+    if (calls == 1) return Result.failure('load failed');
+    return Result.success(
+      _questions.where((q) => q.subjectId == subjectId).toList(),
+    );
+  }
+}
+
 Question _canvasQuestion({String id = 'q1'}) {
   final now = DateTime(2024, 1, 1);
   return Question(
@@ -164,6 +181,36 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     required String userAnswer,
     DateTime? timestamp,
   }) async {
+    return Result.success(null);
+  }
+}
+
+/// Records the confidence values the screen hands to [recordAttempt], so a
+/// test can assert the persisted attempt carries the student's selection
+/// (#2105).
+class _CapturingMasteryRecorder extends MasteryRecorder {
+  _CapturingMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionRepo: QuestionRepository(),
+  );
+
+  final List<int> recordedConfidences = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    recordedConfidences.add(confidence);
     return Result.success(null);
   }
 }
@@ -438,7 +485,10 @@ Future<void> _answerQuestion(WidgetTester tester, String answer) async {
   await tester.pump();
   await tester.enterText(find.byType(TextField), answer);
   await tester.pump();
-  await tester.tap(find.text('Submit Answer'));
+  final submit = find.text('Submit Answer');
+  await tester.ensureVisible(submit);
+  await tester.pump();
+  await tester.tap(submit);
   await tester.pump();
 }
 
@@ -469,23 +519,6 @@ Future<void> _goNext(WidgetTester tester) async {
 }
 
 void main() {
-  late Directory tempDir;
-  setUpAll(() async {
-    tempDir = Directory.systemTemp.createTempSync('exam_widget_test_');
-    try {
-      Hive.init(tempDir.path);
-    } catch (_) {}
-    try {
-      await Hive.openBox('exam_results');
-    } catch (_) {}
-  });
-  tearDownAll(() async {
-    await Hive.deleteFromDisk();
-    try {
-      tempDir.deleteSync(recursive: true);
-    } catch (_) {}
-  });
-
   group('ExamSessionScreen', () {
     testWidgets('shows loading indicator initially', (tester) async {
       await tester.pumpWidget(_buildTestApp(questions: [
@@ -1219,13 +1252,41 @@ void main() {
       });
 
       group('confidence selector', () {
-        testWidgets('appears after submission', (tester) async {
+        testWidgets('appears before submission so the recorded value is the choice',
+            (tester) async {
           await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion()]));
           await tester.pumpAndSettle();
           await _startExam(tester);
-          await _answerQuestion(tester, 'Answer q1');
 
           expect(find.text('How confident are you?'), findsOneWidget);
+
+          await _answerQuestion(tester, 'Answer q1');
+
+          // The attempt is persisted with the confidence at submit time, so
+          // the selector is not offered afterwards where changes could not
+          // reach the recorded attempt.
+          expect(find.text('How confident are you?'), findsNothing);
+        });
+
+        testWidgets('recorder receives the confidence picked before submitting (#2105)',
+            (tester) async {
+          final recorder = _CapturingMasteryRecorder();
+          await tester.pumpWidget(_buildTestApp(
+            questions: [_typedQuestion()],
+            masteryRecorder: recorder,
+          ));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+
+          final selector = find.byType(ConfidenceSelector);
+          await tester.ensureVisible(selector);
+          await tester.pump();
+          await tester.tap(find.descendant(of: selector, matching: find.text('5')));
+          await tester.pump();
+
+          await _answerQuestion(tester, 'Answer q1');
+
+          expect(recorder.recordedConfidences, [5]);
         });
       });
 
@@ -1281,6 +1342,37 @@ void main() {
           expect(find.text('Unknown error'), findsOneWidget);
           expect(find.text('An error occurred. Please try again.'), findsOneWidget);
           expect(find.text('No Questions Available'), findsNothing);
+        });
+
+        // #1951: a failed read must offer retry, and retrying must re-run
+        // the read instead of leaving the upload hint behind.
+        testWidgets('failed read offers retry that reloads the questions (#1951)',
+            (tester) async {
+          final questions = [_typedQuestion(id: 'q1')];
+          final repo = _FlakyQuestionRepository(questions);
+          await tester.pumpWidget(_buildTestApp(
+            questions: questions,
+            questionRepository: repo,
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Unknown error'), findsOneWidget);
+
+          // Dismiss the dialog: the config behind it must offer retry,
+          // not the "no questions" upload hint.
+          await tester.tap(find.widgetWithText(TextButton, 'OK'));
+          await tester.pumpAndSettle();
+          expect(find.text('Retry'), findsOneWidget);
+          expect(find.text('Upload Materials'), findsNothing);
+
+          await tester.tap(find.text('Retry'));
+          await tester.pumpAndSettle();
+
+          expect(repo.calls, 2);
+          expect(find.text('Retry'), findsNothing);
+          expect(find.text('Exam Configuration'), findsOneWidget);
         });
       });
 

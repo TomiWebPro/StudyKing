@@ -79,6 +79,7 @@ void main() {
           PendingActionType.schedule,
           PendingActionType.reschedule,
           PendingActionType.planAdjustment,
+          PendingActionType.createPlan,
         ]);
       });
     });

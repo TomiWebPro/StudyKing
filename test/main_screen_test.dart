@@ -177,6 +177,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'Mock response';
   }
@@ -279,7 +280,8 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
   int saveSessionCalls = 0;
 
   @override
-  Future<Result<List<TutorSession>>> getActiveSessions() async {
+  Future<Result<List<TutorSession>>> getActiveSessions(
+      String studentId) async {
     return Result.success([session]);
   }
 
@@ -376,7 +378,8 @@ Widget _buildTestApp({
       ),
       mentorModelIdProvider.overrideWithValue('test-model'),
       settingsProvider.overrideWith(
-        (ref) => SettingsController(settingsRepository ?? SettingsRepository()),
+        (ref) =>
+            SettingsController(settingsRepository ?? _FakeSettingsRepository()),
       ),
     ],
     child: MaterialApp(
@@ -992,7 +995,7 @@ void main() {
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
             ],
             child: StudyKingApp(
@@ -1054,7 +1057,7 @@ void main() {
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
             ],
             child: StudyKingApp(
