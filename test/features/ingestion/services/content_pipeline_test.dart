@@ -3209,10 +3209,16 @@ void main() {
     void expectSurfacedExtractionFailure(Result<Source> result) {
       expect(result.isSuccess, isTrue);
       expect(result.data!.topicId, isEmpty);
-      expect(result.data!.errorMessage, contains('Topic extraction'));
+      // The extraction-meta marker is the logic contract; the student-visible
+      // message is localized (en here), never a hardcoded literal.
       expect(
         result.data!.extractionMeta,
         contains('syllabusTopicExtractionFailed'),
+      );
+      expect(
+        result.data!.errorMessage,
+        contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorSyllabusTopicExtractionFailed),
       );
     }
 
@@ -3259,7 +3265,11 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(topicRepo.stored, isEmpty);
       expect(result.data!.topicId, isEmpty);
-      expect(result.data!.errorMessage, isNot(contains('Topic extraction')));
+      expect(
+        result.data!.errorMessage,
+        isNot(contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorSyllabusTopicExtractionFailed)),
+      );
       expect(
         result.data!.extractionMeta,
         isNot(contains('syllabusTopicExtractionFailed')),

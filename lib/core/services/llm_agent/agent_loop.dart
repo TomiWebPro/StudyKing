@@ -652,6 +652,11 @@ class AgentLoop {
 
   /// Start offset of the currently open triple-backtick fence in [text], or
   /// null when every fence is closed (simple fence parity).
+  ///
+  /// Deliberately raw-text parity: a lone ``` inside an ARGUMENTS JSON string
+  /// also leaves an odd count and fails the turn closed. Do not loosen this to
+  /// ignore backticks inside JSON strings - the conservative rejection is
+  /// intentional (#2212), covered by the odd-fence-in-arguments test.
   static int? _unclosedFenceStart(String text) {
     int? openAt;
     for (final match in RegExp(r'```').allMatches(text)) {

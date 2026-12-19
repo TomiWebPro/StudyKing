@@ -691,6 +691,31 @@ void main() {
       expect(response.content, isNot(contains('ARGUMENTS')));
     });
 
+    test('run: odd fence in ARGUMENTS payload fails closed', () async {
+      // Architect acceptance for #2212 (text-scraped-tool-call CONVERGE):
+      // fence parity is raw text, so one ``` inside an ARGUMENTS string leaves
+      // an odd count. With another line-anchored TOOL_CALL after it the turn
+      // must deliberately fail closed - neither call executes and no marker
+      // text leaks - rather than "fixing" the heuristic by loosening parity.
+      const scripted = 'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "fences ``` in prose"}\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"}';
+      final fakeLlm = _FakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Find physics questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(response.error, isNotNull);
+      expect(response.content, isNot(contains('TOOL_CALL')));
+      expect(response.content, isNot(contains('ARGUMENTS')));
+    });
+
     test('run: closed fence after a TOOL_CALL is still an illustration',
         () async {
       // Guard the #2212 holdback: once the fence closes the marker is a

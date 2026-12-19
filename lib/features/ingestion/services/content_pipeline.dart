@@ -738,7 +738,7 @@ class ContentPipeline {
             updated,
             'syllabusTopicExtractionFailed',
             topicsResult.error ?? true,
-            'Topic extraction from the syllabus failed; no topics were created.',
+            _l10n.pipelineErrorSyllabusTopicExtractionFailed,
           );
           if (recorded.isFailure) {
             return Result.failure(recorded.error);
