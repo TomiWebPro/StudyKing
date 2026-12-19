@@ -1308,6 +1308,19 @@
   "@deleteSubjectConfirmation": {
     "description": "Confirmation text for subject deletion"
   },
+  "deleteSubjectDependents": "Delete this subject?\n\nContent to delete - topics: {topics}, lessons: {lessons}, questions: {questions}, sources: {sources}, mastery records: {masteryStates}\n\nHistory kept without the subject link - sessions: {sessions}, attempts: {attempts}",
+  "@deleteSubjectDependents": {
+    "description": "Confirmation text for subject deletion when dependent rows exist",
+    "placeholders": {
+      "topics": {"type": "int"},
+      "lessons": {"type": "int"},
+      "questions": {"type": "int"},
+      "sources": {"type": "int"},
+      "masteryStates": {"type": "int"},
+      "sessions": {"type": "int"},
+      "attempts": {"type": "int"}
+    }
+  },
   "sessionDetails": "Session Details",
   "@sessionDetails": {
     "description": "Title for session details dialog"
@@ -1509,6 +1522,18 @@
   "pieChart": "Pie Chart",
   "@pieChart": {
     "description": "Pie chart type option"
+  },
+  "tableChart": "Table",
+  "@tableChart": {
+    "description": "Table chart title fallback"
+  },
+  "flowchart": "Flowchart",
+  "@flowchart": {
+    "description": "Flowchart diagram title fallback"
+  },
+  "noData": "No data",
+  "@noData": {
+    "description": "Empty state for a chart with no data points"
   },
   "llmValidation": "LLM Validation",
   "@llmValidation": {
@@ -2727,6 +2752,10 @@
   "blockTypeSummary": "Summary",
   "@blockTypeSummary": {
     "description": "Label for summary block type"
+  },
+  "blockTypeText": "Text",
+  "@blockTypeText": {
+    "description": "Label for text block type"
   },
   "blockTypeVisual": "Visual",
   "@blockTypeVisual": {
@@ -5236,6 +5265,10 @@
       }
     }
   },
+  "hoursUnit": "h",
+  "@hoursUnit": {
+    "description": "Short hours unit suffix, painted smaller than the KPI number"
+  },
   "tokensLabel": "{count} tokens",
   "@tokensLabel": {
     "description": "Token count label with formatted number",
@@ -5424,6 +5457,10 @@
   "failedToLoadSubjects": "Failed to load subjects",
   "@failedToLoadSubjects": {
     "description": "Error message when subjects fail to load"
+  },
+  "loadingSubjects": "Loading subjects...",
+  "@loadingSubjects": {
+    "description": "Hint shown in the subject selector slot while the subjects list is still loading"
   },
   "insufficientAttemptsForWeakAreas": "Need at least {minAttempts} attempted questions for {subjectName} to identify weak areas",
   "@insufficientAttemptsForWeakAreas": {
@@ -7971,9 +8008,9 @@
        "topicNames": { "type": "String" }
      }
    },
-   "inlinePracticeSubtitle": "Practice directly in focus mode — timer keeps running",
+   "inlinePracticeSubtitle": "Practice directly in focus mode — no timer during practice",
    "@inlinePracticeSubtitle": {
-     "description": "Subtitle for inline practice option in focus mode"
+     "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
     "fullPracticeSubtitle": "Navigate to full practice session screen",
     "@fullPracticeSubtitle": {
@@ -8763,7 +8800,7 @@
   "@providerChangedTitle": {
     "description": "AlertDialog title when switching AI provider"
   },
-  "providerChangedBody": "Changing the provider will clear the selected model. You'll need to select a new model.",
+  "providerChangedBody": "Changing the provider clears the selected model and switches the API key to the one saved for the new provider.",
   "@providerChangedBody": {
     "description": "AlertDialog body when changing AI provider"
   },
@@ -8858,6 +8895,22 @@
   "masteryProgress": "Mastery progress",
   "@masteryProgress": {
     "description": "Label for the mastery progress percentage"
+  },
+  "lessonsRange": "~{min}-{max} lessons",
+  "@lessonsRange": {
+    "description": "Estimated lessons remaining as a range from pace uncertainty",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "lessonPaceAssumed": "Assuming a typical pace - practice more for a personal estimate",
+  "@lessonPaceAssumed": {
+    "description": "Label shown when the question pace is an assumption (new learner or sparse data)"
   },
   "activeStudyPlan": "Active study plan",
   "@activeStudyPlan": {
@@ -9118,6 +9171,10 @@
   "@pipelineErrorCancelled": {
     "description": "Content pipeline error: the student cancelled the run"
   },
+  "pipelineErrorSyllabusTopicExtractionFailed": "Topic extraction from the syllabus failed; no topics were created.",
+  "@pipelineErrorSyllabusTopicExtractionFailed": {
+    "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
+  },
   "cancelling": "Cancelling...",
   "@cancelling": {
     "description": "Button label while a cancelled upload waits for its run to end"
@@ -9247,6 +9304,10 @@
   "prepTryNow": "Try now",
   "@prepTryNow": {
     "description": "Button that asks the prep queue to run a deferred job immediately"
+  },
+  "prepTryNowFailed": "Couldn't start this task — it will retry automatically",
+  "@prepTryNowFailed": {
+    "description": "Snackbar shown when trying to run a queued prep job now fails unexpectedly"
   },
   "tokenAllocation": "Token allocation",
   "@tokenAllocation": {
@@ -9525,5 +9586,55 @@
   "transcriptionDownloadTimeout": "Timed out downloading the audio. Try again, or download the file locally and import it.",
   "@transcriptionDownloadTimeout": {
     "description": "Error when downloading audio from a URL stalls"
+  },
+  "mentorCheckinFrequency": "Mentor check-in frequency",
+  "@mentorCheckinFrequency": {
+    "description": "Settings tile for how often the proactive mentor wellbeing check runs"
+  },
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Off} =1{Every day} other{Every {count} days}}",
+  "@mentorCheckinFrequencyDaysValue": {
+    "description": "Mentor check-in cadence value; 0 disables the check",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "resetLocalData": "Reset local data",
+  "@resetLocalData": {
+    "description": "Button on the startup error screen that deletes unusable local data after confirmation"
+  },
+  "resetLocalDataTitle": "Reset local data?",
+  "@resetLocalDataTitle": {
+    "description": "Title of the destructive confirmation dialog shown when the storage key is permanently unusable"
+  },
+  "resetLocalDataBody": "This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.",
+  "@resetLocalDataBody": {
+    "description": "Explanation in the destructive reset confirmation dialog"
+  },
+  "resetLocalDataTypeToConfirm": "Type {word} to confirm.",
+  "@resetLocalDataTypeToConfirm": {
+    "description": "Instruction above the confirmation text field",
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
+  "resetLocalDataConfirmWord": "RESET",
+  "@resetLocalDataConfirmWord": {
+    "description": "Exact word the user must type to enable the destructive reset action"
+  },
+  "resetLocalDataFailed": "Could not reset local data. Try again or restart the app.",
+  "@resetLocalDataFailed": {
+    "description": "Shown on the startup error screen when the confirmed local-data reset fails or times out"
+  },
+  "localDataResetRestoreHint": "Local data was reset. You can restore a backup if you have one.",
+  "@localDataResetRestoreHint": {
+    "description": "Snackbar shown after a reset-initiated startup succeeds"
+  },
+  "restoreBackup": "Restore backup",
+  "@restoreBackup": {
+    "description": "Action label that opens the backup import"
   }
 }

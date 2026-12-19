@@ -171,7 +171,9 @@ class TranscriptionExtractor {
     required String rawContent,
     required String? sourceUrl,
   }) async {
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
 
     if (effectiveUrl.startsWith('file://')) {
       return _transcribeFile(effectiveUrl.substring(7));
@@ -195,7 +197,9 @@ class TranscriptionExtractor {
     required String rawContent,
     required String? sourceUrl,
   }) async {
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
 
     if (isYouTubeUrl(effectiveUrl)) {
       return _transcribeYouTube(effectiveUrl);

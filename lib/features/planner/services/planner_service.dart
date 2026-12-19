@@ -748,7 +748,13 @@ class PlannerService {
       );
 
       await roadmapRepo.init();
-      await roadmapRepo.saveRoadmap(roadmap);
+      final saveResult = await roadmapRepo.saveRoadmap(roadmap);
+      if (saveResult.isFailure) {
+        // A failed write is not a created roadmap (#517): the UI would
+        // claim success while the roadmap was never persisted.
+        _logger.w('Failed to save created roadmap', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(roadmap);
     } catch (e) {
       _logger.w('createRoadmap failed', e);
@@ -921,7 +927,13 @@ class PlannerService {
         plannedVsActual: plannedVsActual.isNotEmpty ? plannedVsActual : null,
       );
 
-      await roadmapRepo.saveRoadmap(updated);
+      final saveResult = await roadmapRepo.saveRoadmap(updated);
+      if (saveResult.isFailure) {
+        // A failed write must not look like a completed milestone toggle
+        // (#517).
+        _logger.w('Failed to save milestone completion', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(updated);
     } catch (e) {
       _logger.w('toggleMilestoneCompletion failed', e);
@@ -1428,6 +1440,8 @@ class PlannerService {
       // Persist as cancelled, not completed (#2288): completed sessions
       // are credited in today's stats/history, so a cancelled lesson
       // must record completed:false with SessionStatus.cancelled.
+      // The canonical streak rule (#351) excludes cancelled sessions
+      // by status, so it does not rely on the legacy `completed` flag.
       final cancelled = result.data!.copyWith(
         completed: false,
         status: SessionStatus.cancelled,
@@ -1650,7 +1664,8 @@ class PlannerService {
           continue;
         }
         // Dismissed lessons did not happen (#2288): persist cancelled
-        // with completed:false, never completed:true.
+        // with completed:false, never completed:true. The canonical
+        // streak rule (#351) excludes cancelled sessions by status.
         final dismissed = session.copyWith(
           completed: false,
           status: SessionStatus.cancelled,

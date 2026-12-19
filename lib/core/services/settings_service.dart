@@ -36,6 +36,11 @@ class SettingsService {
     }
   }
 
+  /// Settings-box key holding the ISO timestamp of the last mentor
+  /// wellbeing check attempt. Persisted so the check-in cadence survives
+  /// restarts instead of re-running on every daily tick.
+  static const String mentorLastCheckinKey = 'mentor_last_checkin';
+
   static int getMentorCheckinFrequency() {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 1;
     try {
@@ -44,6 +49,53 @@ class SettingsService {
     } catch (e) {
       _logger.w('getMentorCheckinFrequency failed, defaulting to 1', e);
       return 1;
+    }
+  }
+
+  /// Persists the mentor check-in frequency in days (0 disables it).
+  /// Returns false when the settings box is unavailable or the write fails.
+  static Future<bool> setMentorCheckinFrequency(int days) async {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return false;
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put('mentorCheckinFrequencyDays', days);
+      return true;
+    } catch (e) {
+      _logger.w('setMentorCheckinFrequency failed', e);
+      return false;
+    }
+  }
+
+  /// The last mentor wellbeing check attempt, or null when it never ran or
+  /// the stored value is unreadable.
+  static DateTime? getMentorLastCheckin() {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return null;
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      final raw = box.get(mentorLastCheckinKey);
+      if (raw is! String) return null;
+      final parsed = DateTime.tryParse(raw);
+      if (parsed == null) {
+        _logger.w('Unparsable mentor_last_checkin value: $raw');
+      }
+      return parsed;
+    } catch (e) {
+      _logger.w('getMentorLastCheckin failed', e);
+      return null;
+    }
+  }
+
+  /// Records [at] as the last mentor check attempt. Returns false when the
+  /// settings box is unavailable or the write fails.
+  static Future<bool> setMentorLastCheckin(DateTime at) async {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return false;
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put(mentorLastCheckinKey, at.toIso8601String());
+      return true;
+    } catch (e) {
+      _logger.w('setMentorLastCheckin failed', e);
+      return false;
     }
   }
 

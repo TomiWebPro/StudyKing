@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -331,6 +332,12 @@ void main() {
 
       final remainingLessons = (await service.getScheduledLessons()).data!;
       expect(remainingLessons.where((l) => l.status == SessionStatus.planned), isEmpty);
+
+      // #351: cancellation persists an explicit cancelled status so
+      // the canonical streak rule can exclude it (the completed bool
+      // alone must not mark it as study).
+      final stored = (await service.getSession(lessons.first.id)).data;
+      expect(stored?.status, SessionStatus.cancelled);
     });
 
     test('returns false when session does not exist', () async {
@@ -737,6 +744,14 @@ void main() {
         adherenceRepo: fakeAdherenceRepo,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
       );
+      // Accepting a pending schedule re-validates its topic before booking.
+      topicRepo.addTopic(Topic(
+        id: 'topic-1',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
       pendingActionRepo.addAction(PendingActionModel(
         id: 'action-partial',
         studentId: 'test-student',
@@ -1149,12 +1164,15 @@ void main() {
       await service.dismissAllMissed();
       final missed = (await service.getMissedLessons()).data!;
       expect(missed.where((m) => m.topicId == 'dismiss-topic'), isEmpty);
-      // #2288: dismissing a missed lesson records a cancellation, never
-      // a completion, so it cannot inflate today's completed count.
+      // #351: dismissal persists an explicit cancelled status.
+      // #2288: it records a cancellation, never a completion, so it
+      // cannot inflate today's completed count.
       final stored = (await sessionRepo.getAll()).data!
-          .singleWhere((s) => s.topicId == 'dismiss-topic');
-      expect(stored.status, SessionStatus.cancelled);
-      expect(stored.completed, isFalse);
+          .where((s) => s.topicId == 'dismiss-topic')
+          .toList();
+      expect(stored, hasLength(1));
+      expect(stored.single.status, SessionStatus.cancelled);
+      expect(stored.single.completed, isFalse);
     });
 
     test('completes when no missed lessons', () async {

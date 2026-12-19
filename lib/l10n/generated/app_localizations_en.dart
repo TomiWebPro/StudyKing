@@ -1128,6 +1128,19 @@ class AppLocalizationsEn extends AppLocalizations {
       'Are you sure you want to delete this subject? This will also delete all associated lessons and questions.';
 
   @override
+  String deleteSubjectDependents(
+    int topics,
+    int lessons,
+    int questions,
+    int sources,
+    int masteryStates,
+    int sessions,
+    int attempts,
+  ) {
+    return 'Delete this subject?\n\nContent to delete - topics: $topics, lessons: $lessons, questions: $questions, sources: $sources, mastery records: $masteryStates\n\nHistory kept without the subject link - sessions: $sessions, attempts: $attempts';
+  }
+
+  @override
   String get sessionDetails => 'Session Details';
 
   @override
@@ -1279,6 +1292,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pieChart => 'Pie Chart';
+
+  @override
+  String get tableChart => 'Table';
+
+  @override
+  String get flowchart => 'Flowchart';
+
+  @override
+  String get noData => 'No data';
 
   @override
   String get llmValidation => 'LLM Validation';
@@ -2172,6 +2194,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get blockTypeSummary => 'Summary';
+
+  @override
+  String get blockTypeText => 'Text';
 
   @override
   String get blockTypeVisual => 'Visual';
@@ -4032,6 +4057,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get hoursUnit => 'h';
+
+  @override
   String tokensLabel(String count) {
     return '$count tokens';
   }
@@ -4166,6 +4194,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get failedToLoadSubjects => 'Failed to load subjects';
+
+  @override
+  String get loadingSubjects => 'Loading subjects...';
 
   @override
   String insufficientAttemptsForWeakAreas(String subjectName, int minAttempts) {
@@ -6130,7 +6161,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get inlinePracticeSubtitle =>
-      'Practice directly in focus mode — timer keeps running';
+      'Practice directly in focus mode — no timer during practice';
 
   @override
   String get fullPracticeSubtitle => 'Navigate to full practice session screen';
@@ -6774,7 +6805,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get providerChangedBody =>
-      'Changing the provider will clear the selected model. You\'ll need to select a new model.';
+      'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.';
 
   @override
   String get practiceQuestions => 'Practice Questions';
@@ -6855,6 +6886,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get masteryProgress => 'Mastery progress';
+
+  @override
+  String lessonsRange(int min, int max) {
+    return '~$min-$max lessons';
+  }
+
+  @override
+  String get lessonPaceAssumed =>
+      'Assuming a typical pace - practice more for a personal estimate';
 
   @override
   String get activeStudyPlan => 'Active study plan';
@@ -7065,6 +7105,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pipelineErrorCancelled => 'Processing was cancelled.';
 
   @override
+  String get pipelineErrorSyllabusTopicExtractionFailed =>
+      'Topic extraction from the syllabus failed; no topics were created.';
+
+  @override
   String get cancelling => 'Cancelling...';
 
   @override
@@ -7168,6 +7212,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get prepTryNow => 'Try now';
+
+  @override
+  String get prepTryNowFailed =>
+      'Couldn\'t start this task — it will retry automatically';
 
   @override
   String get tokenAllocation => 'Token allocation';
@@ -7408,4 +7456,48 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get transcriptionDownloadTimeout =>
       'Timed out downloading the audio. Try again, or download the file locally and import it.';
+
+  @override
+  String get mentorCheckinFrequency => 'Mentor check-in frequency';
+
+  @override
+  String mentorCheckinFrequencyDaysValue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Every $count days',
+      one: 'Every day',
+      zero: 'Off',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get resetLocalData => 'Reset local data';
+
+  @override
+  String get resetLocalDataTitle => 'Reset local data?';
+
+  @override
+  String get resetLocalDataBody =>
+      'This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.';
+
+  @override
+  String resetLocalDataTypeToConfirm(String word) {
+    return 'Type $word to confirm.';
+  }
+
+  @override
+  String get resetLocalDataConfirmWord => 'RESET';
+
+  @override
+  String get resetLocalDataFailed =>
+      'Could not reset local data. Try again or restart the app.';
+
+  @override
+  String get localDataResetRestoreHint =>
+      'Local data was reset. You can restore a backup if you have one.';
+
+  @override
+  String get restoreBackup => 'Restore backup';
 }
