@@ -687,9 +687,13 @@ class FakeProgressTracker {
 /// LLM; manager tests only need the structured outcome.
 class FakeConversationIntentResolver implements ConversationIntentResolver {
   final List<ConversationIntentDecision> _studentDecisions = [];
+  final List<ConversationIntentDecision> _tutorReplyDecisions = [];
 
   /// Every student message classified, in call order.
   final List<String> studentMessages = [];
+
+  /// Every tutor reply classified, in call order.
+  final List<String> tutorReplies = [];
 
   /// Every `previousTutorReply` passed to [classifyStudentMessage], in call
   /// order (null entries included), so tests can prove the folded reply was
@@ -697,6 +701,7 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
   final List<String?> previousTutorReplies = [];
 
   int studentCallCount = 0;
+  int tutorReplyCallCount = 0;
   ConversationPhase? lastPhase;
   String? lastPendingExerciseQuestion;
 
@@ -704,9 +709,20 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
   /// decision, exercising the manager's defensive catch (#2792).
   bool throwOnStudentMessage = false;
 
+  /// When true, [classifyTutorReply] throws instead of returning a decision.
+  bool throwOnTutorReply = false;
+
+  /// Number of upcoming [classifyTutorReply] calls that return a failure
+  /// instead of a decision (#3473); decrements on each failed call.
+  int failTutorReplyTimes = 0;
+
   /// Queues the decision the next student-message classification returns.
   void scriptStudent(ConversationIntentDecision decision) =>
       _studentDecisions.add(decision);
+
+  /// Queues the decision the next tutor-reply classification returns.
+  void scriptTutorReply(ConversationIntentDecision decision) =>
+      _tutorReplyDecisions.add(decision);
 
   @override
   Future<Result<ConversationIntentDecision>> classifyStudentMessage({
@@ -728,6 +744,27 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
       _studentDecisions.isEmpty
           ? ConversationIntentDecision.none
           : _studentDecisions.removeAt(0),
+    );
+  }
+
+  @override
+  Future<Result<ConversationIntentDecision>> classifyTutorReply({
+    required String reply,
+    String localeName = 'en',
+  }) async {
+    tutorReplyCallCount++;
+    tutorReplies.add(reply);
+    if (failTutorReplyTimes > 0) {
+      failTutorReplyTimes--;
+      return Result.failure('Simulated tutor reply intent failure');
+    }
+    if (throwOnTutorReply) {
+      throw StateError('tutor reply intent classification failed');
+    }
+    return Result.success(
+      _tutorReplyDecisions.isEmpty
+          ? ConversationIntentDecision.none
+          : _tutorReplyDecisions.removeAt(0),
     );
   }
 }

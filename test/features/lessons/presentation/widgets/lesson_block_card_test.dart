@@ -1,3 +1,6 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
+import '../../../../helpers/model_grader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -12,7 +15,7 @@ void main() {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
-      home: Scaffold(body: widget),
+      home: ProviderScope(overrides: [llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader())], child: Scaffold(body: widget)),
     );
   }
 

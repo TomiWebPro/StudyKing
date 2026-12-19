@@ -699,6 +699,35 @@ void main() {
         expect(manager.evaluatedExercises, isEmpty);
       });
 
+      test('a failed folded judgement is re-classified exactly once (#3473)',
+          () async {
+        await manager.sendMessage('Hello').toList();
+
+        // The folded student-intent call fails: the reply judgement is not a
+        // confident no-match and must not be dropped.
+        intentResolver.throwOnStudentMessage = true;
+        await manager.sendMessage('failed turn').toList();
+        intentResolver.throwOnStudentMessage = false;
+
+        intentResolver.scriptTutorReply(
+            decided(ConversationIntent.posesExercise));
+        await manager.sendMessage('Next').toList();
+
+        // One bounded retry through the dedicated reply classification, then
+        // the confirmed exercise is captured and the answer graded against it
+        // instead of losing mastery.
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Mock tutor response'),
+          hasLength(1),
+        );
+        expect(
+          exerciseEvaluator.recordedQuestions,
+          equals(['Mock tutor response']),
+        );
+        expect(manager.evaluatedExercises, hasLength(1));
+      });
+
       test('yields stream chunks to the caller', () async {
         final chunks = await manager.sendMessage('Hello').toList();
 
@@ -2586,6 +2615,93 @@ void main() {
 
         expect(manager.phase, equals(ConversationPhase.teaching));
         expect(manager.capturedExerciseQuestion, equals(''));
+      });
+    });
+
+    group('failed tutor-reply classification defers one re-classification (#3473)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('grades the next answer when the deferred reply is confirmed as an exercise',
+          () async {
+        llmService.streamResponse = 'Solve this: what is 3 + 4?';
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        // The folded judgement fails: a failed resolution is not "no
+        // exercise", so nothing is captured yet but the reply is kept.
+        intentResolver.throwOnStudentMessage = true;
+        await manager.sendMessage('hmm, not sure').toList();
+        intentResolver.throwOnStudentMessage = false;
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+
+        llmService.streamResponse = 'Go ahead and answer when ready.';
+        intentResolver
+            .scriptTutorReply(decided(ConversationIntent.posesExercise));
+        await manager.sendMessage('7').toList();
+
+        // The deferred reply was re-classified once and the answer graded
+        // against it instead of silently dropping mastery.
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Solve this: what is 3 + 4?'),
+          hasLength(1),
+        );
+        expect(exerciseEvaluator.recordedQuestions,
+            equals(['Solve this: what is 3 + 4?']));
+        expect(manager.evaluatedExercises, hasLength(1));
+      });
+
+      test('drops the deferred reply after a second failure (bounded, never guessed)',
+          () async {
+        llmService.streamResponse = 'Solve this: what is 3 + 4?';
+
+        await manager.sendMessage('Teach me fractions').toList();
+        intentResolver.throwOnStudentMessage = true;
+        await manager.sendMessage('hmm, not sure').toList();
+        intentResolver.throwOnStudentMessage = false;
+
+        // The one bounded retry also fails: the candidate is cleared and the
+        // message is not graded.
+        intentResolver.failTutorReplyTimes = 1;
+        llmService.streamResponse = 'Take your time.';
+        await manager.sendMessage('7').toList();
+
+        expect(exerciseEvaluator.recordedQuestions, isEmpty);
+        expect(manager.evaluatedExercises, isEmpty);
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Solve this: what is 3 + 4?'),
+          hasLength(1),
+        );
+
+        // No third attempt on later turns.
+        await manager.sendMessage('Hello').toList();
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Solve this: what is 3 + 4?'),
+          hasLength(1),
+        );
+      });
+
+      test('does not promote when the re-classification resolves to no exercise',
+          () async {
+        llmService.streamResponse = 'Solve this: what is 3 + 4?';
+
+        await manager.sendMessage('Teach me fractions').toList();
+        intentResolver.throwOnStudentMessage = true;
+        await manager.sendMessage('hmm, not sure').toList();
+        intentResolver.throwOnStudentMessage = false;
+
+        intentResolver.scriptTutorReply(ConversationIntentDecision.none);
+        await manager.sendMessage('7').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(exerciseEvaluator.recordedQuestions, isEmpty);
+        expect(manager.evaluatedExercises, isEmpty);
       });
     });
 

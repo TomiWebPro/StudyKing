@@ -3,7 +3,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
@@ -227,6 +226,14 @@ class ConversationManager {
   /// turn. Cleared when consumed or when the reply was captured directly.
   String? _previousTutorReply;
 
+  /// Tutor reply whose exercise classification failed, kept for exactly one
+  /// re-classification on the student's next turn (#3473). A failed
+  /// resolution is not the same as "does not pose an exercise": dropping it
+  /// silently skipped exercise capture and grading - and with them the
+  /// mastery / SM-2 write-through - for the rest of the lesson. At most one
+  /// reply is kept: a newer reply replaces it and any resolution clears it.
+  String? _unclassifiedTutorReply;
+
   /// Pre-stream markers for the last started turn (#2251). Kept while its
   /// reply stream is failing so a retry of the same message is idempotent;
   /// cleared once the turn completes.
@@ -277,6 +284,7 @@ class ConversationManager {
         _agentLoop = agentLoop,
         _intentResolver = intentResolver ??
             LlmConversationIntentResolver(
+              syllabusTitles: availableSyllabi.map((g) => g.subjectTitle).toList(),
               llmService: llmService,
               // Intent classification is cheap structured judgement, not
               // tutoring: it runs on the classification model (#3471) so a
@@ -329,8 +337,9 @@ class ConversationManager {
   Future<void> initialize() async {
     phase = ConversationPhase.greeting;
     // A manager reused for a fresh lesson must not judge the old lesson's
-    // last reply (#3471).
+    // last reply (#3471) or revive its deferred retry (#3473).
     _previousTutorReply = null;
+    _unclassifiedTutorReply = null;
     await _loadPersistedMessages();
   }
 
@@ -418,28 +427,6 @@ class ConversationManager {
       content,
       availableTitles: _availableSyllabi.map((g) => g.subjectTitle).toList(),
     );
-    if (switchResult.matched) {
-      { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-      final l10n = lookupAppLocalizations(Locale(localeName));
-      if (switchResult.syllabusTitle == null) {
-        _currentSyllabusId = null;
-        _currentSyllabusTitle = null;
-        { final memResult = await _memory.addAssistantMessage(l10n.tutorSyllabusSwitchedAll); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-        yield l10n.tutorSyllabusSwitchedAll;
-      } else {
-        final goal = _availableSyllabi.firstWhere(
-          (g) => g.subjectTitle.normalized == switchResult.syllabusTitle!.normalized,
-          orElse: () => SyllabusGoal(subjectId: '', subjectTitle: switchResult.syllabusTitle!),
-        );
-        _currentSyllabusId = goal.subjectId;
-        _currentSyllabusTitle = goal.subjectTitle;
-        final ack = l10n.tutorSyllabusSwitched(goal.subjectTitle);
-        { final memResult = await _memory.addAssistantMessage(ack); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-        yield ack;
-      }
-      return;
-    }
-
     // Turn markers for #2251. A retry after a failed reply stream re-sends
     // the same student message; keying idempotence to the turn itself (not
     // to a caller-supplied flag) keeps the message persisted and the
@@ -461,6 +448,10 @@ class ConversationManager {
       // evaluation of the same answer, and double phase/counter updates.
       paceFeedback = turn.paceFeedback;
     } else {
+      // #3473: resolve a previous reply whose exercise classification failed
+      // before deciding how this turn is handled, so a confirmed exercise is
+      // captured and this message is graded instead of being treated as chat.
+      await _resolveDeferredTutorReply();
       if (!turn.messagePersisted) {
         final memResult = await _memory.addUserMessage(content);
         if (memResult.isFailure) {
@@ -477,10 +468,44 @@ class ConversationManager {
       // architect marker keyword-intent-conversation-phase). A failed or
       // unavailable decision is no-match: the message flows on untouched and
       // nothing is guessed.
-      final studentIntent = await _classifyStudentMessage(content);
-      // Applied before the phase branches so this message is graded as the
-      // answer when the previous reply posed the exercise.
-      _applyPreviousReplyIntents(studentIntent);
+      final ({ConversationIntentDecision decision, bool resolved})
+          studentIntentResult;
+      if (switchResult.matched) {
+        studentIntentResult = (
+          decision: ConversationIntentDecision({}, syllabusIndex: switchResult.syllabusTitle == null
+              ? -1 : _availableSyllabi.indexWhere((g) => g.subjectTitle == switchResult.syllabusTitle)),
+          resolved: true,
+        );
+      } else {
+        studentIntentResult = await _classifyStudentMessage(content);
+        // Applied before the phase branches so this message is graded as the
+        // answer when the previous reply posed the exercise.
+        _applyPreviousReplyIntents(
+          studentIntentResult.decision,
+          resolved: studentIntentResult.resolved,
+        );
+      }
+      final studentIntent = studentIntentResult.decision;
+      final target = studentIntent.syllabusIndex;
+      if (!studentIntent.ambiguous && target != null && target >= -1 && target < _availableSyllabi.length) {
+        final l10n = lookupAppLocalizations(Locale(localeName));
+        if (target == -1) {
+          _currentSyllabusId = null;
+          _currentSyllabusTitle = null;
+          { final memResult = await _memory.addAssistantMessage(l10n.tutorSyllabusSwitchedAll); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+          yield l10n.tutorSyllabusSwitchedAll;
+        } else {
+          final goal = _availableSyllabi[target];
+          _currentSyllabusId = goal.subjectId;
+          _currentSyllabusTitle = goal.subjectTitle;
+          final ack = l10n.tutorSyllabusSwitched(goal.subjectTitle);
+          { final memResult = await _memory.addAssistantMessage(ack); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+          yield ack;
+        }
+        _unfinishedTurn = null;
+        return;
+      }
+
       // Captured before any evaluation below mutates [phase] (#862): a turn
       // that STARTED in the exercise phase is an exercise ANSWER, so exercise-
       // request detection must not run on its text afterwards.
@@ -709,8 +734,15 @@ class ConversationManager {
       // judgement is made BY THE NEXT TURN's single intent call (#3471)
       // instead of a second LLM call here; [_applyPreviousReplyIntents] then
       // enters the exercise phase and captures this reply as the pending
-      // question, so the student's next message is graded against it.
+      // question, so the student's next message is graded against it. A
+      // failed judgement is retried once via [_resolveDeferredTutorReply]
+      // (#3473) instead of being treated as "does not pose an exercise".
       _previousTutorReply = assistantContent;
+    } else {
+      // Closing has no next student turn to defer to: drop any pending
+      // re-classification instead of reviving it if teaching resumes.
+      _unclassifiedTutorReply = null;
+      _previousTutorReply = null;
     }
 
     if (enableVoiceOutput) {
@@ -741,12 +773,19 @@ class ConversationManager {
       phase = ConversationPhase.teaching;
     }
 
+    // #3473: an image is also a student turn - resolve a previous reply whose
+    // exercise classification failed before deciding whether this image is
+    // the answer, so it is graded instead of leaking into a later text turn.
+    await _resolveDeferredTutorReply();
     // A previous text reply may have posed an exercise; judge it with the
     // same single folded intent call before the image turn, so an image
     // submitted as the answer still reaches mastery/SM-2 (#2099, #3471).
     if (_previousTutorReply != null) {
+      final imageIntent =
+          await _classifyStudentMessage('[Image submitted for analysis]');
       _applyPreviousReplyIntents(
-        await _classifyStudentMessage('[Image submitted for analysis]'),
+        imageIntent.decision,
+        resolved: imageIntent.resolved,
       );
     }
 
@@ -1150,9 +1189,8 @@ class ConversationManager {
   /// ([_intentResolver]). A failure or unavailable model is no-match: the
   /// message flows on untouched and nothing is guessed (AGENTS.md: no
   /// keyword matching for user intent; #2792).
-  Future<ConversationIntentDecision> _classifyStudentMessage(
-    String content,
-  ) async {
+  Future<({ConversationIntentDecision decision, bool resolved})>
+  _classifyStudentMessage(String content) async {
     try {
       final result = await _intentResolver.classifyStudentMessage(
         message: content,
@@ -1167,12 +1205,21 @@ class ConversationManager {
           'Conversation intent resolution failed; treating message as '
           'no-match: ${result.error}',
         );
-        return ConversationIntentDecision.none;
+        return (
+          decision: ConversationIntentDecision.none,
+          resolved: false,
+        );
       }
-      return result.data ?? ConversationIntentDecision.none;
+      return (
+        decision: result.data ?? ConversationIntentDecision.none,
+        resolved: true,
+      );
     } catch (e, st) {
       _logger.w('Conversation intent resolution threw', e, st);
-      return ConversationIntentDecision.none;
+      return (
+        decision: ConversationIntentDecision.none,
+        resolved: false,
+      );
     }
   }
 
@@ -1182,11 +1229,23 @@ class ConversationManager {
   /// reply posed an exercise. When it did, this turn's message is an answer:
   /// enter the exercise phase and capture that reply as the pending question
   /// before the phase branches evaluate the message. The stored reply is
-  /// consumed exactly once, whether or not it posed an exercise.
-  void _applyPreviousReplyIntents(ConversationIntentDecision decision) {
+  /// consumed exactly once - unless the decision failed, in which case it is
+  /// handed to the bounded deferred retry (#3473).
+  void _applyPreviousReplyIntents(
+    ConversationIntentDecision decision, {
+    required bool resolved,
+  }) {
     final previousReply = _previousTutorReply;
-    _previousTutorReply = null;
     if (previousReply == null || previousReply.trim().isEmpty) return;
+    if (!resolved) {
+      // #3473: a failed decision is not "does not pose an exercise". Keep the
+      // reply for one re-classification on the next turn instead of silently
+      // skipping exercise capture and grading.
+      _previousTutorReply = null;
+      _unclassifiedTutorReply = previousReply;
+      return;
+    }
+    _previousTutorReply = null;
     if (!decision.has(ConversationIntent.posesExercise)) return;
     // The phase can enter closing between turns (minute timer); a wrap-up
     // turn must never be flipped back into an exercise answer.
@@ -1198,6 +1257,64 @@ class ConversationManager {
     );
     phase = ConversationPhase.exercise;
     _lastExerciseQuestion = previousReply;
+  }
+
+  /// Classifies the tutor's latest reply through the structured LLM decision
+  /// ([_intentResolver]). The returned [({ConversationIntentDecision decision,
+  /// bool resolved})] keeps a resolver failure distinct from a confident
+  /// no-match (#3473): [resolved] is false on failure or throw and the caller
+  /// must defer rather than assume "no exercise posed".
+  Future<({ConversationIntentDecision decision, bool resolved})>
+  _classifyTutorReply(String reply) async {
+    try {
+      final result = await _intentResolver.classifyTutorReply(
+        reply: reply,
+        localeName: localeName,
+      );
+      if (result.isFailure) {
+        _logger.w(
+          'Tutor reply intent resolution failed: ${result.error}',
+        );
+        return (
+          decision: ConversationIntentDecision.none,
+          resolved: false,
+        );
+      }
+      return (
+        decision: result.data ?? ConversationIntentDecision.none,
+        resolved: true,
+      );
+    } catch (e, st) {
+      _logger.w('Tutor reply intent resolution threw', e, st);
+      return (
+        decision: ConversationIntentDecision.none,
+        resolved: false,
+      );
+    }
+  }
+
+  /// One bounded re-classification of the previous tutor reply whose exercise
+  /// classification failed (#3473). Runs at the start of the next student turn
+  /// before the turn's phase handling: a confirmed posed exercise is captured
+  /// as the pending question so this turn's message is graded instead of
+  /// silently losing mastery. The stored reply is cleared whatever the outcome
+  /// - never retried more than once, never guessed on a second failure.
+  Future<void> _resolveDeferredTutorReply() async {
+    final reply = _unclassifiedTutorReply;
+    if (reply == null) return;
+    _unclassifiedTutorReply = null;
+    if (phase == ConversationPhase.closing) return;
+    final intent = await _classifyTutorReply(reply);
+    if (!intent.resolved) return;
+    if (intent.decision.has(ConversationIntent.posesExercise)) {
+      _logTransition(
+        phase,
+        ConversationPhase.exercise,
+        'deferred tutor-posed exercise confirmed on next turn',
+      );
+      phase = ConversationPhase.exercise;
+      _lastExerciseQuestion = reply;
+    }
   }
 
   void _detectExerciseRequest(ConversationIntentDecision decision) {

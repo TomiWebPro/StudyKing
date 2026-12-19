@@ -682,7 +682,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(find.textContaining('explain'), findsAtLeastNWidgets(1));
+      expect(
+        find.textContaining('That\'s an interesting question'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('empty API key uses fallback without calling LLM stream',
@@ -705,7 +708,7 @@ void main() {
 
       expect(llm.streamConsumed, isFalse);
       expect(
-        find.textContaining('Sure! I can help explain concepts'),
+        find.textContaining('That\'s an interesting question'),
         findsOneWidget,
       );
     });
@@ -754,109 +757,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byIcon(Icons.key), findsOneWidget);
-    });
-
-    testWidgets('fallback maps "explain" keyword correctly', (tester) async {
-      final llm = FakeLlmService()..shouldThrow = true;
-      await tester.pumpWidget(buildTestApp(
-        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.enterText(find.byType(TextField), 'Explain quantum physics');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      expect(
-        find.textContaining('Sure! I can help explain concepts'),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('fallback maps "quiz" keyword correctly', (tester) async {
-      final llm = FakeLlmService()..shouldThrow = true;
-      await tester.pumpWidget(buildTestApp(
-        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.enterText(find.byType(TextField), 'Quiz me on history');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      expect(
-        find.textContaining('I can help with questions'),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('fallback maps "question" keyword to quiz response',
-        (tester) async {
-      final llm = FakeLlmService()..shouldThrow = true;
-      await tester.pumpWidget(buildTestApp(
-        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.enterText(
-          find.byType(TextField), 'I have a question about biology');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      expect(
-        find.textContaining('I can help with questions'),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('fallback maps "math" keyword correctly', (tester) async {
-      final llm = FakeLlmService()..shouldThrow = true;
-      await tester.pumpWidget(buildTestApp(
-        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.enterText(find.byType(TextField), 'Help with math problem');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      expect(
-        find.textContaining('happy to help with math'),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('fallback maps "calculate" keyword to math response',
-        (tester) async {
-      final llm = FakeLlmService()..shouldThrow = true;
-      await tester.pumpWidget(buildTestApp(
-        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.enterText(find.byType(TextField), 'Calculate 2+2');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      expect(
-        find.textContaining('happy to help with math'),
-        findsOneWidget,
-      );
     });
 
     testWidgets('fallback maps general query correctly', (tester) async {
@@ -1551,7 +1451,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(
-        find.textContaining('Sure! I can help explain concepts'),
+        find.textContaining('That\'s an interesting question'),
         findsOneWidget,
       );
     });
@@ -2145,95 +2045,57 @@ void main() {
     });
   });
 
-  group('QuickGuideScreen - fallback response edge cases', () {
-    testWidgets(
-        'fallback handles case-insensitive keyword matching for Explain',
-        (tester) async {
+  group('QuickGuideScreen - fallback response is locale-independent', () {
+    Future<void> expectGeneralFallback(
+        WidgetTester tester, String prompt) async {
       final llm = FakeLlmService()..shouldThrow = true;
       await tester.pumpWidget(buildTestApp(
-        screen:
-            QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
       ));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      await tester.enterText(find.byType(TextField), 'EXPLAIN everything');
+      await tester.enterText(find.byType(TextField), prompt);
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
 
+      // One localized fallback for every prompt: no keyword in English or
+      // Spanish, explicit, mentioned, negated or ambiguous, selects a
+      // different canned answer (#2015).
       expect(
-        find.textContaining('Sure! I can help explain concepts'),
+        find.textContaining('That\'s an interesting question'),
         findsOneWidget,
       );
+      expect(find.textContaining('Sure! I can help explain concepts'),
+          findsNothing);
+      expect(find.textContaining('I can help with questions'), findsNothing);
+      expect(find.textContaining('happy to help with math'), findsNothing);
+    }
+
+    testWidgets('explicit intent gets the general fallback', (tester) async {
+      await expectGeneralFallback(tester, 'Explain photosynthesis');
     });
 
-    testWidgets(
-        'fallback handles case-insensitive keyword matching for Math',
-        (tester) async {
-      final llm = FakeLlmService()..shouldThrow = true;
-      await tester.pumpWidget(buildTestApp(
-        screen:
-            QuickGuideScreen(llmService: llm, showModeNavigation: false),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.enterText(find.byType(TextField), 'MATH problem');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      expect(
-        find.textContaining('happy to help with math'),
-        findsOneWidget,
-      );
+    testWidgets('mention-only gets the general fallback', (tester) async {
+      await expectGeneralFallback(tester, 'The quiz in chapter 3 was hard');
     });
 
-    testWidgets('fallback handles uppercase keyword CALCULATE',
-        (tester) async {
-      final llm = FakeLlmService()..shouldThrow = true;
-      await tester.pumpWidget(buildTestApp(
-        screen:
-            QuickGuideScreen(llmService: llm, showModeNavigation: false),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.enterText(find.byType(TextField), 'CALCULATE 5+3');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      expect(
-        find.textContaining('happy to help with math'),
-        findsOneWidget,
-      );
+    testWidgets('negation gets the general fallback', (tester) async {
+      await expectGeneralFallback(
+          tester, "I don't need math help, just a summary");
     });
 
-    testWidgets('fallback handles uppercase QUIZ keyword',
+    testWidgets('ambiguous prompt gets the general fallback', (tester) async {
+      await expectGeneralFallback(tester, 'Explain or quiz me?');
+    });
+
+    testWidgets('Spanish prompt gets the same general fallback',
         (tester) async {
-      final llm = FakeLlmService()..shouldThrow = true;
-      await tester.pumpWidget(buildTestApp(
-        screen:
-            QuickGuideScreen(llmService: llm, showModeNavigation: false),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.enterText(find.byType(TextField), 'QUIZ me');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      expect(
-        find.textContaining('I can help with questions'),
-        findsOneWidget,
-      );
+      await expectGeneralFallback(tester, 'Explica la fotosíntesis');
     });
   });
 

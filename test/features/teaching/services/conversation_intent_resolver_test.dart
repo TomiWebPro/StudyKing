@@ -59,6 +59,21 @@ void main() {
       );
 
   group('LlmConversationIntentResolver.classifyStudentMessage', () {
+    test('model selects a known syllabus and ambiguous or invalid targets are ignored', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[],"syllabusIndex":1}'),
+        Result.success('{"intents":[],"syllabusIndex":0,"ambiguous":true}'),
+        Result.success('{"intents":[],"syllabusIndex":2}'),
+        Result.success('{"intents":[],"syllabusIndex":-1}'),
+      ]);
+      final resolver = LlmConversationIntentResolver(llmService: llm, modelId: 'm', syllabusTitles: ['Math','Physics']);
+      for (final expected in [1, null, null, -1]) {
+        final response = await resolver.classifyStudentMessage(message: 'Pasemos a física', phase: ConversationPhase.teaching);
+        expect(response.data!.syllabusIndex, expected);
+        expect(llm.capturedMessage, contains('Physics'));
+      }
+    });
+
     test('explicit intent yields the structured decision', () async {
       final llm = ScriptedLlmService([
         Result.success('{"intents":["confusion"]}'),
@@ -229,6 +244,44 @@ void main() {
         phase: ConversationPhase.teaching,
       );
       expect(llm.capturedModelId, equals('classification-model'));
+    });
+  });
+
+  group('LlmConversationIntentResolver.classifyTutorReply', () {
+    test('a posed exercise is detected', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":["poses_exercise"]}'),
+      ]);
+      final result = await resolverFor(llm).classifyTutorReply(
+        reply: 'Try this: solve 2x + 3 = 7',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data!.has(ConversationIntent.posesExercise),
+        isTrue,
+      );
+      expect(llm.capturedFeature, equals('conversation_intent'));
+    });
+
+    test('a rhetorical practice mention is not a posed exercise', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[]}'),
+      ]);
+      final result = await resolverFor(llm).classifyTutorReply(
+        reply: 'Practice makes perfect, does that make sense?',
+      );
+      expect(result.data!.has(ConversationIntent.posesExercise), isFalse);
+      expect(result.data!.isNoMatch, isTrue);
+    });
+
+    test('a student-only intent in the reply is rejected', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":["confusion"]}'),
+      ]);
+      final result = await resolverFor(llm).classifyTutorReply(
+        reply: 'Fractions are parts of a whole.',
+      );
+      expect(result.data!.intents, isEmpty);
     });
   });
 

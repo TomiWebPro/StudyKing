@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/llm_json.dart';
@@ -49,7 +51,10 @@ class ConversationIntentDecision {
   /// may ask the student to clarify.
   final bool ambiguous;
 
-  const ConversationIntentDecision(this.intents, {this.ambiguous = false});
+  /// A validated index into the supplied syllabi, or -1 to clear focus.
+  final int? syllabusIndex;
+
+  const ConversationIntentDecision(this.intents, {this.ambiguous = false, this.syllabusIndex});
 
   /// Nothing was confidently attributed: the message flows on untouched.
   static const ConversationIntentDecision none =
@@ -58,7 +63,7 @@ class ConversationIntentDecision {
   bool has(ConversationIntent intent) => intents.contains(intent);
 
   /// Whether the decision carries no actionable intent.
-  bool get isNoMatch => intents.isEmpty && !ambiguous;
+  bool get isNoMatch => intents.isEmpty && syllabusIndex == null && !ambiguous;
 
   @override
   String toString() =>
@@ -87,6 +92,16 @@ abstract class ConversationIntentResolver {
     String? previousTutorReply,
     String localeName = 'en',
   });
+
+  /// Classifies the tutor's latest [reply]: does it actually pose an exercise
+  /// the student must answer (as opposed to merely mentioning practice)?
+  ///
+  /// Used by the bounded deferred retry (#3473) when the folded judgement in
+  /// [classifyStudentMessage] could not be made.
+  Future<Result<ConversationIntentDecision>> classifyTutorReply({
+    required String reply,
+    String localeName = 'en',
+  });
 }
 
 /// LLM-backed [ConversationIntentResolver].
@@ -102,7 +117,10 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
   final LlmService _llmService;
   final String _modelId;
 
+  final List<String> syllabusTitles;
+
   LlmConversationIntentResolver({
+    this.syllabusTitles = const [],
     required LlmService llmService,
     required String modelId,
   }) : _llmService = llmService,
@@ -210,7 +228,12 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
             '"""\n$previousTutorReply\n"""\n'
             '\n'
         : '';
-    final prompt = 'Speaker: student\n'
+    final syllabus = syllabusTitles.isEmpty ? '' :
+        'Available syllabi (zero-based): ${jsonEncode(syllabusTitles)}. '
+        'Only for an explicit request to change active syllabus, include '
+        'an integer "syllabusIndex" in the JSON (-1 to clear focus). Omit '
+        'for mentions, negation, uncertainty or unknown targets.\n';
+    final prompt = '${syllabus}Speaker: student\n'
         'Lesson phase: ${phase.name}\n'
         'Lesson locale: $localeName (the student may write in this language '
         'or any other)\n'
@@ -231,6 +254,23 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
         ? <ConversationIntent>{...studentIntents, ...tutorIntents}
         : studentIntents;
     return _decide(prompt, allowed, 'student');
+  }
+
+  @override
+  Future<Result<ConversationIntentDecision>> classifyTutorReply({
+    required String reply,
+    String localeName = 'en',
+  }) async {
+    final guard = _unavailableResult();
+    if (guard != null) return guard;
+
+    final prompt = 'Speaker: tutor\n'
+        'Lesson locale: $localeName\n'
+        '\n'
+        'Tutor reply:\n'
+        '"""\n$reply\n"""';
+
+    return _decide(prompt, tutorIntents, 'tutor');
   }
 
   /// Returns a failure when the LLM cannot be called (no key for a hosted
@@ -317,8 +357,18 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
 
     final ambiguous = decoded.data!['ambiguous'] == true;
     return Result.success(
-      ConversationIntentDecision(intents, ambiguous: ambiguous),
+      ConversationIntentDecision(ambiguous ? {} : intents, ambiguous: ambiguous,
+        syllabusIndex: _syllabusIndex(decoded.data!, speaker, ambiguous)),
     );
+  }
+
+  int? _syllabusIndex(Map<String, dynamic> data, String speaker, bool ambiguous) {
+    final index = data['syllabusIndex'];
+    if (speaker != 'student' || ambiguous || syllabusTitles.isEmpty ||
+        data['intents'] is! List || index is! int || index < -1 || index >= syllabusTitles.length) {
+      return null;
+    }
+    return index;
   }
 
   /// Maps the model's wire name to the enum. Unknown names stay null and are
