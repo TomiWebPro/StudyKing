@@ -1245,6 +1245,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pieChart => 'Pie Chart';
 
   @override
+  String get tableChart => 'Table';
+
+  @override
+  String get flowchart => 'Flowchart';
+
+  @override
+  String get noData => 'No data';
+
+  @override
   String get llmValidation => 'LLM Validation';
 
   @override
@@ -2136,6 +2145,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get blockTypeSummary => 'Summary';
+
+  @override
+  String get blockTypeText => 'Text';
 
   @override
   String get blockTypeVisual => 'Visual';
@@ -6097,7 +6109,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get inlinePracticeSubtitle =>
-      'Practice directly in focus mode — timer keeps running';
+      'Practice directly in focus mode — no timer during practice';
 
   @override
   String get fullPracticeSubtitle => 'Navigate to full practice session screen';
@@ -6741,7 +6753,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get providerChangedBody =>
-      'Changing the provider will clear the selected model. You\'ll need to select a new model.';
+      'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.';
 
   @override
   String get practiceQuestions => 'Practice Questions';
@@ -7135,6 +7147,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get prepTryNow => 'Try now';
+
+  @override
+  String get prepTryNowFailed =>
+      'Couldn\'t start this task — it will retry automatically';
 
   @override
   String get tokenAllocation => 'Token allocation';

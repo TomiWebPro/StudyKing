@@ -1508,6 +1508,18 @@
   "@pieChart": {
     "description": "Pie chart type option"
   },
+  "tableChart": "Table",
+  "@tableChart": {
+    "description": "Table chart title fallback"
+  },
+  "flowchart": "Flowchart",
+  "@flowchart": {
+    "description": "Flowchart diagram title fallback"
+  },
+  "noData": "No data",
+  "@noData": {
+    "description": "Empty state for a chart with no data points"
+  },
   "llmValidation": "LLM Validation",
   "@llmValidation": {
     "description": "Section title for LLM validation"
@@ -2725,6 +2737,10 @@
   "blockTypeSummary": "Summary",
   "@blockTypeSummary": {
     "description": "Label for summary block type"
+  },
+  "blockTypeText": "Text",
+  "@blockTypeText": {
+    "description": "Label for text block type"
   },
   "blockTypeVisual": "Visual",
   "@blockTypeVisual": {
@@ -7973,9 +7989,9 @@
        "topicNames": { "type": "String" }
      }
    },
-   "inlinePracticeSubtitle": "Practice directly in focus mode — timer keeps running",
+   "inlinePracticeSubtitle": "Practice directly in focus mode — no timer during practice",
    "@inlinePracticeSubtitle": {
-     "description": "Subtitle for inline practice option in focus mode"
+     "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
     "fullPracticeSubtitle": "Navigate to full practice session screen",
     "@fullPracticeSubtitle": {
@@ -8765,7 +8781,7 @@
   "@providerChangedTitle": {
     "description": "AlertDialog title when switching AI provider"
   },
-  "providerChangedBody": "Changing the provider will clear the selected model. You'll need to select a new model.",
+  "providerChangedBody": "Changing the provider clears the selected model and switches the API key to the one saved for the new provider.",
   "@providerChangedBody": {
     "description": "AlertDialog body when changing AI provider"
   },
@@ -9249,6 +9265,10 @@
   "prepTryNow": "Try now",
   "@prepTryNow": {
     "description": "Button that asks the prep queue to run a deferred job immediately"
+  },
+  "prepTryNowFailed": "Couldn't start this task — it will retry automatically",
+  "@prepTryNowFailed": {
+    "description": "Snackbar shown when trying to run a queued prep job now fails unexpectedly"
   },
   "tokenAllocation": "Token allocation",
   "@tokenAllocation": {

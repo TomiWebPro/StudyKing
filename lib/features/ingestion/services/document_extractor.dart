@@ -903,7 +903,9 @@ class DocumentExtractor {
         durationSeconds: result.durationSeconds,
       );
     }
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
     if (isYouTubeUrl(effectiveUrl)) {
       return ExtractionResult(
         text: '',
@@ -959,7 +961,9 @@ class DocumentExtractor {
         durationSeconds: result.durationSeconds,
       );
     }
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
     if (effectiveUrl.startsWith('http://') || effectiveUrl.startsWith('https://')) {
       return ExtractionResult(
         text: '',

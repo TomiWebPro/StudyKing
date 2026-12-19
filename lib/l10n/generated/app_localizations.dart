@@ -2086,6 +2086,24 @@ abstract class AppLocalizations {
   /// **'Pie Chart'**
   String get pieChart;
 
+  /// Table chart title fallback
+  ///
+  /// In en, this message translates to:
+  /// **'Table'**
+  String get tableChart;
+
+  /// Flowchart diagram title fallback
+  ///
+  /// In en, this message translates to:
+  /// **'Flowchart'**
+  String get flowchart;
+
+  /// Empty state for a chart with no data points
+  ///
+  /// In en, this message translates to:
+  /// **'No data'**
+  String get noData;
+
   /// Section title for LLM validation
   ///
   /// In en, this message translates to:
@@ -3621,6 +3639,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Summary'**
   String get blockTypeSummary;
+
+  /// Label for text block type
+  ///
+  /// In en, this message translates to:
+  /// **'Text'**
+  String get blockTypeText;
 
   /// Label for visual/diagram block type
   ///
@@ -9889,10 +9913,10 @@ abstract class AppLocalizations {
   /// **'This topic requires mastery of: {topicNames}. Would you like to practice those first?'**
   String prerequisiteMasteryRequired(String topicNames);
 
-  /// Subtitle for inline practice option in focus mode
+  /// Subtitle for inline practice option in focus mode; practice and the timer are exclusive
   ///
   /// In en, this message translates to:
-  /// **'Practice directly in focus mode — timer keeps running'**
+  /// **'Practice directly in focus mode — no timer during practice'**
   String get inlinePracticeSubtitle;
 
   /// Subtitle for full practice session option in focus mode
@@ -10952,7 +10976,7 @@ abstract class AppLocalizations {
   /// AlertDialog body when changing AI provider
   ///
   /// In en, this message translates to:
-  /// **'Changing the provider will clear the selected model. You\'ll need to select a new model.'**
+  /// **'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.'**
   String get providerChangedBody;
 
   /// ActionChip label for practice questions
@@ -11590,6 +11614,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Try now'**
   String get prepTryNow;
+
+  /// Snackbar shown when trying to run a queued prep job now fails unexpectedly
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t start this task — it will retry automatically'**
+  String get prepTryNowFailed;
 
   /// Section title for the prep-vs-live token allocation split
   ///

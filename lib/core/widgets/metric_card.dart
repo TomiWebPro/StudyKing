@@ -13,6 +13,7 @@ class MetricCard extends StatelessWidget {
   final double minLabelHeight;
   final EdgeInsetsGeometry? padding;
   final double? valueScale;
+  final bool startAligned;
 
   const MetricCard({
     super.key,
@@ -25,6 +26,7 @@ class MetricCard extends StatelessWidget {
     this.minLabelHeight = 0,
     this.padding,
     this.valueScale,
+    this.startAligned = true,
   });
 
   @override
@@ -46,7 +48,7 @@ class MetricCard extends StatelessWidget {
           accent: accent,
           valueColor: valueColor,
           valueScale: valueScale,
-          startAligned: true,
+          startAligned: startAligned,
         ),
       ),
     );

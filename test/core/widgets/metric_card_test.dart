@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/widgets/stat_tile.dart';
+import 'package:studyking/core/widgets/widgets.dart';
 
 Widget wrapApp(Widget child) {
   return MaterialApp(
@@ -10,6 +10,29 @@ Widget wrapApp(Widget child) {
       body: Builder(builder: (context) => Center(child: child)),
     ),
   );
+}
+
+/// Bounding box of the painted KPI ink (icon, value and label) of [card].
+Rect _inkBounds(WidgetTester tester, Finder card) {
+  final rects = <Rect>[];
+  void add(Finder finder) {
+    for (final element in finder.evaluate()) {
+      final box = element.renderObject! as RenderBox;
+      rects.add(box.localToGlobal(Offset.zero) & box.size);
+    }
+  }
+
+  add(find.descendant(of: card, matching: find.byType(Icon)));
+  // The value Text lives in a FittedBox and reports its unscaled layout
+  // rect, so measure the fitted box itself.
+  add(find.descendant(of: card, matching: find.byType(FittedBox)));
+  for (final element
+      in find.descendant(of: card, matching: find.byType(Text)).evaluate()) {
+    if (element.findAncestorWidgetOfExactType<FittedBox>() != null) continue;
+    final box = element.renderObject! as RenderBox;
+    rects.add(box.localToGlobal(Offset.zero) & box.size);
+  }
+  return rects.reduce((a, b) => a.expandToInclude(b));
 }
 
 void main() {
@@ -243,6 +266,61 @@ void main() {
 
       final tile = tester.widget<StatTile>(find.byType(StatTile));
       expect(tile.valueScale, 0.5);
+    });
+
+    // #227: wide cards may opt into centering instead of stranding the KPI
+    // ink against the left edge.
+    testWidgets('startAligned defaults to true and keeps ink at the start', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        wrapApp(
+          const SizedBox(
+            width: 400,
+            child: MetricCard(
+              icon: Icons.star,
+              value: '12',
+              label: 'Topics',
+              accent: Colors.amber,
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        tester.widget<StatTile>(find.byType(StatTile)).startAligned,
+        isTrue,
+      );
+      final card = tester.getRect(find.byType(GradientContainer));
+      final ink = _inkBounds(tester, find.byType(MetricCard));
+      expect(ink.center.dx, lessThan(card.center.dx - 24));
+    });
+
+    testWidgets('startAligned: false centers the KPI ink in the card', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        wrapApp(
+          const SizedBox(
+            width: 400,
+            child: MetricCard(
+              icon: Icons.star,
+              value: '12',
+              label: 'Topics',
+              accent: Colors.amber,
+              startAligned: false,
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        tester.widget<StatTile>(find.byType(StatTile)).startAligned,
+        isFalse,
+      );
+      final card = tester.getRect(find.byType(GradientContainer));
+      final ink = _inkBounds(tester, find.byType(MetricCard));
+      expect(ink.center.dx, closeTo(card.center.dx, 1));
     });
   });
 }

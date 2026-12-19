@@ -1061,6 +1061,11 @@ class ConversationManager {
       result: result,
       evaluatedAt: _clock.now(),
       evaluable: evaluable,
+      // Capture the scope at answer time: the lesson may switch syllabus
+      // later, and attribution must follow the answer, not the final scope
+      // (#3307).
+      subjectId: effectiveSubjectId,
+      topicId: effectiveTopicId,
     ));
     if (_evaluatedExercises.length > _maxRecordedExercises) {
       _evaluatedExercises.removeRange(
