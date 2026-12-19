@@ -2977,12 +2977,14 @@ void main() {
         await dir.delete(recursive: true);
       }
     });
-    test('text-like PDF bytes fall through to the UTF-8 fallback', () async {
+    test('text-like PDF bytes are still rejected as a binary container',
+        () async {
       final dir = await Directory.systemTemp.createTemp('sk_textlike_pdf');
       try {
         // No NUL bytes and >=85% printable (incl. tab/CR/LF and UTF-8
-        // bytes >= 0x80), so the printable-text heuristic lets the gated
-        // UTF-8 fallback run even though .pdf is not a plain-text extension.
+        // bytes >= 0x80): the printable-text heuristic alone would let the
+        // gated UTF-8 fallback run, but .pdf is a known binary container, so
+        // the extension must win (gate-1/gate-2 REWORK at 28b3ad19).
         final content =
             '%PDF-1.4\r\nCafé notes:\tcell biology covers cells.\n' * 4;
         final path = '${dir.path}/notes_body.pdf';
@@ -2992,6 +2994,82 @@ void main() {
         final result = await extractor.extractText(
           rawContent: 'file://$path',
           sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'pdf_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test(
+      'PDF with a printable >4 KB prefix and a binary tail is rejected',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('sk_prefix_pdf');
+        try {
+          // A scanned PDF: printable object dictionaries in the first 4 KB
+          // (the heuristic's whole sample), then the image stream. The old
+          // heuristic-first gate decoded this whole file as latin-1 text.
+          final bytes = <int>[
+            ...utf8.encode('%PDF-1.4\n'),
+            ...utf8.encode('%${' ' * 4200}obj stream /Filter /FlateDecode\n'),
+            ...List<int>.filled(400, 0),
+            ...List<int>.filled(400, 0xFF),
+          ];
+          final path = '${dir.path}/scan.pdf';
+          await File(path).writeAsBytes(bytes);
+
+          final extractor = buildExtractorWithRealPdf();
+          final result = await extractor.extractText(
+            rawContent: 'file://$path',
+            sourceType: SourceType.pdf,
+          );
+
+          expect(result.isError, isTrue);
+          expect(result.text, isEmpty);
+          expect(result.extractionMethod, 'pdf_no_text');
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      },
+    );
+
+    test('printable office container is rejected by its extension', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_textlike_doc');
+      try {
+        // Fully printable bytes, so only the extension can reject it.
+        final path = '${dir.path}/notes.doc';
+        await File(path).writeAsString('cell biology notes ' * 20);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'doc_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('unknown extension with text-like bytes still decodes', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_unknown_ext');
+      try {
+        // The heuristic stays the fallback for extensions that are neither
+        // known text nor known binary containers.
+        final content = 'These are my study notes on cell biology. ' * 10;
+        final path = '${dir.path}/notes.dat';
+        await File(path).writeAsString(content);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
         );
 
         expect(result.isError, isFalse, reason: result.errorMessage);
@@ -3070,6 +3148,34 @@ void main() {
         expect(result.text, isEmpty);
         expect(result.extractionMethod, 'file_no_text');
         expect(result.errorMessage, contains('this file.'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('dotless path is treated as extensionless, not as an extension',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_noext_blob2');
+      try {
+        // No dot at all: `split('.').last` used to return the whole path and
+        // interpolate it into the method name and the error message.
+        final path = '${dir.path}/blob';
+        final bytes = <int>[
+          ...utf8.encode('blob'),
+          ...List<int>.filled(100, 0),
+        ];
+        await File(path).writeAsBytes(bytes);
+
+        final extractor = buildExtractorWithRealPdf();
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'file_no_text');
+        expect(result.errorMessage, isNot(contains(dir.path)));
       } finally {
         await dir.delete(recursive: true);
       }

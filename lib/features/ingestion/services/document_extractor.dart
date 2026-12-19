@@ -408,6 +408,14 @@ class DocumentExtractor {
     return cleaned.trim();
   }
 
+  /// Lowercased extension of [filePath]'s basename, or `''` when it has none.
+  /// `split('.').last` would return the whole path for a dotless path.
+  static String _extensionOf(String filePath) {
+    final name = filePath.split(RegExp(r'[/\\]')).last;
+    final dot = name.lastIndexOf('.');
+    return dot <= 0 ? '' : name.substring(dot + 1).normalized;
+  }
+
   /// Extensions that are genuinely plain text, so the UTF-8 fallback decode
   /// below is safe for them. Binary containers (pdf/ZIP/office) must never
   /// be decoded as text — that would persist raw binary as `extractedText`.
@@ -427,6 +435,40 @@ class DocumentExtractor {
     'yaml',
     'yml',
     'rtf',
+  };
+
+  /// Extensions that are binary containers even when their bytes happen to
+  /// look printable: a scanned PDF's header and object dictionaries are
+  /// ASCII, so the printable-ratio heuristic must never override the
+  /// extension for these. ZIP-based office/epub containers are refused
+  /// earlier by the ZIP magic branch; this set also covers the non-ZIP ones.
+  static const _binaryContainerExtensions = {
+    'pdf',
+    'doc',
+    'dot',
+    'xls',
+    'xlt',
+    'ppt',
+    'pot',
+    'docx',
+    'docm',
+    'xlsx',
+    'xlsm',
+    'pptx',
+    'pptm',
+    'odt',
+    'ods',
+    'odp',
+    'epub',
+    'zip',
+    'rar',
+    '7z',
+    'gz',
+    'tgz',
+    'bz2',
+    'xz',
+    'zst',
+    'tar',
   };
 
   /// Heuristic: true when [bytes] look like human-readable text rather than
@@ -513,7 +555,7 @@ class DocumentExtractor {
               bytes[2] == 0x03 && bytes[3] == 0x04;
 
           if (isZip) {
-            final extension = filePath.split('.').last.normalized;
+            final extension = _extensionOf(filePath);
             try {
               final (text, figures) = _extractFromZip(bytes, extension);
               if (text.isNotEmpty || figures.isNotEmpty) {
@@ -551,7 +593,7 @@ class DocumentExtractor {
             );
           }
 
-          final extension = filePath.split('.').last.normalized;
+          final extension = _extensionOf(filePath);
           if (extension == 'rtf') {
             // RTF is byte-oriented (#1910): decode UTF-8 when valid, else
             // latin-1 so cp1252 accents survive instead of becoming U+FFFD.
@@ -623,10 +665,14 @@ class DocumentExtractor {
           // Structured extraction (PDF text layer) yielded nothing. Never
           // decode binary containers as text: for a scanned/image-only PDF
           // that would persist raw binary as `extractedText` and feed it to
-          // every downstream LLM stage. Only genuinely text formats (or bytes
-          // passing the printable-text heuristic) may use the UTF-8 fallback.
+          // every downstream LLM stage. The gate is extension-driven where
+          // the extension is known: a binary container always fails, and the
+          // printable-text heuristic only decides for unknown extensions
+          // (its 4 KB prefix sample cannot see a binary tail).
+          final isBinaryContainer =
+              _binaryContainerExtensions.contains(extension);
           if (!_plainTextExtensions.contains(extension) &&
-              !_looksLikeText(bytes)) {
+              (isBinaryContainer || !_looksLikeText(bytes))) {
             final label = extension.isEmpty ? 'file' : '$extension file';
             _logger.w('No readable text in binary $label: $filePath');
             return ExtractionResult(
