@@ -47,6 +47,7 @@ import 'package:studyking/features/practice/presentation/widgets/practice_sessio
 import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/services/question_type_localizer.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/services/voice_service.dart';
@@ -98,6 +99,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   List<Topic> _topics = [];
   List<Source> _sources = [];
   List<Question> _questions = [];
+  /// Message of the last failed question load, or null. While it is set the
+  /// session body shows a persistent error with retry instead of the
+  /// loading spinner (#3353); it is cleared when a new attempt starts.
+  String? _loadError;
   int _currentIndex = 0;
   int _previousIndex = 0;
   String? _currentAnswer;
@@ -174,6 +179,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   }
 
   Future<void> _loadQuestions() async {
+    if (mounted && _loadError != null) {
+      // A retry repaints the spinner while the new attempt is in flight;
+      // a repeated failure sets the error again.
+      setState(() => _loadError = null);
+    }
     try {
       if (widget.args.orderedQuestionIds != null &&
           widget.args.orderedQuestionIds!.isNotEmpty) {
@@ -191,6 +201,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         // A failed read is not an empty bank (#1659): offer an error with
         // retry instead of the "No Questions Available" upload dialog.
         if (!mounted) return;
+        setState(() => _loadError = result.error ?? 'Questions Load failed');
         AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
             retry: true, retryCallback: _retryLoadQuestions);
         return;
@@ -243,6 +254,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
     } catch (e) {
       if (mounted) {
+        setState(() => _loadError = e.toString());
         AppErrorHandler.handleError(context, e, 'Questions Load', retry: true, retryCallback: _retryLoadQuestions);
       }
     }
@@ -253,6 +265,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       final result = await _questionRepo.getBySubject(widget.args.subjectId);
       if (result.isFailure) {
         if (!mounted) return;
+        setState(() => _loadError = result.error ?? 'Questions Load failed');
         AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
             retry: true, retryCallback: _retryLoadQuestions);
         return;
@@ -284,6 +297,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
     } catch (e) {
       if (mounted) {
+        setState(() => _loadError = e.toString());
         AppErrorHandler.handleError(context, e, 'Questions Load', retry: true, retryCallback: _retryLoadQuestions);
       }
     }
@@ -294,6 +308,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       final result = await _srService.getPracticeQuestions(widget.args.subjectId);
       if (result.isFailure) {
         if (!mounted) return;
+        setState(() => _loadError = result.error ?? 'Questions Load failed');
         AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
             retry: true, retryCallback: _retryLoadQuestions);
         return;
@@ -318,6 +333,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
     } catch (e) {
       if (mounted) {
+        setState(() => _loadError = e.toString());
         AppErrorHandler.handleError(context, e, 'Questions Load', retry: true, retryCallback: _retryLoadQuestions);
       }
     }
@@ -1122,13 +1138,22 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   @override
   Widget build(BuildContext context) {
     if (_questions.isEmpty && !_isSessionComplete) {
+      final l10n = AppLocalizations.of(context)!;
       return Scaffold(
         appBar: AppBar(
           title: Text(widget.args.isSpacedRepetition
-              ? AppLocalizations.of(context)!.spacedRepetitionMode
-              : AppLocalizations.of(context)!.practice),
+              ? l10n.spacedRepetitionMode
+              : l10n.practice),
         ),
-        body: const LoadingIndicator(),
+        // A failed load must not look like slow loading forever (#3353):
+        // the error stays visible with a retry until a new attempt starts.
+        body: _loadError != null
+            ? ErrorRetryWidget(
+                title: l10n.practiceLoadFailed,
+                retryLabel: l10n.retry,
+                onRetry: _retryLoadQuestions,
+              )
+            : const LoadingIndicator(),
       );
     }
 
