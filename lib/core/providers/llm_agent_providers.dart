@@ -204,7 +204,13 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         ));
       },
     ),
-    ScheduleLessonTool(plannerService: plannerService, localeName: localeName),
+    // Same pending-action box as the Planner UI (like CreatePlanTool), so the
+    // proposal the tool records is exactly the one the student confirms.
+    ScheduleLessonTool(
+      plannerService: plannerService,
+      localeName: localeName,
+      pendingActionRepo: plannerService.pendingActionRepo,
+    ),
     ScheduleRestDayTool(
       plannerService: plannerService,
       localeName: localeName,
