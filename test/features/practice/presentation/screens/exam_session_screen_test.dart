@@ -1,3 +1,4 @@
+import '../../../../helpers/model_grader.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -444,6 +445,7 @@ Widget _buildStartCaptureApp({
 
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
@@ -487,6 +489,7 @@ Widget _buildTestApp({
 
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
@@ -812,6 +815,7 @@ void main() {
     ) {
       return ProviderScope(
         overrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
           questionRepositoryProvider.overrideWithValue(
             _FakeQuestionRepository(questions),
           ),
@@ -867,6 +871,7 @@ void main() {
     }) {
       return ProviderScope(
         overrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
           questionRepositoryProvider.overrideWithValue(
             _FakeQuestionRepository(questions),
           ),
@@ -1058,6 +1063,7 @@ void main() {
     ) {
       return ProviderScope(
         overrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
           questionRepositoryProvider.overrideWithValue(
             _FakeQuestionRepository(questions),
           ),
@@ -1378,6 +1384,7 @@ void main() {
           try {
             await tester.pumpWidget(ProviderScope(
               overrides: [
+                llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
                 questionRepositoryProvider.overrideWithValue(_FailingQuestionRepository()),
                 sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
               ],
@@ -1454,7 +1461,7 @@ void main() {
       });
 
       group('null markscheme', () {
-        testWidgets('answer with null markscheme shows Incorrect', (tester) async {
+        testWidgets('answer with null markscheme does not show Incorrect', (tester) async {
           final now = DateTime(2024, 1, 1);
           final q = Question(
             id: 'q-no', text: 'No markscheme?', type: QuestionType.typedAnswer,
@@ -1467,7 +1474,7 @@ void main() {
           await _startExam(tester);
           await _answerQuestion(tester, 'any answer');
 
-          expect(find.text('Incorrect'), findsOneWidget);
+          expect(find.text('Incorrect'), findsNothing);
         });
 
         testWidgets('answer with null markscheme records no mastery attempt (#2787)',
@@ -1490,7 +1497,7 @@ void main() {
 
           // Feedback shows, no mastery/SM-2 attempt was recorded, and the
           // student can move on to the next question.
-          expect(find.text('Incorrect'), findsOneWidget);
+          expect(find.text('Incorrect'), findsNothing);
           expect(recorder.attempts, 0);
           await _goNext(tester);
           expect(find.text('Text question q2?'), findsOneWidget);

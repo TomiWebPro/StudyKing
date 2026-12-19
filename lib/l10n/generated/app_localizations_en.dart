@@ -2329,18 +2329,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get semanticsMessageInput => 'Message input for Quick Guide';
 
   @override
-  String get fallbackExplainResponse =>
-      'Sure! I can help explain concepts. What topic would you like me to explain?';
-
-  @override
-  String get fallbackQuizResponse =>
-      'I can help with questions! Ask away and I\'ll do my best.';
-
-  @override
-  String get fallbackMathResponse =>
-      'I\'d be happy to help with math! What specific problem or topic would you like to work on?';
-
-  @override
   String get fallbackGeneralResponse =>
       'That\'s an interesting question! Let me help you understand it better.';
 
@@ -4789,6 +4777,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String backupPartialWarning(String boxes) {
     return 'These data sections could not be opened and will be missing from this backup: $boxes. Export anyway?';
+  }
+
+  @override
+  String backupUnreadableRecordsWarning(String records) {
+    return 'These records could not be read and will be missing from this backup: $records. Export anyway?';
   }
 
   @override

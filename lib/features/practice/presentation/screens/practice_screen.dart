@@ -628,6 +628,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final attemptRepo = ref.read(attemptRepositoryProvider);
       final attemptResult = await attemptRepo.getByStudent(studentId);
+      if (attemptResult.isFailure) {
+        _logger.w(
+          'Failed to load attempts for weak-areas practice',
+          attemptResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
       final allAttempts = attemptResult.data ?? [];
       final subjectAttempts = allAttempts
           .where((a) => a.subjectId == subject.id)
@@ -646,9 +657,18 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final insufficientData = allAttempts.length < minAttempts * 3;
       final weakTopicsResult = await masteryService.getWeakTopics(studentId);
-      if (weakTopicsResult.isFailure ||
-          weakTopicsResult.data == null ||
-          weakTopicsResult.data!.isEmpty) {
+      if (weakTopicsResult.isFailure) {
+        _logger.w(
+          'Failed to load weak topics for weak-areas practice',
+          weakTopicsResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      if (weakTopicsResult.data == null || weakTopicsResult.data!.isEmpty) {
         if (!mounted) return;
         if (insufficientData) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -824,9 +844,18 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         if (!canProceed) return;
       }
       final atRiskResult = await masteryService.getAtRiskQuestions(studentId);
-      if (atRiskResult.isFailure ||
-          atRiskResult.data == null ||
-          atRiskResult.data!.isEmpty) {
+      if (atRiskResult.isFailure) {
+        _logger.w(
+          'Failed to load at-risk questions for at-risk practice',
+          atRiskResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      if (atRiskResult.data == null || atRiskResult.data!.isEmpty) {
         if (!mounted) return;
         ScaffoldMessenger.of(
           context,
@@ -1604,11 +1633,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Widget _buildMasteryChip(BuildContext context, String label, Color color) {
+    final theme = Theme.of(context);
     return StatusBadge(
       label: label,
       emphasis: true,
-      foreground: Theme.of(context).colorScheme.onSurface,
-      background: color.withValues(alpha: 0.09),
+      foreground: theme.colorScheme.onSurface,
+      indicatorColor: color,
     );
   }
 

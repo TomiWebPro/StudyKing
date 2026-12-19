@@ -1,16 +1,13 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:studyking/core/constants/app_config.dart';
-import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/providers/app_providers.dart' show localeProvider;
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show jevDocumentServiceProvider, llmServiceProvider, modelRouterProvider;
+    show whisperAsrEngineProvider, jevDocumentServiceProvider, llmServiceProvider, modelRouterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
-import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
@@ -24,32 +21,7 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 
-final _ingestionProvidersLogger = const Logger('IngestionProviders');
-
-final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
-  final String? whisperApiKey;
-  try {
-    whisperApiKey = AppConstants.instance.secrets.whisperApiKey;
-  } catch (e) {
-    // Config is not initialized (e.g. providers exercised in
-    // isolation by tests). Degrade to the no-op engine — the same
-    // behavior as a missing API key — instead of breaking every
-    // provider that transitively depends on this one.
-    _ingestionProvidersLogger.w(
-      'AppConstants not initialized; ASR engine disabled',
-      e,
-    );
-    return NoopAsrEngine();
-  }
-  if (whisperApiKey != null && whisperApiKey.isNotEmpty) {
-    final engine = WhisperApiAsrEngine(apiKey: whisperApiKey);
-    // The engine is shared by the pipeline, the standalone extractor and the
-    // document extractor; this provider is its single owner.
-    ref.onDispose(engine.dispose);
-    return engine;
-  }
-  return NoopAsrEngine();
-});
+export 'package:studyking/core/providers/llm_providers.dart' show whisperAsrEngineProvider;
 
 final transcriptionExtractorProvider = Provider<TranscriptionExtractor>((ref) {
   final llmService = ref.watch(llmServiceProvider);

@@ -134,6 +134,22 @@ class FakeOcrEngine implements OcrEngine {
       Result.success(const OcrEngineResult(text: '', engineName: 'fake'));
 }
 
+/// OCR engine that fails the test when invoked: reprocessing a source with
+/// stored text must never send that text back through OCR (#3335).
+class ThrowingOcrEngine implements OcrEngine {
+  int calls = 0;
+
+  @override
+  String get name => 'throwing';
+  @override
+  bool get supportsConfidence => false;
+  @override
+  Future<Result<OcrEngineResult>> recognize(OcrImageInput input) async {
+    calls++;
+    throw StateError('OCR must not run when stored extracted text is reused');
+  }
+}
+
 class FakeOcrExtractor extends OcrExtractor {
   FakeOcrExtractor()
       : super(
@@ -2782,6 +2798,124 @@ void main() {
       expect(stored!.generatedQuestionIds, ['q-old-1']);
       expect(stored.processingStatus, ProcessingStatus.failed.name);
       expect(stored.errorMessage, isNotEmpty);
+    });
+  });
+
+  // --- reprocess text reuse (issue #3335) ---
+  // Reprocessing a source that already has extracted text must use that text
+  // as plain text, never re-run media extraction (OCR/ASR) on it, and a failed
+  // run must never erase readable material that is already stored.
+  group('ContentPipeline reprocess text reuse (#3335)', () {
+    test('reprocessing an image source reuses stored text instead of OCR',
+        () async {
+      final ocrEngine = ThrowingOcrEngine();
+      final docExtractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: OcrExtractor(
+          mode: OcrMode.fast,
+          modelId: 'fake-model',
+          localeName: 'en',
+          mlKitEngine: ocrEngine,
+          llmEngine: ocrEngine,
+        ),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+      addTearDown(docExtractor.dispose);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: docExtractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+      final existing = Source(
+        id: 'src-img',
+        title: 'Image with OCR text',
+        type: SourceType.image,
+        content: 'file:///tmp/x.png',
+        contentHash: 'original-hash',
+        studentId: 's1',
+        extractedText: 'Readable OCR text',
+        chunks: 'stored-chunks',
+        extractionMeta: '{"pageCount":3}',
+      );
+      await sourceRepo.create(existing);
+
+      final result = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(ocrEngine.calls, 0);
+      final stored = sourceRepo.getStored('src-img')!;
+      expect(stored.extractedText, 'Readable OCR text');
+      // The original media payload and its hash survive the reuse run.
+      expect(stored.content, 'file:///tmp/x.png');
+      expect(stored.contentHash, 'original-hash');
+      expect(stored.type, SourceType.image);
+      expect(stored.extractionMeta, '{"pageCount":3}');
+    });
+
+    test('a failed extraction on an existing source keeps stored text/chunks',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: '',
+          extractionMethod: 'image_ocr_unavailable',
+          errorMessage: 'OCR failed',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+      await sourceRepo.create(Source(
+        id: 'src-fail',
+        title: 'T',
+        type: SourceType.image,
+        content: 'file:///tmp/x.png',
+        studentId: 's1',
+        extractedText: 'keep this text',
+        chunks: 'keep these chunks',
+      ));
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'file:///tmp/x.png',
+        type: SourceType.image,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        existingSourceId: 'src-fail',
+      );
+
+      expect(result.isFailure, isTrue);
+      final stored = sourceRepo.getStored('src-fail')!;
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.extractedText, 'keep this text');
+      expect(stored.chunks, 'keep these chunks');
     });
   });
 
