@@ -303,6 +303,7 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
+      expect(result.error, contains('API key is empty'));
       expect(client.callCount, 0);
     });
 
@@ -765,9 +766,9 @@ void main() {
           apiKey: 'key',
         );
         final memory = ConversationMemory(maxTurns: 5);
-        memory.addMessage('user', 'Previous question');
-        memory.addMessage('assistant', 'Previous answer');
-        memory.addMessage('user', 'Hello');
+        await memory.addMessage('user', 'Previous question');
+        await memory.addMessage('assistant', 'Previous answer');
+        await memory.addMessage('user', 'Hello');
         final service = LlmService(config: config, httpClient: client);
         final result = await service.chat(
           message: 'Hello',
