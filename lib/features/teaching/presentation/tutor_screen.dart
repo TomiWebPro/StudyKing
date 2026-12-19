@@ -111,6 +111,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// (no further turns, voice, image or drawing) so nothing after the save
   /// is silently dropped (#1455).
   bool _lessonEnded = false;
+
+  /// True while an end-of-lesson save is in flight, so the End-Lesson action
+  /// is disabled and overlapping end requests (dialog, grace timer, back
+  /// navigation) do not run the completion UI twice (#643).
+  bool _isEnding = false;
+
+  /// The running end-of-lesson run, shared by overlapping callers (#643).
+  Future<Result<void>>? _endLessonInFlight;
   String? _retryMessage;
 
   /// Message ids already rated via thumbs feedback in this lesson; repeat
@@ -713,7 +721,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   void _showEndLessonConfirmation() {
-    if (_manager == null || _lessonEnded) return;
+    if (_manager == null || _lessonEnded || _isEnding) return;
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
@@ -741,6 +749,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     if (_lessonEnded) {
       // The lesson is already saved; back just leaves the ended screen.
       Navigator.of(context).pop();
+      return;
+    }
+    if (_isEnding) {
+      // An end-of-lesson save is in flight and owns the outcome UI; starting
+      // a competing save/discard here would double-write or drop it (#643).
       return;
     }
     if (_manager == null) {
@@ -803,20 +816,32 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// Ends the lesson and runs [onEnded] only when the final save succeeded.
   /// A failed save is surfaced with a retry action and the "saved" summary
   /// (or the exit pop) is withheld (#1008).
+  ///
+  /// While an end is in flight a second request is ignored: the in-flight
+  /// caller owns the outcome UI, so the summary dialog (or exit pop) cannot be
+  /// shown twice (#643).
   Future<void> _tryEndLesson(FutureOr<void> Function() onEnded) async {
-    final result = await _endLessonInternal();
-    if (!mounted) return;
-    if (result.isFailure) {
-      _showEndLessonSaveFailure(
-        result,
-        onRetry: () => _tryEndLesson(onEnded),
-      );
-      return;
+    if (_isEnding) return;
+    _isEnding = true;
+    if (mounted) setState(() {});
+    try {
+      final result = await _endLessonInternal();
+      if (!mounted) return;
+      if (result.isFailure) {
+        _showEndLessonSaveFailure(
+          result,
+          onRetry: () => _tryEndLesson(onEnded),
+        );
+        return;
+      }
+      // The lesson is saved: from here on nothing may start another turn, so
+      // the ended screen cannot talk to a completed manager (#1455).
+      setState(() => _lessonEnded = true);
+      await onEnded();
+    } finally {
+      _isEnding = false;
+      if (mounted) setState(() {});
     }
-    // The lesson is saved: from here on nothing may start another turn, so
-    // the ended screen cannot talk to a completed manager (#1455).
-    setState(() => _lessonEnded = true);
-    await onEnded();
   }
 
   void _showEndLessonSaveFailure(
@@ -837,7 +862,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     );
   }
 
-  Future<Result<void>> _endLessonInternal() async {
+  Future<Result<void>> _endLessonInternal() {
+    final inFlight = _endLessonInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _endLessonOnce().whenComplete(() {
+      _endLessonInFlight = null;
+    });
+    _endLessonInFlight = future;
+    return future;
+  }
+
+  Future<Result<void>> _endLessonOnce() async {
     if (_manager == null) return Result.success(null);
     _cancelClosingGraceTimer();
     // TutorService.endLesson already generates and stores the session
@@ -1109,7 +1144,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
               AppBarAction(
                 Icons.stop_circle_outlined,
                 l10n.endLesson,
-                _lessonEnded ? null : _showEndLessonConfirmation,
+                _lessonEnded || _isEnding ? null : _showEndLessonConfirmation,
               ),
               AppBarAction(
                 Icons.refresh,

@@ -90,6 +90,16 @@ class TutorService {
   late final FeedbackAnalyzer _feedbackAnalyzer;
   LlmAgent? _llmAgent;
   ConversationManager? _currentManager;
+
+  /// The running [endLesson] call, shared by every overlapping caller.
+  ///
+  /// The lesson outcome (session save, per-exercise mastery attempts, recap,
+  /// prep tasks) must be recorded exactly once even when the End-Lesson
+  /// dialog, the closing grace timer and the back-navigation save overlap:
+  /// [_currentManager] is only cleared at the very end of the flow, so a
+  /// second call entering during its awaits would otherwise re-run all of it
+  /// and double-record mastery and recaps (#643).
+  Future<Result<void>>? _endLessonInFlight;
   String? _scheduledSessionId;
   String? _currentLessonId;
   List<LessonBlock>? _currentLessonBlocks;
@@ -604,7 +614,21 @@ class TutorService {
   /// current manager is retained, so the caller can surface the failure and
   /// retry [endLesson] instead of losing the lesson outcome or recording it
   /// twice (#1008).
-  Future<Result<void>> endLesson() async {
+  ///
+  /// Overlapping calls share one in-flight run (#643): the second caller
+  /// awaits the first outcome instead of persisting and recording everything
+  /// again.
+  Future<Result<void>> endLesson() {
+    final inFlight = _endLessonInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _endLessonOnce().whenComplete(() {
+      _endLessonInFlight = null;
+    });
+    _endLessonInFlight = future;
+    return future;
+  }
+
+  Future<Result<void>> _endLessonOnce() async {
     final manager = _currentManager;
     if (manager == null) return Result.success(null);
 
