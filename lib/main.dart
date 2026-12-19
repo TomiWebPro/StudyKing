@@ -1279,9 +1279,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
               onPressed: () => Navigator.pop(ctx, 'dismiss'),
               child: Text(l10n.dismiss),
             ),
-            FilledButton(
+            TextButton(
               onPressed: () => Navigator.pop(ctx, 'discard'),
               child: Text(l10n.discardAndExit),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'resume'),
+              child: Text(l10n.resume),
             ),
           ],
         ),
@@ -1289,6 +1293,21 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
       if (action == 'discard' && mounted) {
         await _cancelOrphanedSession(db.tutorSessionRepository, session, l10n);
+      } else if (action == 'resume' && mounted) {
+        // Re-adopt the persisted lesson: the tutor restores its plan,
+        // counters and the exercises already answered, so ending it still
+        // records their mastery/attempts (#3495).
+        await Navigator.pushNamed(
+          context,
+          AppRoutes.tutor,
+          arguments: TutorArgs(
+            topicId: session.topicId,
+            topicTitle: session.topicTitle,
+            subjectId: session.subjectId,
+            durationMinutes: session.plannedDurationMinutes,
+            resumeSessionId: session.id,
+          ),
+        );
       }
     } catch (e) {
       _mainLogger.w('Orphaned session cleanup check failed: $e');

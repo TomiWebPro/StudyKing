@@ -69,6 +69,11 @@ class TutorScreen extends ConsumerStatefulWidget {
   /// the id the lesson detail screen reads (#1853).
   final String? lessonId;
 
+  /// Optional id of an orphaned `inProgress` tutor session to re-adopt
+  /// instead of starting a new lesson (from the startup orphan dialog,
+  /// #3495).
+  final String? resumeSessionId;
+
   const TutorScreen({
     super.key,
     required this.topicId,
@@ -80,6 +85,7 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.initialPrompt,
     this.contextQuestionId,
     this.lessonId,
+    this.resumeSessionId,
   });
 
   @override
@@ -211,12 +217,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   Future<void> _startLesson() async {
     try {
+      final isResume = widget.resumeSessionId != null;
       // Retry after an init/greeting failure: a manager from the failed
       // attempt is still assigned and its TutorSession is still
       // `inProgress` in storage. Cancel it before starting a new lesson so
       // retry does not orphan the first session (#1011). TutorService also
-      // cleans up a stale manager in startLesson as a safeguard.
-      if (_manager != null) {
+      // cleans up a stale manager in startLesson as a safeguard. A resume
+      // retry must not cancel the very session it is re-adopting (#3495).
+      if (_manager != null && !isResume) {
         await _tutorService.cancelActiveSession();
         _timer?.cancel();
         _cancelClosingGraceTimer();
@@ -242,16 +250,21 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       if (studentId.isEmpty) {
         studentId = await ref.read(studentIdProvider.future);
       }
-      final startResult = await _tutorService.startLesson(
-        studentId: studentId,
-        subjectId: widget.subjectId,
-        topicId: widget.topicId,
-        topicTitle: widget.topicTitle,
-        durationMinutes: widget.durationMinutes,
-        scheduledSessionId: widget.scheduledSessionId,
-        openedLessonId: widget.lessonId,
-        localeName: l10n.localeName,
-      );
+      final startResult = isResume
+          ? await _tutorService.resumeLesson(
+              sessionId: widget.resumeSessionId!,
+              localeName: l10n.localeName,
+            )
+          : await _tutorService.startLesson(
+              studentId: studentId,
+              subjectId: widget.subjectId,
+              topicId: widget.topicId,
+              topicTitle: widget.topicTitle,
+              durationMinutes: widget.durationMinutes,
+              scheduledSessionId: widget.scheduledSessionId,
+              openedLessonId: widget.lessonId,
+              localeName: l10n.localeName,
+            );
 
       if (!mounted || _cancelRequested) {
         // The route was left (Cancel/back) while startLesson was still in
@@ -277,6 +290,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
+      if (isResume) {
+        // Keep the original lesson clock: a resumed session continues the
+        // countdown it started with instead of restarting it (#3495).
+        _elapsedMinutes =
+            DateTime.now().difference(manager.sessionStartTime).inMinutes;
+      }
 
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
@@ -303,7 +322,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _ratedMessageIds.clear();
         });
 
-        _sendInitialGreeting();
+        // A resumed lesson continues the persisted conversation: a fresh
+        // greeting would talk over it and could pose a new exercise while
+        // the restored ones are still unrecorded (#3495).
+        if (!isResume) _sendInitialGreeting();
       }
     } catch (e) {
       _logger.w('Failed to initialize tutor conversation', e);
@@ -464,9 +486,22 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         });
       }
     }
+    await _checkpointProgress();
     if (!mounted) return;
     _scrollToBottom();
     _inputFocusNode.requestFocus();
+  }
+
+  /// Persists the lesson's evaluated exercises on its session row so a
+  /// process death cannot lose the mastery/attempt write-through (#3495).
+  /// Never runs after the lesson ended, so it cannot resurrect a completed
+  /// session as an orphan.
+  Future<void> _checkpointProgress() async {
+    if (_lessonEnded || _manager == null) return;
+    final result = await _tutorService.checkpointSession();
+    if (result.isFailure) {
+      _logger.w('Failed to checkpoint lesson progress: ${result.error}');
+    }
   }
 
   void _cancelRetryMessage() {
@@ -614,6 +649,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     }
 
     if (mounted) setState(() => _isSending = false);
+    await _checkpointProgress();
     _scrollToBottom();
   }
 
@@ -677,6 +713,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     }
 
     if (mounted) setState(() => _isSending = false);
+    await _checkpointProgress();
     _scrollToBottom();
   }
 

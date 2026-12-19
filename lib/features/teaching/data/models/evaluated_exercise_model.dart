@@ -43,6 +43,41 @@ class EvaluatedExercise {
     this.evaluable = true,
   });
 
+  /// Encodes the exercise for the [TutorSession] checkpoint row so a lesson
+  /// that dies mid-flight can be resumed without losing it (#3495).
+  Map<String, dynamic> toJson() => {
+    'questionText': questionText,
+    'studentAnswer': studentAnswer,
+    'result': result.toJson(),
+    'evaluatedAt': evaluatedAt.toIso8601String(),
+    'evaluable': evaluable,
+  };
+
+  /// Decodes a checkpoint entry.
+  ///
+  /// Throws [FormatException] on malformed input (including the score
+  /// validation in [EvaluationResult.fromJson]) so the restoring caller can
+  /// skip the corrupt entry and keep the rest of the lesson.
+  factory EvaluatedExercise.fromJson(Map<String, dynamic> json) {
+    final resultRaw = json['result'];
+    if (resultRaw is! Map) {
+      throw FormatException('EvaluatedExercise missing result', json);
+    }
+    final evaluatedAtRaw = json['evaluatedAt'];
+    final evaluatedAt = evaluatedAtRaw is String
+        ? DateTime.parse(evaluatedAtRaw)
+        : DateTime.fromMillisecondsSinceEpoch(0);
+    return EvaluatedExercise(
+      questionText: json['questionText'] as String? ?? '',
+      studentAnswer: json['studentAnswer'] as String? ?? '',
+      result: EvaluationResult.fromJson(
+        Map<String, dynamic>.from(resultRaw),
+      ),
+      evaluatedAt: evaluatedAt,
+      evaluable: json['evaluable'] as bool? ?? true,
+    );
+  }
+
   /// Whether this answer counts as correct for mastery/SM-2 purposes.
   ///
   /// Mirrors the in-lesson mastery threshold (`ConversationManager` counts an

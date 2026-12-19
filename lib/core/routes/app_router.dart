@@ -144,6 +144,11 @@ class TutorArgs {
   /// this id, so the detail screen can read it back (#1853).
   final String? lessonId;
 
+  /// Optional id of an orphaned `inProgress` tutor session the tutor should
+  /// resume instead of starting a new lesson (from the startup orphan
+  /// dialog, #3495).
+  final String? resumeSessionId;
+
   const TutorArgs({
     required this.topicId,
     required this.topicTitle,
@@ -153,6 +158,7 @@ class TutorArgs {
     this.initialPrompt,
     this.contextQuestionId,
     this.lessonId,
+    this.resumeSessionId,
   });
 }
 
@@ -274,6 +280,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
             initialPrompt: args.initialPrompt,
             contextQuestionId: args.contextQuestionId,
             lessonId: args.lessonId,
+            resumeSessionId: args.resumeSessionId,
           ),
           routeSettings,
         );
