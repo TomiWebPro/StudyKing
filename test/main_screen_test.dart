@@ -10,6 +10,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -1035,6 +1036,76 @@ void main() {
     );
 
     testWidgets(
+      'keyless mentor still reaches the scheduler for local wellbeing checks (#3343)',
+      (tester) async {
+        // A keyless student: the mentor cannot call the LLM, but the
+        // scheduler's only mentor use is the local wellbeing check, so it
+        // must still receive it.
+        final mentor = MentorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+          llmService: _FakeLlmService(),
+          masteryService: _FakeMasteryGraphService(),
+          progressTracker: _FakeStudyProgressTracker(),
+          modelId: 'test-model',
+          studentId: 'test-student',
+          plannerService: PlannerService(),
+          localeName: 'en',
+        );
+        expect(mentor.hasApiKey, isFalse);
+        final recordingScheduler = _RecordingEngagementScheduler();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              engagementSchedulerProvider.overrideWithValue(
+                recordingScheduler,
+              ),
+              studentIdValueProvider.overrideWithValue('test-student'),
+              mentorServiceProvider('test-student').overrideWithValue(mentor),
+              subjectsRepositoryProvider.overrideWith(
+                () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+              ),
+              spacedRepetitionServiceProvider.overrideWithValue(
+                _FakeSpacedRepetitionService(),
+              ),
+              questionRepositoryProvider
+                  .overrideWithValue(_FakeQuestionRepository()),
+              masteryGraphServiceProvider
+                  .overrideWithValue(_FakeMasteryGraphService()),
+              llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              mentorProgressTrackerProvider
+                  .overrideWithValue(_FakeStudyProgressTracker()),
+              mentorModelIdProvider.overrideWithValue('test-model'),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(_FakeSettingsRepository()),
+              ),
+            ],
+            child: StudyKingApp(
+              startupInitializer: () async => Result<void>.success(null),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await pumpAndSettleSafe(tester);
+
+        // Pre-#3343 main.dart gated this on `hasApiKey`, so the scheduler
+        // never got a mentor and `_sendMentorNudges` returned immediately.
+        expect(recordingScheduler.lastMentor, same(mentor));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'a reset-initiated startup offers the backup restore entry (#3403)',
       (tester) async {
         const pickerChannel = MethodChannel(
@@ -1488,4 +1559,31 @@ void main() {
       },
     );
   });
+}
+
+/// Minimal [EngagementScheduler] double: records the mentor the root app
+/// pushes into the scheduler, so the wiring can be asserted without the real
+/// scheduler's Hive/plugin side effects.
+class _RecordingEngagementScheduler implements EngagementScheduler {
+  MentorService? lastMentor;
+
+  @override
+  Future<Result<void>> updateSettings(SettingsBox settingsBox) async =>
+      Result.success(null);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> updateMentorService(MentorService? mentorService) async {
+    lastMentor = mentorService;
+    return Result.success(null);
+  }
+
+  @override
+  void dispose() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
 }
