@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -3916,6 +3918,67 @@ void main() {
         expect(planner.reconcileCalls, 1);
         s.dispose();
       });
+    });
+  });
+
+  group('scheduler notification id counter (#477)', () {
+    setUpAll(() async {
+      // The counter is persisted in the settings box; make sure this file
+      // has a real box regardless of which earlier test initialized Hive.
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+        try {
+          await Hive.openBox(HiveBoxNames.settings);
+        } catch (_) {
+          Hive.init(
+            Directory.systemTemp.createTempSync('sk_sched_ids_').path,
+          );
+          await Hive.openBox(HiveBoxNames.settings);
+        }
+      }
+    });
+
+    setUp(() async {
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.delete('notification_id_counter');
+      await box.delete('daily_check_last_run');
+      await box.delete('weekly_digest_last_sent');
+    });
+
+    test('a restarted scheduler continues the counter instead of reusing ids',
+        () async {
+      Future<int> firstMentorNudgeId() async {
+        final notif = _FakeNotificationService();
+        final scheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          mentorService: _FakeMentorService(nudges: ['Wellbeing check']),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        await scheduler.runMorningChecksNow();
+        expect(notif.mentorMessages, hasLength(1));
+        return notif.mentorMessages.single.id;
+      }
+
+      // Two scheduler instances model an app restart: the second must not
+      // mint the first run's ids again (it used to restart at 1000).
+      final first = await firstMentorNudgeId();
+      final second = await firstMentorNudgeId();
+
+      expect(NotificationIdCategory.scheduler.contains(first), isTrue);
+      expect(NotificationIdCategory.scheduler.contains(second), isTrue);
+      expect(second, isNot(first));
     });
   });
 }
