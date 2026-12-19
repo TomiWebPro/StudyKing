@@ -141,11 +141,15 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 }
 
 class FakeTopicRepository extends TopicRepository {
+  final Map<String, Topic> _topics = {};
+
+  void addTopic(Topic topic) => _topics[topic.id] = topic;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<Topic?>> get(String id) async => Result.success(null);
+  Future<Result<Topic?>> get(String id) async => Result.success(_topics[id]);
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
