@@ -545,6 +545,19 @@ void main() {
         expectError(result, 'Student id unavailable');
         expect(mastery.weakTopicsCallCount, isZero);
       });
+
+      test('an empty student id is not queried', () async {
+        studentIdService = FakeStudentIdService('');
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'weak_areas',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'student id was empty');
+        expect(mastery.weakTopicsCallCount, isZero);
+      });
     });
   });
 }

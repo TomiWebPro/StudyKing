@@ -348,6 +348,7 @@ Widget buildSettingsScreen({
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
+  bool openBackupImport = false,
   OnboardingService? onboardingService,
 }) {
   if (initialSettings != null) {
@@ -399,7 +400,7 @@ Widget buildSettingsScreen({
         builder: (_) => Scaffold(body: Text('Route: ${settings.name}')),
         settings: settings,
       ),
-      home: const SettingsScreen(),
+      home: SettingsScreen(openBackupImport: openBackupImport),
     ),
   );
 }
@@ -420,6 +421,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
+  bool openBackupImport = false,
   OnboardingService? onboardingService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
@@ -441,6 +443,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     prepBudgetRepository: prepBudgetRepository,
     subjects: subjects,
     engagementScheduler: engagementScheduler,
+    openBackupImport: openBackupImport,
     onboardingService: onboardingService,
   ));
   await tester.pumpAndSettle();

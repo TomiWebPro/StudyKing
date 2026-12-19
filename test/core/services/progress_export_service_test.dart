@@ -883,10 +883,13 @@ void main() {
         expect(bytes.isSuccess, isTrue);
         final rendered = _extractPdfStrings(bytes.data!);
         // Cell text is split into per-word operands by the pdf
-        // package, so compare against the rejoined stream text.
+        // package, so compare against the rejoined stream text. ICU puts a
+        // narrow no-break space before the AM/PM marker in en; the extracted
+        // operands are joined with plain spaces, so normalize both sides.
+        String norm(String s) => s.replaceAll('\u202f', ' ');
         expect(
-          rendered.join(' '),
-          contains(localizedDateTime(unlockedAt, l10n.localeName)),
+          norm(rendered.join(' ')),
+          contains(norm(localizedDateTime(unlockedAt, l10n.localeName))),
         );
         expect(rendered.any((s) => s.contains('2026-01-15T10:30')), isFalse);
       });
