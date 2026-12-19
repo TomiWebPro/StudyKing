@@ -665,7 +665,7 @@ void main() {
         _createQ(id: 'q2', topicId: 't2'),
       ];
 
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
       expect(result, hasLength(2));
       // The service snapshot was loaded into the scorer: q1 carries the t1
       // mastery state even though no map was injected.
@@ -676,7 +676,7 @@ void main() {
       expect(result.first.score, greaterThan(result.last.score));
     });
 
-    test('handles mastery service init failure gracefully', () async {
+    test('reports mastery service init failure', () async {
       final masteryService = _FakeMasteryGraphServiceForScorer(
         Result.failure('init error'),
         failOnInit: true,
@@ -690,11 +690,11 @@ void main() {
 
       final questions = [_createQ(id: 'q1')];
       final result = await scorer.scoreQuestions(questions);
-      expect(result, hasLength(1));
-      expect(result.first.score, greaterThan(0));
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Init failed');
     });
 
-    test('handles masteryservice getWeakTopics failure gracefully', () async {
+    test('reports a failed topic mastery read', () async {
       final masteryService = _FakeMasteryGraphServiceForScorer(
         Result.failure('topic failure'),
         failOnGetAllTopic: true,
@@ -708,7 +708,8 @@ void main() {
 
       final questions = [_createQ(id: 'q1')];
       final result = await scorer.scoreQuestions(questions);
-      expect(result, hasLength(1));
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'topic failure');
     });
 
     test('preloaded maps skip service loading', () async {
@@ -722,7 +723,8 @@ void main() {
       );
 
       final questions = [_createQ(id: 'q1')];
-      await scorer.scoreQuestions(questions);
+      final result = await scorer.scoreQuestions(questions);
+      expect(result.isSuccess, isTrue);
       expect(masteryService.initCalled, isFalse);
     });
   });

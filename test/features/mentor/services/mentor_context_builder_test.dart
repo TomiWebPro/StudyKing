@@ -327,6 +327,7 @@ class _FakeLearningMethodAnalyticsService
 }
 
 MentorContextBuilder _createBuilder({
+  Future<List<String>> Function(String)? expandSearch,
   StudyProgressTracker? progressTracker,
   MasteryGraphService? masteryService,
   PlannerService? plannerService,
@@ -344,6 +345,7 @@ MentorContextBuilder _createBuilder({
   StudentIdService? studentIdService,
 }) {
   return MentorContextBuilder(
+    expandSearch: expandSearch,
     progressTracker: progressTracker ?? _FakeProgressTracker(),
     masteryService: masteryService ?? _FakeMasteryGraphService(),
     plannerService: plannerService ?? _FakePlannerService(),
@@ -1291,6 +1293,7 @@ void main() {
 
         final builder = _createBuilder(
           plannerService: planner,
+          expandSearch: (_) async => ['aldol condensation'],
           sourceRepository: sourceRepo,
         );
         final result = await builder.buildContextPrompt(
@@ -1445,6 +1448,7 @@ void main() {
 
         final builder = _createBuilder(
           plannerService: planner,
+          expandSearch: (_) async => ['aldol'],
           sourceRepository: sourceRepo,
         );
         final result = await builder.buildContextPrompt(
@@ -1495,6 +1499,7 @@ void main() {
 
         final builder = _createBuilder(
           plannerService: planner,
+          expandSearch: (_) async => ['aldol'],
           sourceRepository: sourceRepo,
         );
         final result = await builder.buildContextPrompt(
@@ -1535,6 +1540,7 @@ void main() {
 
         final builder = _createBuilder(
           plannerService: planner,
+          expandSearch: (_) async => ['fotosíntesis'],
           sourceRepository: sourceRepo,
           localeName: 'es',
         );

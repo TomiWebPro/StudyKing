@@ -275,7 +275,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     setState(() {
       _messages.add(ChatMessageData(message: welcome, isComplete: true));
     });
-    _scrollToBottom();
+    _scrollToStart();
   }
 
   void _clearConversation() {
@@ -815,21 +815,53 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   void _scrollToBottom() {
+    _scrollToEdge(toStart: false);
+  }
+
+  /// Scrolls to the visual start of the message list.
+  ///
+  /// The list is reversed, so offset 0 is the visual *end*: the welcome
+  /// message would otherwise open scrolled to its last lines at large text
+  /// scales (#239). `maxScrollExtent` is the visual start.
+  void _scrollToStart() {
+    _scrollToEdge(toStart: true);
+    // Content built right after init (cards above the list) can still change
+    // the extent for a frame or two; re-pin while it settles.
+    _keepAtStart();
+  }
+
+  void _scrollToEdge({required bool toStart}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
+        final target = toStart
+            ? _scrollController.position.maxScrollExtent
+            : _scrollController.position.minScrollExtent;
         final reduceMotion =
             ref.read(settingsProvider).reduceMotion ||
             MediaQuery.disableAnimationsOf(context);
         if (reduceMotion) {
-          _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+          _scrollController.jumpTo(target);
         } else {
           _scrollController.animateTo(
-            _scrollController.position.minScrollExtent,
+            target,
             duration: Timeouts.ms100,
             curve: Curves.easeOut,
           );
         }
       }
+    });
+  }
+
+  /// Re-pins to the visual start for a bounded number of frames.
+  void _keepAtStart([int remaining = 2]) {
+    if (remaining <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final target = _scrollController.position.maxScrollExtent;
+      if ((target - _scrollController.position.pixels).abs() > 0.5) {
+        _scrollController.jumpTo(target);
+      }
+      _keepAtStart(remaining - 1);
     });
   }
 
@@ -1042,7 +1074,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     return ErrorRetryWidget(
       title: l10n.mentorLoadFailed,
       message: l10n.checkApiSettingsHint,
-      retryLabel: _isRetrying ? l10n.retrying : l10n.retry,
       retrying: _isRetrying,
       onRetry: () {
         setState(() => _isRetrying = true);
@@ -1354,7 +1385,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       padding: ResponsiveUtils.screenPadding(context),
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: ResponsiveUtils.cardPadding(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -1560,13 +1591,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Semantics(
-                      headingLevel: 3,
-                      child: _reportSectionHeader(
-                        ctx,
-                        Icons.track_changes,
-                        l10n.mentorAccuracy,
-                      ),
+                    _reportSectionHeader(
+                      ctx,
+                      Icons.track_changes,
+                      l10n.mentorAccuracy,
                     ),
                     if (report.totalAttempts == 0)
                       Padding(
@@ -1665,13 +1693,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ),
                     if (report.weakTopics.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.warning_amber_rounded,
-                          l10n.weakAreas,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.warning_amber_rounded,
+                        l10n.weakAreas,
                       ),
                       ...report.weakTopics
                           .take(3)
@@ -1744,13 +1769,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.badges.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.emoji_events,
-                          l10n.mentorBadges,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.emoji_events,
+                        l10n.mentorBadges,
                       ),
                       Wrap(
                         spacing: 8,
@@ -1777,13 +1799,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.recommendations.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.lightbulb_outline,
-                          l10n.mentorRecommendationsSection,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.lightbulb_outline,
+                        l10n.mentorRecommendationsSection,
                       ),
                       ...report.recommendations
                           .take(3)

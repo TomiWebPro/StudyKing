@@ -29,16 +29,17 @@ class FakeLlmService extends LlmService {
   final Result<String> chatResult;
   final LlmUsageMeter? meter;
 
+  /// When set, every chat call registers a per-call child task carrying real
+  /// usage, mirroring what the real service does via `_recordCompletion`.
+  final LlmTaskManager? taskManager;
+
   String? lastFeature;
   String? lastTaskType;
 
-  FakeLlmService(this.chatResult, {this.meter})
-      : super(
-          config: LlmConfiguration(
-            provider: LlmProvider.openAI,
-            apiKey: 'test',
-          ),
-        );
+  FakeLlmService(this.chatResult, {this.meter, this.taskManager})
+    : super(
+        config: LlmConfiguration(provider: LlmProvider.openAI, apiKey: 'test'),
+      );
 
   @override
   Future<Result<String>> chat({
@@ -63,6 +64,17 @@ class FakeLlmService extends LlmService {
       outputTokens: 200,
       taskType: lastTaskType,
     );
+    final tm = taskManager;
+    if (tm != null) {
+      final child = tm.createTask(feature: 'llm_call', modelId: modelId);
+      tm.startTask(child);
+      tm.completeTaskWithTokenSplit(
+        child,
+        tokensUsed: 123,
+        inputTokens: 100,
+        outputTokens: 23,
+      );
+    }
     return chatResult;
   }
 }
@@ -389,6 +401,32 @@ void main() {
           isTrue,
         );
         expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isFalse);
+      });
+
+      test('books the actual LLM usage, not the pre-run estimate', () async {
+        final tm = LlmTaskManager();
+        final llm = FakeLlmService(
+          Result.success('[{"heading":"A","content":"B"}]'),
+          taskManager: tm,
+        );
+        final tool = IngestPdfToKbTool(
+          llmService: llm,
+          modelId: 'test',
+          taskManager: tm,
+        );
+
+        await tool.execute({'textContent': 'content'});
+
+        final task = tm.tasks.singleWhere((t) => t.feature == 'pdf_ingestion');
+        final children = tm.tasks.where((t) => t.feature == 'llm_call');
+        final actual = children.fold<int>(0, (sum, t) => sum + t.tokensUsed);
+        expect(task.status, LlmTaskStatus.done);
+        expect(actual, greaterThan(0));
+        expect(task.tokensUsed, actual);
+        expect(
+          task.tokensUsed,
+          isNot(tool.estimateTokens({'textContent': 'content'}).total),
+        );
       });
     });
 

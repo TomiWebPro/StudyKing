@@ -7,6 +7,9 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class MilestoneTimeline extends StatelessWidget {
+  /// Key on the connector track so regression tests can target it.
+  static const Key trackKey = Key('milestone-timeline-track');
+
   final RoadmapModel roadmap;
 
   final DateTime? asOf;
@@ -25,10 +28,11 @@ class MilestoneTimeline extends StatelessWidget {
     return Stack(
       children: [
         Container(
+          key: trackKey,
           height: 4,
           margin: const EdgeInsets.only(top: 8),
           decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest,
+            color: theme.colorScheme.outline,
             borderRadius: BorderRadius.circular(AppRadius.mark),
           ),
         ),
