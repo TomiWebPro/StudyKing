@@ -40,9 +40,6 @@ class LessonListItem extends StatelessWidget {
             fontWeight: FontWeight.w600,
           )
         : Theme.of(context).textTheme.labelMedium?.copyWith(color: muted);
-    final fullWidthDetails =
-        ResponsiveUtils.breakpointOf(context).isXs &&
-        MediaQuery.textScalerOf(context).scale(14) > 18;
     final titleStyle = Theme.of(context).textTheme.titleSmall!;
     final firstLineHeight =
         MediaQuery.textScalerOf(context).scale(titleStyle.fontSize!) *
@@ -86,9 +83,7 @@ class LessonListItem extends StatelessWidget {
               ],
             ),
             Padding(
-              padding: fullWidthDetails
-                  ? const EdgeInsets.only(top: 4)
-                  : const EdgeInsetsDirectional.only(start: 40, end: 40),
+              padding: const EdgeInsetsDirectional.only(start: 40, end: 40),
               child: Wrap(
                 spacing: 8,
                 runSpacing: 4,

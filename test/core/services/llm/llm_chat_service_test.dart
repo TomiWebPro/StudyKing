@@ -216,6 +216,29 @@ void main() {
     await tasksBox.clear();
   });
 
+  group('LlmProvider capability', () {
+    test('Ollama is keyless and needs no API key', () {
+      expect(LlmConfiguration.isKeylessProvider(LlmProvider.ollama), isTrue);
+      expect(LlmConfiguration.requiresApiKeyFor(LlmProvider.ollama), isFalse);
+      const config = LlmConfiguration(provider: LlmProvider.ollama);
+      expect(config.requiresApiKey, isFalse);
+      expect(config.canUseProvider, isTrue);
+    });
+
+    test('remote providers require an API key', () {
+      for (final provider in [
+        LlmProvider.openRouter,
+        LlmProvider.openAI,
+        LlmProvider.custom,
+      ]) {
+        expect(LlmConfiguration.isKeylessProvider(provider), isFalse,
+            reason: '$provider');
+        expect(LlmConfiguration.requiresApiKeyFor(provider), isTrue,
+            reason: '$provider');
+      }
+    });
+  });
+
   group('LlmConfiguration', () {
     test('creates with required fields', () {
       const config = LlmConfiguration(
@@ -2638,6 +2661,15 @@ void main() {
           apiKey: 'key',
         );
         expect(config.hasBackup, isFalse);
+      });
+
+      test('returns true for a keyless local backup provider', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.ollama,
+        );
+        expect(config.hasBackup, isTrue);
       });
 
       test('returns false when backupApiKey is empty', () {
