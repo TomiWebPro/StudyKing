@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -393,12 +394,6 @@ class ConversationManager {
     _logger.d('Student interrupted the current tutor turn');
   }
 
-  /// Sends a student message through a tutor turn.
-  ///
-  /// Re-sending the same message after a failed reply stream is a retry of
-  /// the same turn: the turn markers below keep the already-persisted student
-  /// message and the already-graded exercise answer from being repeated
-  /// (#2251).
   Stream<String> sendMessage(String content) async* {
     _stopRequested = false;
     if (phase == ConversationPhase.greeting) {
@@ -433,9 +428,9 @@ class ConversationManager {
     }
 
     // Turn markers for #2251. A retry after a failed reply stream re-sends
-    // the same student message; keying idempotence to the turn itself (not to
-    // a caller-supplied flag) keeps the message persisted and the exercise
-    // answer graded exactly once.
+    // the same student message; keying idempotence to the turn itself (not
+    // to a caller-supplied flag) keeps the message persisted and the
+    // exercise answer graded exactly once.
     final previousTurn = _unfinishedTurn;
     final turn = previousTurn != null && previousTurn.content == content
         ? previousTurn
@@ -457,7 +452,6 @@ class ConversationManager {
       // that STARTED in the exercise phase is an exercise ANSWER, so keyword
       // detection must not run on its text afterwards.
       final beganInExercisePhase = phase == ConversationPhase.exercise;
-
       if (!turn.messagePersisted) {
         final memResult = await _memory.addUserMessage(content);
         if (memResult.isFailure) {
@@ -472,23 +466,13 @@ class ConversationManager {
       // (AGENTS.md binding rule; architect marker
       // keyword-intent-conversation-phase). A failed/unavailable decision is
       // no-match: the message flows on untouched and nothing is guessed.
-      //
-      // An exercise-answer turn is graded by [_evaluateExerciseResponse]:
-      // its text is an answer, not a phase/confusion/pace signal, so the
-      // decision is never consumed (exercise-request detection is skipped for
-      // these turns, confusion counting is skipped for graded answers, and
-      // pacing is score-driven). Skipping the classifier saves one LLM
-      // round-trip per answer.
-      final studentIntent = beganInExercisePhase
-          ? ConversationIntentDecision.none
-          : await _classifyStudentMessage(content);
+      final studentIntent = await _classifyStudentMessage(content);
       final isUnderstandingSignal =
           studentIntent.has(ConversationIntent.continueConversation);
       final isConfusionSignal =
           studentIntent.has(ConversationIntent.confusion);
       final isExerciseRequest =
           studentIntent.has(ConversationIntent.exerciseRequest);
-
       // Whether this turn's student message was graded as an exercise answer
       // (in the exercise phase or via a pending-question re-entry). A confusion
       // phrase inside an answer must not double-count with its score (#1453).
@@ -497,8 +481,11 @@ class ConversationManager {
       if (phase == ConversationPhase.exercise) {
         evaluatedAsAnswer = true;
         if (!turn.answerGraded) {
-          final result = await _evaluateExerciseResponse(content);
-          await _persistEvaluationResult(result);
+          if (!turn.answerGraded) {
+            final result = await _evaluateExerciseResponse(content);
+            await _persistEvaluationResult(result);
+            turn.answerGraded = true;
+          }
           turn.answerGraded = true;
         }
       } else if (phase == ConversationPhase.feedback) {
@@ -601,7 +588,6 @@ class ConversationManager {
         ..paceFeedback = paceFeedback;
     }
 
-
     final buffer = StringBuffer();
     var emittedLength = 0;
     final entry = _prompts.tutorMessage(
@@ -702,7 +688,7 @@ class ConversationManager {
     if (_pendingExerciseQuestionCapture) {
       _lastExerciseQuestion = assistantContent;
       _pendingExerciseQuestionCapture = false;
-    } else if (_phaseConsumesPosedExercise &&
+    } else if (phase != ConversationPhase.closing &&
         await _assistantReplyPosesExercise(assistantContent)) {
       // #1007: the tutor posed an exercise inline during a normal lesson
       // turn (the student never typed an exercise keyword). Enter the
@@ -730,7 +716,14 @@ class ConversationManager {
     }
   }
 
-  Stream<String> processImage(String base64Image) async* {
+  /// Submits a base64-encoded image for tutor analysis.
+  ///
+  /// [mediaType] declares the payload's MIME type when the caller knows it
+  /// (the drawing canvas always encodes PNG); when omitted it is sniffed
+  /// from the payload's magic bytes, so a PNG drawing is no longer declared
+  /// as JPEG and a picked photo keeps its real type. Unknown or undecodable
+  /// payloads keep the historical `image/jpeg` fallback.
+  Stream<String> processImage(String base64Image, {String? mediaType}) async* {
     _stopRequested = false;
     { final memResult = await _memory.addUserMessage('[Image submitted for analysis]'); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
@@ -739,7 +732,8 @@ class ConversationManager {
       phase = ConversationPhase.teaching;
     }
 
-    final imageData = 'data:image/jpeg;base64,$base64Image';
+    final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
+    final imageData = 'data:$mimeType;base64,$base64Image';
     final l10n = lookupAppLocalizations(Locale(localeName));
     // The image travels as a real multimodal content part (#2427); the text
     // prompt must not embed the base64 payload. The localized template keeps
@@ -791,8 +785,6 @@ class ConversationManager {
       rethrow;
     }
 
-    // The reply stream finished (normally or stopped by the student): a
-    // later identical message is a new turn, not a retry of this one.
     _unfinishedTurn = null;
 
     final stopped = _stopRequested;
@@ -1191,15 +1183,6 @@ class ConversationManager {
     }
   }
 
-  /// Whether the current phase can act on a tutor reply posing an exercise.
-  ///
-  /// Every live phase consumes it: the capture below stores the posed
-  /// question so the next student message is graded against it, and the
-  /// feedback/adaptive-review re-entry paths grade further answers against
-  /// that stored question. Only a closing lesson cannot act on it, so the
-  /// classification LLM call is skipped there.
-  bool get _phaseConsumesPosedExercise => phase != ConversationPhase.closing;
-
   /// Whether an assistant reply actually poses an exercise to the student
   /// (#1007), decided by the LLM tool call: a reply that merely mentions
   /// practice is not a posed exercise. Detected on the assistant message
@@ -1235,7 +1218,7 @@ class ConversationManager {
   }
 
   /// Applies an explicit pacing request decided by the LLM ("this is too
-  /// fast", "go faster", ...) and nudges [adaptivePace] immediately, returning
+  /// fast", "go faster", …) and nudges [adaptivePace] immediately, returning
   /// the direction so the prompt can add a one-turn acknowledgement directive.
   ///
   /// The numeric nudge is larger than an exercise-driven step so a single clear
@@ -1351,12 +1334,6 @@ class ConversationManager {
     _logger.i('Phase transition: ${from.name} → ${to.name} ($reason)');
   }
 
-  /// Clears the in-memory transcript and deletes this session's persisted
-  /// messages, so a "cleared" conversation cannot come back from Hive on the
-  /// next load or in backups/exports (#2190).
-  ///
-  /// The memory is only cleared after the persisted delete succeeds: on
-  /// failure the conversation is left intact and the error is returned.
   Future<Result<void>> clearMessages() async {
     final repo = _persistenceRepo;
     if (repo != null) {
@@ -1404,13 +1381,68 @@ class ConversationManager {
   }
 }
 
+/// MIME type declared for a base64 image payload, derived from its magic
+/// bytes.
+///
+/// Only the signature prefix is decoded (a padded 24-character slice is
+/// always a whole number of base64 quanta), so sniffing a multi-MB drawing
+/// costs nothing. Falls back to `image/jpeg` - the type every image used to
+/// be declared as - when the payload is not decodable or not a recognized
+/// image format.
+String _imageMediaTypeFromBase64(String base64Image) {
+  final prefix =
+      base64Image.length >= 24 ? base64Image.substring(0, 24) : base64Image;
+  List<int> bytes;
+  try {
+    bytes = base64.decode(base64.normalize(prefix));
+  } catch (_) {
+    return 'image/jpeg';
+  }
+  bool startsWith(List<int> signature) {
+    if (bytes.length < signature.length) return false;
+    for (var i = 0; i < signature.length; i++) {
+      if (bytes[i] != signature[i]) return false;
+    }
+    return true;
+  }
+
+  if (startsWith(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
+    return 'image/png';
+  }
+  if (startsWith(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+  if (startsWith(const [0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+  if (startsWith(const [0x52, 0x49, 0x46, 0x46]) &&
+      bytes.length >= 12 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return 'image/webp';
+  }
+  if (startsWith(const [0x42, 0x4D])) return 'image/bmp';
+  // HEIF/HEIC photos share the ISO-BMFF `ftyp` box; only the HEIF brands
+  // are images, so a video (e.g. `isom`) keeps the JPEG fallback.
+  if (bytes.length >= 12 &&
+      bytes[4] == 0x66 &&
+      bytes[5] == 0x74 &&
+      bytes[6] == 0x79 &&
+      bytes[7] == 0x70) {
+    final brand = String.fromCharCodes(bytes.sublist(8, 12));
+    if (const {'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'}
+        .contains(brand)) {
+      return 'image/heic';
+    }
+  }
+  return 'image/jpeg';
+}
+
 /// Idempotence markers for the last started tutor turn (#2251).
 ///
 /// A retry after a failed reply stream re-sends the same student message.
 /// That retry is the same turn, not a new one: [messagePersisted] and
 /// [answerGraded] record the side effects already applied and
-/// [preStreamDone] records that the phase/confusion/pace updates were already
-/// run, so none of them is repeated.
+/// [preStreamDone] records that the phase/confusion/pace updates were
+/// already run, so none of them is repeated.
 class _TurnRecord {
   _TurnRecord(this.content, {required this.phaseAtTurnStart});
 

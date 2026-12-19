@@ -271,25 +271,24 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
   }
 
   /// Parses and validates the model's structured decision. This is
-  /// deterministic syntax work over LLM output (not over user text): decoding
-  /// through the shared [LlmJson] decoder (fences, prose, stringified JSON)
-  /// and allowed-intent validation.
+  /// deterministic syntax work over LLM output (not over user text): shared
+  /// JSON decoding via [LlmJson], then allowed-intent validation.
   Result<ConversationIntentDecision> _parseDecision(
     String raw,
     Set<ConversationIntent> allowed,
     String speaker,
   ) {
-    final decoded = LlmJson.decodeObject(raw, context: 'Conversation intent');
+    final decoded = LlmJson.decodeObject(raw, context: 'conversation intent');
     if (decoded.isFailure) {
       _logger.w(
-        'Conversation intent output was not a JSON object: ${decoded.error}',
+        'Conversation intent output was not a JSON object for $speaker '
+        'message: ${decoded.error}',
       );
       return Result.failure('Unparseable conversation intent output');
     }
-    final decision = decoded.data!;
 
     final intents = <ConversationIntent>{};
-    final rawIntents = decision['intents'];
+    final rawIntents = decoded.data!['intents'];
     if (rawIntents is List) {
       for (final item in rawIntents) {
         final intent = _intentFromWire(item?.toString().normalized ?? '');
@@ -316,7 +315,7 @@ class LlmConversationIntentResolver implements ConversationIntentResolver {
       return Result.failure('Unexpected conversation intent list shape');
     }
 
-    final ambiguous = decision['ambiguous'] == true;
+    final ambiguous = decoded.data!['ambiguous'] == true;
     return Result.success(
       ConversationIntentDecision(intents, ambiguous: ambiguous),
     );

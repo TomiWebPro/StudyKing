@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
@@ -15,9 +16,11 @@ import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
-import 'core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'core/services/llm/llm_chat_service.dart'
+    show LlmConfiguration, LlmProvider;
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
+import 'core/services/jev_document_service.dart';
 import 'core/services/secure_api_key_service.dart';
 import 'core/constants/app_constants.dart';
 import 'core/utils/responsive.dart';
@@ -61,6 +64,7 @@ import 'core/widgets/splash_screen.dart';
 final Logger _mainLogger = const Logger('App');
 
 ApiCredential _effectiveApiKey = const ApiCredential('');
+ApiCredential _effectiveJevApiKey = const ApiCredential('');
 ApiCredential _effectiveBackupApiKey = const ApiCredential('');
 
 /// Bounded budget for the whole post-launch startup sequence (#2268).
@@ -153,13 +157,26 @@ Future<Result<void>> runStartupWithTimeout(
 
 /// Resolves the initial language code at startup.
 ///
-/// A non-empty [savedLanguage] (returning user) always wins. Otherwise
-/// (first launch: no profile, or a profile whose language is still unset)
-/// the device locale is mapped onto a supported [AppLocale] so it can be
-/// persisted once and never re-detected.
+/// A non-empty [savedLanguage] (returning user) wins, but only after it is
+/// sanitised against [AppLocale.supportedLocales]: region variants resolve
+/// to their base language (`es-MX` → `es`) and unsupported/malformed values
+/// fall back to English with a warning naming the discarded value, so no
+/// consumer of [localeProvider] can ever receive an unusable locale.
+/// Otherwise (first launch: no profile, or a profile whose language is
+/// still unset) the device locale is mapped onto a supported [AppLocale] so
+/// it can be persisted once and never re-detected.
 String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
   final saved = savedLanguage?.normalized ?? '';
-  if (saved.isNotEmpty) return saved;
+  if (saved.isNotEmpty) {
+    final resolved = AppLocale.resolveSupportedLocale(saved);
+    if (resolved.languageCode != saved) {
+      _mainLogger.w(
+        'Discarding unsupported saved language "$saved"; '
+        'using "${resolved.languageCode}".',
+      );
+    }
+    return resolved.languageCode;
+  }
   return AppLocale.fromLocale(deviceLocale).locale.languageCode;
 }
 
@@ -423,6 +440,12 @@ Future<Result<void>> _runAppInitialization({
           '${secureBackupKeyResult.error}',
         );
       }
+      final jevKey = await secureApiKeyService
+          .getForService(JevClassifierDescriptor.credentialService);
+      if (jevKey.isFailure) {
+        _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
+      }
+      _effectiveJevApiKey = ApiCredential(jevKey.data ?? '');
       _effectiveApiKey=ApiCredential(secureKeyResult.data ?? '');
       _effectiveBackupApiKey=ApiCredential(secureBackupKeyResult.data ?? '');
     } else {
@@ -890,6 +913,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
                 orElse: () => LlmProvider.openRouter,
               );
         }
+        ref.read(jevApiKeyProvider.notifier).state = _effectiveJevApiKey;
         final effectiveBackupApiKey = _effectiveBackupApiKey;
         if (effectiveBackupApiKey.isNotEmpty) {
           ref.read(backupApiKeyProvider.notifier).state = effectiveBackupApiKey;
@@ -1352,8 +1376,15 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
     // Derived live from the key provider (#994): the banner disappears as
     // soon as a key is saved and reappears if it is removed again, instead
-    // of staying up until manually dismissed.
+    // of staying up until manually dismissed. The capability decision comes
+    // from the configuration so keyless local providers (Ollama) never see
+    // the banner (#419).
     final apiKey = ref.watch(apiKeyProvider);
+    final providerConfig = LlmConfiguration(
+      provider: ref.watch(llmProviderProvider),
+      credential: apiKey,
+      baseUrl: ref.watch(apiBaseUrlProvider),
+    );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // engagementSchedulerProvider keeps its scheduler's localization in
@@ -1395,7 +1426,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       selectedIndex: _selectedIndex,
       onSelected: (index) => setState(() => _selectedIndex = index),
       bodyContent: bodyContent,
-      banner: _apiKeyBannerEligible && !_apiKeyBannerDismissed && apiKey.isEmpty
+      banner: _apiKeyBannerEligible &&
+              !_apiKeyBannerDismissed &&
+              !providerConfig.canUseProvider
           ? ApiKeyBanner(
               onDismiss: () {
                 unawaited(

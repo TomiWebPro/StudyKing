@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show VoidCallback;
@@ -279,6 +280,14 @@ class IdleExecutor with InitGate {
   /// replaces the whole list.
   final List<TaskReconstructor> _taskReconstructors = [];
 
+  /// Callbacks invoked by [cancelQueuedTask] before a waiting task is
+  /// removed, so the durable owner of the task can mirror the cancel onto
+  /// its entity (issue #577: cancelling a queued ingestion task from the
+  /// portal must also cancel the bulk-ingestion job it belongs to).
+  /// Additive like [_taskReconstructors]: registering never drops another
+  /// owner's handler.
+  final List<void Function(IdleTask task)> _taskCancellationHandlers = [];
+
   final List<IdleTask> _queue = [];
   int _counter = 0;
   Timer? _idleCheckTimer;
@@ -399,6 +408,16 @@ class IdleExecutor with InitGate {
     }
   }
 
+  /// Registers a callback invoked by [cancelQueuedTask] when a waiting task
+  /// is cancelled, before the task is removed from the queue. Owning services
+  /// use it to cancel the durable entity behind the task (issue #577: a
+  /// portal cancel of a queued ingestion task must not orphan its
+  /// bulk-ingestion job). Handlers are additive; a throwing handler is
+  /// logged and never blocks the cancel or the remaining handlers.
+  void addTaskCancellationHandler(void Function(IdleTask task) handler) {
+    _taskCancellationHandlers.add(handler);
+  }
+
   /// Refreshes the prep-budget gates in place when the student edits the
   /// budget, so the owning provider never has to rebuild (and dispose) this
   /// executor mid-run (issue #574). Rebuilds the [PrepBudgetService] around
@@ -506,10 +525,28 @@ class IdleExecutor with InitGate {
   /// from the task portal. Running tasks cannot be cancelled this way (their
   /// [IdleTask.taskFn] is already executing and has no cancellation channel);
   /// returns `false` for a running or unknown id.
+  ///
+  /// Registered [addTaskCancellationHandler] callbacks fire first, while the
+  /// task is still in the queue, so owners can cancel their durable entity
+  /// before the task disappears (issue #577).
   bool cancelQueuedTask(String taskId) {
     final index = _queue.indexWhere((t) => t.id == taskId);
     if (index == -1 || _queue[index].isRunning) return false;
-    _queue.removeAt(index);
+    final task = _queue[index];
+    for (final handler in _taskCancellationHandlers) {
+      try {
+        handler(task);
+      } catch (e, stackTrace) {
+        _logger.w(
+          'Task cancellation handler failed for "${task.description}"',
+          e,
+          stackTrace,
+        );
+      }
+    }
+    // Remove by identity instead of the stale index: a handler may have
+    // mutated the queue, and IdleTask has no equality override.
+    _queue.remove(task);
     _persist();
     _notify();
     return true;

@@ -1,4 +1,5 @@
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -83,6 +84,8 @@ final llmResponseCacheProvider = Provider<LlmResponseCache>((ref) {
 
 final backupLlmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);
 
+final jevApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
+
 final backupApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
 final backupBaseUrlProvider = StateProvider<String>((ref) => '');
@@ -115,6 +118,18 @@ final modelRouterProvider = Provider<ModelRouter>((ref) {
 final llmHttpClientFactoryProvider = Provider<http.Client Function()>(
   (ref) => () => http.Client(),
 );
+
+final jevDocumentServiceProvider = Provider<JevDocumentService?>((ref) {
+  final key = ref.watch(jevApiKeyProvider);
+  if (key.isEmpty) return null;
+  final client = ref.watch(llmHttpClientFactoryProvider)();
+  ref.onDispose(client.close);
+  return JevDocumentService(
+    key: key,
+    client: client,
+    meter: ref.watch(llmUsageMeterProvider),
+  );
+});
 
 final llmServiceProvider = Provider<LlmService>((ref) {
   final apiKey = ref.watch(apiKeyProvider);
@@ -151,11 +166,16 @@ final llmServiceProvider = Provider<LlmService>((ref) {
   // config changes rebuild this provider, instead of leaking it (#769).
   ref.onDispose(service.dispose);
   // Populate the per-user token bucket from the app's student id so the
-  // rate limiter actually engages (#386). Rebuilds once the id loads.
-  final studentId = ref.watch(studentIdValueProvider);
+  // rate limiter actually engages (#386). Read (do not watch) the id: a late
+  // load must not rebuild this provider and dispose an in-flight service
+  // (#2117). The listener forwards later values to the same instance.
+  final studentId = ref.read(studentIdValueProvider);
   if (studentId.isNotEmpty) {
     service.setStudentId(studentId);
   }
+  ref.listen(studentIdValueProvider, (_, next) {
+    if (next.isNotEmpty) service.setStudentId(next);
+  });
   return service;
 });
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 /// One shared re-entrancy guard for work that must not overlap per key.
 ///
 /// This is the single helper behind both layers of an in-flight guard:
@@ -30,10 +32,10 @@ class InFlightGuard {
     if (existing != null) return existing as Future<T>;
     final future = action();
     _running[key] = future;
-    future.then<void>(
+    unawaited(future.then<void>(
       (_) => _release(key, future),
       onError: (Object _, StackTrace __) => _release(key, future),
-    );
+    ));
     return future;
   }
 
@@ -49,6 +51,8 @@ class InFlightGuard {
   void leave(String key) => _entered.remove(key);
 
   void _release(String key, Future<dynamic> future) {
-    if (identical(_running[key], future)) _running.remove(key);
+    if (identical(_running[key], future)) {
+      _running.removeWhere((k, _) => k == key);
+    }
   }
 }

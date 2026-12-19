@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,6 +63,7 @@ class _DelayedChatLlmService extends FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async {
     chatCalls++;
     await Future<void>.delayed(chatDelay);
@@ -84,6 +87,7 @@ class _CountingChatLlmService extends FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async {
     chatCalls++;
     return Result.success('summary');
@@ -111,13 +115,124 @@ class _PartialThenErrorLlmService extends FakeLlmService {
   }
 }
 
+/// Hand-written fake recording the model id used for memory compression
+/// and returning a successful summary, so the summarizer path is exercised
+/// end to end (#420).
+class _SummaryCapturingLlmService extends FakeLlmService {
+  final List<String> chatModelIds = [];
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+  }) async {
+    chatModelIds.add(modelId);
+    return Result.success('Compressed summary of earlier turns');
+  }
+}
+
+/// Hand-written fake capturing what the screen composes for a chat turn:
+/// the `message` argument and the memory history at call time (#421).
+class _RequestCapturingLlmService extends FakeLlmService {
+  String? capturedMessage;
+  ConversationMemory? capturedMemoryAtCall;
+  List<String> memoryContentsAtCall = [];
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+  }) async* {
+    capturedMessage = message;
+    capturedMemoryAtCall = memory;
+    memoryContentsAtCall =
+        memory?.getHistory().map((m) => m.content).toList() ?? const [];
+    yield 'Captured reply';
+  }
+}
+
+/// Hand-written fake that ends the turn with a typed provider-setup error,
+/// simulating a configuration change after the screen's pre-check (#1904).
+class _SetupErrorLlmService extends FakeLlmService {
+  _SetupErrorLlmService(this.issue);
+
+  final LlmProviderSetupIssue issue;
+
+  @override
+  Stream<LlmStreamEvent> chatStreamEvents({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+  }) async* {
+    capturedMemory = memory;
+    yield LlmStreamSetupError(issue);
+  }
+}
+
+/// Hand-written fake exposing the stream so a test can emit chunks and
+/// observe cancellation by the stop action or dispose (#613).
+class _ControllableStreamLlmService extends FakeLlmService {
+  StreamController<String>? _controller;
+  bool cancelled = false;
+
+  StreamController<String> get controller => _controller!;
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+  }) {
+    final controller = StreamController<String>(
+      onCancel: () => cancelled = true,
+    );
+    _controller = controller;
+    return controller.stream;
+  }
+}
+
 void main() {
   group('QuickGuideScreen', () {
-    testWidgets('renders empty state when no messages exist', (tester) async {
+    testWidgets('renders the message list for the seeded welcome message',
+        (tester) async {
       await tester.pumpWidget(buildTestApp());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
+      // The welcome message is always seeded, so the message list is what
+      // renders on first build; there is no separate empty-state branch
+      // that could never be reached (#2676).
+      expect(find.byType(MessageListWidget), findsOneWidget);
       expect(find.text('Quick Guide'), findsOneWidget);
       expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     });
@@ -507,6 +622,40 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+    });
+
+    testWidgets('stop control cancels a streaming answer and keeps the partial text',
+        (tester) async {
+      final llm = FakeLlmService();
+      llm.chunks.addAll(['First part. ', 'Second part.']);
+      llm.chunkDelay = const Duration(milliseconds: 100);
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Tell me a story');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.textContaining('First part.'), findsOneWidget);
+      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.stop_rounded));
+      await tester.pump();
+
+      // The partial answer is kept and the input re-enables.
+      expect(find.textContaining('First part.'), findsOneWidget);
+      expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+
+      // The cancelled stream never delivers the second chunk.
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('Second part.'), findsNothing);
     });
   });
 
@@ -2087,7 +2236,7 @@ void main() {
     });
 
     testWidgets(
-        'placeholder added after memory write is guarded when popped mid-await',
+        'memory writes after the stream are safe when popped mid-await',
         (tester) async {
       final llm = _DelayedChatLlmService(
         chatDelay: const Duration(milliseconds: 50),
@@ -2111,26 +2260,26 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
 
-      // The 17th send's addUserMessage crosses the compression
-      // threshold, so its memory write awaits the delayed chat call.
+      // The 17th send's post-stream user-message write crosses the
+      // compression threshold, so that memory write awaits the
+      // delayed chat call.
       final chatCallsBefore = llm.chatCalls;
       await tester.enterText(find.byType(TextField), 'Hello');
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
       expect(llm.chatCalls, chatCallsBefore + 1);
 
       // Dispose the screen while the compression's LLM call is
-      // still in flight — before the streaming placeholder's
-      // setState runs.
+      // still in flight.
       await tester.pumpWidget(const SizedBox.shrink());
       // Let the awaited write complete on the disposed State, then
       // advance past the input's 100ms re-enable timer (which is
       // itself mounted-guarded).
       await tester.pump(const Duration(milliseconds: 500));
 
-      // The post-await setState that adds the streaming placeholder
-      // must be mounted-guarded, like the later setState calls in
-      // _sendMessage.
+      // The async tail of _sendMessage must not setState or touch the
+      // disposed State's scroll controller/ref.
       expect(tester.takeException(), isNull);
     });
   });
@@ -2242,6 +2391,317 @@ void main() {
         find.textContaining('¡Hola! Soy la Guía Rápida de StudyKing'),
         findsNothing,
       );
+    });
+  });
+
+  group('QuickGuideScreen - provider-aware API key gate (#419)', () {
+    // Table: provider × key presence (× custom base URL). The screen must
+    // give the same answer as LlmConfiguration.canUseProvider for the
+    // banner and the send gate.
+    final cases = <({
+      LlmProvider provider,
+      String apiKey,
+      String baseUrl,
+      bool canUse,
+    })>[
+      (
+        provider: LlmProvider.ollama,
+        apiKey: '',
+        baseUrl: '',
+        canUse: true,
+      ),
+      (
+        provider: LlmProvider.ollama,
+        apiKey: 'key',
+        baseUrl: '',
+        canUse: true,
+      ),
+      (
+        provider: LlmProvider.openRouter,
+        apiKey: '',
+        baseUrl: '',
+        canUse: false,
+      ),
+      (
+        provider: LlmProvider.openRouter,
+        apiKey: 'key',
+        baseUrl: '',
+        canUse: true,
+      ),
+      (
+        provider: LlmProvider.openAI,
+        apiKey: '',
+        baseUrl: '',
+        canUse: false,
+      ),
+      (
+        provider: LlmProvider.openAI,
+        apiKey: 'key',
+        baseUrl: '',
+        canUse: true,
+      ),
+      (
+        provider: LlmProvider.custom,
+        apiKey: 'key',
+        baseUrl: '',
+        canUse: false,
+      ),
+      (
+        provider: LlmProvider.custom,
+        apiKey: 'key',
+        baseUrl: 'https://local.example/v1',
+        canUse: true,
+      ),
+    ];
+
+    for (final c in cases) {
+      testWidgets(
+          '${c.provider.name} key="${c.apiKey}" baseUrl="${c.baseUrl}" '
+          '-> canUse=${c.canUse}', (tester) async {
+        final llm = FakeLlmService(
+          apiKey: c.apiKey,
+          provider: c.provider,
+          baseUrl: c.baseUrl,
+        );
+        llm.chunks.add('Answer');
+
+        await tester.pumpWidget(buildTestApp(
+          screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+          llmService: llm,
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(
+          find.text('API Key Required'),
+          c.canUse ? findsNothing : findsOneWidget,
+        );
+
+        await tester.enterText(find.byType(TextField), 'Hello model');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        if (c.canUse) {
+          expect(llm.capturedModelId, isNotNull);
+          expect(llm.streamConsumed, isTrue);
+          expect(find.text('Answer'), findsOneWidget);
+        } else {
+          expect(llm.capturedModelId, isNull);
+          expect(llm.streamConsumed, isFalse);
+          expect(
+            find.textContaining('StudyKing needs an API key'),
+            findsOneWidget,
+          );
+        }
+      });
+    }
+  });
+
+  group('QuickGuideScreen - memory summarizer model (#420)', () {
+    testWidgets(
+        'compression calls chat with a non-empty model id and keeps context',
+        (tester) async {
+      final llm = _SummaryCapturingLlmService();
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 17 turns push the memory past the compression threshold
+      // (maxTurns * 2 * 0.8 = 32 messages).
+      for (var i = 0; i < 17; i++) {
+        await tester.enterText(find.byType(TextField), 'Message $i');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(llm.chatModelIds, isNotEmpty);
+      expect(llm.chatModelIds.every((id) => id.isNotEmpty), isTrue);
+      final history = llm.capturedMemory!.getHistory();
+      expect(
+        history.any(
+          (m) => m.content.contains('Compressed summary of earlier turns'),
+        ),
+        isTrue,
+        reason: 'older turns must be summarised, not silently dropped',
+      );
+    });
+  });
+
+  group('QuickGuideScreen - no duplicated user turn (#421)', () {
+    testWidgets(
+        'current user message is not already in the memory passed to chatStream',
+        (tester) async {
+      final llm = _RequestCapturingLlmService();
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // First turn primes the memory.
+      await tester.enterText(find.byType(TextField), 'First question');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.enterText(find.byType(TextField), 'Second question');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+
+      // At call time the current turn is only the `message` argument,
+      // never also part of the memory history.
+      expect(llm.capturedMessage, 'Second question');
+      expect(
+        llm.memoryContentsAtCall.where((c) => c == 'Second question'),
+        isEmpty,
+      );
+
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // The turn is still recorded exactly once after the stream.
+      expect(
+        llm.capturedMemoryAtCall!
+            .getHistory()
+            .where((m) => m.content == 'Second question')
+            .length,
+        1,
+      );
+    });
+  });
+
+  group('QuickGuideScreen - stream cancellation (#613)', () {
+    testWidgets('stop action cancels the visible stream and keeps the partial answer',
+        (tester) async {
+      final llm = _ControllableStreamLlmService();
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Stream question');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+
+      llm.controller.add('Partial answer');
+      await tester.pump();
+      expect(find.text('Partial answer'), findsOneWidget);
+      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.stop_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(llm.cancelled, isTrue);
+      expect(find.textContaining('Partial answer'), findsOneWidget);
+      expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+
+      llm.controller.add(' late chunk');
+      await tester.pump();
+      expect(find.textContaining('late chunk'), findsNothing);
+    });
+
+    testWidgets('popping the screen mid-stream cancels the stream',
+        (tester) async {
+      final llm = _ControllableStreamLlmService();
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Stream question');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+
+      llm.controller.add('First chunk');
+      await tester.pump();
+      expect(find.text('First chunk'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+
+      expect(llm.cancelled, isTrue);
+      expect(llm.controller.hasListener, isFalse);
+
+      // Late chunks are not processed by the disposed State.
+      llm.controller.add('late chunk');
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('QuickGuideScreen - typed provider setup errors (#1904)', () {
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      testWidgets(
+          'setup error is localized in the UI and never persisted '
+          '(${locale.languageCode})', (tester) async {
+        final llm = _SetupErrorLlmService(
+          LlmProviderSetupIssue.missingApiKey,
+        );
+
+        await tester.pumpWidget(buildTestApp(
+          llmService: llm,
+          locale: locale,
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await tester.enterText(find.byType(TextField), 'Hello');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final expected = locale.languageCode == 'es'
+            ? 'Clave API no configurada'
+            : 'API key not configured';
+        expect(find.textContaining(expected), findsOneWidget);
+        // The setup notice is UI text, not an assistant answer: nothing
+        // from this turn may enter conversation memory.
+        expect(llm.capturedMemory?.getHistory() ?? const [], isEmpty);
+      });
+    }
+
+    testWidgets('custom base URL issue is localized in the UI',
+        (tester) async {
+      final llm = _SetupErrorLlmService(
+        LlmProviderSetupIssue.missingCustomBaseUrl,
+      );
+
+      await tester.pumpWidget(buildTestApp(
+        llmService: llm,
+        locale: const Locale('es'),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.textContaining('URL base no configurada'), findsOneWidget);
+      expect(llm.capturedMemory?.getHistory() ?? const [], isEmpty);
     });
   });
 }
