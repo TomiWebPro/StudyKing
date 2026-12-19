@@ -1,0 +1,11 @@
+group = 'app.studyking.projection'
+version = '0.1.0'
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'app.studyking.projection'
+    compileSdk 35
+    defaultConfig {
+        minSdk 23
+    }
+}

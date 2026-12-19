@@ -170,6 +170,48 @@ abstract class AppLocalizations {
   /// **'Camera unavailable. Check permissions.'**
   String get liveCameraError;
 
+  /// No description provided for @liveScreenStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Share screen'**
+  String get liveScreenStart;
+
+  /// No description provided for @liveScreenStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop sharing'**
+  String get liveScreenStop;
+
+  /// No description provided for @liveScreenOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Screen shared with OpenAI · Muting only affects audio'**
+  String get liveScreenOn;
+
+  /// No description provided for @liveScreenNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'OpenAI will see the shared content at the video rate. Hide notifications and private information. Keep StudyKing open.'**
+  String get liveScreenNotice;
+
+  /// No description provided for @liveScreenError.
+  ///
+  /// In en, this message translates to:
+  /// **'Screen sharing unavailable. Check permissions or try another window.'**
+  String get liveScreenError;
+
+  /// No description provided for @liveScreenPick.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a window or display'**
+  String get liveScreenPick;
+
+  /// No description provided for @liveScreenConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Start sharing'**
+  String get liveScreenConfirm;
+
   /// No description provided for @liveConsent.
   ///
   /// In en, this message translates to:

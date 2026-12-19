@@ -71,9 +71,10 @@ Future<List<SpokenTurn>> showLiveVoice(
       return [];
     }
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      PageRouteBuilder<void>(
+        opaque: false,
         fullscreenDialog: true,
-        builder: (_) =>
+        pageBuilder: (_, _, _) =>
             LiveVoiceDialog(session: session, lesson: lesson, clock: clock),
       ),
     );
@@ -104,6 +105,46 @@ class _LiveVoiceDialogState extends State<LiveVoiceDialog>
   Timer? _timer;
   final _elapsed = Stopwatch();
   bool _confirmCamera = false;
+  bool _confirmScreen = false;
+  bool _loadingSources = false;
+  List<ScreenChoice>? _sources;
+
+  Future<void> _chooseScreen(LiveVideo video) async {
+    setState(() => _loadingSources = true);
+    try {
+      final choices = await video.screenChoices();
+      if (!mounted || _leaving || !_confirmScreen) return;
+      if (choices == null) {
+        await _shareScreen(video);
+      } else if (choices.isEmpty) {
+        _screenError();
+      } else {
+        setState(() => _sources = choices);
+      }
+    } catch (_) {
+      if (mounted && !_leaving) _screenError();
+    } finally {
+      if (mounted) setState(() => _loadingSources = false);
+    }
+  }
+
+  void _screenError() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(AppLocalizations.of(context)!.liveScreenError)),
+    );
+  }
+
+  Future<void> _shareScreen(LiveVideo video, [String? id]) async {
+    setState(() {
+      _confirmScreen = false;
+      _sources = null;
+    });
+    final result = await video.toggleVideo(screen: true, sourceId: id);
+    if (mounted && result.isFailure && session.phase == LivePhase.active) {
+      _screenError();
+    }
+  }
+
   bool _leaving = false;
   bool _ownsWakeLock = false;
   LiveVoice get session => widget.session;
@@ -191,6 +232,7 @@ class _LiveVoiceDialogState extends State<LiveVoiceDialog>
     final colors = theme.colorScheme;
     final active = session.phase == LivePhase.active;
     final video = widget.session;
+    final presenting = active && video is LiveVideo && video.sharingScreen;
     final status = switch (session.phase) {
       LivePhase.ready || LivePhase.connecting => l.liveConnecting,
       LivePhase.active => session.muted ? l.liveMuted : l.liveActive,
@@ -199,123 +241,187 @@ class _LiveVoiceDialogState extends State<LiveVoiceDialog>
       LivePhase.ended => l.liveEnded,
     };
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        title: Text(widget.lesson.call ? l.lessonByCall : l.liveVoice),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: ListView(
-              shrinkWrap: true,
-              padding: const EdgeInsets.all(24),
-              children: [
-                CircleAvatar(
-                  radius: 48,
-                  backgroundColor: colors.primaryContainer,
-                  child: Icon(
-                    session.muted ? Icons.mic_off : Icons.graphic_eq,
-                    size: 48,
-                    color: colors.onPrimaryContainer,
+      backgroundColor: presenting ? Colors.transparent : colors.surface,
+      appBar: presenting
+          ? null
+          : AppBar(
+              automaticallyImplyLeading: false,
+              title: Text(widget.lesson.call ? l.lessonByCall : l.liveVoice),
+            ),
+      body: presenting
+          ? null
+          : active && video is LiveVideo && _sources != null
+          ? SafeArea(
+              child: ListView(
+                children: [
+                  ListTile(title: Text(l.liveScreenPick)),
+                  for (final source in _sources!)
+                    ListTile(
+                      leading: Icon(source.window ? Icons.web : Icons.monitor),
+                      title: Text(source.label),
+                      onTap: () => _shareScreen(video, source.id),
+                    ),
+                ],
+              ),
+            )
+          : SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.all(24),
+                    children: [
+                      CircleAvatar(
+                        radius: 48,
+                        backgroundColor: colors.primaryContainer,
+                        child: Icon(
+                          session.muted ? Icons.mic_off : Icons.graphic_eq,
+                          size: 48,
+                          color: colors.onPrimaryContainer,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      Text(
+                        widget.lesson.topic ?? l.mentorGreeting,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.headlineSmall,
+                      ),
+                      Text(session.name, textAlign: TextAlign.center),
+                      const SizedBox(height: 16),
+                      Text(
+                        formatTimer(_elapsed.elapsed, l10n: l),
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleLarge,
+                      ),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(status, textAlign: TextAlign.center),
+                      ),
+                      if (active && video is LiveVideo && video.sharing)
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            l.liveCameraOn,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: colors.error),
+                          ),
+                        ),
+                      if (session.caption.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 24),
+                          child: Text(
+                            session.caption,
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 24),
-                Text(
-                  widget.lesson.topic ?? l.mentorGreeting,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.headlineSmall,
-                ),
-                Text(session.name, textAlign: TextAlign.center),
-                const SizedBox(height: 16),
-                Text(
-                  formatTimer(_elapsed.elapsed, l10n: l),
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleLarge,
-                ),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(status, textAlign: TextAlign.center),
-                ),
-                if (active && video is LiveVideo && video.sharing)
+              ),
+            ),
+      bottomNavigationBar: Material(
+        color: colors.surface,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 16,
+              runSpacing: 12,
+              children: [
+                if (active && video is LiveVideo && presenting) ...[
                   Semantics(
                     liveRegion: true,
                     child: Text(
-                      l.liveCameraOn,
-                      textAlign: TextAlign.center,
+                      l.liveScreenOn,
                       style: TextStyle(color: colors.error),
                     ),
                   ),
-                if (session.caption.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 24),
-                    child: Text(session.caption, textAlign: TextAlign.center),
+                  FilledButton.icon(
+                    onPressed: video.videoBusy
+                        ? null
+                        : () => _shareScreen(video),
+                    icon: const Icon(Icons.stop_screen_share),
+                    label: Text(l.liveScreenStop),
                   ),
-              ],
-            ),
-          ),
-        ),
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 16,
-            runSpacing: 12,
-            children: [
-              if (active && video is LiveVideo) ...[
-                if (_confirmCamera) ...[
-                  Text(l.liveCameraNotice),
+                ] else if (active && video is LiveVideo && _confirmScreen) ...[
+                  Text(l.liveScreenNotice),
                   TextButton(
-                    onPressed: () => setState(() => _confirmCamera = false),
-                    child: Text(
-                      MaterialLocalizations.of(context).cancelButtonLabel,
+                    onPressed: () => setState(() {
+                      _confirmScreen = false;
+                      _sources = null;
+                    }),
+                    child: Text(l.cancel),
+                  ),
+                  if (_sources == null)
+                    FilledButton(
+                      onPressed: _loadingSources
+                          ? null
+                          : () => _chooseScreen(video),
+                      child: Text(l.liveScreenConfirm),
                     ),
+                ] else if (active && video is LiveVideo) ...[
+                  if (!video.sharing && !_confirmCamera)
+                    OutlinedButton.icon(
+                      onPressed: video.videoBusy
+                          ? null
+                          : () => setState(() => _confirmScreen = true),
+                      icon: const Icon(Icons.screen_share),
+                      label: Text(l.liveScreenStart),
+                    ),
+                  if (_confirmCamera) ...[
+                    Text(l.liveCameraNotice),
+                    TextButton(
+                      onPressed: () => setState(() => _confirmCamera = false),
+                      child: Text(
+                        MaterialLocalizations.of(context).cancelButtonLabel,
+                      ),
+                    ),
+                  ],
+                  OutlinedButton.icon(
+                    icon: Icon(
+                      video.sharing ? Icons.videocam_off : Icons.videocam,
+                    ),
+                    label: Text(
+                      video.sharing ? l.liveCameraStop : l.liveCameraStart,
+                    ),
+                    onPressed: video.videoBusy
+                        ? null
+                        : () async {
+                            if (!video.sharing && !_confirmCamera) {
+                              setState(() => _confirmCamera = true);
+                              return;
+                            }
+                            setState(() => _confirmCamera = false);
+                            final result = await video.toggleVideo();
+                            if (context.mounted &&
+                                result.isFailure &&
+                                session.phase == LivePhase.active) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(l.liveCameraError)),
+                              );
+                            }
+                          },
                   ),
                 ],
-                OutlinedButton.icon(
-                  icon: Icon(
-                    video.sharing ? Icons.videocam_off : Icons.videocam,
+                if (active)
+                  OutlinedButton.icon(
+                    onPressed: session.toggleMute,
+                    icon: Icon(session.muted ? Icons.mic : Icons.mic_off),
+                    label: Text(session.muted ? l.liveUnmute : l.liveMute),
                   ),
-                  label: Text(
-                    video.sharing ? l.liveCameraStop : l.liveCameraStart,
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: colors.error,
+                    foregroundColor: colors.onError,
                   ),
-                  onPressed: video.videoBusy
-                      ? null
-                      : () async {
-                          if (!video.sharing && !_confirmCamera) {
-                            setState(() => _confirmCamera = true);
-                            return;
-                          }
-                          setState(() => _confirmCamera = false);
-                          final result = await video.toggleVideo();
-                          if (context.mounted &&
-                              result.isFailure &&
-                              session.phase == LivePhase.active) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(l.liveCameraError)),
-                            );
-                          }
-                        },
+                  onPressed: _hangUp,
+                  icon: const Icon(Icons.call_end),
+                  label: Text(active ? l.liveEnd : l.close),
                 ),
               ],
-              if (active)
-                OutlinedButton.icon(
-                  onPressed: session.toggleMute,
-                  icon: Icon(session.muted ? Icons.mic : Icons.mic_off),
-                  label: Text(session.muted ? l.liveUnmute : l.liveMute),
-                ),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: colors.error,
-                  foregroundColor: colors.onError,
-                ),
-                onPressed: _hangUp,
-                icon: const Icon(Icons.call_end),
-                label: Text(active ? l.liveEnd : l.close),
-              ),
-            ],
+            ),
           ),
         ),
       ),

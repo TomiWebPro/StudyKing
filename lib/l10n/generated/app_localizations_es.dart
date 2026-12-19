@@ -50,6 +50,30 @@ class AppLocalizationsEs extends AppLocalizations {
   String get liveCameraError => 'Cámara no disponible. Revise los permisos.';
 
   @override
+  String get liveScreenStart => 'Compartir pantalla';
+
+  @override
+  String get liveScreenStop => 'Dejar de compartir';
+
+  @override
+  String get liveScreenOn =>
+      'Pantalla compartida con OpenAI · Silenciar solo afecta al audio';
+
+  @override
+  String get liveScreenNotice =>
+      'OpenAI verá el contenido compartido y cobrará la tarifa de video. Oculte las notificaciones y los datos privados. Mantenga StudyKing abierto.';
+
+  @override
+  String get liveScreenError =>
+      'No se puede compartir la pantalla. Revise los permisos o pruebe otra ventana.';
+
+  @override
+  String get liveScreenPick => 'Elija una ventana o pantalla';
+
+  @override
+  String get liveScreenConfirm => 'Empezar a compartir';
+
+  @override
   String get liveConsent =>
       '¿Iniciar una llamada de pago? El proveedor recibirá el audio del micrófono, el tema y hasta seis mensajes de texto recientes. Puede interrumpir en cualquier momento. La llamada no modificará el chat, las calificaciones ni el plan.';
 

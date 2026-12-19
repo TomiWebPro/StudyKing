@@ -49,6 +49,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String get liveCameraError => 'Camera unavailable. Check permissions.';
 
   @override
+  String get liveScreenStart => 'Share screen';
+
+  @override
+  String get liveScreenStop => 'Stop sharing';
+
+  @override
+  String get liveScreenOn =>
+      'Screen shared with OpenAI · Muting only affects audio';
+
+  @override
+  String get liveScreenNotice =>
+      'OpenAI will see the shared content at the video rate. Hide notifications and private information. Keep StudyKing open.';
+
+  @override
+  String get liveScreenError =>
+      'Screen sharing unavailable. Check permissions or try another window.';
+
+  @override
+  String get liveScreenPick => 'Choose a window or display';
+
+  @override
+  String get liveScreenConfirm => 'Start sharing';
+
+  @override
   String get liveConsent =>
       'Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.';
 

@@ -25,7 +25,19 @@ class _Call extends ChangeNotifier implements LiveVideo {
   @override
   bool get videoBusy => false;
   @override
-  Future<Result<void>> toggleVideo() async {
+  bool sharingScreen = false;
+  String? selected;
+  @override
+  Future<List<ScreenChoice>?> screenChoices() async => [
+    (id: '42', label: 'Algebra notes', window: true),
+  ];
+  @override
+  Future<Result<void>> toggleVideo({
+    bool screen = false,
+    String? sourceId,
+  }) async {
+    sharingScreen = screen && !sharing;
+    selected = sourceId;
     sharing = !sharing;
     notifyListeners();
     return Result.success(null);
@@ -145,6 +157,22 @@ void main() {
         expect(call.sharing, isTrue);
         await tester.tap(find.text('Stop camera'));
         await tester.pump();
+        expect(call.sharing, isFalse);
+      }
+      if (reason == 'background') {
+        await tester.tap(find.text('Share screen'));
+        await tester.pumpAndSettle();
+        expect(call.sharing, isFalse);
+        await tester.tap(find.text('Start sharing'));
+        await tester.pumpAndSettle();
+        expect(call.sharing, isFalse);
+        await tester.tap(find.text('Algebra notes'));
+        await tester.pumpAndSettle();
+        expect(call.selected, '42');
+        expect(call.sharingScreen, isTrue);
+        expect(find.text('Share camera'), findsNothing);
+        await tester.tap(find.text('Stop sharing'));
+        await tester.pumpAndSettle();
         expect(call.sharing, isFalse);
       }
       await tester.tap(find.text('Mute'));

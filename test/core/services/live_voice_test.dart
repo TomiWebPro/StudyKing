@@ -131,6 +131,8 @@ void main() {
   late _Mic mic;
   late _Peer peer;
   late Completer<MediaStream> camera;
+  late Completer<MediaStream> screen;
+  String? captured;
   late http.Request request;
   late OpenAiLiveVoice session;
   int status = 201;
@@ -149,9 +151,15 @@ void main() {
     mic = _Mic();
     peer = _Peer();
     camera = Completer<MediaStream>();
+    screen = Completer<MediaStream>();
+    captured = null;
     session = OpenAiLiveVoice(
       const ApiCredential('fake'),
       camera: () => camera.future,
+      display: (id) {
+        captured = id;
+        return screen.future;
+      },
       microphone: () async => mic,
       createPeer: (_) async => peer,
       client: MockClient((req) async {
@@ -167,6 +175,54 @@ void main() {
     await starting;
   }
 
+  test(
+    'shares selected display on the video sender then switches to camera',
+    () async {
+      await connect();
+      final display = _Mic();
+      screen.complete(display);
+      expect(
+        (await session.toggleVideo(
+          screen: true,
+          sourceId: 'window-1',
+        )).isSuccess,
+        isTrue,
+      );
+      expect(captured, 'window-1');
+      expect(session.sharingScreen, isTrue);
+      expect(peer.video.sender.sent, same(display.track));
+      session.toggleMute();
+      expect(display.track.enabled, isTrue);
+      await session.toggleVideo(screen: true);
+      expect(display.track.stopped, isTrue);
+      expect(peer.video.sender.sent, isNull);
+      final webcam = _Mic();
+      camera.complete(webcam);
+      await session.toggleVideo();
+      expect(session.sharingScreen, isFalse);
+      expect(peer.video.sender.sent, same(webcam.track));
+      await session.stop();
+    },
+  );
+  test('cancelled screen picker leaves audio active', () async {
+    await connect();
+    final pending = session.toggleVideo(screen: true);
+    screen.completeError(StateError('cancelled'));
+    expect((await pending).isFailure, isTrue);
+    expect(session.phase, LivePhase.active);
+    expect(session.sharing, isFalse);
+    await session.stop();
+  });
+  test('hangup during display selection releases late capture', () async {
+    await connect();
+    final pending = session.toggleVideo(screen: true);
+    await session.stop();
+    final display = _Mic();
+    screen.complete(display);
+    expect((await pending).isFailure, isTrue);
+    expect(display.track.stopped, isTrue);
+    expect(peer.video.sender.sent, isNull);
+  });
   test('camera toggles independently on the same connection', () async {
     await connect();
     final video = _Mic();
