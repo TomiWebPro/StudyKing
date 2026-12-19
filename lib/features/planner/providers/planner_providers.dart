@@ -209,6 +209,14 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<void> loadExistingPlan() async {
     try {
       final planResult = await _service.loadExistingPlan();
+      if (planResult.isFailure) {
+        // A failed read is an error, not the first-run "no plan" state
+        // (#526): surface it so the screen shows a retry instead of an
+        // empty planner.
+        _logger.w('Failed to load existing plan', planResult.error);
+        state = state.copyWith(error: 'failedToLoadPlan');
+        return;
+      }
       final plan = planResult.data;
       if (plan != null) {
         final recordsResult = await _service.getAdherenceRecords();
