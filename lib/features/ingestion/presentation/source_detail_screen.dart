@@ -1267,11 +1267,12 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     );
     if (confirmed != true || !mounted || _isReprocessing) return;
 
-    // Cancel any in-flight pipeline work (e.g. bulk ingestion on the shared
-    // singleton) so it cannot re-save this source by id after the delete
-    // and resurrect the deleted record.
+    // Cancel the in-flight pipeline run that owns this source (e.g. bulk
+    // ingestion on the shared singleton) so it cannot re-save this source by
+    // id after the delete and resurrect the deleted record. Scoped by source:
+    // the global cancel() would abort unrelated runs too (#3329).
     try {
-      ref.read(contentPipelineProvider).cancel();
+      ref.read(contentPipelineProvider).cancelForSource(widget.sourceId);
     } catch (e) {
       _logger.w('Failed to cancel pipeline before deleting source ${widget.sourceId}', e);
     }

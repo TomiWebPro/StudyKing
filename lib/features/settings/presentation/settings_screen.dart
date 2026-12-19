@@ -151,6 +151,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return false;
       }
+      if (snapshot.data!.hasUnreadableRecords) {
+        // A corrupt record can never heal by retrying, and retention keeps
+        // the previous generations: back up everything readable instead of
+        // aborting every future backup (#3326).
+        _logger.w(
+          'Auto-backup continues without unreadable records '
+          '${snapshot.data!.unreadableRecords}',
+        );
+      }
       final boxData = snapshot.data!.boxData;
       // Exclude sensitive data from auto-backup
       boxData.remove(HiveBoxNames.settings);
@@ -1435,6 +1444,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         if (proceed != true || !mounted) return;
       }
 
+      // Unreadable individual records are contained, but the user must know
+      // before sharing a backup that silently misses them (#3326).
+      final unreadableRecords = snapshot.data!.unreadableRecords;
+      if (unreadableRecords.isNotEmpty) {
+        final records = unreadableRecords.entries
+            .map((entry) => '${entry.key}: ${entry.value.join(', ')}')
+            .join('; ');
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupUnreadableRecordsWarning(records)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+      }
+
       final backupService = ref.read(dataBackupServiceProvider);
       int totalRecords = 0;
       for (final records in boxData.values) {
@@ -2171,10 +2207,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(tokenUsageFeatureLabel(e.key, l10n)),
-                      Text(
-                        l10n.tokensLabel(
-                          formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                      Expanded(child: Text(tokenUsageFeatureLabel(e.key, l10n))),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          l10n.tokensLabel(
+                            formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                          ),
+                          textAlign: TextAlign.end,
                         ),
                       ),
                     ],
@@ -3071,10 +3111,13 @@ class _PrepCategoryRow extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: AppWeight.medium,
-                      )),
+              Expanded(
+                child: Text(label,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: AppWeight.medium,
+                        )),
+              ),
+              const SizedBox(width: 8),
               Text(l10n.prepCapPercent(percent),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontWeight: AppWeight.emphasis,
