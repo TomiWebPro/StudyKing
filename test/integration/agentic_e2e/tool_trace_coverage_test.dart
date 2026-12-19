@@ -454,7 +454,9 @@ void main() {
 
         final result = jsonDecode(response.toolCalls.first.result!);
         final resultMap = result as Map<String, dynamic>;
-        expect(resultMap['totalDays'], 0);
+        expect(resultMap['totalDays'], 14);
+        expect(resultMap['missedDays'], 14);
+        expect(resultMap['activeDays'], 0);
         expect(resultMap['trend'], 'insufficient_data');
       });
     });
