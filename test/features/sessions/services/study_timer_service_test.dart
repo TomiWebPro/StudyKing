@@ -257,9 +257,70 @@ void main() {
       });
 
       test('pauseSession does not clear elapsedMs', () async {
-        await service.startSession(plannedDurationMinutes: 25);
-        service.pauseSession();
-        expect(service.elapsedMs, 0);
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        clock.advance(const Duration(seconds: 5));
+        svc.pauseSession();
+        // Pausing folds the running segment; it never resets the total.
+        expect(svc.elapsedMs, 5000);
+        clock.advance(const Duration(minutes: 2));
+        expect(svc.elapsedMs, 5000); // suspended time is not study time
+      });
+
+      test('a user pause survives a lifecycle pause/resume', () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        clock.advance(const Duration(seconds: 5));
+        svc.pauseSession();
+
+        // Background and return.
+        svc.pauseForLifecycle();
+        clock.advance(const Duration(minutes: 2));
+        svc.resumeFromLifecycle();
+
+        // The student's pause is still in force and background time was
+        // not counted (#204).
+        expect(svc.isPaused, isTrue);
+        expect(svc.elapsedMs, 5000);
+
+        // Only the student resuming continues the measurement.
+        svc.resumeSession();
+        clock.advance(const Duration(seconds: 1));
+        expect(svc.elapsedMs, 6000);
+      });
+
+      test('a lifecycle pause alone resumes when the app returns', () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        clock.advance(const Duration(seconds: 1));
+        svc.pauseForLifecycle();
+        clock.advance(const Duration(minutes: 1));
+        expect(svc.elapsedMs, 1000);
+        expect(svc.isPaused, isTrue);
+
+        svc.resumeFromLifecycle();
+        expect(svc.isPaused, isFalse);
+        clock.advance(const Duration(seconds: 1));
+        expect(svc.elapsedMs, 2000); // no wall-clock gap added
+      });
+
+      test('resumeFromLifecycle without a lifecycle pause keeps a user pause',
+          () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        clock.advance(const Duration(seconds: 5));
+        svc.pauseSession();
+        svc.resumeFromLifecycle(); // stray resumed event
+        expect(svc.isPaused, isTrue);
+        expect(svc.elapsedMs, 5000);
       });
     });
 
@@ -501,7 +562,7 @@ void main() {
 
           // The app leaves the foreground: the lifecycle observer pauses
           // the measurement, folding the running segment.
-          svc.pauseSession();
+          svc.pauseForLifecycle();
 
           // 60 suspended seconds are not study time.
           clock.advance(const Duration(seconds: 60));
@@ -510,7 +571,7 @@ void main() {
 
           // Resume continues from the folded total; the next tick adds
           // only real foreground time (no after-the-fact wall-clock gap).
-          svc.resumeSession();
+          svc.resumeFromLifecycle();
           clock.advance(const Duration(seconds: 1));
           async.elapse(const Duration(seconds: 1));
           expect(svc.elapsedMs, 2000);

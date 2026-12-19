@@ -97,9 +97,12 @@ class FakeSessionRepository extends SessionRepository {
 class FakeStudyTimerService extends StudyTimerService {
   bool _hasActiveSession = false;
   bool _isPaused = false;
+  bool _lifecyclePaused = false;
   int _elapsedSeconds = 0;
   int pauseCalls = 0;
   int resumeCalls = 0;
+  int pauseForLifecycleCalls = 0;
+  int resumeFromLifecycleCalls = 0;
   Session? _fakeCurrentSession;
   final List<void Function(Session)> _sessionCompleteCallbacks = [];
 
@@ -109,7 +112,7 @@ class FakeStudyTimerService extends StudyTimerService {
   bool get hasActiveSession => _hasActiveSession;
 
   @override
-  bool get isPaused => _isPaused;
+  bool get isPaused => _isPaused || _lifecyclePaused;
 
   @override
   int get elapsedSeconds => _elapsedSeconds;
@@ -162,6 +165,7 @@ class FakeStudyTimerService extends StudyTimerService {
   }) async {
     _hasActiveSession = true;
     _isPaused = false;
+    _lifecyclePaused = false;
     _elapsedSeconds = 0;
     _fakeCurrentSession = Session(
       id: 'test_session',
@@ -186,6 +190,20 @@ class FakeStudyTimerService extends StudyTimerService {
   Result<void> resumeSession() {
     resumeCalls++;
     _isPaused = false;
+    return Result.success(null);
+  }
+
+  @override
+  Result<void> pauseForLifecycle() {
+    pauseForLifecycleCalls++;
+    _lifecyclePaused = true;
+    return Result.success(null);
+  }
+
+  @override
+  Result<void> resumeFromLifecycle() {
+    resumeFromLifecycleCalls++;
+    _lifecyclePaused = false;
     return Result.success(null);
   }
 
@@ -2002,15 +2020,47 @@ void main() {
       // is paused at the lifecycle boundary, never reconciled afterwards.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump();
-      expect(service.pauseCalls, 1);
+      expect(service.pauseForLifecycleCalls, 1);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump();
-      expect(service.pauseCalls, 2);
+      expect(service.pauseForLifecycleCalls, 2);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
-      expect(service.resumeCalls, 1);
+      expect(service.resumeFromLifecycleCalls, 1);
+    });
+
+    testWidgets('a user pause survives a lifecycle resume', (tester) async {
+      final service = FakeStudyTimerService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await service.startSession(plannedDurationMinutes: 25);
+      await tester.pump();
+
+      // The student taps Pause.
+      service.pauseSession();
+      await tester.pump();
+      expect(service.isPaused, isTrue);
+
+      // Background and return to the foreground.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      // Returning must lift only the lifecycle pause: the student's pause
+      // still holds, so no study time is recorded behind their back (#204).
+      expect(service.isPaused, isTrue);
+      expect(service.pauseCalls, 1);
+      // Pins the wiring: only the lifecycle pause was lifted.
+      expect(service.resumeFromLifecycleCalls, 1);
+      expect(service.resumeCalls, 0);
     });
 
     testWidgets('navigator observes no pops initially', (tester) async {

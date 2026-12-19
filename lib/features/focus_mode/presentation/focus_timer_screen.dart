@@ -116,7 +116,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       if (_service.hasActiveSession) {
-        _service.resumeSession();
+        // Lifts only the lifecycle pause: a student's explicit pause is
+        // never cleared by returning to the foreground (#204).
+        _service.resumeFromLifecycle();
       }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
@@ -125,7 +127,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // leaving the foreground pauses the clock instead of letting
       // suspended time accrue and reconciling it back on resume.
       if (_service.hasActiveSession) {
-        _service.pauseSession();
+        _service.pauseForLifecycle();
       }
     }
     if (state == AppLifecycleState.paused && _inBreak) {
