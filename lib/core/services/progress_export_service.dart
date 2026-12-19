@@ -148,7 +148,7 @@ class ProgressExportService {
       for (final ms in masteryStates) {
         final level = _masteryLevelLabelEn(ms.masteryLevel);
         buffer.writeln(
-            '${_csvCell(ms.topicId)},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toUtc().toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
+            '${csvCell(ms.topicId)},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toUtc().toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
       }
 
       buffer.writeln();
@@ -157,7 +157,7 @@ class ProgressExportService {
           'Question ID,Subject ID,Correct,Time (s),Timestamp');
       for (final a in attempts) {
         buffer.writeln(
-            '${_csvCell(a.questionId)},${_csvCell(a.subjectId)},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toUtc().toIso8601String()}');
+            '${csvCell(a.questionId)},${csvCell(a.subjectId)},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toUtc().toIso8601String()}');
       }
 
       buffer.writeln();
@@ -179,30 +179,12 @@ class ProgressExportService {
           'Badge Name,Description,Date Unlocked');
       for (final b in badges) {
         buffer.writeln(
-            '${_csvQuoted(b['name'])},${_csvQuoted(b['description'])},${_csvQuoted(_utcIsoString(b['unlockedAt']))}');
+            '${csvQuote(b['name'])},${csvQuote(b['description'])},${csvQuote(_utcIsoString(b['unlockedAt']))}');
       }
 
       return buffer.toString();
     }, context: 'exportComprehensiveCSV');
   }
-
-  /// RFC 4180 cell: quoted (with inner quotes doubled) only when the value
-  /// contains a separator, quote or line break, so ids imported verbatim
-  /// from CSV cannot shift the columns (#590).
-  static String _csvCell(Object? value) {
-    final text = value?.toString() ?? '';
-    if (text.contains(',') ||
-        text.contains('"') ||
-        text.contains('\n') ||
-        text.contains('\r')) {
-      return _csvQuoted(text);
-    }
-    return text;
-  }
-
-  /// Always-quoted RFC 4180 cell with embedded quotes doubled (#590).
-  static String _csvQuoted(Object? value) =>
-      '"${(value?.toString() ?? '').replaceAll('"', '""')}"';
 
   /// Invariant English mastery-level labels for CSV exports.
   ///

@@ -15,6 +15,7 @@ import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/time_utils.dart';
 import '../services/planner_service.dart';
+import '../services/plan_adherence_aggregation.dart';
 import 'plan_providers.dart' show planProgressProvider;
 import 'syllabus_providers.dart' show syllabusProgressProvider, syllabusProgressForCardsProvider;
 export 'plan_providers.dart' show PlanProgressData, DailyProgress, planProgressProvider;
@@ -214,17 +215,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         final recordsResult = await _service.getAdherenceRecords();
         final records = recordsResult.data ?? [];
         // A day can hold several adherence records (one per session).
-        // Decide completion from that day's mean score, as
-        // planProgressProvider does (#966), not from whichever record
-        // happens to come first (#522).
-        final scoresByDay = <DateTime, List<double>>{};
-        for (final r in records) {
-          scoresByDay.putIfAbsent(r.date.dateOnly, () => []).add(r.adherenceScore);
-        }
+        // Decide completion from that day's mean score through the
+        // canonical aggregation, not from whichever record happens to
+        // come first (#522).
+        final scoresByDay = meanAdherenceByDay(records);
         final annotatedPlans = plan.dailyPlans.map((day) {
-          final scores = scoresByDay[day.date.dateOnly];
-          final isCompleted = scores != null &&
-              scores.fold<double>(0, (sum, s) => sum + s) / scores.length >= 0.5;
+          final isCompleted = isCompletedPlanDay(scoresByDay[day.date.dateOnly]);
           return day.copyWith(isCompleted: isCompleted);
         }).toList();
         state = state.copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));

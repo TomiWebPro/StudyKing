@@ -7,6 +7,7 @@ import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
+import 'package:studyking/features/planner/services/plan_adherence_aggregation.dart';
 
 class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   static final Logger _logger = const Logger('PlanAdherenceRepository');
@@ -94,17 +95,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       // Adherence records are written per finished session (several per
       // day), so collapse to one mean score per calendar day first:
       // three bad sessions on one day must count as a single low day.
-      final dayTotals = <DateTime, double>{};
-      final dayCounts = <DateTime, int>{};
-      for (final metric in metrics) {
-        final day = metric.date.dateOnly;
-        dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
-        dayCounts[day] = (dayCounts[day] ?? 0) + 1;
-      }
-      final dayScores = <DateTime, double>{
-        for (final day in dayTotals.keys)
-          day: dayTotals[day]! / dayCounts[day]!,
-      };
+      final dayScores = meanAdherenceByDay(metrics);
 
       // Canonical streak semantics (#351): a low day qualifies when
       // its mean score is below [threshold]; the today-or-yesterday

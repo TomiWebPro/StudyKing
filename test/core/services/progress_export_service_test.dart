@@ -564,7 +564,7 @@ void main() {
           {
             'name': 'The "Ace"',
             'description': 'Line one\nline two, with comma',
-            'unlockedAt': '2026-01-01',
+            'unlockedAt': DateTime.utc(2026, 1, 1),
           },
         ];
         mockAttemptRepo.attempts = [
@@ -585,7 +585,7 @@ void main() {
         expect(csv.data, isNot(contains(',Forces, motion,')));
         expect(
           csv.data,
-          contains('"The ""Ace""","Line one\nline two, with comma","2026-01-01"'),
+          contains('"The ""Ace""","Line one\nline two, with comma","2026-01-01T00:00:00.000Z"'),
         );
       });
 

@@ -8,6 +8,7 @@ import '../utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import '../../l10n/generated/app_localizations.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
+import 'package:studyking/features/planner/services/plan_adherence_aggregation.dart';
 import 'mastery_graph_service.dart';
 import 'student_id_service.dart';
 
@@ -172,8 +173,7 @@ class PlanAdherenceOrchestrator {
       // score is the mean adherenceScore (mirrors the repository streak).
       final plannedByDay = <DateTime, int>{};
       final actualByDay = <DateTime, int>{};
-      final scoreSumByDay = <DateTime, double>{};
-      final countByDay = <DateTime, int>{};
+      final dayScores = meanAdherenceByDay(records);
       for (final record in records) {
         final day = record.date.dateOnly;
         final planned = plannedByDay[day] ?? 0;
@@ -181,20 +181,14 @@ class PlanAdherenceOrchestrator {
           plannedByDay[day] = record.plannedMinutes;
         }
         actualByDay[day] = (actualByDay[day] ?? 0) + record.actualMinutes;
-        scoreSumByDay[day] = (scoreSumByDay[day] ?? 0.0) + record.adherenceScore;
-        countByDay[day] = (countByDay[day] ?? 0) + 1;
       }
 
       // Canonical streak semantics (#351): the low-adherence streak
       // days (today-or-yesterday anchor) come from study_streak.dart;
       // at most [lowDays] of them are summed (mirrors the repository
       // streak in PlanAdherenceRepository).
-      final dayScores = <DateTime, double>{
-        for (final day in scoreSumByDay.keys)
-          day: scoreSumByDay[day]! / countByDay[day]!,
-      };
       final lowDaySet = dayScores.entries
-          .where((e) => e.value < 0.5)
+          .where((e) => !isCompletedPlanDay(e.value))
           .map((e) => e.key)
           .toSet();
       final streakDays = currentStreakDays(

@@ -55,7 +55,7 @@ class QuestionExportUtils {
     final tagsStr = q.tags.join(';');
     return [
       q.id,
-      _csvEscape(q.text),
+      csvCell(q.text),
       q.type.index.toString(),
       q.difficulty.toString(),
       q.subjectId,
@@ -64,8 +64,8 @@ class QuestionExportUtils {
       sourceIdsStr,
       optionsStr,
       q.allowedAnswerTypes,
-      _csvEscape(correct),
-      _csvEscape(q.explanation ?? ''),
+      csvCell(correct),
+      csvCell(q.explanation ?? ''),
       tagsStr,
       q.model ?? '',
       q.difficultyText ?? '',
@@ -73,13 +73,6 @@ class QuestionExportUtils {
       q.createdAt.toIso8601String(),
       q.updatedAt.toIso8601String(),
     ].join(',');
-  }
-
-  static String _csvEscape(String s) {
-    if (s.contains(',') || s.contains('"') || s.contains('\n')) {
-      return '"${s.replaceAll('"', '""')}"';
-    }
-    return s;
   }
 
   /// Encodes [questions] as CSV without touching the filesystem, so the

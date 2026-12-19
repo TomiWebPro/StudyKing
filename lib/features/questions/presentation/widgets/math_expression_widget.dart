@@ -162,12 +162,12 @@ class MathExpressionWidget extends StatelessWidget {
           final numerator = _readFracArgument(expr, i);
           final denominator = _readFracArgument(expr, numerator.end);
           i = denominator.end;
-          _addFracPart(spans, numerator.content, cs);
+          _addFracPart(spans, numerator.content, cs, textScaler);
           spans.add(const TextSpan(
             text: '/',
             style: TextStyle(fontSize: 16, fontWeight: AppWeight.title),
           ));
-          _addFracPart(spans, denominator.content, cs);
+          _addFracPart(spans, denominator.content, cs, textScaler);
         } else if (_greekLetters.containsKey(command)) {
           spans.add(TextSpan(text: _greekLetters[command]));
         } else if (command == 'times') {
@@ -377,7 +377,8 @@ class MathExpressionWidget extends StatelessWidget {
 
   static final _atomicFracPart = RegExp(r'^(\d+(\.\d+)?|[a-zA-Z]|\\[a-zA-Z]+)$');
 
-  void _addFracPart(List<InlineSpan> spans, String part, ColorScheme cs) {
+  void _addFracPart(
+      List<InlineSpan> spans, String part, ColorScheme cs, TextScaler textScaler) {
     final trimmed = part.trim();
     if (trimmed.isEmpty) return;
     final wrap = !_atomicFracPart.hasMatch(trimmed);
@@ -387,7 +388,7 @@ class MathExpressionWidget extends StatelessWidget {
       fontWeight: AppWeight.medium,
     );
     if (wrap) spans.add(TextSpan(text: '(', style: parenStyle));
-    spans.addAll(_parseExpression(trimmed, cs));
+    spans.addAll(_parseExpression(trimmed, cs, textScaler));
     if (wrap) spans.add(TextSpan(text: ')', style: parenStyle));
   }
 
