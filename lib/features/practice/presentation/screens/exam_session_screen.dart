@@ -430,12 +430,27 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   Future<void> _finishExam() async {
     if (_config == null || _isFinishingExam) return;
     _isFinishingExam = true;
-    // Snapshot: a late submit completion must never mutate the list the
-    // persisted [ExamResult] was built from.
+    await _saveExam(autoSubmitted: false);
+  }
+
+  Future<void> _saveExam({required bool autoSubmitted}) async {
+    // Only the save snapshot includes unanswered questions. A failed save
+    // leaves the active exam free to accept answers or retry (#1352, #3567).
+    final remaining = _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0));
     final finishResult = await _examService.finishExam(
       config: _config!,
-      questionResults: List<ExamQuestionResult>.unmodifiable(_results),
-      autoSubmitted: false,
+      questionResults: List<ExamQuestionResult>.unmodifiable([
+        ..._results,
+        for (final question in remaining)
+          ExamQuestionResult(
+            question: question,
+            userAnswer: null,
+            isCorrect: false,
+            timeSpentMs: 0,
+            wasSkipped: true,
+          ),
+      ]),
+      autoSubmitted: autoSubmitted,
     );
     if (!mounted) return;
     if (finishResult.isFailure) {
@@ -478,49 +493,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       if (!mounted) return;
     }
 
-    // Mirror _onWillPop's guard: when the timer expires while the
-    // feedback of the just-submitted question is still showing
-    // (_isSubmitted, _currentIndex not yet advanced), that question
-    // is already in _results with its real answer — skip it here so
-    // it is not appended a second time as skipped.
-    final appendedSkipped = <ExamQuestionResult>[];
-    for (final q in _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0))) {
-      final skipped = ExamQuestionResult(
-        question: q,
-        userAnswer: null,
-        isCorrect: false,
-        timeSpentMs: 0,
-        wasSkipped: true,
-      );
-      _results.add(skipped);
-      appendedSkipped.add(skipped);
-    }
-
-    final finishResult = await _examService.finishExam(
-      config: _config!,
-      questionResults: List<ExamQuestionResult>.unmodifiable(_results),
-      autoSubmitted: true,
-    );
-    if (!mounted) return;
-    if (finishResult.isFailure) {
-      // The exam stays active after a failed save, so roll the skipped
-      // entries back: a retry must not persist a skipped and an answered
-      // entry for the same question (#1352).
-      _results.removeWhere(appendedSkipped.contains);
-      _isFinishingExam = false;
-      _logger.w('Failed to auto-submit exam', finishResult.error);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
-        );
-      }
-      return;
-    }
-    setState(() {
-      _examResult = finishResult.data;
-      _examFinished = true;
-      _isExamActive = false;
-    });
+    await _saveExam(autoSubmitted: true);
   }
 
   void _showMistakeReview() {
@@ -703,6 +676,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
   Future<bool> _onWillPop() async {
     if (!_isExamActive || _examFinished) return true;
+    if (_isFinishingExam) return false;
     final l10n = AppLocalizations.of(context)!;
     final result = await showDialog<bool>(
       context: context,
@@ -721,12 +695,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         ],
       ),
     );
+    if (!mounted || _isFinishingExam || !_isExamActive) return false;
     if (result == true) {
       if (_currentAnswer != null && !_isSubmitted && !_gradingUnavailable) {
         // Await the in-flight submit (or start one now) before deciding
         // the current question's outcome. Previously this returned
         // immediately while a submit was pending, or after a failed
-        // mastery write, and the loop below then recorded the answered
+        // mastery write, and the save snapshot then recorded the answered
         // question as skipped.
         await _submitAnswer();
         if (!mounted) return false;
@@ -738,15 +713,6 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
               'Keeping exam open on exit: current answer was not submitted');
           return false;
         }
-      }
-      for (final q in _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0))) {
-        _results.add(ExamQuestionResult(
-          question: q,
-          userAnswer: null,
-          isCorrect: false,
-          timeSpentMs: 0,
-          wasSkipped: true,
-        ));
       }
       await _finishExam();
       return false;
