@@ -1444,8 +1444,9 @@ class TutorService {
   }
 
   int _elapsedMinutes(TutorSession session) {
-    final end = session.endTime ?? _clock.now();
-    return end.difference(session.startTime).inMinutes;
+    // Canonical study-time rule (#448): endTime wins, a running session uses
+    // the injected clock, and a negative span never leaks out.
+    return session.durationAt(_clock.now()).inMinutes;
   }
 
   /// Persists every exercise answered this lesson as a question and records a
