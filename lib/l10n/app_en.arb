@@ -1293,6 +1293,19 @@
   "@deleteSubjectConfirmation": {
     "description": "Confirmation text for subject deletion"
   },
+  "deleteSubjectDependents": "Delete this subject?\n\nContent to delete - topics: {topics}, lessons: {lessons}, questions: {questions}, sources: {sources}, mastery records: {masteryStates}\n\nHistory kept without the subject link - sessions: {sessions}, attempts: {attempts}",
+  "@deleteSubjectDependents": {
+    "description": "Confirmation text for subject deletion when dependent rows exist",
+    "placeholders": {
+      "topics": {"type": "int"},
+      "lessons": {"type": "int"},
+      "questions": {"type": "int"},
+      "sources": {"type": "int"},
+      "masteryStates": {"type": "int"},
+      "sessions": {"type": "int"},
+      "attempts": {"type": "int"}
+    }
+  },
   "sessionDetails": "Session Details",
   "@sessionDetails": {
     "description": "Title for session details dialog"
@@ -5220,6 +5233,10 @@
         "type": "String"
       }
     }
+  },
+  "hoursUnit": "h",
+  "@hoursUnit": {
+    "description": "Short hours unit suffix, painted smaller than the KPI number"
   },
   "tokensLabel": "{count} tokens",
   "@tokensLabel": {
@@ -9510,5 +9527,18 @@
   "transcriptionDownloadTimeout": "Timed out downloading the audio. Try again, or download the file locally and import it.",
   "@transcriptionDownloadTimeout": {
     "description": "Error when downloading audio from a URL stalls"
+  },
+  "mentorCheckinFrequency": "Mentor check-in frequency",
+  "@mentorCheckinFrequency": {
+    "description": "Settings tile for how often the proactive mentor wellbeing check runs"
+  },
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Off} =1{Every day} other{Every {count} days}}",
+  "@mentorCheckinFrequencyDaysValue": {
+    "description": "Mentor check-in cadence value; 0 disables the check",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

@@ -9,6 +9,7 @@ class StatTile extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.value,
+    this.unit,
     this.accent,
     this.startAligned = false,
     this.valueColor,
@@ -19,6 +20,11 @@ class StatTile extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
+
+  /// Optional suffix painted next to [value] in a smaller, muted style, e.g.
+  /// the `h` of an hours figure. Word-like units only: `%` and compact
+  /// suffixes (`K`, `mil`) stay part of [value].
+  final String? unit;
   final Color? accent;
   final bool startAligned;
   final Color? valueColor;
@@ -62,12 +68,33 @@ class StatTile extends StatelessWidget {
           ),
           child: FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(
-              value,
-              style: AppTheme.kpiStyle(context, color: valueColor),
-            ),
+            child: Text.rich(_valueSpan(context), maxLines: 1, softWrap: false),
           ),
         ),
+      ],
+    );
+  }
+
+  /// [value] in the KPI style plus the optional [unit] span. One rich span
+  /// keeps both on a single baseline inside the shared `FittedBox`.
+  TextSpan _valueSpan(BuildContext context) {
+    final theme = Theme.of(context);
+    final unitText = unit;
+    final valueStyle = AppTheme.kpiStyle(context, color: valueColor);
+    final scale = valueScale;
+    return TextSpan(
+      text: value,
+      style: scale == null
+          ? valueStyle
+          : valueStyle?.apply(fontSizeFactor: scale),
+      children: [
+        if (unitText != null)
+          TextSpan(
+            text: unitText,
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
       ],
     );
   }
@@ -82,8 +109,6 @@ class StatTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final alignment = startAligned ? TextAlign.start : TextAlign.center;
-    final valueStyle = AppTheme.kpiStyle(context, color: valueColor);
-    final scale = valueScale;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: startAligned
@@ -94,14 +119,11 @@ class StatTile extends StatelessWidget {
         _icon(context),
         FittedBox(
           fit: BoxFit.scaleDown,
-          child: Text(
-            value,
+          child: Text.rich(
+            _valueSpan(context),
             maxLines: 1,
             softWrap: false,
             textAlign: alignment,
-            style: scale == null
-                ? valueStyle
-                : valueStyle?.apply(fontSizeFactor: scale),
           ),
         ),
         ConstrainedBox(

@@ -6,6 +6,7 @@ import 'gradient_container.dart';
 class MetricCard extends StatelessWidget {
   final IconData icon;
   final String value;
+  final String? unit;
   final String label;
   final Color accent;
   final Color? valueColor;
@@ -17,6 +18,7 @@ class MetricCard extends StatelessWidget {
     super.key,
     required this.icon,
     required this.value,
+    this.unit,
     required this.label,
     required this.accent,
     this.valueColor,
@@ -27,9 +29,10 @@ class MetricCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final unitText = unit;
     return Semantics(
       container: true,
-      label: '$label $value',
+      label: unitText == null ? '$label $value' : '$label $value$unitText',
       excludeSemantics: true,
       child: GradientContainer(
         accent: accent,
@@ -39,6 +42,7 @@ class MetricCard extends StatelessWidget {
           label: label,
           minLabelHeight: minLabelHeight,
           value: value,
+          unit: unitText,
           accent: accent,
           valueColor: valueColor,
           valueScale: valueScale,

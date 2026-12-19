@@ -21,6 +21,7 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -64,23 +65,23 @@ class ProgressExportService {
     return Result.capture(() async {
       final overallStatsResult = await _tracker.getOverallStats(studentId);
       if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
+        _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
       }
       final overallStats = overallStatsResult.data ?? _defaultOverallStats;
       final masteryResult = await _masteryService.getAllTopicMastery(studentId);
       if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
+        _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
       }
       final masteryStates =
           masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
       final attemptsResult = await _attemptRepo.getByStudent(studentId);
       if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
+        _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
       }
       final attempts = attemptsResult.data ?? [];
       final badgesResult = await _tracker.getBadges(studentId);
       if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
+        _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
       }
       final badges = badgesResult.data ?? [];
 
@@ -107,28 +108,28 @@ class ProgressExportService {
     return Result.capture(() async {
       final overallStatsResult = await _tracker.getOverallStats(studentId);
       if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
+        _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
       }
       final overallStats = overallStatsResult.data ?? _defaultOverallStats;
       final masteryResult = await _masteryService.getAllTopicMastery(studentId);
       if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
+        _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
       }
       final masteryStates =
           masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
       final attemptsResult = await _attemptRepo.getByStudent(studentId);
       if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
+        _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
       }
       final attempts = attemptsResult.data ?? [];
       final badgesResult = await _tracker.getBadges(studentId);
       if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
+        _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
       }
       final badges = badgesResult.data ?? [];
       final trendResult = await _tracker.getWeeklyTrend(4, studentId: studentId);
       if (trendResult.isFailure) {
-        _logger.w('getWeeklyTrend failed for $studentId: ${trendResult.error}');
+        _logger.w('getWeeklyTrend failed for ${redactIdentifier(studentId)}: ${trendResult.error}');
       }
       final trend = trendResult.data ?? [];
 
@@ -312,23 +313,23 @@ class ProgressExportService {
     return Result.capture(() async {
     final overallStatsResult = await _tracker.getOverallStats(studentId);
     if (overallStatsResult.isFailure) {
-      _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
+      _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
     }
     final overallStats = overallStatsResult.data ?? _defaultOverallStats;
     final masteryResult = await _masteryService.getAllTopicMastery(studentId);
     if (masteryResult.isFailure) {
-      _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
+      _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
     }
     final masteryStates =
         masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
     final attemptsResult = await _attemptRepo.getByStudent(studentId);
     if (attemptsResult.isFailure) {
-      _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
+      _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
     }
     final attempts = attemptsResult.data ?? [];
     final badgesResult = await _tracker.getBadges(studentId);
     if (badgesResult.isFailure) {
-      _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
+      _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
     }
     final badges = badgesResult.data ?? [];
     final topicTitles = await _resolveTopicTitles(masteryStates);
@@ -504,7 +505,7 @@ class ProgressExportService {
     final csvResult = await exportComprehensiveCSV(studentId, l10n: l10n);
     if (csvResult.isFailure) {
       _logger.w(
-          'exportComprehensiveCSV failed for $studentId: ${csvResult.error}');
+          'exportComprehensiveCSV failed for ${redactIdentifier(studentId)}: ${csvResult.error}');
       return Result.failure(csvResult.error ?? 'Failed to export CSV');
     }
     return ShareHelper.shareWithOutcome(
@@ -528,23 +529,23 @@ class ProgressExportService {
     final jsonResult = await Result.capture(() async {
       final overallStatsResult = await _tracker.getOverallStats(studentId);
       if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
+        _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
       }
       final overallStats = overallStatsResult.data ?? _defaultOverallStats;
       final masteryResult = await _masteryService.getAllTopicMastery(studentId);
       if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
+        _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
       }
       final masteryStates =
           masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
       final attemptsResult = await _attemptRepo.getByStudent(studentId);
       if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
+        _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
       }
       final attempts = attemptsResult.data ?? [];
       final badgesResult = await _tracker.getBadges(studentId);
       if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
+        _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
       }
       final badges = badgesResult.data ?? [];
 
@@ -588,7 +589,7 @@ class ProgressExportService {
     final pdfResult = await exportComprehensivePDF(studentId, l10n);
     if (pdfResult.isFailure) {
       _logger.w(
-          'exportComprehensivePDF failed for $studentId: ${pdfResult.error}');
+          'exportComprehensivePDF failed for ${redactIdentifier(studentId)}: ${pdfResult.error}');
       return Result.failure(pdfResult.error ?? 'Failed to export PDF');
     }
     return ShareHelper.shareWithOutcome(

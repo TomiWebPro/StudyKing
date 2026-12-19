@@ -22,7 +22,7 @@ echo ""
 echo "=== Step 3: Run combined production + encryption tests ==="
 flutter test --coverage \
   --dart-define=APP_ENV=production \
-  --dart-define=STUDYKING_ENCRYPTION_KEY=MyKeyWithNumbers123456789012345678 \
+  --dart-define=STUDYKING_ENCRYPTION_KEY='<set-locally>' \
   test/advanced/core.constants.app_encryption_config.test.dart
 cp coverage/lcov.info coverage/lcov_combined.info
 
