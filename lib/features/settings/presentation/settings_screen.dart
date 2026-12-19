@@ -89,7 +89,12 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key});
+  /// Opens the Backup & Restore import picker once after the first frame.
+  /// Used by the post-reset restore entry (#3403) so it reuses this
+  /// screen's existing import flow instead of reimplementing it.
+  final bool openBackupImport;
+
+  const SettingsScreen({super.key, this.openBackupImport = false});
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -104,6 +109,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.openBackupImport) {
+      // Route argument from the post-reset restore entry (#3403): the
+      // picker needs a mounted context and an inherited navigator, so
+      // start it after the first frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_importBackup());
+      });
+    }
+  }
 
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
@@ -2153,10 +2171,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(tokenUsageFeatureLabel(e.key, l10n)),
-                      Text(
-                        l10n.tokensLabel(
-                          formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                      Expanded(child: Text(tokenUsageFeatureLabel(e.key, l10n))),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          l10n.tokensLabel(
+                            formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                          ),
+                          textAlign: TextAlign.end,
                         ),
                       ),
                     ],
@@ -3053,10 +3075,13 @@ class _PrepCategoryRow extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: AppWeight.medium,
-                      )),
+              Expanded(
+                child: Text(label,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: AppWeight.medium,
+                        )),
+              ),
+              const SizedBox(width: 8),
               Text(l10n.prepCapPercent(percent),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontWeight: AppWeight.emphasis,

@@ -13,6 +13,7 @@ import 'package:studyking/features/planner/data/repositories/plan_repository.dar
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
@@ -279,6 +280,9 @@ void main() {
       overrides: [
         plannerServiceProvider.overrideWith((ref) => svc),
         subjectRepositoryProvider.overrideWithValue(subjRepo),
+        subjectListProvider.overrideWith(
+          (ref) async => (await subjRepo.getAll()).data ?? const <Subject>[],
+        ),
         topicRepositoryProvider.overrideWithValue(effectiveTopicRepo),
         settingsProvider.overrideWith((ref) => _FakeSettingsController()),
       ],
