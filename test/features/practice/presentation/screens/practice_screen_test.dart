@@ -255,6 +255,12 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
+  Future<Result<List<QuestionMasteryState>>> getAllQuestionMastery(
+    String studentId,
+  ) async =>
+      Result.success(const []);
+
+  @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
     return Result.success(weakTopics);
   }
