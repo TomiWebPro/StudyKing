@@ -26,6 +26,7 @@ class ErrorRetryWidget extends StatelessWidget {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final heading = title ?? l10n?.somethingWentWrong ?? 'Something went wrong';
+    final retryIconSize = ResponsiveUtils.iconSize(context, 18);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
@@ -65,13 +66,18 @@ class ErrorRetryWidget extends StatelessWidget {
                     final retry = FilledButton.icon(
                       onPressed: retrying ? null : onRetry,
                       icon: retrying
-                          ? const SizedBox.square(
-                              dimension: 20,
-                              child: LoadingIndicator(strokeWidth: 2),
+                          ? SizedBox.square(
+                              dimension: retryIconSize,
+                              child: LoadingIndicator(
+                                strokeWidth: 2,
+                                size: retryIconSize,
+                              ),
                             )
                           : const Icon(Icons.refresh),
                       label: Text(
-                        retryLabel ?? l10n?.retry ?? 'Retry',
+                        retrying
+                            ? l10n?.retrying ?? 'Retrying...'
+                            : retryLabel ?? l10n?.retry ?? 'Retry',
                         textAlign: TextAlign.center,
                       ),
                     );

@@ -492,11 +492,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get accuracy => 'Exactitud';
+  String get accuracy => 'Precisión';
 
   @override
   String topicAccuracySemantics(String percent) {
-    return '$percent de exactitud';
+    return '$percent de precisión';
   }
 
   @override
@@ -1090,6 +1090,19 @@ class AppLocalizationsEs extends AppLocalizations {
       '¿Está seguro de que desea eliminar esta materia? Esto también eliminará todas las lecciones y preguntas asociadas.';
 
   @override
+  String deleteSubjectDependents(
+    int topics,
+    int lessons,
+    int questions,
+    int sources,
+    int masteryStates,
+    int sessions,
+    int attempts,
+  ) {
+    return '¿Eliminar esta materia?\n\nContenido que se eliminará: temas: $topics, lecciones: $lessons, preguntas: $questions, fuentes: $sources, registros de dominio: $masteryStates\n\nHistorial que se conservará sin el vínculo a la materia: sesiones: $sessions, intentos: $attempts';
+  }
+
+  @override
   String get sessionDetails => 'Detalles de la sesión';
 
   @override
@@ -1241,6 +1254,15 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pieChart => 'Gráfico circular';
+
+  @override
+  String get tableChart => 'Tabla';
+
+  @override
+  String get flowchart => 'Diagrama de flujo';
+
+  @override
+  String get noData => 'Sin datos';
 
   @override
   String get llmValidation => 'Validación con LLM';
@@ -2146,6 +2168,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get blockTypeSummary => 'Resumen';
 
   @override
+  String get blockTypeText => 'Texto';
+
+  @override
   String get blockTypeVisual => 'Visual';
 
   @override
@@ -2782,7 +2807,7 @@ class AppLocalizationsEs extends AppLocalizations {
       '¡Listo! Los cambios se han realizado en su horario.';
 
   @override
-  String get mentorAccuracy => 'Exactitud';
+  String get mentorAccuracy => 'Precisión';
 
   @override
   String get mentorBadges => 'Insignias';
@@ -4026,6 +4051,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String hoursAbbreviation(String hours) {
     return '$hours h';
   }
+
+  @override
+  String get hoursUnit => ' h';
 
   @override
   String tokensLabel(String count) {
@@ -6146,7 +6174,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get inlinePracticeSubtitle =>
-      'Practique directamente en modo de enfoque — el temporizador sigue corriendo';
+      'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica';
 
   @override
   String get fullPracticeSubtitle =>
@@ -6800,7 +6828,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get providerChangedBody =>
-      'Cambiar de proveedor borrará el modelo seleccionado. Deberá seleccionar un modelo nuevo.';
+      'Cambiar de proveedor borra el modelo seleccionado y usa la clave API guardada para el nuevo proveedor.';
 
   @override
   String get practiceQuestions => 'Preguntas de práctica';
@@ -7201,6 +7229,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get prepTryNow => 'Probar ahora';
 
   @override
+  String get prepTryNowFailed =>
+      'No se pudo iniciar esta tarea; se reintentará automáticamente';
+
+  @override
   String get tokenAllocation => 'Distribución de tokens';
 
   @override
@@ -7441,4 +7473,19 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get transcriptionDownloadTimeout =>
       'Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo.';
+
+  @override
+  String get mentorCheckinFrequency => 'Frecuencia de contacto del mentor';
+
+  @override
+  String mentorCheckinFrequencyDaysValue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Cada $count días',
+      one: 'Cada día',
+      zero: 'Desactivado',
+    );
+    return '$_temp0';
+  }
 }

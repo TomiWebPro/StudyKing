@@ -244,9 +244,28 @@ class FakeTopicRepository extends TopicRepository {
 }
 
 class FakeSessionRepository extends SessionRepository {
+  final int weeklyMs;
+  final bool failWeekly;
+  final List<Session> todaySessions;
+  String? lastWeeklyStudentId;
+
+  FakeSessionRepository({
+    this.weeklyMs = 0,
+    this.failWeekly = false,
+    this.todaySessions = const [],
+  });
+
   @override
   Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
-    return Result.success([]);
+    return Result.success(todaySessions);
+  }
+
+  @override
+  Future<Result<int>> getWeeklyDurationMs(
+      {required String studentId, required SessionType? type}) async {
+    lastWeeklyStudentId = studentId;
+    if (failWeekly) return Result.failure('weekly failed');
+    return Result.success(weeklyMs);
   }
 }
 
@@ -406,6 +425,7 @@ Widget _buildTestApp(
   TopicRepository? topicRepo,
   PlanAdherenceRepository? adherenceRepo,
   QuestionRepository? questionRepo,
+  SessionRepository? sessionRepo,
   Future<void>? dashboardReady,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
@@ -426,7 +446,9 @@ Widget _buildTestApp(
         ready: dashboardReady,
         populated: populatedOptionalCards,
       ),
-      sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
+      sessionRepositoryProvider.overrideWithValue(
+        sessionRepo ?? FakeSessionRepository(),
+      ),
       if (masteryService != null)
         masteryGraphServiceProvider.overrideWithValue(masteryService),
       if (tracker != null)
@@ -1932,6 +1954,64 @@ void main() {
           observer.pushedRoutes.any((r) => r.settings.name == '/planner'),
           isTrue,
         );
+      });
+    });
+
+    group('weekly focus wiring (#375)', () {
+      testWidgets('passes the weekly focus duration into the summary card',
+          (tester) async {
+        final sessionRepo = FakeSessionRepository(weeklyMs: 7200000);
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          sessionRepo: sessionRepo,
+        ));
+        await tester.pumpAndSettle();
+
+        final summaryCard = tester.widget<SessionSummaryCard>(
+          find.byType(SessionSummaryCard),
+        );
+        expect(summaryCard.weeklyMs, 7200000);
+        expect(sessionRepo.lastWeeklyStudentId, 'student-1');
+        // Rendered tile, not only the isolated card: no session happened
+        // today, so the only 2h duration on screen is the week tile.
+        await tester.ensureVisible(find.text('2h 0m 0s'));
+        expect(find.text('2h 0m 0s'), findsOneWidget);
+      });
+
+      testWidgets('weekly failure keeps today stats and degrades the week tile',
+          (tester) async {
+        final sessionRepo = FakeSessionRepository(
+          failWeekly: true,
+          todaySessions: [
+            Session(
+              id: 's1',
+              studentId: 'student-1',
+              type: SessionType.focus,
+              startTime: DateTime.now(),
+              actualDurationMs: 2700000,
+              completed: true,
+            ),
+          ],
+        );
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          sessionRepo: sessionRepo,
+        ));
+        await tester.pumpAndSettle();
+
+        final summaryCard = tester.widget<SessionSummaryCard>(
+          find.byType(SessionSummaryCard),
+        );
+        expect(summaryCard.weeklyMs, 0);
+        // The failed weekly read must not take the today tile down with it.
+        await tester.ensureVisible(find.text('45m 0s'));
+        expect(find.text('45m 0s'), findsOneWidget);
       });
     });
 

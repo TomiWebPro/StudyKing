@@ -1326,21 +1326,28 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Widget _buildSummaryRow() {
     final l10n = AppLocalizations.of(context)!;
     final totalDue = _dueCounts.values.fold(0, (a, b) => a + b);
+    // Below xs the cards are narrow enough that left-aligned content fills
+    // them; from sm up each card owns a full column, so center the KPI ink
+    // instead of stranding it against the left edge (#227).
+    final startAligned = ResponsiveUtils.breakpointOf(context).isXs;
     return _metrics([
           MetricCard(accent: Theme.of(context).colorScheme.primary,
             icon: Icons.today,
             label: l10n.questionsToday,
             value: formatCompactNumber(_questionsToday, l10n.localeName),
+            startAligned: startAligned,
           ),
           MetricCard(accent: Theme.of(context).colorScheme.tertiary,
             icon: Icons.schedule,
             label: l10n.dueForReview,
             value: formatCompactNumber(totalDue, l10n.localeName),
+            startAligned: startAligned,
           ),
           MetricCard(accent: Theme.of(context).colorScheme.secondary,
             icon: Icons.book,
             label: l10n.subjects,
             value: formatCompactNumber(_subjects.length, l10n.localeName),
+            startAligned: startAligned,
           ),
     ]);
   }
@@ -1354,8 +1361,23 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Widget _buildActivitySection() {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final detail = theme.textTheme.labelLarge?.copyWith(
-        color: theme.colorScheme.onSurface,fontWeight: FontWeight.w600);
+    final cs = theme.colorScheme;
+    // Recent Sessions row hierarchy (#231): the subject is the primary label,
+    // the date is secondary metadata in a lighter ink, and the score is the
+    // emphasised result with tabular figures so percentages keep a stable
+    // width across rows.
+    final subjectStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: cs.onSurface,
+    );
+    final dateStyle = theme.textTheme.labelMedium?.copyWith(
+      color: cs.onSurfaceVariant,
+    );
+    final scoreStyle = theme.textTheme.labelMedium?.copyWith(
+      color: cs.onSurfaceVariant,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final isXs = ResponsiveUtils.breakpointOf(context).isXs;
     if (_activityLoadFailed) {
       return ErrorRetryWidget(
         title: l10n.practiceLoadFailed,
@@ -1380,6 +1402,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         ),
       );
     }
+    final startAligned = ResponsiveUtils.breakpointOf(context).isXs;
     return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1391,16 +1414,19 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                   _weeklyAccuracy.toDouble(),
                   l10n.localeName,
                 ),
+                startAligned: startAligned,
               ),
               MetricCard(accent: Theme.of(context).colorScheme.tertiary,
                 icon: Icons.calendar_today,
                 label: l10n.thisWeek,
                 value: l10n.questionsCountLabel(_weeklyActivity),
+                startAligned: startAligned,
               ),
               MetricCard(accent: Theme.of(context).colorScheme.secondary,
                 icon: Icons.local_fire_department,
                 label: l10n.currentStreak,
                 value: l10n.daysCount(_practiceStreak),
+                startAligned: startAligned,
               ),
             ]),
             if (_weakTopicCount > 0 ||
@@ -1473,15 +1499,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                subject.name,
-                                style: theme.textTheme.bodyMedium,
-                              ),
+                              Text(subject.name, style: subjectStyle),
                               Wrap(
                                 spacing: 12,
                                 children: [
-                                  Text(date, style: detail),
-                                  Text(score, style: detail),
+                                  Text(date, style: dateStyle),
+                                  Text(score, style: scoreStyle),
                                 ],
                               ),
                             ],
@@ -1495,21 +1518,35 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                             Icon(
                               Icons.check_circle,
                               size: AppIconSize.small,
-                              color: theme.colorScheme.onSurfaceVariant,
+                              color: cs.onSurfaceVariant,
                             ),
                             const SizedBox(width: 6),
                             if (subject != null)
-                              Expanded(
-                                child: Text(
-                                  subject.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: detail,
-                                ),
-                              ),
-                            Text(date, style: detail),
+                              // Phones keep the right-aligned metadata edge;
+                              // from sm up the row stays one visual group, so
+                              // the metadata follows the subject instead of
+                              // being pushed to the opposite edge (#231).
+                              isXs
+                                  ? Expanded(
+                                      child: Text(
+                                        subject.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: subjectStyle,
+                                      ),
+                                    )
+                                  : Flexible(
+                                      child: Text(
+                                        subject.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: subjectStyle,
+                                      ),
+                                    ),
                             const SizedBox(width: 8),
-                            Text(score, style: detail),
+                            Text(date, style: dateStyle),
+                            const SizedBox(width: 8),
+                            Text(score, style: scoreStyle),
                           ],
                         ),
                       );
