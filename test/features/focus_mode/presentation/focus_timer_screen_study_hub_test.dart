@@ -737,6 +737,30 @@ void main() {
       expect(switchWidget.onChanged, isNull);
     });
 
+    testWidgets('mode toggle is disabled during inline practice (#2160)', (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        focusPracticeService: _FakeFocusPracticeService([]),
+      ));
+
+      // The toggle is usable from the hub...
+      expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNotNull);
+
+      // ...but inline practice wins over both body modes, so flipping the
+      // toggle while practice is active would change nothing visible.
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+      expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
+    });
+
     testWidgets('shows subject cards when subjects are loaded', (tester) async {
       final subjects = [
         Subject(id: 's1', name: 'Mathematics'),

@@ -12,6 +12,7 @@ library;
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -234,6 +235,11 @@ class FakeSourceRepository extends SourceRepository {
 
 void main() {
   setUpAll(() async {
+    // The mentor tools format dates for the student with intl DateFormat
+    // (schedule_rest_day_tool applied message). Production always has the
+    // localization delegates, which initialize intl date symbols; these
+    // integration tests build the tools directly, so initialize 'en' here.
+    await initializeDateFormatting('en');
     await initializeHiveForIntegrationTests();
   });
 

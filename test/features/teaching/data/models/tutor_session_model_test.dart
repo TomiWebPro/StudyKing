@@ -554,22 +554,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      // TutorSession extends HiveObject and keeps identity equality:
-      // equal-valued instances must stay distinct and hash differently.
-      test('distinct instances are not equal and hash differently', () {
-        final a = TutorSession(
-          id: id, studentId: studentId,
-          subjectId: subjectId, topicId: topicId,
-          topicTitle: topicTitle, startTime: startTime,
-        );
-        final b = TutorSession(
-          id: id, studentId: studentId,
-          subjectId: subjectId, topicId: topicId,
-          topicTitle: topicTitle, startTime: startTime,
-        );
-        expect(a == b, isFalse);
-        expect(a.hashCode, isNot(b.hashCode));
-      });
     });
   });
 

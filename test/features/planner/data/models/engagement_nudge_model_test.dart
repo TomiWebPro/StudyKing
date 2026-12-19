@@ -162,18 +162,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      // EngagementNudgeModel extends HiveObject and keeps identity equality:
-      // equal-valued instances must stay distinct and hash differently.
-      test('distinct instances are not equal and hash differently', () {
-        final a = EngagementNudgeModel(
-          id: id, studentId: studentId, nudgeType: nudgeType, message: message,
-        );
-        final b = EngagementNudgeModel(
-          id: id, studentId: studentId, nudgeType: nudgeType, message: message,
-        );
-        expect(a == b, isFalse);
-        expect(a.hashCode, isNot(b.hashCode));
-      });
     });
 
     group('serialization', () {

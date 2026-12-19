@@ -470,6 +470,7 @@ Widget buildMentorTestApp({
   TopicRepository? topicRepository,
   PlannerService? plannerService,
   MentorService? mentorService,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -510,7 +511,7 @@ Widget buildMentorTestApp({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: const MentorScreen(),
     ),
@@ -570,6 +571,12 @@ class FakeControllableVoiceService extends VoiceService {
 
   @override
   Stream<String> get transcribedText => _transcriptionStream.stream;
+
+  @override
+  void dispose() {
+    unawaited(_transcriptionStream.close());
+    super.dispose();
+  }
 }
 
 class NudgeThrowingRepo extends EngagementNudgeRepository {

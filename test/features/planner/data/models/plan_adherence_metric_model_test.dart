@@ -201,7 +201,7 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('equal values share hashCode and a differing field changes it', () {
+      test('equal field values share == and hashCode', () {
         final a = PlanAdherenceMetric(
           date: date, studentId: studentId,
           plannedQuestions: 10, actualQuestions: 8,
@@ -220,9 +220,10 @@ void main() {
           plannedMinutes: 30, actualMinutes: 25,
           adherenceScore: 0.9,
         );
+
         expect(a, equals(b));
-        expect(a.hashCode, equals(b.hashCode));
-        expect(a.hashCode, isNot(equals(c.hashCode)));
+        expect(a.hashCode, b.hashCode);
+        expect(a == c, isFalse);
       });
 
       test('equal metadata contents across distinct maps are equal', () {

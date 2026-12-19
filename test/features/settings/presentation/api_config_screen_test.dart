@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/llm_agent_providers.dart'
+    show ProviderSwitchController;
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -105,11 +107,25 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
   bool failSaves = false;
   String? savedJevKey;
 
+  /// Per-provider credential slots (#417), keyed by service name.
+  final Map<String, String> serviceKeys = {};
+
   @override
   Future<Result<void>> saveForService(String service, String key) async {
-    if (service == 'jev') savedJevKey = key;
+    if (service == 'jev') {
+      savedJevKey = key;
+      return Result.success(null);
+    }
+    if (failSaves) {
+      return Result.failure('Simulated secure service save failure');
+    }
+    serviceKeys[service] = key;
     return Result.success(null);
   }
+
+  @override
+  Future<Result<String?>> getForService(String service) async =>
+      Result.success(serviceKeys[service]);
 
   FakeSecureApiKeyService() : super();
   @override
@@ -211,6 +227,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
   bool pushApiConfig = false,
+  FakeSecureApiKeyService? secureApiKeyService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -226,6 +243,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
     pushApiConfig: pushApiConfig,
+    secureApiKeyService: secureApiKeyService,
   ));
   await tester.pumpAndSettle();
 }
@@ -659,6 +677,47 @@ class _CountingHttpClient extends _FakeHttpClient {
   Future<HttpClientRequest> openUrl(String method, Uri url) {
     overrides.requestCount++;
     return super.openUrl(method, url);
+  }
+}
+
+/// Records each outgoing request's URL and headers so a test can prove which
+/// credential was sent to which host (#417).
+class _RecordingHttpOverride extends HttpOverrides {
+  final List<({Uri url, Map<String, String> headers})> requests = [];
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _RecordingHttpClient(this);
+}
+
+class _RecordingHttpClient extends _FakeHttpClient {
+  final _RecordingHttpOverride overrides;
+
+  _RecordingHttpClient(this.overrides);
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    final request = await super.openUrl(method, url) as _FakeHttpClientRequest;
+    final headers = <String, String>{};
+    overrides.requests.add((url: url, headers: headers));
+    request.headers = _RecordingHttpHeaders(headers);
+    return request;
+  }
+}
+
+class _RecordingHttpHeaders extends _FakeHttpHeaders {
+  final Map<String, String> recorded;
+
+  _RecordingHttpHeaders(this.recorded);
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = true}) {
+    recorded[name.toLowerCase()] = value.toString();
+  }
+
+  @override
+  void add(String name, Object value, {bool preserveHeaderCase = true}) {
+    recorded[name.toLowerCase()] = value.toString();
   }
 }
 
@@ -2325,6 +2384,141 @@ void main() {
 
         expect(find.textContaining('Connection failed'), findsOneWidget);
       });
+    });
+  });
+
+  group('Provider key isolation (#417)', () {
+    testWidgets(
+        'switching provider swaps the API key instead of leaking the previous one',
+        (tester) async {
+      final secure = FakeSecureApiKeyService();
+      secure.serviceKeys[ProviderSwitchController.serviceFor(
+          LlmProvider.openAI, backup: false)] = 'sk-openai-stored';
+      final recording = _RecordingHttpOverride();
+      HttpOverrides.global = recording;
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-or-secret',
+        initialBaseUrl: 'https://openrouter.ai/api/v1',
+        initialProvider: LlmProvider.openRouter,
+        initialSelectedModel: 'gpt-4o-mini',
+        secureApiKeyService: secure,
+      );
+
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenAI').last);
+      await tester.pumpAndSettle();
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text,
+        'sk-openai-stored',
+        reason: 'the key stored for the new provider replaces the old one',
+      );
+
+      await scrollToWidget(
+          tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+      await tester.pumpAndSettle();
+
+      expect(recording.requests, isNotEmpty);
+      for (final request in recording.requests) {
+        expect(request.url.host, 'api.openai.com');
+        expect(request.headers['authorization'], isNot(contains('sk-or-secret')),
+            reason: 'the previous provider key must never reach the new host');
+      }
+      expect(recording.requests.single.headers['authorization'],
+          contains('sk-openai-stored'));
+    });
+
+    testWidgets('switching back restores the remembered provider key',
+        (tester) async {
+      final secure = FakeSecureApiKeyService();
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-or-secret',
+        initialProvider: LlmProvider.openRouter,
+        initialSelectedModel: 'gpt-4o-mini',
+        secureApiKeyService: secure,
+      );
+
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenAI').last);
+      await tester.pumpAndSettle();
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text,
+        isEmpty,
+      );
+
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenRouter').last);
+      await tester.pumpAndSettle();
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text,
+        'sk-or-secret',
+        reason: 'the key remembered on the way out is restored on the way back',
+      );
+    });
+
+    testWidgets('backup provider switch resets the backup model and key',
+        (tester) async {
+      final secure = FakeSecureApiKeyService();
+      await pumpApiConfigScreen(
+        tester,
+        initialBackupProvider: LlmProvider.openRouter,
+        initialBackupApiKey: 'sk-backup-or',
+        initialBackupBaseUrl: 'https://openrouter.ai/api/v1',
+        initialBackupModel: 'gpt-4o-mini',
+        secureApiKeyService: secure,
+      );
+
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenAI').last);
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,
+        isEmpty,
+        reason: 'the backup key must not follow the backup provider switch',
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(4)).controller!.text,
+        isEmpty,
+        reason: 'the backup model must reset with the backup provider (#439)',
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(3)).controller!.text,
+        'https://api.openai.com/v1',
+      );
+
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenRouter').last);
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,
+        'sk-backup-or',
+        reason: 'switching back restores the backup key',
+      );
     });
   });
 }

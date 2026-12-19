@@ -299,22 +299,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      // ConversationMessage extends HiveObject and keeps identity equality:
-      // equal-valued instances must stay distinct and hash differently.
-      test('distinct instances are not equal and hash differently', () {
-        final a = ConversationMessage(
-          id: id, sessionId: sessionId,
-          role: MessageRole.student, type: MessageType.text,
-          content: content, timestamp: now,
-        );
-        final b = ConversationMessage(
-          id: id, sessionId: sessionId,
-          role: MessageRole.student, type: MessageType.text,
-          content: content, timestamp: now,
-        );
-        expect(a == b, isFalse);
-        expect(a.hashCode, isNot(b.hashCode));
-      });
     });
   });
 

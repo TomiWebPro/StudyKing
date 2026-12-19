@@ -25,6 +25,14 @@ import '../../features/dashboard/data/repositories/badge_repository.dart';
 
 export 'shared_providers.dart';
 
+/// Tabs of the app shell, in the order of `_buildDestinations` in
+/// `main.dart`. Shared so any feature can switch tabs (#3393).
+enum ShellTab { home, subjects, practice, mentor, focus }
+
+/// Currently selected shell tab. Owned by the shell's state so features
+/// (e.g. the getting-started checklist) can navigate between tabs.
+final shellTabProvider = StateProvider<ShellTab>((ref) => ShellTab.home);
+
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
 final fontSizeProvider = StateProvider<double>((ref) => 16.0);

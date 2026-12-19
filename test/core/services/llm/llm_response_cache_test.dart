@@ -223,6 +223,10 @@ void main() {
       );
       // Conversational call sites.
       expect(cache.ttlForFeature('mentor'), equals(const Duration(minutes: 5)));
+      expect(
+        cache.ttlForFeature('conversation_intent'),
+        equals(const Duration(minutes: 5)),
+      );
       // Evaluation call sites.
       expect(
         cache.ttlForFeature('teaching_evaluation'),

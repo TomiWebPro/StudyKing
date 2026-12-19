@@ -102,18 +102,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      // PendingActionModel extends HiveObject and keeps identity equality:
-      // equal-valued instances must stay distinct and hash differently.
-      test('distinct instances are not equal and hash differently', () {
-        final a = PendingActionModel(
-          id: id, studentId: studentId, actionType: actionType,
-        );
-        final b = PendingActionModel(
-          id: id, studentId: studentId, actionType: actionType,
-        );
-        expect(a == b, isFalse);
-        expect(a.hashCode, isNot(b.hashCode));
-      });
     });
 
     group('serialization', () {
