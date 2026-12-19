@@ -2373,6 +2373,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get unknownProviderName => 'Desconocido';
 
   @override
+  String get unknownLlmProvider => 'El proveedor de IA guardado no se reconoce';
+
+  @override
   String get examDateOptionalLabel => 'Fecha de examen (opcional):';
 
   @override

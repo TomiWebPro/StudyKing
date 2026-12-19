@@ -1,10 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/providers/shared_providers.dart'
+    show llmProviderNameErrorProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'settings_screen_test_helpers.dart';
 
 void main() {
@@ -469,6 +473,32 @@ void main() {
         find.descendant(of: tile, matching: find.text('1')),
         findsOneWidget,
       );
+    });
+  });
+
+  group('SettingsScreen - provider decode warning (#3152)', () {
+    testWidgets('an undecodable stored provider name is visible in Settings',
+        (tester) async {
+      await pumpWithSettings(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SettingsScreen)),
+        listen: false,
+      );
+
+      container.read(llmProviderNameErrorProvider.notifier).state =
+          'notAProvider';
+      await tester.pump();
+
+      await scrollToWidget(
+        tester,
+        find.text('Stored AI provider is not recognized'),
+      );
+      expect(
+        find.text('Stored AI provider is not recognized'),
+        findsOneWidget,
+      );
+      expect(find.text('notAProvider'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

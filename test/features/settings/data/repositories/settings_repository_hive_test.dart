@@ -255,11 +255,51 @@ void main() {
         expect((await repository.getProvider()).data, LlmProvider.openAI);
       });
 
-      test('falls back to openRouter for unknown stored provider name', () async {
+      test('reports an unknown stored provider name instead of guessing',
+          () async {
         final box = await Hive.openBox(HiveBoxNames.settings);
         await box.put('llmProvider', 'non_existent_provider');
         final result = await repository.getProvider();
-        expect(result.data, LlmProvider.openRouter);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('non_existent_provider'));
+      });
+    });
+
+    group('saveApiKeyBannerDismissal (#1706)', () {
+      setUp(() async {
+        await repository.init();
+      });
+
+      test('persists the value into the settings box', () async {
+        final result = await repository.saveApiKeyBannerDismissal(
+          'apiKeyBannerDismissedTime',
+          1234,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final box = Hive.box(HiveBoxNames.settings);
+        expect(box.get('apiKeyBannerDismissedTime'), 1234);
+      });
+
+      test('persists a permanent dismissal flag', () async {
+        final result = await repository.saveApiKeyBannerDismissal(
+          'apiKeyBannerPermanentlyDismissed',
+          true,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final box = Hive.box(HiveBoxNames.settings);
+        expect(box.get('apiKeyBannerPermanentlyDismissed'), isTrue);
+      });
+
+      test('returns failure when the settings box is not initialized', () async {
+        final repo = SettingsRepository();
+        final result = await repo.saveApiKeyBannerDismissal(
+          'apiKeyBannerDismissedTime',
+          1,
+        );
+
+        expect(result.isFailure, isTrue);
       });
     });
 

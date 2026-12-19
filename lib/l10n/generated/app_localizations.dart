@@ -3980,6 +3980,12 @@ abstract class AppLocalizations {
   /// **'Unknown'**
   String get unknownProviderName;
 
+  /// Warning shown when the persisted LLM provider name cannot be decoded
+  ///
+  /// In en, this message translates to:
+  /// **'Stored AI provider is not recognized'**
+  String get unknownLlmProvider;
+
   /// Label for exam date field with colon included for locale-aware punctuation
   ///
   /// In en, this message translates to:

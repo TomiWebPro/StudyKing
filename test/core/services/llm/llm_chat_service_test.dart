@@ -5089,4 +5089,18 @@ void main() {
       expect(seenModels, ['primary-model', 'primary-model']);
     });
   });
+
+  group('llmProviderFromName', () {
+    test('decodes every LlmProvider enum name', () {
+      for (final provider in LlmProvider.values) {
+        expect(llmProviderFromName(provider.name), provider);
+      }
+    });
+
+    test('returns null for unknown, empty or case-mismatched names', () {
+      expect(llmProviderFromName('notAProvider'), isNull);
+      expect(llmProviderFromName(''), isNull);
+      expect(llmProviderFromName('OpenRouter'), isNull);
+    });
+  });
 }

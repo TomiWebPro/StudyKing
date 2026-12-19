@@ -213,4 +213,136 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     });
   });
+
+  group('pre-runApp failure retry (#1435)', () {
+    Widget buildApp({
+      required app.StartupInitializer preRunAppInitializer,
+      required app.StartupInitializer startupInitializer,
+    }) {
+      return ProviderScope(
+        overrides: [
+          localeProvider.overrideWith((ref) => const Locale('en')),
+        ],
+        child: app.StudyKingApp(
+          preRunAppFailed: true,
+          preRunAppInitializer: preRunAppInitializer,
+          startupInitializer: startupInitializer,
+        ),
+      );
+    }
+
+    testWidgets(
+        'a pre-runApp failure renders the error/retry UI without launching '
+        'startup', (tester) async {
+      var startupCalls = 0;
+      await tester.pumpWidget(
+        buildApp(
+          preRunAppInitializer: () async => Result<void>.success(null),
+          startupInitializer: () async {
+            startupCalls++;
+            return Result<void>.success(null);
+          },
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      // Storage is not initialized: startup must not run against it.
+      expect(startupCalls, 0);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('retry re-attempts the pre-runApp setup, then launches startup',
+        (tester) async {
+      var preRunAppCalls = 0;
+      final pendingStartup = Completer<Result<void>>();
+      await tester.pumpWidget(
+        buildApp(
+          preRunAppInitializer: () async {
+            preRunAppCalls++;
+            return Result<void>.success(null);
+          },
+          startupInitializer: () => pendingStartup.future,
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(preRunAppCalls, 1);
+      // The successful re-attempt relaunched startup: splash while pending.
+      expect(find.byType(SplashScreen), findsOneWidget);
+      expect(find.byType(app.StartupErrorScreen), findsNothing);
+
+      // Release the pending startup so its timeout timer is cancelled.
+      pendingStartup.complete(Result<void>.failure('test finished'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+
+    testWidgets('a failed retry keeps the error screen with the new detail',
+        (tester) async {
+      var preRunAppCalls = 0;
+      await tester.pumpWidget(
+        buildApp(
+          preRunAppInitializer: () async {
+            preRunAppCalls++;
+            return Result<void>.failure('hive still broken');
+          },
+          startupInitializer: () async => Result<void>.success(null),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(preRunAppCalls, 1);
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(find.text('hive still broken'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('provider seeding (#1436)', () {
+    testWidgets(
+        'startup completing after the app is disposed does not write '
+        'providers', (tester) async {
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        final pendingStartup = Completer<Result<void>>();
+        await tester.pumpWidget(
+          _buildApp(
+            locale: const Locale('en'),
+            initializer: () => pendingStartup.future,
+          ),
+        );
+        await tester.pump(); // Splash frame; the startup was launched.
+
+        // Session exit (root replaced) disposes the app state while
+        // startup is still in flight.
+        await tester.pumpWidget(const Placeholder());
+        pendingStartup.complete(Result<void>.success(null));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(tester.takeException(), isNull);
+        expect(
+          logs.where((l) => l.contains('Failed to seed AI configuration')),
+          isEmpty,
+          reason: 'a disposed state must not attempt provider writes',
+        );
+      } finally {
+        debugPrint = originalDebugPrint;
+      }
+    });
+  });
 }

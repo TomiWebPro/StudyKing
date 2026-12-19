@@ -20,6 +20,18 @@ import 'model_router.dart' show LlmTaskType;
 
 enum LlmProvider { openRouter, ollama, openAI, custom }
 
+/// Canonical decode of a persisted [LlmProvider] name.
+///
+/// Every consumer that turns the stored provider name into an enum must go
+/// through this single decode; returns null for an unknown/corrupt name so
+/// callers can report it instead of silently routing to a default (#3152).
+LlmProvider? llmProviderFromName(String name) {
+  for (final provider in LlmProvider.values) {
+    if (provider.name == name) return provider;
+  }
+  return null;
+}
+
 /// Why a [LlmConfiguration] cannot be used for an LLM call.
 ///
 /// Produced by [LlmConfiguration.providerSetupIssue] so every consumer

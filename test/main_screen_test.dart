@@ -217,6 +217,31 @@ class _FakeSettingsRepository extends SettingsRepository {
   }
 }
 
+/// Settings repository stub recording API-key banner dismissals, so tests
+/// can prove the dismissal goes through the repository instead of raw Hive
+/// (#1706) and control the write outcome.
+class _RecordingSettingsRepository extends SettingsRepository {
+  _RecordingSettingsRepository({Result<void>? result})
+      : result = result ?? Result<void>.success(null);
+
+  final Result<void> result;
+  final Map<String, Object> saved = {};
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    return Result.success(SettingsBox());
+  }
+
+  @override
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async {
+    saved[key] = value;
+    return result;
+  }
+}
+
 class _FakeStudyProgressTracker extends StudyProgressTracker {
   _FakeStudyProgressTracker()
     : super(
@@ -855,7 +880,7 @@ void main() {
     );
 
     testWidgets(
-      'banner dismissal with a closed settings box does not throw (#2272)',
+      'banner dismissal with a closed settings box keeps the banner (#1706)',
       (tester) async {
         // Open the settings box with the banner-dismissal keys cleared
         // so the API-key banner is shown on first launch.
@@ -880,8 +905,10 @@ void main() {
 
         expect(find.byType(ApiKeyBanner), findsOneWidget);
 
-        // Close the box, then dismiss: the tap handler must guard the
-        // box, hide the banner, and log instead of throwing.
+        // Close the box, then dismiss: the settings repository cannot
+        // persist the dismissal, so the banner must stay visible (the
+        // failed write is logged, never silently treated as dismissed)
+        // and the tap handler must not throw.
         await tester.runAsync(
           () => Hive.box(HiveBoxNames.settings).close(),
         );
@@ -894,9 +921,108 @@ void main() {
           ),
         );
         await tester.pump();
+        await tester.pump();
 
-        expect(find.byType(ApiKeyBanner), findsNothing);
+        expect(find.byType(ApiKeyBanner), findsOneWidget);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'banner dismissal persists through the settings repository (#1706)',
+      (tester) async {
+        await tester.runAsync(() async {
+          final box = Hive.isBoxOpen(HiveBoxNames.settings)
+              ? Hive.box(HiveBoxNames.settings)
+              : await Hive.openBox<dynamic>(HiveBoxNames.settings);
+          await box.delete('apiKeyBannerPermanentlyDismissed');
+          await box.delete('apiKeyBannerDismissedTime');
+        });
+        final repository = _RecordingSettingsRepository();
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            settingsRepository: repository,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+
+        expect(find.byType(ApiKeyBanner), findsOneWidget);
+
+        await tester.tap(
+          find.descendant(
+            of: find.byType(ApiKeyBanner),
+            matching: find.text('Dismiss'),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(repository.saved.keys, ['apiKeyBannerDismissedTime']);
+        expect(repository.saved['apiKeyBannerDismissedTime'], isA<int>());
+        expect(find.byType(ApiKeyBanner), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a failed banner dismissal write keeps the banner visible (#1706)',
+      (tester) async {
+        await tester.runAsync(() async {
+          final box = Hive.isBoxOpen(HiveBoxNames.settings)
+              ? Hive.box(HiveBoxNames.settings)
+              : await Hive.openBox<dynamic>(HiveBoxNames.settings);
+          await box.delete('apiKeyBannerPermanentlyDismissed');
+          await box.delete('apiKeyBannerDismissedTime');
+        });
+        final logs = <String>[];
+        final originalDebugPrint = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          final repository = _RecordingSettingsRepository(
+            result: Result<void>.failure('disk full'),
+          );
+
+          await tester.pumpWidget(
+            _buildTestApp(
+              settingsRepository: repository,
+              onboardingService: OnboardingService(
+                storage: InMemoryOnboardingStorage({
+                  OnboardingService.onboardingKey: true,
+                }),
+              ),
+            ),
+          );
+          await pumpAndSettleSafe(tester);
+
+          expect(find.byType(ApiKeyBanner), findsOneWidget);
+
+          await tester.tap(
+            find.descendant(
+              of: find.byType(ApiKeyBanner),
+              matching: find.text('Dismiss'),
+            ),
+          );
+          await tester.pump();
+          await tester.pump();
+
+          expect(repository.saved.keys, ['apiKeyBannerDismissedTime']);
+          // The failed write must not hide the banner for the session.
+          expect(find.byType(ApiKeyBanner), findsOneWidget);
+          expect(
+            logs.any((l) => l.contains('Failed to persist banner dismissal')),
+            isTrue,
+          );
+          expect(tester.takeException(), isNull);
+        } finally {
+          debugPrint = originalDebugPrint;
+        }
       },
     );
 
@@ -995,7 +1121,13 @@ void main() {
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
               settingsProvider.overrideWith(
-                (ref) => SettingsController(_FakeSettingsRepository()),
+                (ref) => SettingsController(
+                  _FakeSettingsRepository(),
+                  initialSettings: SettingsBox(
+                    apiBaseUrl: 'https://seeded.example',
+                    selectedModel: 'seeded-model',
+                  ),
+                ),
               ),
             ],
             child: StudyKingApp(
@@ -1010,6 +1142,87 @@ void main() {
         await pumpAndSettleSafe(tester);
 
         expect(find.byType(MainScreen), findsOneWidget);
+        // Startup seeds the AI configuration providers from the loaded
+        // settings once the app is live (#1436).
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(MainScreen)),
+          listen: false,
+        );
+        expect(container.read(apiBaseUrlProvider), 'https://seeded.example');
+        expect(container.read(selectedModelProvider), 'seeded-model');
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'an unknown stored provider name is reported, not silently switched (#3152)',
+      (tester) async {
+        final mentor = MentorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+          llmService: _FakeLlmService(apiKey: 'test-key'),
+          masteryService: _FakeMasteryGraphService(),
+          progressTracker: _FakeStudyProgressTracker(),
+          modelId: 'test-model',
+          studentId: 'test-student',
+          plannerService: PlannerService(),
+          localeName: 'en',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentIdValueProvider.overrideWithValue('test-student'),
+              mentorServiceProvider('test-student').overrideWithValue(mentor),
+              subjectsRepositoryProvider.overrideWith(
+                () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+              ),
+              spacedRepetitionServiceProvider.overrideWithValue(
+                _FakeSpacedRepetitionService(),
+              ),
+              questionRepositoryProvider
+                  .overrideWithValue(_FakeQuestionRepository()),
+              masteryGraphServiceProvider
+                  .overrideWithValue(_FakeMasteryGraphService()),
+              llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              mentorProgressTrackerProvider
+                  .overrideWithValue(_FakeStudyProgressTracker()),
+              mentorModelIdProvider.overrideWithValue('test-model'),
+              llmProviderProvider.overrideWith((ref) => LlmProvider.ollama),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(
+                  _FakeSettingsRepository(),
+                  initialSettings: SettingsBox(
+                    llmProviderName: 'notAProvider',
+                  ),
+                ),
+              ),
+            ],
+            child: StudyKingApp(
+              startupInitializer: () async => Result<void>.success(null),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await pumpAndSettleSafe(tester);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(MainScreen)),
+          listen: false,
+        );
+        // The corrupt stored name must not silently switch the provider...
+        expect(container.read(llmProviderProvider), LlmProvider.ollama);
+        // ...and it is surfaced for Settings to show instead of being lost.
+        expect(container.read(llmProviderNameErrorProvider), 'notAProvider');
         expect(tester.takeException(), isNull);
       },
     );

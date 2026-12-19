@@ -37,7 +37,14 @@ class FakeSettingsRepository implements SettingsRepository {
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
 
-  @override
+    @override
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async =>
+      Result.success(null);
+
+@override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
   void setThrowOnGetSettings(bool shouldThrow) {

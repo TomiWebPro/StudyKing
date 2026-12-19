@@ -212,6 +212,20 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
+  /// Persists an API-key banner dismissal through the repository (#1706)
+  /// and returns its [Result], so the caller can keep the banner visible
+  /// when the write fails instead of dismissing it in memory only.
+  Future<Result<void>> setApiKeyBannerDismissed(
+    String key,
+    Object value,
+  ) async {
+    final result = await _repository.saveApiKeyBannerDismissal(key, value);
+    if (result.isFailure) {
+      _logger.w('Error saving API-key banner dismissal: ${result.error}');
+    }
+    return result;
+  }
+
   Future<void> updateStats({
     int? sessionCount,
     int? studyTimeMs,
@@ -238,6 +252,13 @@ final settingsProvider = StateNotifierProvider<SettingsController, SettingsBox>(
 });
 
 final llmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);
+
+/// Set when a persisted LLM provider name cannot be decoded (#3152).
+///
+/// The provider states keep their current value instead of being silently
+/// switched to a guess; Settings renders this message so the corrupt value
+/// is visible and can be re-selected by the user.
+final llmProviderNameErrorProvider = StateProvider<String?>((ref) => null);
 
 String? _initialLanguageCode;
 

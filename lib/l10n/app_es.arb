@@ -3013,6 +3013,7 @@
     "description": "Fallback model ID when unknown"
   },
   "unknownProviderName": "Desconocido",
+  "unknownLlmProvider": "El proveedor de IA guardado no se reconoce",
   "@unknownProviderName": {
     "description": "Fallback provider name when unknown"
   },

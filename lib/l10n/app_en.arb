@@ -3019,6 +3019,10 @@
     "description": "Fallback model ID when unknown"
   },
   "unknownProviderName": "Unknown",
+  "unknownLlmProvider": "Stored AI provider is not recognized",
+  "@unknownLlmProvider": {
+    "description": "Warning shown when the persisted LLM provider name cannot be decoded"
+  },
   "@unknownProviderName": {
     "description": "Fallback provider name when unknown"
   },

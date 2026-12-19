@@ -411,6 +411,13 @@ class _FakeSettingsRepository implements SettingsRepository {
 
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
+  @override
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async =>
+      Result.success(null);
+
 
   @override
   Future<Result<void>> init() async => Result.success(null);

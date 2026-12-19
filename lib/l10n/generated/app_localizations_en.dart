@@ -2351,6 +2351,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get unknownProviderName => 'Unknown';
 
   @override
+  String get unknownLlmProvider => 'Stored AI provider is not recognized';
+
+  @override
   String get examDateOptionalLabel => 'Exam Date (Optional):';
 
   @override

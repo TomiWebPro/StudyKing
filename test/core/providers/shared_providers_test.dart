@@ -231,6 +231,46 @@ void main() {
       });
     });
 
+    group('SettingsController banner dismissal (#1706)', () {
+      test('passes the key/value through and reports the repository result',
+          () async {
+        final repo = _BannerSettingsRepository(Result<void>.success(null));
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(),
+        );
+
+        final result = await controller.setApiKeyBannerDismissed(
+          'apiKeyBannerPermanentlyDismissed',
+          true,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(repo.savedKey, 'apiKeyBannerPermanentlyDismissed');
+        expect(repo.savedValue, true);
+      });
+
+      test('a failed write is returned, not swallowed', () async {
+        final repo = _BannerSettingsRepository(
+          Result<void>.failure('settings box not open'),
+        );
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(),
+        );
+
+        final result = await controller.setApiKeyBannerDismissed(
+          'apiKeyBannerDismissedTime',
+          42,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'settings box not open');
+        expect(repo.savedKey, 'apiKeyBannerDismissedTime');
+        expect(repo.savedValue, 42);
+      });
+    });
+
     group('init ordering (#2283)', () {
       DatabaseService buildDatabase() {
         return DatabaseService(
@@ -287,4 +327,24 @@ void main() {
       });
     });
   });
+}
+
+/// Settings repository stub recording banner dismissals and returning a
+/// controlled [Result] (#1706).
+class _BannerSettingsRepository extends SettingsRepository {
+  _BannerSettingsRepository(this.result);
+
+  final Result<void> result;
+  String? savedKey;
+  Object? savedValue;
+
+  @override
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async {
+    savedKey = key;
+    savedValue = value;
+    return result;
+  }
 }

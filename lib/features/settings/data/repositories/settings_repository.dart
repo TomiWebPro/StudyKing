@@ -103,16 +103,35 @@ class SettingsRepository {
     }
   }
 
+  /// Persists an API-key banner dismissal flag through the repository
+  /// (#1706), so UI callbacks no longer write the settings box directly
+  /// and a failed write is reported instead of silently dropped.
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    try {
+      await boxResult.data!.put(key, value);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to save API-key banner dismissal for $key', e);
+      return Result.failure('Failed to save API-key banner dismissal: $e');
+    }
+  }
+
   Future<Result<LlmProvider>> getProvider() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
       final stored = box.get('llmProvider', defaultValue: 'openRouter') as String;
-      final provider = LlmProvider.values.firstWhere(
-        (p) => p.name == stored,
-        orElse: () => LlmProvider.openRouter,
-      );
+      final provider = llmProviderFromName(stored);
+      if (provider == null) {
+        _logger.w('Unknown LLM provider "$stored" in settings');
+        return Result.failure('Unknown LLM provider: $stored');
+      }
       return Result.success(provider);
     } catch (e) {
       _logger.w('Failed to get provider', e);
