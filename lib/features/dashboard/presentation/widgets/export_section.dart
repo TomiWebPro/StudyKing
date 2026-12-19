@@ -6,6 +6,7 @@ import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
@@ -523,13 +524,7 @@ class ExportSection extends ConsumerWidget {
       if (result.isSuccess && context.mounted) {
         final filePath = result.data!;
         final fileSize = await XFile(filePath).length();
-        final localeName = l10n.localeName;
-        final sizeStr = fileSize > 1048576
-            ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
-            : fileSize > 1024
-                ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-                : '$fileSize B';
-        final shareText = l10n.exportBackup;
+        final shareText = buildBackupShareText(l10n: l10n, fileSize: fileSize);
         // The export lives in the temp directory; delete it once the
         // share completes so the full backup does not linger there. A
         // failed share keeps the file so the user can retry (#921).
@@ -538,7 +533,7 @@ class ExportSection extends ConsumerWidget {
           share: () => ShareHelper.shareWithOutcome(
             ShareParams(
               files: [XFile(filePath)],
-              text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)} — $sizeStr',
+              text: shareText,
             ),
           ),
         );
@@ -641,4 +636,25 @@ class ExportSection extends ConsumerWidget {
 
     return buffer.toString();
   }
+}
+
+/// Builds the backup share text: localized title, locale-formatted date and
+/// human-readable size (#379).
+///
+/// The date uses the student's locale ([AppLocalizations.localeName]) instead
+/// of an ISO timestamp; [now] is injectable so the formatting is testable.
+@visibleForTesting
+String buildBackupShareText({
+  required AppLocalizations l10n,
+  required int fileSize,
+  DateTime? now,
+}) {
+  final localeName = l10n.localeName;
+  final sizeStr = fileSize > 1048576
+      ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
+      : fileSize > 1024
+          ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
+          : '$fileSize B';
+  return '${l10n.exportBackup} — '
+      '${DateFormat.yMd(localeName).format(now ?? DateTime.now())} — $sizeStr';
 }

@@ -1,11 +1,23 @@
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Resolves a hostname to its IP addresses for SSRF validation. Injectable
 /// so tests can stub DNS without network access.
 typedef PublicHostResolver = Future<List<InternetAddress>> Function(String host);
+
+/// Terminal (non-redirect) HTTP response reached through
+/// [SsrfGuard.fetchFollowingRedirects], carrying the final hop URI so callers
+/// can resolve content-type extensions against the URL that actually answered.
+class GuardedHttpResponse {
+  final Uri uri;
+  final http.StreamedResponse response;
+
+  const GuardedHttpResponse({required this.uri, required this.response});
+}
 
 /// SSRF guard shared by user-supplied URL downloads (OCR image URLs,
 /// web-scrape page URLs).
@@ -18,6 +30,11 @@ typedef PublicHostResolver = Future<List<InternetAddress>> Function(String host)
 /// non-routable. Fails closed on DNS errors.
 class SsrfGuard {
   static final Logger _logger = const Logger('SsrfGuard');
+
+  /// Prefix of the failure message [fetchFollowingRedirects] returns when a
+  /// hop fails the host guard, so callers can map it to their own wording
+  /// without parsing free text.
+  static const blockedHostFailure = 'Blocked private or internal address';
 
   SsrfGuard._();
 
@@ -57,6 +74,73 @@ class SsrfGuard {
       return false;
     }
   }
+
+  /// Opens a GET request to [uri] and follows redirects manually, validating
+  /// every hop with [isAllowedPublicUrl] before a request is sent to it.
+  ///
+  /// The single shared implementation of the "validate each redirect hop"
+  /// pattern used by user-supplied URL downloads (OCR images, web scraping,
+  /// audio URLs). Redirect responses are cancelled; the terminal response is
+  /// returned with the final hop URI. The caller owns the returned stream and
+  /// must drain or cancel it.
+  static Future<Result<GuardedHttpResponse>> fetchFollowingRedirects({
+    required Uri uri,
+    required http.Client client,
+    required Set<String> allowedSchemes,
+    PublicHostResolver? hostResolver,
+    int maxRedirects = 5,
+    Map<String, String> headers = const {},
+    Duration? timeout,
+  }) async {
+    var current = uri;
+    for (var hop = 0; hop <= maxRedirects; hop++) {
+      if (!await isAllowedPublicUrl(
+        current,
+        allowedSchemes: allowedSchemes,
+        hostResolver: hostResolver,
+      )) {
+        return Result.failure('$blockedHostFailure: ${current.host}');
+      }
+      final http.StreamedResponse response;
+      try {
+        final request = http.Request('GET', current)
+          ..followRedirects = false
+          ..headers.addAll(headers);
+        final send = client.send(request);
+        response = await (timeout == null ? send : send.timeout(timeout));
+      } catch (e) {
+        return Result.failure(
+          'Request to ${current.host} failed: $e',
+          errorKind: classifyResultError(e),
+        );
+      }
+      if (!_isRedirectStatus(response.statusCode)) {
+        return Result.success(
+          GuardedHttpResponse(uri: current, response: response),
+        );
+      }
+      final location = response.headers['location'];
+      await response.stream.listen(null).cancel();
+      if (location == null || location.trim().isEmpty) {
+        return Result.failure(
+          'Redirect without a location (status ${response.statusCode}) '
+          'from ${current.host}',
+        );
+      }
+      if (hop == maxRedirects) {
+        return Result.failure('Too many redirects (limit $maxRedirects)');
+      }
+      current = current.resolve(location);
+    }
+    return Result.failure('Too many redirects (limit $maxRedirects)');
+  }
+
+  static bool _isRedirectStatus(int statusCode) =>
+      statusCode == 301 ||
+      statusCode == 302 ||
+      statusCode == 303 ||
+      statusCode == 307 ||
+      statusCode == 308;
 
   static bool _isBlockedHostname(String host) {
     return host == 'localhost' ||

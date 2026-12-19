@@ -721,12 +721,31 @@ class ContentPipeline {
           (type == SourceType.syllabus || syllabusMode)) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageExtractingSyllabusTopics);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
-        final extractedTopicIds = await _extractTopicsFromSyllabus(
+        final topicsResult = await _extractTopicsFromSyllabus(
           textToClassify,
           subjectId,
           classificationModelId,
         );
-        if (extractedTopicIds.isNotEmpty) {
+        if (topicsResult.isFailure) {
+          // #2234: a failed/unparsable topic list must be visible, and no
+          // guessed names may be persisted - record the stage problem on the
+          // source instead of silently continuing with zero topics.
+          _logger.w(
+            'Syllabus topic extraction failed for source ${updated.id}: '
+            '${topicsResult.error}',
+          );
+          final recorded = await _recordStageProblem(
+            updated,
+            'syllabusTopicExtractionFailed',
+            topicsResult.error ?? true,
+            _l10n.pipelineErrorSyllabusTopicExtractionFailed,
+          );
+          if (recorded.isFailure) {
+            return Result.failure(recorded.error);
+          }
+          updated = recorded.data!;
+        } else if (topicsResult.data!.isNotEmpty) {
+          final extractedTopicIds = topicsResult.data!;
           updated = updated.copyWith(topicId: extractedTopicIds.first);
           final syllabusSave = await _saveSource(updated);
           if (syllabusSave.isFailure) {
@@ -1698,24 +1717,38 @@ class ContentPipeline {
     return questionIds;
   }
 
-  Future<List<String>> _extractTopicsFromSyllabus(
+  /// Extracts topic names from a syllabus via the LLM.
+  ///
+  /// The reply must be a bare JSON array of strings (a ```json fence is
+  /// tolerated). Anything else - a prose answer, markdown bullets, a
+  /// trailing comma, non-string entries - is a schema mismatch and returns
+  /// [Result.failure]: per the architect redirect on #2234 the pipeline
+  /// records the stage problem and creates zero topics instead of persisting
+  /// guessed names. An empty list is returned only when the model actually
+  /// replied `[]`.
+  Future<Result<List<String>>> _extractTopicsFromSyllabus(
     String content,
     String subjectId,
     String classificationModelId,
   ) async {
     try {
       final prompt = 'Extract a list of topic names from the following syllabus content. '
-          'Return ONLY a JSON array of strings, one per topic. No explanation, no extra text.'
+          'Reply with a JSON array of strings only, e.g. ["Algebra", "Geometry"]. '
+          'No prose, no markdown, no numbering and no trailing commas.'
           '\n\nContent:\n$content';
 
       final result = await _llmService.chat(
         message: prompt,
         modelId: classificationModelId,
-        systemPrompt: 'You are a syllabus parser. Extract topic names as a JSON array of strings.',
+        systemPrompt: 'You are a syllabus parser. Reply with only a JSON array of '
+            'topic-name strings; any other output shape is rejected.',
         feature: _feature,
         taskType: _feature,
       );
-      if (result.isFailure) return [];
+      if (result.isFailure) {
+        _logger.w('Syllabus topic extraction LLM call failed', result.error);
+        return Result.failure(result.error ?? 'Topic extraction failed');
+      }
 
       final response = result.data!.trim();
       final cleaned = response
@@ -1723,24 +1756,34 @@ class ContentPipeline {
           .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
           .trim();
 
-      List<String> topicNames;
+      final List<String> topicNames;
       try {
         final decoded = jsonDecode(cleaned);
-        if (decoded is List) {
-          topicNames = decoded.whereType<String>().map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-        } else {
-          return [];
+        if (decoded is! List) {
+          _logger.w(
+            'LLM topic list is ${decoded.runtimeType}, expected a JSON array',
+          );
+          return Result.failure('Topic list was not a JSON array');
+        }
+        if (decoded.any((entry) => entry is! String)) {
+          _logger.w('LLM topic list contains non-string entries');
+          return Result.failure('Topic list contained non-string entries');
+        }
+        topicNames = decoded
+            .cast<String>()
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (decoded.isNotEmpty && topicNames.isEmpty) {
+          _logger.w('LLM topic list contains only blank names');
+          return Result.failure('Topic list contained only blank names');
         }
       } catch (e) {
-        _logger.w('Failed to decode LLM topic list JSON, falling back to split parsing', e);
-        topicNames = cleaned
-            .split(RegExp(r'[\n,]+'))
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty && !s.startsWith('[') && !s.startsWith(']'))
-            .toList();
+        _logger.w('Failed to decode LLM topic list JSON', e);
+        return Result.failure('Topic list was not valid JSON: $e');
       }
 
-      if (topicNames.isEmpty) return [];
+      if (topicNames.isEmpty) return Result.success(const []);
 
       // Dedupe within the extracted list first so the same syllabus name
       // stated twice does not create two topics (#340).
@@ -1818,10 +1861,10 @@ class ContentPipeline {
         _logger.i('Auto-created syllabus topic "$name" under subject $subjectId');
       }
 
-      return createdIds;
+      return Result.success(createdIds);
     } catch (e) {
       _logger.w('Failed to extract topics from syllabus', e);
-      return [];
+      return Result.failure(e.toString());
     }
   }
 

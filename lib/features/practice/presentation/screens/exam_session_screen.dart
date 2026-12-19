@@ -526,14 +526,17 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     // (_isSubmitted, _currentIndex not yet advanced), that question
     // is already in _results with its real answer — skip it here so
     // it is not appended a second time as skipped.
+    final appendedSkipped = <ExamQuestionResult>[];
     for (final q in _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0))) {
-      _results.add(ExamQuestionResult(
+      final skipped = ExamQuestionResult(
         question: q,
         userAnswer: null,
         isCorrect: false,
         timeSpentMs: 0,
         wasSkipped: true,
-      ));
+      );
+      _results.add(skipped);
+      appendedSkipped.add(skipped);
     }
 
     final finishResult = await _examService.finishExam(
@@ -543,6 +546,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     );
     if (!mounted) return;
     if (finishResult.isFailure) {
+      // The exam stays active after a failed save, so roll the skipped
+      // entries back: a retry must not persist a skipped and an answered
+      // entry for the same question (#1352).
+      _results.removeWhere(appendedSkipped.contains);
       _isFinishingExam = false;
       _logger.w('Failed to auto-submit exam', finishResult.error);
       if (mounted) {

@@ -904,6 +904,27 @@ void main() {
       expect(stored.data!.childTopicIds, ['c1', 'c2']);
     });
 
+    test('putAllAtomically writes every topic in one batch', () async {
+      final topics = [
+        createTestTopic(id: 'batch-1', title: 'Batch 1', subjectId: 's1'),
+        createTestTopic(id: 'batch-2', title: 'Batch 2', subjectId: 's1'),
+      ];
+      final result = await repository.putAllAtomically(topics);
+
+      expect(result.isSuccess, isTrue);
+      expect((await repository.getAll()).data, hasLength(2));
+      expect((await repository.get('batch-2')).data!.title, 'Batch 2');
+    });
+
+    test('putAllAtomically returns a failure instead of throwing when the box is closed', () async {
+      await repository.box.close();
+
+      final result = await repository.putAllAtomically([createTestTopic(id: 'x')]);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains(HiveBoxNames.topics));
+    });
+
     test('getBySubject works after init', () async {
       await repository.create(createTestTopic(id: 't1', subjectId: 's1'));
       await repository.create(createTestTopic(id: 't2', subjectId: 's1'));
