@@ -162,6 +162,24 @@ bool isInSameWeek(DateTime moment, DateTime now) {
   return !moment.isBefore(start) && moment.isBefore(startOfNextWeek(now));
 }
 
+/// Half-open local calendar-day window `[start, end)` containing [now].
+///
+/// Both bounds are local midnights, so the window is DST-safe (a calendar
+/// day can be 23, 24 or 25 hours long) and every instant belongs to exactly
+/// one day: an event stamped exactly at midnight is inside its own day, one
+/// stamped at the next midnight is not.
+({DateTime start, DateTime end}) calendarDayWindow(DateTime now) {
+  final start = DateTime(now.year, now.month, now.day);
+  return (start: start, end: DateTime(now.year, now.month, now.day + 1));
+}
+
+/// Whether [moment] falls inside the calendar-day window of [now]
+/// (see [calendarDayWindow]): `[start, end)`.
+bool isInCalendarDay(DateTime moment, DateTime now) {
+  final window = calendarDayWindow(now);
+  return !moment.isBefore(window.start) && moment.isBefore(window.end);
+}
+
 extension DateTimeX on DateTime {
   bool isSameDay(DateTime other) =>
       year == other.year && month == other.month && day == other.day;

@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
@@ -15,7 +16,19 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
   /// each checking a stale count once per run and overshooting.
   static const int maxPerStudentPerDay = 5;
 
-  EngagementNudgeRepository() : super(boxName: HiveBoxNames.engagementNudges);
+  EngagementNudgeRepository({Clock? clock})
+      : _clock = clock ?? SystemClock(),
+        super(boxName: HiveBoxNames.engagementNudges);
+
+  final Clock _clock;
+
+  /// Serialises [create] calls on this repository instance: the cap check
+  /// and the write are not atomic, so two overlapping writers (mentor chat
+  /// turn, engagement scheduler, settings "check now") could both read four
+  /// rows and each write one more. Chaining every create behind the previous
+  /// one makes check-then-put atomic within the process; the chain is kept
+  /// alive after a failure so one failed write never blocks later ones.
+  Future<void> _writeQueue = Future<void>.value();
 
   Future<void> init() async {
     await openBox(HiveBoxNames.engagementNudges);
@@ -44,10 +57,24 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
   /// persisted": no message/notification is shown), so a repeat check in
   /// the same day is a no-op instead of a duplicate record that also
   /// re-fires its notification.
-  Future<Result<void>> create(EngagementNudgeModel nudge) async {
+  ///
+  /// Calls are serialised through [_writeQueue] so the cap check and the
+  /// write behave atomically even when several writers overlap.
+  Future<Result<void>> create(EngagementNudgeModel nudge) {
+    final task = _writeQueue.then((_) => _createSerialized(nudge));
+    // Swallow the outcome for the queue only: the caller still receives it
+    // through [task] (a failed task must not break the chain).
+    _writeQueue = task.then<void>((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<Result<void>> _createSerialized(EngagementNudgeModel nudge) async {
     try {
+      // Anchor the per-day window on the nudge's own timestamp: the dedupe
+      // key and the cap both describe the day this nudge belongs to, even
+      // when a scheduler with an injected clock creates it for another day.
       final todaysForStudent = filterBy((n) => n.studentId, nudge.studentId)
-          .where((n) => n.sentAt.isSameDay(nudge.sentAt))
+          .where((n) => isInCalendarDay(n.sentAt, nudge.sentAt))
           .toList();
       final key = _dedupeKey(nudge);
       final isDuplicate = todaysForStudent.any(
@@ -133,9 +160,9 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
 
   Future<Result<int>> getTodayCount(String studentId) async {
     return Result.capture(() async {
-      final today = DateTime.now();
+      final now = _clock.now();
       return filterBy((n) => n.studentId, studentId)
-          .where((n) => n.sentAt.isSameDay(today))
+          .where((n) => isInCalendarDay(n.sentAt, now))
           .length;
     }, context: 'getTodayCount');
   }
