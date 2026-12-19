@@ -123,19 +123,49 @@ class _FailingRestoreService extends DataBackupService {
 }
 
 class _FailingClearService extends DataBackupService {
-  _FailingClearService(this.failBox, {this.unrecoverable = false});
+  _FailingClearService(
+    this.failBox, {
+    this.unrecoverable = false,
+    this.throwOnRead = false,
+  });
 
   final String failBox;
   final bool unrecoverable;
+  final bool throwOnRead;
 
   @override
   RestoreTarget openRestoreTarget(String name) {
     final target = super.openRestoreTarget(name);
     if (name != failBox) return target;
+    if (throwOnRead) return _ThrowingReadTarget(target);
     return unrecoverable
         ? _UnrecoverableClearTarget(target)
         : _ThrowingClearTarget(target);
   }
+}
+
+/// Wraps a real [RestoreTarget] whose snapshot read throws, simulating a
+/// corrupt record that makes `box.toMap()` fail before any step runs.
+class _ThrowingReadTarget implements RestoreTarget {
+  _ThrowingReadTarget(this.inner);
+
+  final RestoreTarget inner;
+
+  @override
+  bool accepts(Object? value) => inner.accepts(value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() => throw StateError('injected read failure');
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) =>
+      inner.writeAll(records);
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
 }
 
 void main() {
@@ -1214,6 +1244,28 @@ void main() {
         // planContext was cleared before the failure and is restored.
         expect(planContext.toMap(), {'student-1': 'plan-123'});
         // The failing box never lost its data either.
+        expect(sessions.toMap(), {'s1': '{"id":"s1"}'});
+      });
+
+      test('a throwing snapshot returns a failure instead of escaping',
+          () async {
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await planContext.put('student-1', 'plan-123');
+        await sessions.put('s1', '{"id":"s1"}');
+
+        final failing = _FailingClearService(
+          HiveBoxNames.sessions,
+          throwOnRead: true,
+        );
+        final result = await failing.clearStudyData();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains(HiveBoxNames.sessions));
+        // Nothing was cleared: the snapshot failed before any step ran.
+        expect(planContext.toMap(), {'student-1': 'plan-123'});
         expect(sessions.toMap(), {'s1': '{"id":"s1"}'});
       });
 
