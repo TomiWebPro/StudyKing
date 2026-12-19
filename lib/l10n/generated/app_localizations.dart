@@ -11811,6 +11811,36 @@ abstract class AppLocalizations {
   /// **'{provider} runs locally - no API key is needed.'**
   String localProviderNoKeyNeeded(String provider);
 
+  /// Provider picker label for a user-defined endpoint
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get providerLabelCustom;
+
+  /// API key field hint for the local Ollama provider
+  ///
+  /// In en, this message translates to:
+  /// **'Not required for local Ollama'**
+  String get localProviderNoKeyHint;
+
+  /// API key field hint for a custom provider
+  ///
+  /// In en, this message translates to:
+  /// **'your-api-key'**
+  String get apiKeyHintCustom;
+
+  /// Explains where the OpenAI API key is sent and where to get it
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys'**
+  String get openAiKeyDescription;
+
+  /// Explains how the API key is sent to a custom endpoint
+  ///
+  /// In en, this message translates to:
+  /// **'Sent as a Bearer token to your custom endpoint.'**
+  String get customEndpointKeyDescription;
+
   /// Tooltip for reloading the model list from the provider
   ///
   /// In en, this message translates to:

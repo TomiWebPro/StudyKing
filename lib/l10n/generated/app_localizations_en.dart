@@ -7279,6 +7279,23 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get providerLabelCustom => 'Custom';
+
+  @override
+  String get localProviderNoKeyHint => 'Not required for local Ollama';
+
+  @override
+  String get apiKeyHintCustom => 'your-api-key';
+
+  @override
+  String get openAiKeyDescription =>
+      'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
+
+  @override
+  String get customEndpointKeyDescription =>
+      'Sent as a Bearer token to your custom endpoint.';
+
+  @override
   String get refreshModels => 'Refresh available models';
 
   @override
