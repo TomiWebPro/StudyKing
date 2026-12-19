@@ -999,12 +999,18 @@ void main() {
           options: ['A, B', 'C', 'D'],
           correctAnswer: MultiAnswerCodec.encode(['A, B', 'D']),
         );
+        String? changed;
         await tester.pumpWidget(buildWidget(
           question: question,
-          currentAnswer: MultiAnswerCodec.encode(['A', 'B', 'D']),
-          isSubmitted: true,
+          onAnswerChanged: (value) => changed = value,
         ));
-        expect(find.text('Incorrect'), findsOneWidget);
+        await tester.tap(find.widgetWithText(CheckboxListTile, 'A, B'));
+        await tester.pump();
+        expect(changed, isNotNull);
+        expect(MultiAnswerCodec.decode(changed!), ['A, B']);
+        await tester.tap(find.widgetWithText(CheckboxListTile, 'C'));
+        await tester.pump();
+        expect(MultiAnswerCodec.decode(changed!), ['A, B', 'C']);
       });
     });
 
