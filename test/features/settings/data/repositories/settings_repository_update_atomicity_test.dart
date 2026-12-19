@@ -110,6 +110,9 @@ class _ThrowOnceDeleteBox implements Box<dynamic> {
   Map<dynamic, dynamic> toMap() => Map<dynamic, dynamic>.from(_inner.toMap());
 
   @override
+  Future<void> put(dynamic key, dynamic value) => _inner.put(key, value);
+
+  @override
   Future<void> putAll(Map<dynamic, dynamic> entries) => _inner.putAll(entries);
 
   @override
@@ -208,7 +211,10 @@ void main() {
         'a failing batch names the box, keeps the settings record and '
         'still removes the plaintext keys', () async {
       final box = Hive.box(HiveBoxNames.settings);
-      await box.put('settings', <String, dynamic>{'fontSize': 16.0});
+      await box.put('settings', <String, dynamic>{
+        'fontSize': 16.0,
+        'apiKey_openai': 'sk-embedded',
+      });
       await box.put('apiKey', 'sk-plaintext');
       final throwing = _ThrowOnceDeleteBox(box);
 
@@ -221,7 +227,8 @@ void main() {
       expect(box.containsKey('apiKey'), isFalse,
           reason: 'no plaintext secret may survive');
       expect(box.get('settings'), {'fontSize': 16.0},
-          reason: 'the settings record must equal its pre-migration value');
+          reason: 'rollback must not restore embedded plaintext keys');
+      expect((await repository.getApiKey(service: 'openai')).data, 'sk-embedded');
       expect(
         (await repository.getApiKey(service: 'default')).data,
         'sk-plaintext',
