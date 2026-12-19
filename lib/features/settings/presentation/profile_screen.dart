@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter/services.dart';
@@ -607,7 +609,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               ? null
                               : (value) {
                                   if (value != null && value != _language) {
-                                    _setLanguage(value);
+                                    unawaited(_setLanguage(value));
                                   }
                                 },
                         ),
