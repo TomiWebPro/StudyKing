@@ -577,7 +577,7 @@ void main() {
       final scorer = container.read(readinessScorerProvider);
       final question = Question(id: 'q1', subjectId: 'sub-1', topicId: 't-1', text: 'q1', type: QuestionType.typedAnswer, difficulty: 2, markscheme: Markscheme(correctAnswer: 'yes'), createdAt: now, updatedAt: now);
 
-      final scored = await scorer.scoreQuestions([question]);
+      final scored = (await scorer.scoreQuestions([question])).data!;
 
       expect(scored.length, 1);
       expect(scored.first.question.id, 'q1');
@@ -626,10 +626,10 @@ void main() {
             createdAt: now,
             updatedAt: now,
           );
-      final scored = await scorer.scoreQuestions([
+      final scored = (await scorer.scoreQuestions([
         familyQuestion('base', 'variant'),
         familyQuestion('variant', 'base'),
-      ]);
+      ])).data!;
 
       // The provider-built scorer runs the production mastery-rules path:
       // the family is deduplicated and reported concept-mastered.

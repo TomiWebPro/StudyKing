@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -326,6 +327,30 @@ void main() {
       expect(data.currentStreak, 5);
     });
 
+    test('currentStreak breaks when today is evaluated low, even if '
+        'yesterday was good (#351 canonical anchor)', () async {
+      final now = DateTime.now().dateOnly;
+      final service = _FakePlannerService();
+      service.setAdherenceRecords([
+        PlanAdherenceModel(id: 'a1', studentId: 'test-student',
+            date: now.subtract(const Duration(days: 1)), adherenceScore: 0.9),
+        PlanAdherenceModel(id: 'a2', studentId: 'test-student',
+            date: now.subtract(const Duration(days: 2)), adherenceScore: 0.9),
+        PlanAdherenceModel(id: 'a3', studentId: 'test-student',
+            date: now, adherenceScore: 0.2),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final data = await container.read(adherenceSummaryProvider('test-student').future);
+      expect(data.currentStreak, 0);
+    });
+
     test('currentStreak counts a day once across several same-day records', () async {
       final now = DateTime.now().dateOnly;
       final service = _FakePlannerService();
@@ -618,6 +643,69 @@ void main() {
       expect(data.averageAdherence, closeTo(0.8, 0.0001));
       expect(data.currentStreak, 2);
       expect(data.bestStreak, 2);
+    });
+
+    test('average equals the canonical day aggregator (#521)', () async {
+      // Same fixture through the summary provider and the core aggregator:
+      // one single-session day, one three-session day and a record on a
+      // plan rest day. Both must yield the day-weighted 0.55 (raw rows
+      // would give 0.45) and the rest day must change neither average nor
+      // streak inputs.
+      final today = DateTime(2026, 3, 12, 12);
+      final restDay = DateTime(2026, 3, 11);
+      final plan = _planWithRestDay(restDay);
+      final records = [
+        PlanAdherenceModel(
+            id: 'a1',
+            studentId: 'test-student',
+            date: DateTime(2026, 3, 10, 10),
+            adherenceScore: 0.9),
+        for (var i = 0; i < 3; i++)
+          PlanAdherenceModel(
+              id: 'b$i',
+              studentId: 'test-student',
+              date: DateTime(2026, 3, 12, 9 + i),
+              adherenceScore: 0.2),
+        PlanAdherenceModel(
+            id: 'r1',
+            studentId: 'test-student',
+            date: DateTime(2026, 3, 11, 10),
+            adherenceScore: 1.0),
+      ];
+      final service = _FakePlannerService();
+      service.setPlan(plan);
+      service.setAdherenceRecords(records);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(_FixedClock(today)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final data = await container.read(adherenceSummaryProvider('test-student').future);
+
+      final aggregator = AdherenceDayAggregator(clock: _FixedClock(today));
+      final canonical = aggregator.averageScore(aggregator.aggregate(
+        sessions: [
+          for (final record in records)
+            AdherenceSession(date: record.date, score: record.adherenceScore),
+        ],
+        planDays: [
+          for (final day in plan.dailyPlans)
+            AdherencePlanDay(
+              date: day.date,
+              targetQuestions: day.targetQuestions,
+              targetMinutes: day.targetMinutes,
+              isRestDay: day.isRestDay,
+            ),
+        ],
+      ));
+
+      expect(data.averageAdherence, closeTo(0.55, 0.0001));
+      expect(data.averageAdherence, closeTo(canonical, 0.0001));
+      expect(data.totalDays, 2);
     });
 
     test('surfaces a failed plan Result instead of recomputing without rest days',

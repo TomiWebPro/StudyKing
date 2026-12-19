@@ -1,5 +1,4 @@
 ---
-import Disclosure from "./widgets/Disclosure.astro";
 import { tutorMarket } from "../scripts/areas/tutor-market.js";
 import "../styles/tutor-market.css";
 
@@ -9,8 +8,8 @@ const example = tutorMarket();
 <section class="market" id="tutor-income" aria-labelledby="market-title" x-data="tutorMarket">
   <div class="market-story">
     <p class="label">Tutor livelihoods</p>
-    <h3 id="market-title">More tutoring, less pay for tutors?</h3>
-    <p>When students treat StudyKing and human lessons as interchangeable, AI shifts the supply curve to the right. If demand stays the same, tutors can lose twice. They sell fewer hours and earn less per hour.</p>
+    <h3 id="market-title">What’s at stake for tutors?</h3>
+    <p>When a student switches from paid lessons to StudyKing, the money they save is income a tutor loses. Tutors who struggle to spot where students get stuck or explain a concept another way may lose bookings first. As rates fall, some could lose their livelihood.</p>
   </div>
 
   <div class="panel market-panel">
@@ -77,14 +76,13 @@ const example = tutorMarket();
     <div class="pay-change" aria-live="polite" aria-atomic="true">
       <strong x-text="change">{example.change}</strong> in weekly tutor pay
     </div>
-    <p class="fine">A sustained drop could put some tutors out of work. These figures illustrate one scenario. We don’t know how many paid lessons StudyKing will replace.</p>
+    <p class="fine">Move the slider to see how fewer paid hours and lower rates compound the loss in this example.</p>
   </div>
 
   <div class="market-data">
+    <p class="market-scale">Tutoring supports hundreds of thousands of jobs in the U.S. alone. For some tutors, it’s their main income. For teachers and university students, a few regular lessons can help cover rent or groceries.</p>
     <p><strong>$159 billion</strong> Estimated global private tutoring market in 2023 · <a href="https://www.unesco.org/en/articles/what-you-need-know-about-private-supplementary-tutoring?hub=81942">UNESCO</a></p>
-    <p><strong>208,400</strong> U.S. tutoring jobs in 2025, mostly part time · <a href="https://www.bls.gov/ooh/education-training-and-library/tutors.htm">BLS</a></p>
-    <Disclosure summary="How many tutors worldwide?">
-      <p>There’s no reliable global count. In a <a href="https://neqmap.bangkok.unesco.org/wp-content/uploads/2025/10/394619eng.pdf#page=9">UNESCO survey</a>, 143 of 205 countries and jurisdictions provided no figures on private tutoring. Teachers and university students often tutor informally for extra income.</p>
-    </Disclosure>
+    <p><strong>208,400</strong> Tutoring jobs in the U.S. alone in 2025, mostly part time · <a href="https://www.bls.gov/ooh/education-training-and-library/tutors.htm">BLS</a></p>
+    <p class="market-income"><strong>$800 less a year</strong> That’s what a tutor loses if one student drops a weekly $20 lesson for 40 school weeks and nobody takes their place.</p>
   </div>
 </section>
