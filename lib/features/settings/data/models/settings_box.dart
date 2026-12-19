@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/errors/result.dart';
 import '../../../../core/constants/app_api_config.dart';
 
 part 'settings_box.g.dart';
@@ -270,6 +271,71 @@ class SettingsBox {
           ? OcrMode.fromString(json['ocrMode'] as String).name
           : defaultOcrMode,
     );
+  }
+
+  /// Decodes the field map of a persisted Hive frame written by an older
+  /// [SettingsBoxAdapter] version (see `settings_box.g.dart`).
+  ///
+  /// A field missing from the frame - a record written before that field
+  /// existed - keeps the constructor default. A present field with an
+  /// unexpected type is corruption rather than legacy data, so it fails with
+  /// the field name and both types instead of being silently defaulted.
+  /// `null` values are treated as absent: Hive writes no entry for a null
+  /// field, and the generated adapter already tolerated null where it cast to
+  /// a nullable type.
+  static Result<SettingsBox> fromLegacyFields(Map<int, dynamic> fields) {
+    final decoded = SettingsBox();
+    final problems = <String>[];
+
+    void take<T>(int id, String name, void Function(T value) assign) {
+      if (!fields.containsKey(id)) return;
+      final value = fields[id];
+      if (value == null) return;
+      if (value is T) {
+        assign(value);
+      } else {
+        problems.add('$name (HiveField $id): expected $T, got ${value.runtimeType}');
+      }
+    }
+
+    take<String>(0, 'apiKey', (v) => decoded.apiKey = v);
+    take<String>(1, 'apiBaseUrl', (v) => decoded.apiBaseUrl = v);
+    take<String>(2, 'selectedModel', (v) => decoded.selectedModel = v);
+    take<int>(3, 'themeMode', (v) => decoded.themeMode = v);
+    take<double>(4, 'fontSize', (v) => decoded.fontSize = v);
+    take<int>(5, 'totalSessionCount', (v) => decoded.totalSessionCount = v);
+    take<int>(6, 'totalStudyTimeMs', (v) => decoded.totalStudyTimeMs = v);
+    take<int>(7, 'totalQuestions', (v) => decoded.totalQuestions = v);
+    take<bool>(8, 'studyRemindersEnabled', (v) => decoded.studyRemindersEnabled = v);
+    take<int>(9, 'requestTimeoutSeconds', (v) => decoded.requestTimeoutSeconds = v);
+    take<int>(10, 'sessionDurationMinutes', (v) => decoded.sessionDurationMinutes = v);
+    take<bool>(11, 'highContrastEnabled', (v) => decoded.highContrastEnabled = v);
+    take<bool>(12, 'largeTouchTargets', (v) => decoded.largeTouchTargets = v);
+    take<bool>(13, 'reduceMotion', (v) => decoded.reduceMotion = v);
+    take<bool>(14, 'revisionRemindersEnabled', (v) => decoded.revisionRemindersEnabled = v);
+    take<bool>(15, 'lessonNotificationsEnabled', (v) => decoded.lessonNotificationsEnabled = v);
+    take<bool>(16, 'overworkAlertsEnabled', (v) => decoded.overworkAlertsEnabled = v);
+    take<bool>(17, 'planAdjustmentNotificationsEnabled', (v) => decoded.planAdjustmentNotificationsEnabled = v);
+    take<int>(18, 'breakDurationSeconds', (v) => decoded.breakDurationSeconds = v);
+    take<int>(19, 'dailyReminderHour', (v) => decoded.dailyReminderHour = v);
+    take<int>(20, 'dailyReminderMinute', (v) => decoded.dailyReminderMinute = v);
+    take<bool>(21, 'firstFocusVisit', (v) => decoded.firstFocusVisit = v);
+    take<bool>(22, 'dailyReminderEnabled', (v) => decoded.dailyReminderEnabled = v);
+    take<String>(23, 'llmProviderName', (v) => decoded.llmProviderName = v);
+    take<int>(24, 'lastConnectionTestMs', (v) => decoded.lastConnectionTestMs = v);
+    take<String>(25, 'lastLlmError', (v) => decoded.lastLlmError = v);
+    take<bool>(26, 'boldText', (v) => decoded.boldText = v);
+    take<String>(27, 'backupLlmProviderName', (v) => decoded.backupLlmProviderName = v);
+    take<String>(28, 'backupApiKey', (v) => decoded.backupApiKey = v);
+    take<String>(29, 'backupBaseUrl', (v) => decoded.backupBaseUrl = v);
+    take<String>(30, 'backupModel', (v) => decoded.backupModel = v);
+    take<bool>(31, 'weeklyDigestEnabled', (v) => decoded.weeklyDigestEnabled = v);
+    take<String>(32, 'ocrMode', (v) => decoded.ocrMode = v);
+
+    if (problems.isNotEmpty) {
+      return Result.failure('SettingsBox.fromLegacyFields: ${problems.join('; ')}');
+    }
+    return Result.success(decoded);
   }
 
   SettingsBox copyWith({

@@ -151,4 +151,69 @@ void main() {
     });
   });
 
+  group('SettingsBox.fromLegacyFields (#651)', () {
+    test('absent fields keep the constructor defaults', () {
+      final result = SettingsBox.fromLegacyFields({
+        1: 'https://legacy.url',
+        3: 1,
+      });
+
+      expect(result.isSuccess, isTrue);
+      final settings = result.data!;
+      expect(settings.apiBaseUrl, 'https://legacy.url');
+      expect(settings.themeMode, 1);
+      expect(settings.studyRemindersEnabled, isTrue);
+      expect(settings.requestTimeoutSeconds,
+          SettingsBox.defaultRequestTimeoutSeconds);
+      expect(settings.sessionDurationMinutes,
+          SettingsBox.defaultSessionDurationMinutes);
+      expect(settings.llmProviderName, 'openRouter');
+      expect(settings.firstFocusVisit, isTrue);
+    });
+
+    test('present fields are decoded, including the secret fields', () {
+      final result = SettingsBox.fromLegacyFields({
+        0: 'sk-legacy',
+        8: false,
+        26: true,
+        28: 'sk-backup',
+        31: false,
+        32: 'vision',
+      });
+
+      expect(result.isSuccess, isTrue);
+      final settings = result.data!;
+      expect(settings.apiKey, 'sk-legacy');
+      expect(settings.studyRemindersEnabled, isFalse);
+      expect(settings.boldText, isTrue);
+      expect(settings.backupApiKey, 'sk-backup');
+      expect(settings.weeklyDigestEnabled, isFalse);
+      expect(settings.ocrMode, 'vision');
+    });
+
+    test('null values are treated as absent', () {
+      final result = SettingsBox.fromLegacyFields({8: null, 26: null});
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.studyRemindersEnabled, isTrue);
+      expect(result.data!.boldText, isFalse);
+    });
+
+    test('unknown field ids are ignored', () {
+      final result = SettingsBox.fromLegacyFields({1: 'https://x', 99: 'future'});
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.apiBaseUrl, 'https://x');
+    });
+
+    test('wrong-typed fields fail with field name and both types', () {
+      final result = SettingsBox.fromLegacyFields({9: 'x', 26: 'yes'});
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('requestTimeoutSeconds'));
+      expect(result.error, contains('expected int, got String'));
+      expect(result.error, contains('boldText'));
+      expect(result.error, contains('expected bool, got String'));
+    });
+  });
 }
