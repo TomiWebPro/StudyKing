@@ -109,11 +109,21 @@ class EngagementScheduler {
   Timer? _dailyTimer;
   Timer? _eveningTimer;
   Timer? _lessonCheckTimer;
-  bool _isInitialized = false;
+
+  /// The init attempt currently running, if any. Single-flight: concurrent
+  /// [init] callers share one attempt instead of racing the same boxes.
+  Future<Result<void>>? _initFuture;
+
+  /// Result of the last completed init attempt. [isInitialized] is derived
+  /// from it, so an attempt that failed or threw can never report the
+  /// scheduler as ready; the next [init] runs the full sequence again.
+  Result<void>? _initResult;
+
   bool _disposed = false;
 
-  /// Whether [init] has completed and the scheduler has not been disposed.
-  bool get isInitialized => _isInitialized && !_disposed;
+  /// Whether [init] has completed successfully and the scheduler has not
+  /// been disposed.
+  bool get isInitialized => _initResult?.isSuccess == true && !_disposed;
 
   /// Whether [dispose] has been called. Disposal is terminal: a disposed
   /// scheduler cancels every timer, drops in-flight work, and [init]
@@ -365,13 +375,31 @@ class EngagementScheduler {
     return Result.success(null);
   }
 
-  Future<Result<void>> init() async {
+  Future<Result<void>> init() {
+    if (_disposed) {
+      return Future.value(
+        Result.failure('EngagementScheduler has been disposed'),
+      );
+    }
+    final completed = _initResult;
+    if (completed != null && completed.isSuccess) {
+      return Future.value(completed);
+    }
+    final inFlight = _initFuture;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final attempt = _runInit();
+    _initFuture = attempt;
+    return attempt;
+  }
+
+  /// Runs one full init attempt. The attempt is recorded in [_initFuture]
+  /// while it runs and its outcome in [_initResult]: timers are armed only
+  /// inside the success body, and a failed attempt is never cached as
+  /// initialized, so callers can simply retry [init] (#315).
+  Future<Result<void>> _runInit() async {
     try {
-      if (_disposed) {
-        return Result.failure('EngagementScheduler has been disposed');
-      }
-      if (_isInitialized) return Result.success(null);
-      _isInitialized = true;
       final notifResult = await _notificationService.init();
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
@@ -393,10 +421,11 @@ class EngagementScheduler {
         _logger.w(
           'PlanAdherenceRepository init failed: ${adherenceInitResult.error}',
         );
-        _isInitialized = false;
-        return Result.failure(
+        final failure = Result<void>.failure(
           adherenceInitResult.error ?? 'PlanAdherenceRepository init failed',
         );
+        _initResult = failure;
+        return failure;
       }
       await _backfillMissedChecks();
       await _autoFinalizeStaleSessions();
@@ -416,10 +445,16 @@ class EngagementScheduler {
       _scheduleDailyCheck();
       _scheduleEveningCheck();
       _startLessonCheckTimer();
-      return Result.success(null);
+      final success = Result.success(null);
+      _initResult = success;
+      return success;
     } catch (e) {
       _logger.w('EngagementScheduler.init failed: $e');
-      return Result.failure(e.toString());
+      final failure = Result<void>.failure(e.toString());
+      _initResult = failure;
+      return failure;
+    } finally {
+      _initFuture = null;
     }
   }
 
@@ -1378,14 +1413,14 @@ class EngagementScheduler {
     }
   }
 
-  /// Terminal teardown: cancels every timer, resets the initialized flag,
-  /// and detaches any in-flight lesson check so its result is dropped
-  /// (see the `_disposed` guards in [_checkUpcomingLessonsInner]) instead
-  /// of notifying after the owner has gone away. The scheduler cannot be
+  /// Terminal teardown: cancels every timer and detaches any in-flight
+  /// lesson check so its result is dropped (see the `_disposed` guards in
+  /// [_checkUpcomingLessonsInner]) instead of notifying after the owner has
+  /// gone away. [isInitialized] is false afterwards because it is derived
+  /// from the completed init result and [_disposed]. The scheduler cannot be
   /// re-initialized afterwards; create a new instance.
   void dispose() {
     _disposed = true;
-    _isInitialized = false;
     _dailyTimer?.cancel();
     _dailyTimer = null;
     _eveningTimer?.cancel();

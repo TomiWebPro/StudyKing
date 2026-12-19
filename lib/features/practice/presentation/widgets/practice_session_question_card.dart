@@ -25,6 +25,7 @@ import 'package:studyking/features/practice/services/question_type_localizer.dar
 
 class PracticeSessionQuestionCard extends ConsumerWidget {
   final Question question;
+  final bool? isCorrect;
   final String? currentAnswer;
   final bool isSubmitted;
   final bool isFeedbackVisible;
@@ -33,6 +34,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
   const PracticeSessionQuestionCard({
     super.key,
     required this.question,
+    this.isCorrect,
     required this.currentAnswer,
     required this.isSubmitted,
     required this.isFeedbackVisible,
@@ -201,6 +203,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
         return SingleAnswerWidget(
           options: question.options,
           correctAnswer: correctAnswer,
+          isCorrect: isCorrect,
           selectedAnswer: currentAnswer,
           isSubmitted: isSubmitted,
           isFeedbackVisible: isFeedbackVisible,

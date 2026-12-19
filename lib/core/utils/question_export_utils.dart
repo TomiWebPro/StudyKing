@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import '../data/models/question_model.dart';
 import '../../core/errors/result.dart';
 import 'csv_encoding.dart';
+import 'csv_utils.dart';
 import 'logger.dart';
 import 'secret_redaction.dart';
 import 'share_helper.dart';
@@ -54,32 +55,25 @@ class QuestionExportUtils {
     final variantIdsStr = q.variantIds.join('|');
     final tagsStr = q.tags.join(';');
     return [
-      q.id,
-      _csvEscape(q.text),
+      csvCell(q.id),
+      csvCell(q.text),
       q.type.index.toString(),
       q.difficulty.toString(),
-      q.subjectId,
-      q.topicId,
-      variantIdsStr,
-      sourceIdsStr,
-      optionsStr,
-      q.allowedAnswerTypes,
-      _csvEscape(correct),
-      _csvEscape(q.explanation ?? ''),
-      tagsStr,
-      q.model ?? '',
-      q.difficultyText ?? '',
+      csvCell(q.subjectId),
+      csvCell(q.topicId),
+      csvCell(variantIdsStr),
+      csvCell(sourceIdsStr),
+      csvCell(optionsStr),
+      csvCell(q.allowedAnswerTypes),
+      csvCell(correct),
+      csvCell(q.explanation ?? ''),
+      csvCell(tagsStr),
+      csvCell(q.model ?? ''),
+      csvCell(q.difficultyText ?? ''),
       q.nextReview?.toIso8601String() ?? '',
       q.createdAt.toIso8601String(),
       q.updatedAt.toIso8601String(),
     ].join(',');
-  }
-
-  static String _csvEscape(String s) {
-    if (s.contains(',') || s.contains('"') || s.contains('\n')) {
-      return '"${s.replaceAll('"', '""')}"';
-    }
-    return s;
   }
 
   /// Encodes [questions] as CSV without touching the filesystem, so the
@@ -168,14 +162,19 @@ class QuestionExportUtils {
   ///
   /// Web shares the bytes with `XFile.fromData` (a filesystem path cannot
   /// be read there); IO platforms share the written file, falling back to
-  /// the bytes when no file was produced.
+  /// the bytes when no file was produced. The written file carries the
+  /// complete question bank - answer key and source ids included - so it
+  /// is deleted as soon as the share interaction ends, however it ends
+  /// (#3397).
   static Future<Result<ShareOutcome>> shareFile(
     QuestionExportFile export, {
     Rect? sharePositionOrigin,
   }) {
     final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
-    final file = export.path != null && !kIsWeb
-        ? XFile(export.path!)
+    final path = export.path;
+    final shareablePath = path != null && !kIsWeb ? path : null;
+    final file = shareablePath != null
+        ? XFile(shareablePath)
         : XFile.fromData(
             export.bytes,
             name: export.fileName,
@@ -183,6 +182,23 @@ class QuestionExportUtils {
           );
     return ShareHelper.shareWithOutcome(
       ShareParams(files: [file], sharePositionOrigin: origin),
+      saveFileName: export.fileName,
+      cleanup: shareablePath != null
+          ? () => _deleteTempFile(shareablePath)
+          : null,
     );
+  }
+
+  /// Removes a temporary export file, logging instead of throwing so the
+  /// share outcome is never lost to a cleanup failure.
+  static Future<void> _deleteTempFile(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (e) {
+      _logger.w('Failed to delete temporary export file', e);
+    }
   }
 }

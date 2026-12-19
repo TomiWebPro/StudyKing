@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -2402,6 +2403,56 @@ void main() {
       executor.dispose();
     });
 
+    test('try-now with a task id runs only the tapped task', () async {
+      var quietHours = true;
+      final ran = <String>[];
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+
+      await executor.enqueue('first prep', () async {
+        ran.add('first');
+      });
+      await executor.enqueue('second prep', () async {
+        ran.add('second');
+      });
+      final secondId = executor.queuedTasks
+          .firstWhere((t) => t.description == 'second prep')
+          .id;
+
+      quietHours = false;
+      await executor.retryDeferredNow(taskId: secondId);
+
+      expect(ran, ['second'],
+          reason: 'try-now must run the tapped card, not the oldest task');
+      expect(
+        executor.queuedTasks.map((t) => t.description),
+        ['first prep'],
+      );
+
+      executor.dispose();
+    });
+
+    test('try-now with an unknown task id is a no-op', () async {
+      var quietHours = true;
+      var ran = false;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+
+      await executor.enqueue('waiting prep', () async {
+        ran = true;
+      });
+
+      quietHours = false;
+      await executor.retryDeferredNow(taskId: 'missing-task');
+
+      expect(ran, isFalse);
+      expect(executor.queuedTasks, hasLength(1));
+
+      executor.dispose();
+    });
+
     test('cancelQueuedTask removes deferred work and rejects unknown ids',
         () async {
       var ran = false;
@@ -2624,18 +2675,295 @@ void main() {
       await executor.enqueue('second task', () async {});
       await executor.enqueue('third task', () async {});
 
-      // Only the FIRST enqueued task reaches _tryExecuteNext per poll cycle
-      // (gates mark exactly one task as deferred and return). So only the
-      // head of the queue carries a deferredReason; others are still waiting.
+      // Quiet hours is a global gate: one poll marks every waiting task with
+      // the same reason instead of stopping at the head (issue #169 — a
+      // deferred head must not hide the rest of the shared queue).
       final queued = executor.queuedTasks;
       expect(queued.length, 3, reason: 'all three tasks remain in the queue');
       expect(queued[0].createdAt.compareTo(queued[1].createdAt), lessThanOrEqualTo(0));
       expect(queued[1].createdAt.compareTo(queued[2].createdAt), lessThanOrEqualTo(0));
-      expect(queued[0].deferredReason, PrepDeferralReason.quietHours,
-          reason: 'the head task was picked up by _tryExecuteNext');
-      // Later tasks have not yet been polled — they will be deferred on the next timer tick.
-      expect(queued[1].deferredReason, isNull);
-      expect(queued[2].deferredReason, isNull);
+      for (final task in queued) {
+        expect(task.deferredReason, PrepDeferralReason.quietHours,
+            reason: 'every waiting task carries the global deferral reason');
+      }
+
+      executor.dispose();
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // Issue #169: head-of-line blocking. A deferred task at the head of the
+  // shared queue must not starve later runnable tasks — the executor scans
+  // past deferred work and runs the first task whose gates all clear.
+  // ------------------------------------------------------------------
+  group('IdleExecutor head-of-line scanning (issue #169)', () {
+    test('subject-disabled head does not block a runnable task behind it',
+        () async {
+      final executor = IdleExecutor(
+        isPrepEnabledForSubject: (subjectId) => subjectId != 'chemistry',
+      );
+
+      var blockedRan = false;
+      var runnableRan = false;
+      await executor.enqueuePrepTool(
+        'ingest chemistry textbook',
+        () async {
+          blockedRan = true;
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        subjectId: 'chemistry',
+      );
+      await executor.enqueuePrepTool(
+        'ingest biology textbook',
+        () async {
+          runnableRan = true;
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        subjectId: 'biology',
+      );
+
+      expect(blockedRan, isFalse,
+          reason: 'disabled-subject head must not run');
+      expect(runnableRan, isTrue,
+          reason: 'runnable task behind a deferred head must still run');
+      final head = executor.queue.firstWhere(
+        (t) => t.description == 'ingest chemistry textbook',
+      );
+      expect(head.isCompleted, isFalse);
+      expect(head.isRunning, isFalse);
+      expect(head.deferredReason, PrepDeferralReason.subjectDisabled);
+      final second = executor.queue.firstWhere(
+        (t) => t.description == 'ingest biology textbook',
+      );
+      expect(second.isCompleted, isTrue);
+      expect(second.deferredReason, isNull);
+
+      executor.dispose();
+    });
+
+    test('budget-exhausted category head does not block a funded category',
+        () async {
+      final meter = LlmUsageMeter();
+      // Exhaust only the PDF-ingestion cap; question-variants keeps headroom.
+      meter.recordUsage(
+        id: 'prior_pdf',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 100000,
+        outputTokens: 0,
+        taskType: 'pdf_ingestion',
+      );
+      final budget = PrepBudgetService(
+        meter: meter,
+        budget: const PrepBudget(
+          enabled: true,
+          caps: {
+            PrepCategory.pdfIngestion: 100000,
+            PrepCategory.questionVariants: 150000,
+          },
+        ),
+      );
+
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        prepBudgetService: budget,
+      );
+
+      var pdfRan = false;
+      var qvRan = false;
+      await executor.enqueuePrepTool(
+        'ingest second textbook',
+        () async {
+          pdfRan = true;
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 10000,
+        estimatedOutputTokens: 2000,
+      );
+      await executor.enqueuePrepTool(
+        'generate question variants',
+        () async {
+          qvRan = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'question_variants',
+        taskType: 'question_variants',
+        estimatedInputTokens: 5000,
+        estimatedOutputTokens: 3000,
+      );
+
+      expect(pdfRan, isFalse,
+          reason: 'over-cap head must stay queued');
+      expect(qvRan, isTrue,
+          reason: 'funded category behind an exhausted head must still run');
+      final pdfTask = executor.queue.firstWhere(
+        (t) => t.description == 'ingest second textbook',
+      );
+      expect(pdfTask.isCompleted, isFalse);
+      expect(pdfTask.deferredReason, PrepDeferralReason.budgetExhausted);
+      expect(
+        manager.tasks.any((t) => t.taskType == 'pdf_ingestion'),
+        isFalse,
+        reason: 'deferred head must never reach LlmTaskManager',
+      );
+      expect(
+        manager.tasks.any((t) => t.taskType == 'question_variants'),
+        isTrue,
+      );
+
+      executor.dispose();
+    });
+
+    test('system-load-deferred heavy head does not block a light task',
+        () async {
+      final monitor = MutableFakeSystemMonitorService(
+        canRunHeavyPrepNowValue: false,
+      );
+      final executor = IdleExecutor(systemMonitor: monitor);
+
+      var heavyRan = false;
+      var lightRan = false;
+      await executor.enqueue(
+        'heavy embeddings',
+        () async {
+          heavyRan = true;
+        },
+        requiresHeavy: true,
+      );
+      await executor.enqueue('light cleanup', () async {
+        lightRan = true;
+      });
+
+      expect(heavyRan, isFalse);
+      expect(lightRan, isTrue,
+          reason: 'light task behind a load-deferred head must still run');
+      expect(executor.queue.first.deferredReason, PrepDeferralReason.systemLoad);
+      expect(executor.queue.last.isCompleted, isTrue);
+
+      // After recovery the head runs on the next poll.
+      monitor.canRunHeavyPrepNowValue = true;
+      await executor.processNext();
+      expect(heavyRan, isTrue);
+      expect(executor.hasPendingTasks, isFalse);
+
+      executor.dispose();
+    });
+
+    test('retryTaskNow attempts the requested task, not just the head',
+        () async {
+      var quietHours = true;
+      var headRan = false;
+      var secondRan = false;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+
+      await executor.enqueue('head job', () async {
+        headRan = true;
+      });
+      await executor.enqueue('second job', () async {
+        secondRan = true;
+      });
+      final secondId = executor.queuedTasks[1].id;
+
+      // While quiet hours hold, targeting the second task still defers it —
+      // gates apply to targeted retries too.
+      await executor.retryTaskNow(secondId);
+      expect(secondRan, isFalse);
+      expect(
+        executor.queue
+            .firstWhere((t) => t.id == secondId)
+            .deferredReason,
+        PrepDeferralReason.quietHours,
+      );
+
+      // Gates clear: the requested task runs even though it is not the head.
+      quietHours = false;
+      await executor.retryTaskNow(secondId);
+      expect(secondRan, isTrue);
+      expect(headRan, isFalse,
+          reason: 'targeted retry must not run the head instead');
+      expect(executor.queue.firstWhere((t) => t.id == secondId).isCompleted,
+          isTrue);
+
+      executor.dispose();
+    });
+
+    test('retryTaskNow ignores unknown, running and completed ids', () async {
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => false,
+      );
+
+      var ran = false;
+      await executor.enqueue('only job', () async {
+        ran = true;
+      });
+      final id = executor.queue.single.id;
+
+      // Already completed — no-op, and the closure must not run twice.
+      await executor.retryTaskNow(id);
+      expect(ran, isTrue);
+      expect(executor.queue.single.isCompleted, isTrue);
+
+      // Unknown id — no-op without throwing.
+      await executor.retryTaskNow('missing-task');
+
+      executor.dispose();
+    });
+
+    test(
+        'reactive preparation gate defers a disabled subject and '
+        'retryTaskNow keeps it queued with the gate reason', () async {
+      // The reactive gate is consulted before the injection-time callback
+      // (fresh predicates from async-loaded budget).
+      final gate = PreparationGate();
+      gate.onBudgetChanged(const PrepBudget(
+        enabled: true,
+        caps: {},
+        disabledSubjects: {'chemistry'},
+      ));
+      final executor = IdleExecutor(preparationGate: gate);
+
+      var ran = false;
+      await executor.enqueuePrepTool(
+        'chemistry prep',
+        () async {
+          ran = true;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'question_variants',
+        taskType: 'question_variants',
+        subjectId: 'chemistry',
+      );
+
+      expect(ran, isFalse);
+      final id = executor.queue.single.id;
+      expect(
+        executor.queue.single.deferredReason,
+        PrepDeferralReason.subjectDisabled,
+      );
+
+      // Per-card "try now" still honours the gate: it stays queued and its
+      // reason is kept in sync instead of being silently cleared.
+      await executor.retryTaskNow(id);
+      expect(ran, isFalse);
+      expect(
+        executor.queue.single.deferredReason,
+        PrepDeferralReason.subjectDisabled,
+      );
+      expect(executor.queue.single.isCompleted, isFalse);
 
       executor.dispose();
     });

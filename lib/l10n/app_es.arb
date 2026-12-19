@@ -536,11 +536,11 @@
       }
     }
   },
-  "accuracy": "Exactitud",
+  "accuracy": "Precisión",
   "@accuracy": {
     "description": "Label for accuracy stat"
   },
-  "topicAccuracySemantics": "{percent} de exactitud",
+  "topicAccuracySemantics": "{percent} de precisión",
   "@topicAccuracySemantics": {
     "description": "Screen-reader label for a topic's accuracy progress bar",
     "placeholders": {
@@ -1501,6 +1501,18 @@
   "pieChart": "Gráfico circular",
   "@pieChart": {
     "description": "Pie chart type option"
+  },
+  "tableChart": "Tabla",
+  "@tableChart": {
+    "description": "Table chart title fallback"
+  },
+  "flowchart": "Diagrama de flujo",
+  "@flowchart": {
+    "description": "Flowchart diagram title fallback"
+  },
+  "noData": "Sin datos",
+  "@noData": {
+    "description": "Empty state for a chart with no data points"
   },
   "llmValidation": "Validación con LLM",
   "@llmValidation": {
@@ -2981,18 +2993,6 @@
   "@semanticsMessageInput": {
     "description": "Semantic label for message input field"
   },
-  "fallbackExplainResponse": "¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?",
-  "@fallbackExplainResponse": {
-    "description": "Fallback AI response when user asks for explanation"
-  },
-  "fallbackQuizResponse": "¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.",
-  "@fallbackQuizResponse": {
-    "description": "Fallback AI response when user asks for quiz"
-  },
-  "fallbackMathResponse": "¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?",
-  "@fallbackMathResponse": {
-    "description": "Fallback AI response when user asks for math help"
-  },
   "fallbackGeneralResponse": "¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.",
   "@fallbackGeneralResponse": {
     "description": "Fallback AI response for general questions"
@@ -3509,7 +3509,7 @@
   "@mentorChangesDone": {
     "description": "Generic confirmation after schedule changes"
   },
-  "mentorAccuracy": "Exactitud",
+  "mentorAccuracy": "Precisión",
   "@mentorAccuracy": {
     "description": "Section header for accuracy in progress report"
   },
@@ -5404,6 +5404,10 @@
   "@failedToLoadSubjects": {
     "description": "Mensaje de error cuando falla la carga de materias"
   },
+  "loadingSubjects": "Cargando materias...",
+  "@loadingSubjects": {
+    "description": "Texto mostrado en el selector de materias mientras se carga la lista"
+  },
   "insufficientAttemptsForWeakAreas": "Se necesitan al menos {minAttempts} preguntas intentadas para {subjectName} para identificar áreas débiles",
   "@insufficientAttemptsForWeakAreas": {
     "description": "Mensaje cuando el usuario tiene muy pocos intentos para determinar áreas débiles",
@@ -6244,6 +6248,15 @@
     "description": "Warning shown before exporting a backup that skipped unopened data boxes",
     "placeholders": {
       "boxes": {
+        "type": "String"
+      }
+    }
+  },
+  "backupUnreadableRecordsWarning": "No se pudieron leer estos registros y faltarán en esta copia: {records}. ¿Exportar de todos modos?",
+  "@backupUnreadableRecordsWarning": {
+    "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
+    "placeholders": {
+      "records": {
         "type": "String"
       }
     }
@@ -7937,9 +7950,9 @@
        "topicNames": { "type": "String" }
      }
    },
-   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador sigue corriendo",
+   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador no corre durante la práctica",
    "@inlinePracticeSubtitle": {
-     "description": "Subtitle for inline practice option in focus mode"
+     "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
     "fullPracticeSubtitle": "Navegar a la pantalla de práctica completa",
     "@fullPracticeSubtitle": {
@@ -8825,6 +8838,22 @@
   "@masteryProgress": {
     "description": "Label for the mastery progress percentage"
   },
+  "lessonsRange": "~{min}-{max} lecciones",
+  "@lessonsRange": {
+    "description": "Estimated lessons remaining as a range from pace uncertainty",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "lessonPaceAssumed": "Se asume un ritmo típico: practica más para una estimación personal",
+  "@lessonPaceAssumed": {
+    "description": "Label shown when the question pace is an assumption (new learner or sparse data)"
+  },
   "activeStudyPlan": "Plan de estudio activo",
   "@activeStudyPlan": {
     "description": "Label for the active study plan switcher"
@@ -9084,6 +9113,10 @@
   "@pipelineErrorCancelled": {
     "description": "Content pipeline error: the student cancelled the run"
   },
+  "pipelineErrorSyllabusTopicExtractionFailed": "La extracción de temas del programa falló; no se creó ningún tema.",
+  "@pipelineErrorSyllabusTopicExtractionFailed": {
+    "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
+  },
   "cancelling": "Cancelando...",
   "@cancelling": {
     "description": "Button label while a cancelled upload waits for its run to end"
@@ -9213,6 +9246,10 @@
   "prepTryNow": "Probar ahora",
   "@prepTryNow": {
     "description": "Button that asks the prep queue to run a deferred job immediately"
+  },
+  "prepTryNowFailed": "No se pudo iniciar esta tarea; se reintentará automáticamente",
+  "@prepTryNowFailed": {
+    "description": "Snackbar shown when trying to run a queued prep job now fails unexpectedly"
   },
   "tokenAllocation": "Distribución de tokens",
   "@tokenAllocation": {
@@ -9460,5 +9497,13 @@
   "transcriptionDownloadTooLarge": "La URL de audio supera el límite de descarga de {limit} MB. Descargue un segmento más corto o importe el archivo localmente.",
   "transcriptionDownloadTimeout": "Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo.",
   "mentorCheckinFrequency": "Frecuencia de contacto del mentor",
-  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Desactivado} =1{Cada día} other{Cada {count} días}}"
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Desactivado} =1{Cada día} other{Cada {count} días}}",
+  "resetLocalData": "Restablecer datos locales",
+  "resetLocalDataTitle": "¿Restablecer los datos locales?",
+  "resetLocalDataBody": "Esto elimina permanentemente la clave de almacenamiento local y todos los datos de estudio locales de este dispositivo. No se puede deshacer. Si tiene una copia de seguridad, téngala lista para restaurarla después.",
+  "resetLocalDataTypeToConfirm": "Escriba {word} para confirmar.",
+  "resetLocalDataConfirmWord": "BORRAR",
+  "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
+  "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
+  "restoreBackup": "Restaurar copia"
 }
