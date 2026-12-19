@@ -163,6 +163,14 @@ class EngagementScheduler {
   /// either records the key and stack two reminders for one lesson.
   Future<void>? _lessonCheckInFlight;
 
+  /// Future of the proactive send currently running, if any. The periodic
+  /// timer, the morning check and the settings "run now" action can all
+  /// invoke [sendProactiveTriggerNudges] concurrently; without this guard
+  /// two overlapping runs both pass the dedupe check before either records
+  /// its key and stack duplicate persisted nudges + notifications (same
+  /// race class as [_lessonCheckInFlight]).
+  Future<Result<void>>? _proactiveSendInFlight;
+
   /// Drops every tracked key for [lessonId] (any previous start time).
   void _forgetNotifiedLesson(String lessonId) {
     _notifiedLessonKeys.removeWhere((key) => key.startsWith('$lessonId|'));
@@ -1446,6 +1454,7 @@ class EngagementScheduler {
     _lessonCheckTimer?.cancel();
     _lessonCheckTimer = null;
     _lessonCheckInFlight = null;
+    _proactiveSendInFlight = null;
     _notifiedLessonKeys.clear();
     _proactiveTimer?.cancel();
   }
@@ -1532,8 +1541,29 @@ class EngagementScheduler {
   /// from timers and app-start hooks: no chat, no screen open required.
   /// Repeats on the same calendar day are deduped so periodic ticks do not
   /// stack duplicates; per-type settings toggles are respected.
+  ///
+  /// Single-flight: overlapping callers share the in-flight run instead of
+  /// racing the check-then-await-then-record dedupe below, so two triggers
+  /// firing at once (timer tick + morning check + settings run-now) cannot
+  /// persist or notify the same nudge twice.
   Future<Result<void>> sendProactiveTriggerNudges() async {
+    if (_disposed) return Result.success(null);
+    final inFlight = _proactiveSendInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _sendProactiveTriggerNudgesInner();
+    _proactiveSendInFlight = future;
     try {
+      return await future;
+    } finally {
+      if (identical(_proactiveSendInFlight, future)) {
+        _proactiveSendInFlight = null;
+      }
+    }
+  }
+
+  Future<Result<void>> _sendProactiveTriggerNudgesInner() async {
+    try {
+      if (_disposed) return Result.success(null);
       final triggers = _resolveProactiveTriggers();
       if (triggers == null) return Result.success(null);
       await triggers.updateLocalization(_l10n);
@@ -1541,6 +1571,9 @@ class EngagementScheduler {
       final nudgesResult = await triggers.buildTriggerNudges(
         _config.studentId,
       );
+      // Disposed while the trigger evaluation was in flight: drop the
+      // result instead of persisting/notifying from a torn-down scheduler.
+      if (_disposed) return Result.success(null);
       if (nudgesResult.isFailure) {
         _logger.w(
           'Failed to evaluate proactive triggers',
@@ -1567,6 +1600,7 @@ class EngagementScheduler {
       }
 
       for (final nudge in nudges) {
+        if (_disposed) return Result.success(null);
         final toggleKey = switch (nudge.nudgeType) {
           'planAdjustment' => 'planAdjustment',
           'revision' => 'revision',
@@ -1674,6 +1708,7 @@ class EngagementScheduler {
   /// newly armed reminders.
   Future<Result<int>> armProactiveLessonReminders() async {
     try {
+      if (_disposed) return Result.success(0);
       final triggers = _resolveProactiveTriggers();
       if (triggers == null) return Result.success(0);
       await triggers.updateLocalization(_l10n);
@@ -1693,6 +1728,7 @@ class EngagementScheduler {
     Duration interval = const Duration(minutes: 15),
   }) async {
     try {
+      if (_disposed) return Result.success(null);
       _proactiveTimer?.cancel();
       _proactiveTimer = Timer.periodic(interval, (_) async {
         await sendProactiveTriggerNudges();

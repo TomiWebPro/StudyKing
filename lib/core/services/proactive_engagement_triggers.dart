@@ -373,19 +373,66 @@ class ProactiveEngagementTriggers {
           lessonTitle: title,
           startTime: lesson.startTime,
         );
-        if (scheduleResult.isSuccess) {
-          armed++;
-        } else {
+        if (scheduleResult.isFailure) {
           _logger.w(
             'Failed to arm pre-lesson reminder for ${lesson.id}',
             scheduleResult.error,
           );
+          continue;
         }
+        if (scheduleResult.data == null) {
+          // The delivery gate suppressed the alarm (notifications disabled):
+          // counting it as armed would persist reminderScheduled and make
+          // every foreground path skip the lesson forever although no OS
+          // alarm exists (#1221).
+          _logger.d(
+            'Pre-lesson reminder for ${lesson.id} suppressed by the '
+            'delivery gate',
+          );
+          continue;
+        }
+        armed++;
+        await _persistReminderScheduled(lesson.id);
       }
       return Result.success(armed);
     } catch (e) {
       _logger.w('armPreLessonReminders failed', e);
       return Result.failure(e.toString());
+    }
+  }
+
+  /// Records that an OS alarm now exists for [sessionId], so later runs skip
+  /// the lesson instead of double-firing (the same flag
+  /// `PlannerService._armLessonReminder` persists). Re-reads before writing
+  /// so a concurrent lesson update is not clobbered by a stale snapshot;
+  /// best effort: a failed write is logged and the alarm still counts.
+  Future<void> _persistReminderScheduled(String sessionId) async {
+    final currentResult = await _sessionRepository.get(sessionId);
+    if (currentResult.isFailure) {
+      _logger.w(
+        'Failed to re-read session $sessionId after arming its reminder; '
+        'leaving reminderScheduled unpersisted',
+        currentResult.error,
+      );
+      return;
+    }
+    final current = currentResult.data;
+    if (current == null) {
+      _logger.w(
+        'Session $sessionId disappeared after arming its reminder; '
+        'leaving reminderScheduled unpersisted',
+      );
+      return;
+    }
+    final saveResult = await _sessionRepository.save(
+      current.id,
+      current.copyWith(reminderScheduled: true),
+    );
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to persist reminderScheduled flag for session $sessionId',
+        saveResult.error,
+      );
     }
   }
 }

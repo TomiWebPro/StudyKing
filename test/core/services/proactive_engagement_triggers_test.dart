@@ -98,14 +98,33 @@ Session _makeLesson(
 
 class _FakeSessionRepository extends SessionRepository {
   List<Session> allSessions = const [];
+  final Map<String, Session> savedSessions = {};
   bool failAll = false;
   bool throwAll = false;
+  bool failSave = false;
 
   @override
   Future<Result<List<Session>>> getAll() async {
     if (throwAll) throw StateError('all throw');
     if (failAll) return Result.failure('all boom');
     return Result.success(allSessions);
+  }
+
+  @override
+  Future<Result<Session?>> get(String key) async {
+    final saved = savedSessions[key];
+    if (saved != null) return Result.success(saved);
+    for (final session in allSessions) {
+      if (session.id == key) return Result.success(session);
+    }
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> save(String key, Session item) async {
+    if (failSave) return Result.failure('save boom');
+    savedSessions[key] = item;
+    return Result.success(null);
   }
 }
 
@@ -184,6 +203,7 @@ class _FakeSchedulingNotificationService extends NotificationService {
       [];
   bool failSchedule = false;
   bool throwOnSchedule = false;
+  bool suppressed = false;
 
   @override
   Future<Result<int?>> scheduleLessonReminder({
@@ -193,12 +213,13 @@ class _FakeSchedulingNotificationService extends NotificationService {
   }) async {
     if (throwOnSchedule) throw StateError('schedule throw');
     if (failSchedule) return Result.failure('schedule boom');
+    if (suppressed) return Result.success(null);
     scheduled.add((
       sessionId: sessionId,
       title: lessonTitle,
       startTime: startTime,
     ));
-    return Result.success(null);
+    return Result.success(1);
   }
 }
 
@@ -676,6 +697,84 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data, 0);
+    });
+
+    test('persists reminderScheduled so later runs skip the lesson', () async {
+      final now = DateTime(2026, 3, 30, 9);
+      final lesson = _makeLesson('l1', now.add(const Duration(hours: 4)));
+      final planner = _FakePlannerService()..lessons = [lesson];
+      final sessions = _FakeSessionRepository()..allSessions = [lesson];
+      final notif = _FakeSchedulingNotificationService();
+      final triggers = _buildTriggers(
+        sessions: sessions,
+        planner: planner,
+        now: now,
+      );
+
+      final first = await triggers.armPreLessonReminders(
+        notificationService: notif,
+        asOf: now,
+      );
+      expect(first.data, 1);
+      expect(sessions.savedSessions['l1']?.reminderScheduled, isTrue);
+
+      // The next run reads the persisted flag and does not re-arm.
+      planner.lessons = [sessions.savedSessions['l1']!];
+      final second = await triggers.armPreLessonReminders(
+        notificationService: notif,
+        asOf: now,
+      );
+      expect(second.data, 0);
+      expect(notif.scheduled, hasLength(1));
+    });
+
+    test('a suppressed OS alarm is not counted and not persisted', () async {
+      final now = DateTime(2026, 3, 30, 9);
+      final lesson = _makeLesson('l1', now.add(const Duration(hours: 4)));
+      final planner = _FakePlannerService()..lessons = [lesson];
+      final sessions = _FakeSessionRepository()..allSessions = [lesson];
+      final notif = _FakeSchedulingNotificationService()..suppressed = true;
+      final triggers = _buildTriggers(
+        sessions: sessions,
+        planner: planner,
+        now: now,
+      );
+
+      final result = await triggers.armPreLessonReminders(
+        notificationService: notif,
+        asOf: now,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 0);
+      expect(
+        sessions.savedSessions,
+        isEmpty,
+        reason: 'no OS alarm exists, so the foreground path must keep '
+            'notifying instead of skipping the lesson forever',
+      );
+    });
+
+    test('a failed persistence keeps the armed count and succeeds', () async {
+      final now = DateTime(2026, 3, 30, 9);
+      final lesson = _makeLesson('l1', now.add(const Duration(hours: 4)));
+      final planner = _FakePlannerService()..lessons = [lesson];
+      final sessions = _FakeSessionRepository()
+        ..allSessions = [lesson]
+        ..failSave = true;
+      final triggers = _buildTriggers(
+        sessions: sessions,
+        planner: planner,
+        now: now,
+      );
+
+      final result = await triggers.armPreLessonReminders(
+        notificationService: _FakeSchedulingNotificationService(),
+        asOf: now,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
     });
   });
 
@@ -1262,6 +1361,52 @@ void main() {
       }
       expect(nudges.stored, isNotEmpty);
     });
+
+    test('overlapping sends share one run (in-flight guard)', () async {
+      final sessions = _FakeSessionRepository()
+        ..allSessions = _streakEndingYesterday(2);
+      final nudges = _FakeSchedulerNudgeRepo(
+        createDelay: const Duration(milliseconds: 5),
+      );
+      final notif = _FakeSchedulerNotificationService();
+      final scheduler = buildScheduler(
+        sessions: sessions,
+        spaced: _FakeSpacedRepetitionService(),
+        planner: _FakePlannerService(),
+        nudges: nudges,
+        notif: notif,
+      );
+
+      // Two triggers firing at once (timer tick + morning check/run-now):
+      // the second caller must join the first run instead of racing the
+      // check-then-await-then-record dedupe.
+      final first = scheduler.sendProactiveTriggerNudges();
+      final second = scheduler.sendProactiveTriggerNudges();
+      final results = await Future.wait([first, second]);
+
+      expect(results.every((r) => r.isSuccess), isTrue);
+      expect(nudges.stored, hasLength(1));
+      expect(notif.mentored, 1);
+    });
+
+    test('a disposed scheduler drops proactive sends', () async {
+      final sessions = _FakeSessionRepository()
+        ..allSessions = _streakEndingYesterday(2);
+      final nudges = _FakeSchedulerNudgeRepo();
+      final scheduler = buildScheduler(
+        sessions: sessions,
+        spaced: _FakeSpacedRepetitionService(),
+        planner: _FakePlannerService(),
+        nudges: nudges,
+        notif: _FakeSchedulerNotificationService(),
+      );
+      scheduler.dispose();
+
+      final result = await scheduler.sendProactiveTriggerNudges();
+
+      expect(result.isSuccess, isTrue);
+      expect(nudges.stored, isEmpty);
+    });
   });
 }
 
@@ -1343,12 +1488,18 @@ class _FakeSchedulerAdherenceRepo extends PlanAdherenceRepository {
 class _FakeSchedulerNudgeRepo extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> stored = [];
   bool failCreate = false;
+  final Duration createDelay;
+
+  _FakeSchedulerNudgeRepo({this.createDelay = Duration.zero});
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel model) async {
+    if (createDelay > Duration.zero) {
+      await Future<void>.delayed(createDelay);
+    }
     if (failCreate) return Result.failure('persist boom');
     stored.add(model);
     return Result.success(null);
@@ -1398,6 +1549,7 @@ class _FakeSchedulerNotificationService extends NotificationService {
   int generic = 0;
   bool failNotify = false;
   bool throwOnNotify = false;
+  bool suppressedLessonAlarm = false;
   final List<({String title, DateTime at})> lessons = [];
   final List<String> scheduledLessonIds = [];
 
@@ -1446,8 +1598,9 @@ class _FakeSchedulerNotificationService extends NotificationService {
     required String lessonTitle,
     required DateTime startTime,
   }) async {
+    if (suppressedLessonAlarm) return Result.success(null);
     scheduledLessonIds.add(sessionId);
-    return Result.success(null);
+    return Result.success(1);
   }
 
   @override
