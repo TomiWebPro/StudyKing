@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
@@ -29,6 +31,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
 import 'package:studyking/core/utils/question_import_utils.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 
 class QuestionBankScreen extends ConsumerStatefulWidget {
   final String? initialQuestionId;
@@ -66,6 +69,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
   final Set<String> _selectedIds = {};
   bool _selectionMode = false;
+
+  /// Shared re-entrancy guard for variant generation. A second run for the
+  /// same question would split the variant family and double the LLM cost
+  /// (#1359), so re-entry is blocked while the key is held.
+  final InFlightGuard _variantGenerationGuard = InFlightGuard();
+
+  /// One generation run per question.
+  String _variantKey(String questionId) => 'variants:$questionId';
 
   final _scrollController = ScrollController();
 
@@ -303,7 +314,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     if (confirmed != true || !mounted) return;
 
     final result = await _questionRepo.delete(question.id);
-    if (result.isSuccess && mounted) {
+    if (result.isFailure) {
+      _logger.w('Failed to delete question ${question.id}', result.error);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.somethingWentWrong),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+      return;
+    }
+    if (mounted) {
       setState(() {
         _allQuestions.removeWhere((q) => q.id == question.id);
       });
@@ -362,29 +385,37 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   }
 
   Future<void> _generateVariants(Question question) async {
-    final l10n = AppLocalizations.of(context)!;
     if (!mounted) return;
+    final key = _variantKey(question.id);
+    if (!_variantGenerationGuard.tryEnter(key)) return;
+    final l10n = AppLocalizations.of(context)!;
 
+    setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.generateVariants)),
     );
 
-    final service = ref.read(questionVariantServiceProvider);
-    final result = await service.generateVariants(question, count: 3);
+    try {
+      final service = ref.read(questionVariantServiceProvider);
+      final result = await service.generateVariants(question, count: 3);
 
-    if (!mounted) return;
-    if (result.isSuccess) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.variantsGenerated(result.data!.length))),
-      );
-      await _load();
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.error ?? l10n.generateVariants),
-          backgroundColor: Theme.of(context).colorScheme.error,
-        ),
-      );
+      if (!mounted) return;
+      if (result.isSuccess) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.variantsGenerated(result.data!.length))),
+        );
+        await _load();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.error ?? l10n.generateVariants),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      _variantGenerationGuard.leave(key);
+      if (mounted) setState(() {});
     }
   }
 
@@ -474,9 +505,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       result.data!,
       sharePositionOrigin: _sharePositionOrigin(),
     );
-    if (shareResult.isFailure && mounted) {
+    if (!mounted) return;
+    if (shareResult.isFailure) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+      );
+      return;
+    }
+    final message = ShareHelper.outcomeMessage(l10n, shareResult.data!);
+    if (message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
       );
     }
   }
@@ -1853,6 +1892,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                   PopupMenuItem(value: 'edit', child: Text(l10n.edit)),
                                                   PopupMenuItem(
                                                     value: 'variants',
+                                                    enabled: !_variantGenerationGuard.isInFlight(_variantKey(q.id)),
                                                     child: Text(l10n.generateVariants),
                                                   ),
                                                   if (q.validationStatus == ValidationStatus.pending ||
@@ -1944,7 +1984,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 const SizedBox(width: 8),
                 _filterChip(
-                  label: _modelFilter == null ? l10n.allTypes : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
+                  label: _modelFilter == null ? l10n.allModels : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
                   selected: _modelFilter != null,
                   onTap: () => _showModelFilter(l10n),
                   onClear: _modelFilter != null ? () => setState(() => _modelFilter = null) : null,
@@ -2038,7 +2078,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            title: Text(l10n.allTypes),
+            title: Text(l10n.allModels),
             trailing: _modelFilter == null ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -10,7 +12,7 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-class EmptyDashboardChecklist extends StatefulWidget {
+class EmptyDashboardChecklist extends ConsumerStatefulWidget {
   final ChecklistProgress progress;
 
   const EmptyDashboardChecklist({
@@ -19,11 +21,12 @@ class EmptyDashboardChecklist extends StatefulWidget {
   });
 
   @override
-  State<EmptyDashboardChecklist> createState() =>
+  ConsumerState<EmptyDashboardChecklist> createState() =>
       _EmptyDashboardChecklistState();
 }
 
-class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
+class _EmptyDashboardChecklistState
+    extends ConsumerState<EmptyDashboardChecklist> {
   bool _showCelebration = false;
 
   @override
@@ -129,7 +132,8 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
         subtitle: l10n.takePracticeQuizDesc,
         hint: l10n.uploadMaterial,
         stepNumber: 3,
-        onTap: () => Navigator.pushNamed(context, AppRoutes.subjectSelection),
+        onTap: () =>
+            ref.read(shellTabProvider.notifier).state = ShellTab.practice,
         completed: widget.progress.hasPracticeSessions,
       ),
       _ChecklistData(

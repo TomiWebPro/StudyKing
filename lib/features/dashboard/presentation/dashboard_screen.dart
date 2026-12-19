@@ -93,6 +93,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
     final dailyTrendAsync = ref.watch(dashboardDailyTrendProvider(studentId));
     final focusStatsAsync = ref.watch(dashboardFocusStatsProvider(studentId));
+    final weeklyFocusMsAsync = ref.watch(
+      dashboardWeeklyFocusMsProvider(studentId),
+    );
+    // The focus card shows both reads, so a retry must refresh both.
+    void retryFocusCard() {
+      ref.invalidate(dashboardFocusStatsProvider(studentId));
+      ref.invalidate(dashboardWeeklyFocusMsProvider(studentId));
+    }
     final adherenceAsync = ref.watch(dashboardAdherenceDataProvider(studentId));
     final topicNamesAsync = ref.watch(dashboardTopicNamesProvider(studentId));
     final badgesAsync = ref.watch(dashboardBadgesProvider(studentId));
@@ -258,10 +266,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 DashboardCard(
                   key: const ValueKey('dashboard-focus'),
                   asyncValue: focusStatsAsync,
-                  onRetry: _onRetry(dashboardFocusStatsProvider(studentId)),
+                  onRetry: retryFocusCard,
                   errorWidget: ErrorRetryWidget(
                     title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(dashboardFocusStatsProvider(studentId)),
+                    onRetry: retryFocusCard,
                   ),
                   loadingSkeleton: _cardSkeleton(
                     ResponsiveUtils.breakpointOf(context).isXs ? 270 : 155,
@@ -276,6 +284,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                         children: [
                           Expanded(
                             child: SessionSummaryCard(
+                              weeklyMs: weeklyFocusMsAsync.valueOrNull ?? 0,
                               todayStats: focusStatsData != null
                                   ? {
                                       'totalSeconds':
@@ -365,6 +374,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     false,
                               )
                               .toList(),
+                    syllabusTotalTopics: selectedSyllabus == null
+                        ? null
+                        : syllabusBreakdown
+                              .where((b) => b.subjectId == selectedSyllabus)
+                              .firstOrNull
+                              ?.totalTopics,
                     subjectTitle: selectedSyllabus == null
                         ? null
                         : syllabusBreakdown

@@ -536,11 +536,11 @@
       }
     }
   },
-  "accuracy": "Exactitud",
+  "accuracy": "Precisión",
   "@accuracy": {
     "description": "Label for accuracy stat"
   },
-  "topicAccuracySemantics": "{percent} de exactitud",
+  "topicAccuracySemantics": "{percent} de precisión",
   "@topicAccuracySemantics": {
     "description": "Screen-reader label for a topic's accuracy progress bar",
     "placeholders": {
@@ -964,6 +964,14 @@
   "@pleaseConfigureApiKey": {
     "description": "Dialog content when API key is missing"
   },
+  "llmSetupMissingApiKey": "Clave API no configurada. Configure una clave API en Ajustes para usar las funciones de IA.",
+  "@llmSetupMissingApiKey": {
+    "description": "Streamed setup error when the selected LLM provider needs an API key and none is configured"
+  },
+  "llmSetupMissingCustomBaseUrl": "URL base no configurada. Configure su proveedor de IA en Ajustes para usar las funciones de IA.",
+  "@llmSetupMissingCustomBaseUrl": {
+    "description": "Streamed setup error when a custom LLM provider has no base URL"
+  },
   "ok": "Aceptar",
   "@ok": {
     "description": "OK button label"
@@ -1279,6 +1287,19 @@
   "@deleteSubjectConfirmation": {
     "description": "Confirmation text for subject deletion"
   },
+  "deleteSubjectDependents": "¿Eliminar esta materia?\n\nContenido que se eliminará: temas: {topics}, lecciones: {lessons}, preguntas: {questions}, fuentes: {sources}, registros de dominio: {masteryStates}\n\nHistorial que se conservará sin el vínculo a la materia: sesiones: {sessions}, intentos: {attempts}",
+  "@deleteSubjectDependents": {
+    "description": "Confirmation text for subject deletion when dependent rows exist",
+    "placeholders": {
+      "topics": {"type": "int"},
+      "lessons": {"type": "int"},
+      "questions": {"type": "int"},
+      "sources": {"type": "int"},
+      "masteryStates": {"type": "int"},
+      "sessions": {"type": "int"},
+      "attempts": {"type": "int"}
+    }
+  },
   "sessionDetails": "Detalles de la sesión",
   "@sessionDetails": {
     "description": "Title for session details dialog"
@@ -1480,6 +1501,18 @@
   "pieChart": "Gráfico circular",
   "@pieChart": {
     "description": "Pie chart type option"
+  },
+  "tableChart": "Tabla",
+  "@tableChart": {
+    "description": "Table chart title fallback"
+  },
+  "flowchart": "Diagrama de flujo",
+  "@flowchart": {
+    "description": "Flowchart diagram title fallback"
+  },
+  "noData": "Sin datos",
+  "@noData": {
+    "description": "Empty state for a chart with no data points"
   },
   "llmValidation": "Validación con LLM",
   "@llmValidation": {
@@ -2699,6 +2732,10 @@
   "@blockTypeSummary": {
     "description": "Label for summary block type"
   },
+  "blockTypeText": "Texto",
+  "@blockTypeText": {
+    "description": "Label for text block type"
+  },
   "blockTypeVisual": "Visual",
   "@blockTypeVisual": {
     "description": "Label for visual/diagram block type"
@@ -2955,18 +2992,6 @@
   "semanticsMessageInput": "Campo de mensaje para guía rápida",
   "@semanticsMessageInput": {
     "description": "Semantic label for message input field"
-  },
-  "fallbackExplainResponse": "¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?",
-  "@fallbackExplainResponse": {
-    "description": "Fallback AI response when user asks for explanation"
-  },
-  "fallbackQuizResponse": "¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.",
-  "@fallbackQuizResponse": {
-    "description": "Fallback AI response when user asks for quiz"
-  },
-  "fallbackMathResponse": "¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?",
-  "@fallbackMathResponse": {
-    "description": "Fallback AI response when user asks for math help"
   },
   "fallbackGeneralResponse": "¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.",
   "@fallbackGeneralResponse": {
@@ -3484,7 +3509,7 @@
   "@mentorChangesDone": {
     "description": "Generic confirmation after schedule changes"
   },
-  "mentorAccuracy": "Exactitud",
+  "mentorAccuracy": "Precisión",
   "@mentorAccuracy": {
     "description": "Section header for accuracy in progress report"
   },
@@ -5194,6 +5219,10 @@
       }
     }
   },
+  "hoursUnit": "\u00a0h",
+  "@hoursUnit": {
+    "description": "Short hours unit suffix, painted smaller than the KPI number"
+  },
   "tokensLabel": "{count} fichas",
   "@tokensLabel": {
     "description": "Token count label with formatted number",
@@ -5374,6 +5403,10 @@
   "failedToLoadSubjects": "Error al cargar las materias",
   "@failedToLoadSubjects": {
     "description": "Mensaje de error cuando falla la carga de materias"
+  },
+  "loadingSubjects": "Cargando materias...",
+  "@loadingSubjects": {
+    "description": "Texto mostrado en el selector de materias mientras se carga la lista"
   },
   "insufficientAttemptsForWeakAreas": "Se necesitan al menos {minAttempts} preguntas intentadas para {subjectName} para identificar áreas débiles",
   "@insufficientAttemptsForWeakAreas": {
@@ -5919,11 +5952,11 @@
   "@evaluatorSystemPrompt": {
     "description": "System prompt for exercise evaluator"
   },
-  "classifySystemPrompt": "Usted es un clasificador de contenido. Responda solo con el nombre del tema.",
+  "classifySystemPrompt": "Usted es un clasificador de contenido. Responda solo con el objeto JSON de elección que pide el usuario.",
   "@classifySystemPrompt": {
     "description": "System prompt for content classification"
   },
-  "classifyUserPrompt": "Clasifique el siguiente contenido en uno de estos temas: {topics}.\n\nContenido:\n{content}\n\nDevuelva solo el nombre del tema más relevante de la lista. No explique. No añada texto adicional.",
+  "classifyUserPrompt": "Clasifique el siguiente contenido en uno de estos temas:\n{topics}\n\nContenido:\n{content}\n\nResponda con un solo objeto JSON: type debe ser \"choice\", choice debe ser una de las claves anteriores o \"unsure\", confidence un número de 0 a 1, y probabilities un objeto que contenga todas las claves asociadas a un número de 0 a 1 que sume 1. Use las claves, nunca los títulos de los temas. Elija \"unsure\" si ningún tema coincide claramente. No explique.",
   "@classifyUserPrompt": {
     "description": "User prompt for content classification",
     "placeholders": {
@@ -6215,6 +6248,15 @@
     "description": "Warning shown before exporting a backup that skipped unopened data boxes",
     "placeholders": {
       "boxes": {
+        "type": "String"
+      }
+    }
+  },
+  "backupUnreadableRecordsWarning": "No se pudieron leer estos registros y faltarán en esta copia: {records}. ¿Exportar de todos modos?",
+  "@backupUnreadableRecordsWarning": {
+    "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
+    "placeholders": {
+      "records": {
         "type": "String"
       }
     }
@@ -6695,6 +6737,10 @@
   "allTypes": "Todos los tipos",
   "@allTypes": {
     "description": "Filter label showing all question types"
+  },
+  "allModels": "Todos los modelos",
+  "@allModels": {
+    "description": "Filter label showing all question provenance models (AI or manual)"
   },
   "taskTypeFilterLabel": "Filtro",
   "@taskTypeFilterLabel": {
@@ -7904,9 +7950,9 @@
        "topicNames": { "type": "String" }
      }
    },
-   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador sigue corriendo",
+   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador no corre durante la práctica",
    "@inlinePracticeSubtitle": {
-     "description": "Subtitle for inline practice option in focus mode"
+     "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
     "fullPracticeSubtitle": "Navegar a la pantalla de práctica completa",
     "@fullPracticeSubtitle": {
@@ -7970,6 +8016,10 @@
     "@share": {
       "description": "SnackBarAction label for sharing backup"
     },
+    "shareFailed": "No se pudieron compartir los resultados.",
+    "@shareFailed": {
+      "description": "Snackbar shown when sharing the practice results fails"
+    },
     "backupShareText": "Copia de seguridad de StudyKing — {date}",
     "@backupShareText": {
       "description": "Share text for backup file",
@@ -8024,7 +8074,7 @@
         "localeName": { "type": "String" }
       }
     },
-    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\".",
+    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\". Para los bloques de quiz incluye también \"answerKey\" (la respuesta correcta; usa \"||\" entre alternativas) y \"options\" (un arreglo JSON de etiquetas de opción; omítelo o usa un arreglo vacío para preguntas abiertas).",
     "@lessonBuildPrompt": {
       "description": "Prompt for generating lesson blocks from LLM",
       "placeholders": {
@@ -8103,6 +8153,10 @@
     "incorrectAnswer": "Respuesta incorrecta",
     "@incorrectAnswer": {
       "description": "Feedback shown when quiz answer is incorrect"
+    },
+    "answerSubmittedForReview": "Respuesta enviada para revisión",
+    "@answerSubmittedForReview": {
+      "description": "Feedback shown when a quiz has no answer key and the answer is kept for manual review instead of being graded"
     },
     "loadingWithEllipsis": "Cargando...",
     "@loadingWithEllipsis": {
@@ -8334,6 +8388,25 @@
     "@syllabusUploadToggleHint": {
       "description": "Hint text for syllabus upload checkbox"
     },
+    "curriculumTopicsAvailable": "Temas del plan de estudios disponibles",
+    "@curriculumTopicsAvailable": {
+      "description": "Marker shown next to a suggested curriculum that has seed topics"
+    },
+    "noCurriculumTopicsFor": "No se encontraron temas del plan de estudios para \"{name}\". Puede agregar temas manualmente.",
+    "@noCurriculumTopicsFor": {
+      "description": "Shown after creating a subject whose name matches no curriculum seed",
+      "placeholders": {
+        "name": { "type": "String" }
+      }
+    },
+    "failedToLoadTopics": "No se pudieron cargar los temas",
+    "@failedToLoadTopics": {
+      "description": "Inline error in the source detail topic card when topics cannot be read"
+    },
+    "undoSkippedSourceExists": "Deshacer omitido: este recurso ya existe de nuevo.",
+    "@undoSkippedSourceExists": {
+      "description": "Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten"
+    },
     "backupProvider": "Proveedor de respaldo",
     "@backupProvider": {
       "description": "Section title for backup AI provider configuration"
@@ -8346,6 +8419,9 @@
     "@backupApiKey": {
       "description": "Label for backup API key field"
     },
+    "jevTopicClassification": "Preparación de documentos con Jev",
+    "jevApiKey": "Clave de API de TypeSafe (opcional)",
+    "jevApiKeyDescription": "Al añadir una clave, se envían el texto extraído y los nombres de los temas a TypeSafe para clasificar temas, detectar texto de relleno y verificar las secciones de los documentos importados por el mentor. Su modelo de lenguaje se encarga de los casos dudosos y los errores. Borre la clave para desactivar Jev.",
     "backupApiKeyDescription": "Clave API para el proveedor de respaldo",
     "@backupApiKeyDescription": {
       "description": "Description text for backup API key"
@@ -8666,7 +8742,7 @@
   "@providerChangedTitle": {
     "description": "AlertDialog title when switching AI provider"
   },
-  "providerChangedBody": "Cambiar de proveedor borrará el modelo seleccionado. Deberá seleccionar un modelo nuevo.",
+  "providerChangedBody": "Cambiar de proveedor borra el modelo seleccionado y usa la clave API guardada para el nuevo proveedor.",
   "@providerChangedBody": {
     "description": "AlertDialog body when changing AI provider"
   },
@@ -8761,6 +8837,22 @@
   "masteryProgress": "Progreso de dominio",
   "@masteryProgress": {
     "description": "Label for the mastery progress percentage"
+  },
+  "lessonsRange": "~{min}-{max} lecciones",
+  "@lessonsRange": {
+    "description": "Estimated lessons remaining as a range from pace uncertainty",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "lessonPaceAssumed": "Se asume un ritmo típico: practica más para una estimación personal",
+  "@lessonPaceAssumed": {
+    "description": "Label shown when the question pace is an assumption (new learner or sparse data)"
   },
   "activeStudyPlan": "Plan de estudio activo",
   "@activeStudyPlan": {
@@ -9021,6 +9113,10 @@
   "@pipelineErrorCancelled": {
     "description": "Content pipeline error: the student cancelled the run"
   },
+  "pipelineErrorSyllabusTopicExtractionFailed": "La extracción de temas del programa falló; no se creó ningún tema.",
+  "@pipelineErrorSyllabusTopicExtractionFailed": {
+    "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
+  },
   "cancelling": "Cancelando...",
   "@cancelling": {
     "description": "Button label while a cancelled upload waits for its run to end"
@@ -9150,6 +9246,10 @@
   "prepTryNow": "Probar ahora",
   "@prepTryNow": {
     "description": "Button that asks the prep queue to run a deferred job immediately"
+  },
+  "prepTryNowFailed": "No se pudo iniciar esta tarea; se reintentará automáticamente",
+  "@prepTryNowFailed": {
+    "description": "Snackbar shown when trying to run a queued prep job now fails unexpectedly"
   },
   "tokenAllocation": "Distribución de tokens",
   "@tokenAllocation": {
@@ -9386,5 +9486,24 @@
       "saved": { "type": "int" },
       "failed": { "type": "int" }
     }
-  }
+  },
+  "transcriptionUnavailable": "La transcripción no está disponible. Configure un modelo de reconocimiento de voz o de IA en Ajustes.",
+  "transcriptionFileUnreadable": "No se pudo leer el archivo de audio.",
+  "transcriptionServiceFailed": "El servicio de transcripción falló. Inténtelo de nuevo más tarde.",
+  "transcriptionVideoUnavailable": "No hay transcripción disponible para este video.",
+  "transcriptionNoSpeech": "No se detectó voz en la grabación.",
+  "transcriptionUnsupportedFormat": "Formato de audio no compatible. Convierta la grabación a MP3 o WAV, o divídala en segmentos más cortos.",
+  "transcriptionFileTooLarge": "El archivo de audio es demasiado grande para transcribirlo de forma segura (límite {limit} MB). Divida la grabación en segmentos más cortos o configure una clave de ASR en Ajustes.",
+  "transcriptionDownloadTooLarge": "La URL de audio supera el límite de descarga de {limit} MB. Descargue un segmento más corto o importe el archivo localmente.",
+  "transcriptionDownloadTimeout": "Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo.",
+  "mentorCheckinFrequency": "Frecuencia de contacto del mentor",
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Desactivado} =1{Cada día} other{Cada {count} días}}",
+  "resetLocalData": "Restablecer datos locales",
+  "resetLocalDataTitle": "¿Restablecer los datos locales?",
+  "resetLocalDataBody": "Esto elimina permanentemente la clave de almacenamiento local y todos los datos de estudio locales de este dispositivo. No se puede deshacer. Si tiene una copia de seguridad, téngala lista para restaurarla después.",
+  "resetLocalDataTypeToConfirm": "Escriba {word} para confirmar.",
+  "resetLocalDataConfirmWord": "BORRAR",
+  "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
+  "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
+  "restoreBackup": "Restaurar copia"
 }

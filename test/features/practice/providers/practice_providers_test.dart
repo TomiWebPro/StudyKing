@@ -577,12 +577,66 @@ void main() {
       final scorer = container.read(readinessScorerProvider);
       final question = Question(id: 'q1', subjectId: 'sub-1', topicId: 't-1', text: 'q1', type: QuestionType.typedAnswer, difficulty: 2, markscheme: Markscheme(correctAnswer: 'yes'), createdAt: now, updatedAt: now);
 
-      final scored = await scorer.scoreQuestions([question]);
+      final scored = (await scorer.scoreQuestions([question])).data!;
 
       expect(scored.length, 1);
       expect(scored.first.question.id, 'q1');
       expect(scored.first.score, greaterThanOrEqualTo(0.0));
       expect(scored.first.score, lessThanOrEqualTo(1.0));
+    });
+
+    test(
+        'readinessScorerProvider wires VariantMasteryRules concept mastery (#2768)',
+        () async {
+      final now = DateTime(2026, 5, 1);
+      QuestionMasteryState seeded(String questionId, int correct, double level) =>
+          QuestionMasteryState(
+            studentId: 'test-student',
+            questionId: questionId,
+            correctCount: correct,
+            lastAttempt: now,
+            masteryLevel: level,
+            confidenceHistory: const [5],
+          );
+      final seededService = _SeededMasteryGraphService(
+        questionMastery: [
+          seeded('base', 2, 1.0),
+          seeded('variant', 1, 0.5),
+        ],
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          masteryGraphServiceProvider.overrideWithValue(seededService),
+          studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final scorer = container.read(readinessScorerProvider);
+      Question familyQuestion(String id, String otherId) => Question(
+            id: id,
+            subjectId: 'sub-1',
+            topicId: 't-1',
+            text: 'q',
+            type: QuestionType.typedAnswer,
+            difficulty: 2,
+            variantGroupId: 'g1',
+            variantIds: [otherId],
+            createdAt: now,
+            updatedAt: now,
+          );
+      final scored = (await scorer.scoreQuestions([
+        familyQuestion('base', 'variant'),
+        familyQuestion('variant', 'base'),
+      ])).data!;
+
+      // The provider-built scorer runs the production mastery-rules path:
+      // the family is deduplicated and reported concept-mastered.
+      expect(scored.length, 1);
+      expect(scored.first.conceptMastered, isTrue);
+      expect(scored.first.conceptMasteryLevel, closeTo(0.75, 1e-9));
+      expect(scored.first.score, inInclusiveRange(0.0, 1.0));
     });
 
     test('spacedRepetitionEngineProvider maps confidence to grade correctly', () {

@@ -1454,6 +1454,7 @@ class _FakeSchedulerNotificationService extends NotificationService {
   Future<Result<void>> showRevisionNudge({
     required int id,
     required String topicName,
+    String? topicId,
     required int daysSinceLastPractice,
   }) async {
     generic++;

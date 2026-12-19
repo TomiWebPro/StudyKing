@@ -114,10 +114,17 @@ void main() {
         'lib/features/subjects/presentation/widgets/subject_topics_tab.dart',
         'lib/features/subjects/presentation/widgets/subject_lessons_tab.dart',
         'lib/features/subjects/presentation/subject_detail_screen.dart',
+        // #374: subject deletion owns the cascade policy for every store
+        // that references a subject, including the lesson-owned box.
+        'lib/features/subjects/data/repositories/subject_repository.dart',
         'lib/features/practice/providers/practice_providers.dart',
         'lib/features/practice/services/mastery_recorder.dart',
         'lib/features/practice/services/mistake_review_service.dart',
         'lib/features/practice/services/practice_data_service.dart',
+        // Readiness scoring aggregates concept mastery from the question
+        // feature's variant-family rules (same intentional wiring as
+        // mastery_recorder.dart above).
+        'lib/features/practice/services/readiness_scorer.dart',
         'lib/features/practice/services/spaced_repetition_service.dart',
         'lib/features/practice/presentation/screens/practice_session_screen.dart',
         'lib/features/practice/presentation/screens/exam_session_screen.dart',
@@ -430,6 +437,90 @@ void main() {
       });
     });
 
+    group('Planner save Result discards (#517)', () {
+      // Regression gate for the failure-as-success class: a `savePlan` /
+      // `saveRoadmap` Result awaited without being captured can never be
+      // checked, so a failed write is reported as success. Baseline was 4
+      // bare sites when #517 was filed; the fix took it to 0 and this guard
+      // keeps it there.
+      final saveCallPattern =
+          RegExp(r'await\s+[\w.]*\.(savePlan|saveRoadmap)\s*\(');
+
+      /// Returns the bare (uncaptured) save calls in [content], one
+      /// `line N: text` entry per hit. A call counts as captured when the
+      /// same line assigns it (`= await ...`), or when the previous
+      /// non-blank line ends with `=` (multi-line assignment).
+      List<String> uncheckedSaveCalls(String content) {
+        final lines = content.split('\n');
+        final violations = <String>[];
+        var inBlockComment = false;
+        for (var i = 0; i < lines.length; i++) {
+          final line = lines[i];
+          final trimmed = line.trim();
+          if (inBlockComment) {
+            if (trimmed.contains('*/')) inBlockComment = false;
+            continue;
+          }
+          if (trimmed.startsWith('/*')) {
+            if (!trimmed.substring(2).contains('*/')) inBlockComment = true;
+            continue;
+          }
+          if (trimmed.startsWith('//')) continue;
+          for (final match in saveCallPattern.allMatches(line)) {
+            final before = line.substring(0, match.start);
+            if (before.contains('=')) continue; // captured on this line
+            var j = i - 1;
+            while (j >= 0 && lines[j].trim().isEmpty) {
+              j--;
+            }
+            if (j >= 0 && lines[j].trimRight().endsWith('=')) continue;
+            violations.add('line ${i + 1}: $trimmed');
+          }
+        }
+        return violations;
+      }
+
+      test('no bare savePlan/saveRoadmap Result discards in planner services',
+          () {
+        final plannerServiceFiles = Directory('$libDir/features/planner/services')
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+        expect(plannerServiceFiles, isNotEmpty);
+
+        final violations = <String>[
+          for (final file in plannerServiceFiles)
+            ...uncheckedSaveCalls(file.readAsStringSync()).map((v) =>
+                '${file.path.replaceAll(r'\', '/').substring(projectRoot.length + 1)}: $v'),
+        ];
+
+        expect(
+          violations,
+          isEmpty,
+          reason: 'A savePlan/saveRoadmap Result must be captured and checked '
+              '(#517): a failed write must never be reported as success.',
+        );
+      });
+
+      test('seeded bare saves are detected (positive control)', () {
+        const seeded = '''
+Future<void> f() async {
+  await _planRepository.savePlan(plan);
+  final saveResult = await _planRepository.savePlan(plan);
+  final multi =
+      await roadmapRepo.saveRoadmap(roadmap);
+  await roadmapRepo.saveRoadmap(roadmap);
+}
+''';
+        final hits = uncheckedSaveCalls(seeded);
+        expect(hits, hasLength(2));
+        expect(hits[0], contains('savePlan'));
+        expect(hits[1], contains('saveRoadmap'));
+      });
+    });
+
     group('Service/Repository throw statements', () {
       // Baseline allowlist: pre-existing, intentional `throw`/`rethrow`/
       // `Future.error` sites. The value is the exact number of sites (as
@@ -556,6 +647,82 @@ void main() {
           fail('Raw throw violations in services/repositories (${violations.length}):\n'
                '${violations.join('\n')}');
         }
+      });
+    });
+
+    group('Log identifier/path leaks (#208)', () {
+      // debugPrint still prints outside debug builds, so interpolating a
+      // student id or a storage path into a log message persists identifiers
+      // and locations in device logs and pasted bug reports. Redact with
+      // redactIdentifier/redactPath (lib/core/utils/secret_redaction.dart)
+      // instead. Baselines measured on master 2026-12-18 with the same rule
+      // as below: 82 studentId + 25 path sites before adopting the named
+      // export sites; 60 + 23 remain after progress_export_service,
+      // question_export_utils and data_backup_service were adopted. Lower the
+      // numbers when a file is cleaned up; never raise them.
+      //
+      // Known limits of a static rule: a leak that renames the variable
+      // (`$sid`), splits the message into adjacent literals, or logs through
+      // a non-`...logger` receiver is not counted here. The ratchet stops
+      // the common shapes, not every possible one.
+      const studentIdBaseline = 60;
+      const pathBaseline = 23;
+
+      final loggerCall = RegExp(
+        r'''[A-Za-z_]\w*[Ll]ogger\.(?:d|i|w|e)\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")''',
+        dotAll: true,
+      );
+      final interpolation = RegExp(r'\$(?:\{([^}]*)\}|([A-Za-z_]\w*))');
+      final studentIdExpression = RegExp(r'^studentId\b');
+      final pathExpression = RegExp(r'path$', caseSensitive: false);
+
+      ({int studentIds, int paths}) countLeaks(String content) {
+        var studentIds = 0;
+        var paths = 0;
+        for (final call in loggerCall.allMatches(content)) {
+          final message = call.group(1) ?? call.group(2)!;
+          for (final match in interpolation.allMatches(message)) {
+            final expression = match.group(1) ?? match.group(2)!;
+            // Already-redacted interpolations are the fix, not a leak.
+            if (expression.startsWith('redactIdentifier(') ||
+                expression.startsWith('redactPath(')) {
+              continue;
+            }
+            if (studentIdExpression.hasMatch(expression)) studentIds++;
+            if (pathExpression.hasMatch(expression)) paths++;
+          }
+        }
+        return (studentIds: studentIds, paths: paths);
+      }
+
+      test('no new student id or path interpolations in log messages', () {
+        var studentIds = 0;
+        var paths = 0;
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final counts = countLeaks(entity.readAsStringSync());
+          studentIds += counts.studentIds;
+          paths += counts.paths;
+        }
+        expect(studentIds, lessThanOrEqualTo(studentIdBaseline),
+            reason: 'Log a redacted fingerprint (redactIdentifier), not the raw student id');
+        expect(paths, lessThanOrEqualTo(pathBaseline),
+            reason: 'Log a basename (redactPath), not the full storage path');
+      });
+
+      test('seeded leak fixture is detected', () {
+        final counts = countLeaks(
+          "void f(String studentId, String filePath) {\n"
+          "  _logger.w('failed for \$studentId');\n"
+          "  _focusModeLogger.i(\"could not delete \${filePath}\");\n"
+          "  _logger.d(\n"
+          "    'multiline \$studentId'\n"
+          "  );\n"
+          "  _logger.w('safe \${redactIdentifier(studentId)} \${redactPath(filePath)}');\n"
+          "}\n",
+        );
+        expect(counts.studentIds, 2);
+        expect(counts.paths, 1);
       });
     });
   });

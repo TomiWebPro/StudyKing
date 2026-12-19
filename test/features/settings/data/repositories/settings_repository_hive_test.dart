@@ -185,9 +185,13 @@ void main() {
         expect(result.data, isNull);
       });
 
-      test('saves both default and service-specific keys', () async {
+      test('keeps default and service-specific keys isolated', () async {
+        // A per-service credential (e.g. Jev's key) must never overwrite the
+        // active primary key: that conflation is why Jev needed a bespoke
+        // accessor pair before (#3304).
+        await repository.saveApiKey(service: 'default', key: 'sk-default');
         await repository.saveApiKey(service: 'ollama', key: 'sk-ollama');
-        expect((await repository.getApiKey(service: 'default')).data, equals('sk-ollama'));
+        expect((await repository.getApiKey(service: 'default')).data, equals('sk-default'));
         expect((await repository.getApiKey(service: 'ollama')).data, equals('sk-ollama'));
       });
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -11,11 +12,13 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
+import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, questionVariantServiceProvider, sourceRepositoryProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/presentation/question_bank_screen.dart';
+import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -157,6 +160,37 @@ class _FakeSourceRepo extends SourceRepository {
   Future<Result<List<Source>>> getAll() async => Result.success(List.from(_sources));
 }
 
+/// Minimal [LlmService] stand-in: the fake variant service below overrides
+/// every method the screen calls, so members are never reached.
+class _DummyLlmService implements LlmService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Hand-written fake that records calls and lets each test decide how the
+/// generation future resolves (a parked [Completer] models the in-flight run).
+class _FakeVariantService extends QuestionVariantService {
+  _FakeVariantService(this._onGenerate)
+      : super(
+          questionRepo: _FakeQuestionRepo([]),
+          llmService: _DummyLlmService(),
+          modelId: 'test-model',
+        );
+
+  final Future<Result<List<Question>>> Function(Question source) _onGenerate;
+  final List<Question> generateCalls = [];
+
+  @override
+  Future<Result<List<Question>>> generateVariants(
+    Question source, {
+    int count = 3,
+    String? taskType,
+  }) {
+    generateCalls.add(source);
+    return _onGenerate(source);
+  }
+}
+
 /// Points path_provider at a real temp directory so the export writes a file.
 class _FakePathProvider extends Fake
     with MockPlatformInterfaceMixin
@@ -206,6 +240,7 @@ Widget _buildWidget({
   SubjectRepository? subjectRepo,
   TopicRepository? topicRepo,
   SourceRepository? sourceRepo,
+  QuestionVariantService? variantService,
   TestNavigatorObserver? navigatorObserver,
   String? initialQuestionId,
 }) {
@@ -219,6 +254,8 @@ Widget _buildWidget({
         topicRepositoryProvider.overrideWithValue(topicRepo),
       if (sourceRepo != null)
         sourceRepositoryProvider.overrideWithValue(sourceRepo),
+      if (variantService != null)
+        questionVariantServiceProvider.overrideWithValue(variantService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -481,8 +518,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('All subjects'), findsWidgets);
-      // Two chips show "All types": type filter and model filter (both default to All types)
-      expect(find.text('All types'), findsNWidgets(2));
+      // Type and provenance chips carry distinct labels: "All types" vs "All models".
+      expect(find.text('All types'), findsOneWidget);
+      expect(find.text('All models'), findsOneWidget);
       expect(find.text('All sources'), findsOneWidget);
     });
 
@@ -834,6 +872,121 @@ void main() {
 
       expect(find.text('What is Newton\'s first law?'), findsNothing);
       expect(find.text('Questions: 2'), findsOneWidget);
+    });
+
+    testWidgets('single delete failure is logged and surfaced, question kept',
+        (tester) async {
+      final logs = <String>[];
+      final previousDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        final repo = _FakeQuestionRepo(List.from(mockQuestions));
+        repo.deleteFailIds = {'q1'};
+        await tester.pumpWidget(_buildWidget(
+          questionRepo: repo,
+          subjectRepo: _FakeSubjectRepo(subjects),
+          topicRepo: _FakeTopicRepo(topics),
+          sourceRepo: _FakeSourceRepo([]),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(PopupMenuButton<String>).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        // A failed write must keep the row, explain the failure, and be
+        // logged - previously the dialog closed and nothing happened (#1363).
+        expect(find.text('What is Newton\'s first law?'), findsOneWidget);
+        expect(find.text('Questions: 3'), findsOneWidget);
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.text('Question deleted'), findsNothing);
+        expect(
+          logs.where((line) => line.contains('Failed to delete question q1')),
+          isNotEmpty,
+        );
+      } finally {
+        debugPrint = previousDebugPrint;
+      }
+    });
+
+    testWidgets('variant generation is not re-entrant for one question',
+        (tester) async {
+      final completer = Completer<Result<List<Question>>>();
+      final service = _FakeVariantService((_) => completer.future);
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+        variantService: service,
+      ));
+      await tester.pumpAndSettle();
+
+      Finder variantEntry() => find.descendant(
+            of: find.byType(PopupMenuItem<String>),
+            matching: find.text('Generate variants'),
+          );
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(variantEntry());
+      await tester.pump();
+
+      // Double tap while the first LLM call is still in flight: the second
+      // run must be dropped instead of splitting the variant family (#1359).
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      final inFlightItem = tester.widget<PopupMenuItem<String>>(
+        find.ancestor(
+          of: variantEntry(),
+          matching: find.byType(PopupMenuItem<String>),
+        ),
+      );
+      expect(inFlightItem.enabled, isFalse,
+          reason: 'the guard must also disable the menu entry while held');
+      await tester.tap(variantEntry());
+      await tester.pump();
+
+      expect(service.generateCalls, hasLength(1));
+
+      completer.complete(Result.success(<Question>[]));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('variant generation failure surfaces the error',
+        (tester) async {
+      final service = _FakeVariantService(
+        (_) async => Result.failure('variant generation failed'),
+      );
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+        variantService: service,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+        of: find.byType(PopupMenuItem<String>),
+        matching: find.text('Generate variants'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(service.generateCalls, hasLength(1));
+      // The "generating" snackbar is shown first; let it expire so the
+      // queued error snackbar becomes visible.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      expect(find.text('variant generation failed'), findsOneWidget);
     });
 
     testWidgets('multi-select delete removes selected questions', (tester) async {
@@ -1822,8 +1975,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // The last "All types" chip is the AI/Manual provenance filter.
-      await tester.tap(find.text('All types').last);
+      // The "All models" chip is the AI/Manual provenance filter.
+      await tester.tap(find.text('All models').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('AI-generated').last);
       await tester.pumpAndSettle();

@@ -314,7 +314,7 @@ class ProactiveEngagementTriggers {
         // nudge would double-fire.
         if (lesson.reminderScheduled) continue;
         final title =
-            lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? 'Lesson';
+            lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? _l10n.lesson;
         final timeStr = DateFormat.jm(
           _l10n.localeName,
         ).format(lesson.startTime);
@@ -367,7 +367,7 @@ class ProactiveEngagementTriggers {
       for (final lesson in lessons) {
         if (lesson.reminderScheduled) continue;
         final title =
-            lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? 'Lesson';
+            lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? _l10n.lesson;
         final scheduleResult = await service.scheduleLessonReminder(
           sessionId: lesson.id,
           lessonTitle: title,

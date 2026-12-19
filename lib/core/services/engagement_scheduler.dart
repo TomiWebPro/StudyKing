@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import '../utils/time_utils.dart';
 import '../errors/result.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../services/study_progress_tracker.dart';
+import '../services/display_name_resolver.dart';
 import '../services/mastery_graph_service.dart';
 import '../services/notification_service.dart';
 import '../services/plan_adherence_orchestrator.dart';
@@ -83,6 +85,12 @@ class EngagementScheduler {
   final PlanAdherenceRepository _adherenceRepository;
   final PlanAdherenceOrchestrator? _planOrchestrator;
   final SessionRepository? _sessionRepository;
+
+  /// Resolves entity ids to display names for user-facing nudge and
+  /// notification text. Optional: when absent the raw id is kept (the
+  /// previous behavior), which only unit tests rely on - production wiring
+  /// always provides it.
+  final DisplayNameResolver? _displayNameResolver;
   final EngagementSchedulerConfig _config;
   AppLocalizations _l10n;
   SettingsBox? _settingsBox;
@@ -107,11 +115,21 @@ class EngagementScheduler {
   Timer? _dailyTimer;
   Timer? _eveningTimer;
   Timer? _lessonCheckTimer;
-  bool _isInitialized = false;
+
+  /// The init attempt currently running, if any. Single-flight: concurrent
+  /// [init] callers share one attempt instead of racing the same boxes.
+  Future<Result<void>>? _initFuture;
+
+  /// Result of the last completed init attempt. [isInitialized] is derived
+  /// from it, so an attempt that failed or threw can never report the
+  /// scheduler as ready; the next [init] runs the full sequence again.
+  Result<void>? _initResult;
+
   bool _disposed = false;
 
-  /// Whether [init] has completed and the scheduler has not been disposed.
-  bool get isInitialized => _isInitialized && !_disposed;
+  /// Whether [init] has completed successfully and the scheduler has not
+  /// been disposed.
+  bool get isInitialized => _initResult?.isSuccess == true && !_disposed;
 
   /// Whether [dispose] has been called. Disposal is terminal: a disposed
   /// scheduler cancels every timer, drops in-flight work, and [init]
@@ -122,6 +140,12 @@ class EngagementScheduler {
   bool get hasActiveTimers =>
       _dailyTimer != null || _eveningTimer != null || _lessonCheckTimer != null;
   int _notificationIdCounter = 1000;
+
+  /// Set when the welcome-back nudge for a missed period could not be
+  /// persisted: `scheduler_last_run` keeps its old value so the next launch
+  /// retries, even if a daily check runs in this launch (#316).
+  bool _welcomeBackPending = false;
+
   /// Keys of lessons that already had an upcoming-lesson reminder shown
   /// for their current 30-minute window, as `lessonId|startTimeMillis`.
   /// Keying by start time (not just lesson id) means a lesson rescheduled
@@ -142,6 +166,26 @@ class EngagementScheduler {
   /// Drops every tracked key for [lessonId] (any previous start time).
   void _forgetNotifiedLesson(String lessonId) {
     _notifiedLessonKeys.removeWhere((key) => key.startsWith('$lessonId|'));
+  }
+
+  /// Best display name for [topicId] in user-facing text.
+  ///
+  /// With a [DisplayNameResolver] wired the title is resolved and a
+  /// missing/deleted topic or a failed read falls back to the localized
+  /// "unknown" label - an internal id is never shown. Without a resolver
+  /// (unit tests that do not exercise text) the id is kept unchanged.
+  Future<String> _topicDisplayName(String topicId) async {
+    final resolver = _displayNameResolver;
+    if (resolver == null) return topicId;
+    final result = await resolver.topicTitle(topicId);
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to resolve topic display name for "$topicId"',
+        result.error,
+      );
+      return _l10n.unknown;
+    }
+    return result.data ?? _l10n.unknown;
   }
   /// The daily-reminder spec last successfully applied to the OS alarm.
   ///
@@ -192,6 +236,7 @@ class EngagementScheduler {
     PlanAdherenceRepository? adherenceRepository,
     PlanAdherenceOrchestrator? planOrchestrator,
     SessionRepository? sessionRepository,
+    DisplayNameResolver? displayNameResolver,
     EngagementSchedulerConfig? config,
     required AppLocalizations l10n,
     SettingsBox? settingsBox,
@@ -208,6 +253,7 @@ class EngagementScheduler {
         _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
         _planOrchestrator = planOrchestrator,
         _sessionRepository = sessionRepository,
+        _displayNameResolver = displayNameResolver,
         _config = config ?? const EngagementSchedulerConfig(),
         _l10n = l10n,
         _settingsBox = settingsBox,
@@ -343,13 +389,31 @@ class EngagementScheduler {
     return Result.success(null);
   }
 
-  Future<Result<void>> init() async {
+  Future<Result<void>> init() {
+    if (_disposed) {
+      return Future.value(
+        Result.failure('EngagementScheduler has been disposed'),
+      );
+    }
+    final completed = _initResult;
+    if (completed != null && completed.isSuccess) {
+      return Future.value(completed);
+    }
+    final inFlight = _initFuture;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final attempt = _runInit();
+    _initFuture = attempt;
+    return attempt;
+  }
+
+  /// Runs one full init attempt. The attempt is recorded in [_initFuture]
+  /// while it runs and its outcome in [_initResult]: timers are armed only
+  /// inside the success body, and a failed attempt is never cached as
+  /// initialized, so callers can simply retry [init] (#315).
+  Future<Result<void>> _runInit() async {
     try {
-      if (_disposed) {
-        return Result.failure('EngagementScheduler has been disposed');
-      }
-      if (_isInitialized) return Result.success(null);
-      _isInitialized = true;
       final notifResult = await _notificationService.init();
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
@@ -371,10 +435,11 @@ class EngagementScheduler {
         _logger.w(
           'PlanAdherenceRepository init failed: ${adherenceInitResult.error}',
         );
-        _isInitialized = false;
-        return Result.failure(
+        final failure = Result<void>.failure(
           adherenceInitResult.error ?? 'PlanAdherenceRepository init failed',
         );
+        _initResult = failure;
+        return failure;
       }
       await _backfillMissedChecks();
       await _autoFinalizeStaleSessions();
@@ -395,10 +460,16 @@ class EngagementScheduler {
       _scheduleEveningCheck();
       _startLessonCheckTimer();
       await armProactiveLessonReminders();
-      return Result.success(null);
+      final success = Result.success(null);
+      _initResult = success;
+      return success;
     } catch (e) {
       _logger.w('EngagementScheduler.init failed: $e');
-      return Result.failure(e.toString());
+      final failure = Result<void>.failure(e.toString());
+      _initResult = failure;
+      return failure;
+    } finally {
+      _initFuture = null;
     }
   }
 
@@ -406,6 +477,10 @@ class EngagementScheduler {
   /// launch measures absence from the last activity (daily/evening
   /// check or startup), not from the last time the app was launched.
   Future<void> _persistSchedulerLastRun() async {
+    // A failed welcome-back nudge must keep the old marker so the next
+    // launch retries it; a daily check running later in this same launch
+    // must not overwrite it (#316).
+    if (_welcomeBackPending) return;
     try {
       final box = Hive.isBoxOpen(HiveBoxNames.settings)
           ? Hive.box(HiveBoxNames.settings)
@@ -428,6 +503,11 @@ class EngagementScheduler {
       final lastRunStr = schedulerBox.get(schedulerBoxKey) as String?;
       final lastRun = lastRunStr != null ? DateTime.tryParse(lastRunStr) : null;
       final now = _clock.now();
+      // Only advance the marker when the welcome-back nudge for the missed
+      // period was persisted (or none was due). Advancing it after a failed
+      // create shrinks the next measured gap to 0-1 days and loses the
+      // nudge forever instead of retrying it on the next launch (#316).
+      var advanceMarker = true;
 
       if (lastRun != null) {
         // Calendar-day count: elapsed-time `difference().inDays`
@@ -444,11 +524,15 @@ class EngagementScheduler {
           ));
           if (createResult.isFailure) {
             _logger.w('Failed to persist welcome-back nudge', createResult.error);
+            _welcomeBackPending = true;
+            advanceMarker = false;
           }
         }
       }
 
-      await schedulerBox.put(schedulerBoxKey, now.toIso8601String());
+      if (advanceMarker) {
+        await schedulerBox.put(schedulerBoxKey, now.toIso8601String());
+      }
     } catch (e) {
       _logger.w('Failed to backfill missed scheduler checks: $e');
     }
@@ -553,6 +637,19 @@ class EngagementScheduler {
     if (!_isNotificationEnabled('mentor')) return;
     final frequencyDays = _getMentorCheckinFrequency();
     if (frequencyDays == 0) return;
+    final now = _clock.now();
+    final lastCheckin = _getMentorLastCheckin();
+    // Calendar-day arithmetic via the canonical helper: elapsed-time
+    // `difference().inDays` truncates a 23h/25h DST day and would delay the
+    // next check-in by one day.
+    if (lastCheckin != null &&
+        calendarDaysBetween(now, lastCheckin) < frequencyDays) {
+      return;
+    }
+    // Record the attempt up front so the cadence is "at most once per N
+    // days" even when the mentor check fails: a failure is logged and
+    // retried on the next due day, not on every daily tick (#317).
+    await _persistMentorLastCheckin(now);
     try {
       final result = await mentorService.checkWellbeingAndGenerateNudges();
       if (result.isFailure) {
@@ -583,6 +680,28 @@ class EngagementScheduler {
     } catch (e) {
       _logger.w('Failed to get mentor checkin frequency: $e');
       return 1;
+    }
+  }
+
+  DateTime? _getMentorLastCheckin() {
+    try {
+      return SettingsService.getMentorLastCheckin();
+    } catch (e) {
+      _logger.w('Failed to get mentor last check-in: $e');
+      return null;
+    }
+  }
+
+  Future<void> _persistMentorLastCheckin(DateTime at) async {
+    try {
+      final saved = await SettingsService.setMentorLastCheckin(at);
+      if (!saved) {
+        _logger.w(
+          'Mentor last check-in not persisted (settings box unavailable)',
+        );
+      }
+    } catch (e) {
+      _logger.w('Failed to persist mentor last check-in: $e');
     }
   }
 
@@ -736,7 +855,10 @@ class EngagementScheduler {
         // every 5-minute tick matches the same lesson for up to 30
         // minutes, so re-notifying would stack duplicates.
         if (_notifiedLessonKeys.contains(lessonKey)) continue;
-        final title = lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? 'Lesson';
+        final title = lesson.tutorMetadata?.topicTitle ??
+            (lesson.topicId == null
+                ? _l10n.lesson
+                : await _topicDisplayName(lesson.topicId!));
         final notifResult = await _notificationService.showLessonReminder(
           id: _notificationIdCounter++,
           lessonTitle: title,
@@ -817,7 +939,9 @@ class EngagementScheduler {
           final days = nudge.dayCount ?? 3;
           final notifResult = await _notificationService.showRevisionNudge(
             id: _notificationIdCounter++,
-            topicName: nudge.topicId!,
+            topicName: await _topicDisplayName(nudge.topicId!),
+            // Keep the id for the tap payload: the title is display-only.
+            topicId: nudge.topicId,
             daysSinceLastPractice: days,
           );
           if (notifResult.isFailure) {
@@ -876,6 +1000,13 @@ class EngagementScheduler {
       final weakTopics = weakResult.data ?? const [];
       if (weakTopics.isEmpty) return;
       final topicIds = weakTopics.map((s) => s.topicId).toList()..sort();
+      // Resolve after sorting so the message order stays deterministic, and
+      // resolve every id (not just the first three) so the "and more" count
+      // in the notification still matches the sorted set.
+      final topicNames = <String>[];
+      for (final id in topicIds) {
+        topicNames.add(await _topicDisplayName(id));
+      }
       final now = _clock.now();
       // Persist before notifying: the repository's per-day dedupe key
       // (type + cause + topic set) is what keeps a second check in the same
@@ -887,8 +1018,9 @@ class EngagementScheduler {
         id: 'weak_${now.millisecondsSinceEpoch}_$studentId',
         studentId: studentId,
         nudgeType: NudgeType.weakTopics.name,
-        message: _l10n.notifBodyLowMastery(topicIds.take(3).join(', ')),
+        message: _l10n.notifBodyLowMastery(topicNames.take(3).join(', ')),
         severity: NudgeSeverity.medium.name,
+        // Persisted targeting stays ids; only the message is a display name.
         topicId: topicIds.join(','),
         sentAt: now,
       ));
@@ -898,7 +1030,7 @@ class EngagementScheduler {
       }
       final notifResult = await _notificationService.showLowMasteryWarning(
         id: _notificationIdCounter++,
-        weakTopics: topicIds,
+        weakTopics: topicNames,
       );
       if (notifResult.isFailure) {
         _logger.w('Failed to show low mastery warning notification: ${notifResult.error}');
@@ -1064,8 +1196,12 @@ class EngagementScheduler {
               id: 'revision_${now.millisecondsSinceEpoch}_${studentId}_${state.topicId}_$i',
               studentId: studentId,
               nudgeType: NudgeType.revision.name,
-              message: _l10n.nudgeRevision(daysSince, state.topicId),
+              message: _l10n.nudgeRevision(
+                daysSince,
+                await _topicDisplayName(state.topicId),
+              ),
               severity: daysSince >= 7 ? NudgeSeverity.high.name : NudgeSeverity.low.name,
+              // Targeting/navigation keeps the id; the message is display.
               topicId: state.topicId,
               dayCount: daysSince,
             ));
@@ -1295,14 +1431,14 @@ class EngagementScheduler {
     }
   }
 
-  /// Terminal teardown: cancels every timer, resets the initialized flag,
-  /// and detaches any in-flight lesson check so its result is dropped
-  /// (see the `_disposed` guards in [_checkUpcomingLessonsInner]) instead
-  /// of notifying after the owner has gone away. The scheduler cannot be
+  /// Terminal teardown: cancels every timer and detaches any in-flight
+  /// lesson check so its result is dropped (see the `_disposed` guards in
+  /// [_checkUpcomingLessonsInner]) instead of notifying after the owner has
+  /// gone away. [isInitialized] is false afterwards because it is derived
+  /// from the completed init result and [_disposed]. The scheduler cannot be
   /// re-initialized afterwards; create a new instance.
   void dispose() {
     _disposed = true;
-    _isInitialized = false;
     _dailyTimer?.cancel();
     _dailyTimer = null;
     _eveningTimer?.cancel();
@@ -1483,7 +1619,7 @@ class EngagementScheduler {
         if (lesson != null) {
           final title = lesson.tutorMetadata?.topicTitle ??
               lesson.topicId ??
-              'Lesson';
+              _l10n.lesson;
           return await _notificationService.showLessonReminder(
             id: _notificationIdCounter++,
             lessonTitle: title,

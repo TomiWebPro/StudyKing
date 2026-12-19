@@ -86,7 +86,7 @@ class LongTermMemory {
     return _store.getSessionSummary(studentId, sessionId);
   }
 
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -101,7 +101,7 @@ class LongTermMemory {
     // via the LLM only to discard it would waste tokens on top of losing data.
     if (!_store.isInitialized) {
       _logger.w('Session summary skipped: AgentMemoryStore not initialized');
-      return '';
+      return Result.failure('AgentMemoryStore not initialized');
     }
     final prompt = _buildSummaryPrompt(
       topicTitle: topicTitle ?? 'General',
@@ -120,16 +120,16 @@ class LongTermMemory {
 
     if (result.isFailure) {
       _logger.w('Failed to generate session summary', result.error);
-      return '';
+      return Result.failure(result.error ?? 'Failed to generate session summary');
     }
 
     final summary = result.data!;
     final storeResult = await storeSessionSummary(studentId, sessionId, summary);
     if (storeResult.isFailure) {
       _logger.w('Failed to persist generated session summary', storeResult.error);
-      return '';
+      return Result.failure(storeResult.error ?? 'Failed to persist session summary');
     }
-    return summary;
+    return Result.success(summary);
   }
 
   String _buildSummaryPrompt({
