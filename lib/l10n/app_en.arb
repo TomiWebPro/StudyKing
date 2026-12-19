@@ -697,6 +697,34 @@
   "@colorBlueGrey": {
     "description": "Color label for blue grey"
   },
+  "colorBlack": "Black",
+  "@colorBlack": {
+    "description": "Color label for black"
+  },
+  "colorRed": "Red",
+  "@colorRed": {
+    "description": "Color label for red"
+  },
+  "colorBrown": "Brown",
+  "@colorBrown": {
+    "description": "Color label for brown"
+  },
+  "colorGrey": "Grey",
+  "@colorGrey": {
+    "description": "Color label for grey"
+  },
+  "strokeWidthThin": "Thin stroke",
+  "@strokeWidthThin": {
+    "description": "Stroke width option label for the thin drawing stroke"
+  },
+  "strokeWidthMedium": "Medium stroke",
+  "@strokeWidthMedium": {
+    "description": "Stroke width option label for the medium drawing stroke"
+  },
+  "strokeWidthThick": "Thick stroke",
+  "@strokeWidthThick": {
+    "description": "Stroke width option label for the thick drawing stroke"
+  },
   "profile": "Profile",
   "@profile": {
     "description": "Title for profile screen"

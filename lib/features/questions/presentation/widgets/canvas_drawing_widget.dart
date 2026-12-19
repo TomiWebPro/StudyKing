@@ -369,11 +369,11 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _buildStrokeWidthButton(_thinWidth, Icons.horizontal_rule),
+                _buildStrokeWidthButton(_thinWidth, Icons.horizontal_rule, l10n.strokeWidthThin),
                 const SizedBox(width: 4),
-                _buildStrokeWidthButton(_mediumWidth, Icons.remove),
+                _buildStrokeWidthButton(_mediumWidth, Icons.remove, l10n.strokeWidthMedium),
                 const SizedBox(width: 4),
-                _buildStrokeWidthButton(_thickWidth, Icons.radio_button_unchecked),
+                _buildStrokeWidthButton(_thickWidth, Icons.radio_button_unchecked, l10n.strokeWidthThick),
               ],
             ),
           ],
@@ -385,7 +385,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
                 mainAxisSize: MainAxisSize.min,
                 children: _presetColors.map((color) => Padding(
                   padding: const EdgeInsetsDirectional.only(end: 4),
-                  child: _buildColorButton(color),
+                  child: _buildColorButton(color, l10n),
                 )).toList(),
               ),
             ),
@@ -415,45 +415,90 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
     );
   }
 
-  Widget _buildStrokeWidthButton(double width, IconData icon) {
+  Widget _buildStrokeWidthButton(double width, IconData icon, String label) {
     final isSelected = _currentStrokeWidth == width;
+    final colorScheme = Theme.of(context).colorScheme;
     return Semantics(
       button: true,
-      child: Material(
-        color: isSelected ? Theme.of(context).colorScheme.primaryContainer : Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
+      selected: isSelected,
+      label: label,
+      child: SizedBox(
+        width: ResponsiveUtils.minTouchTarget,
+        height: ResponsiveUtils.minTouchTarget,
         child: InkWell(
           onTap: () => setState(() => _currentStrokeWidth = width),
           borderRadius: BorderRadius.circular(8),
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Icon(icon, size: 20, color: isSelected ? Theme.of(context).colorScheme.onPrimaryContainer : Theme.of(context).colorScheme.onSurfaceVariant),
+          excludeFromSemantics: true,
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: isSelected ? colorScheme.primaryContainer : colorScheme.surface,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(icon, size: 20,
+                color: isSelected ? colorScheme.onPrimaryContainer : colorScheme.onSurfaceVariant,
+              ),
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildColorButton(Color color) {
+  Widget _buildColorButton(Color color, AppLocalizations l10n) {
     final isSelected = _currentColor == color;
     return Semantics(
       button: true,
-      child: GestureDetector(
-        onTap: () => setState(() => _currentColor = color),
-        child: Container(
-          width: 28,
-          height: 28,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: isSelected ? Theme.of(context).colorScheme.primary : Colors.transparent,
-              width: 2,
+      selected: isSelected,
+      label: _colorLabel(color, l10n),
+      child: SizedBox(
+        width: ResponsiveUtils.minTouchTarget,
+        height: ResponsiveUtils.minTouchTarget,
+        child: InkWell(
+          onTap: () => setState(() => _currentColor = color),
+          customBorder: const CircleBorder(),
+          excludeFromSemantics: true,
+          child: Center(
+            child: Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: isSelected ? Theme.of(context).colorScheme.primary : Colors.transparent,
+                  width: 2,
+                ),
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  String _colorLabel(Color color, AppLocalizations l10n) {
+    switch (color) {
+      case Colors.black:
+        return l10n.colorBlack;
+      case Colors.red:
+        return l10n.colorRed;
+      case Colors.blue:
+        return l10n.colorBlue;
+      case Colors.green:
+        return l10n.colorGreen;
+      case Colors.orange:
+        return l10n.colorOrange;
+      case Colors.purple:
+        return l10n.colorPurple;
+      case Colors.brown:
+        return l10n.colorBrown;
+      case Colors.grey:
+        return l10n.colorGrey;
+      default:
+        return color.toString();
+    }
   }
 
   Widget _buildGrid(BuildContext context) {
