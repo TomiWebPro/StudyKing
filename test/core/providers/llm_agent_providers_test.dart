@@ -57,6 +57,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -64,6 +65,7 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../helpers/fakes.dart' as shared_fakes;
 
 MasteryGraphService _buildMasteryGraphService() {
   return MasteryGraphService(
@@ -195,6 +197,27 @@ class _FailingPlanLoadPlannerService extends PlannerService {
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
       Result.failure('plan storage unavailable');
+}
+
+/// Planner fake that counts bookings, so the rebuilt-tool confirmation test
+/// can prove a lesson is scheduled exactly once (#3351).
+class _RecordingSchedulePlannerService extends PlannerService {
+  _RecordingSchedulePlannerService({required TopicRepository topicRepository})
+      : super(localeName: 'en', topicRepository: topicRepository);
+
+  int scheduleLessonCallCount = 0;
+
+  @override
+  Future<Result<bool>> scheduleLesson({
+    required String topicId,
+    required String topicTitle,
+    required String subjectId,
+    required DateTime scheduledTime,
+    int durationMinutes = 30,
+  }) async {
+    scheduleLessonCallCount++;
+    return Result.success(true);
+  }
 }
 
 /// In-memory settings store for switch_provider persistence tests (#2125).
@@ -402,6 +425,62 @@ void main() {
           reason: 'the gate lives in a provider that ignores LLM config, so '
               'a proposal made before the rebuild can still be confirmed');
       expect(gateAfter.consume(token, {'subjectId': 'biology'}), isTrue);
+    });
+
+    test(
+        'a pending schedule_lesson confirmation survives a registry rebuild '
+        '(#3351)', () async {
+      final topics = shared_fakes.FakeTopicRepository()
+        ..addTopic(Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ));
+      final planner =
+          _RecordingSchedulePlannerService(topicRepository: topics);
+      final container = _createContainer(plannerService: planner);
+      addTearDown(() => container.dispose());
+
+      final toolBefore = container
+          .read(llmAgentToolsProvider)
+          .where((t) => t.name == 'schedule_lesson')
+          .single;
+      final scheduledTime = DateTime.now().add(const Duration(days: 1));
+      final args = <String, dynamic>{
+        'topicId': 't1',
+        'topicTitle': 'Algebra',
+        'subjectId': 's1',
+        'scheduledTime': scheduledTime.toIso8601String(),
+      };
+
+      final proposal = await toolBefore.execute(args);
+      final token = proposal['confirmationToken'] as String;
+      expect(token, isNotEmpty);
+      expect(planner.scheduleLessonCallCount, 0);
+
+      // Any LLM config change (e.g. SwitchProviderTool) rebuilds
+      // llmServiceProvider and with it the whole tool registry.
+      container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('rotated-key');
+      final toolAfter = container
+          .read(llmAgentToolsProvider)
+          .where((t) => t.name == 'schedule_lesson')
+          .single;
+      expect(identical(toolBefore, toolAfter), isFalse,
+          reason: 'the rebuild must actually construct a new tool instance');
+
+      final confirmed = await toolAfter.execute(
+        {...args, 'confirmationToken': token},
+      );
+
+      expect(confirmed['success'], isTrue,
+          reason: 'the confirmation made before the rebuild must book');
+      expect(confirmed['confirmationToken'], isNull,
+          reason: 'a successful confirmation must never silently re-propose');
+      expect(planner.scheduleLessonCallCount, 1);
     });
 
     test('registers get_syllabus_structure tool with required dependencies', () {

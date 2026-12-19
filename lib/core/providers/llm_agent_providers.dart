@@ -204,7 +204,13 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         ));
       },
     ),
-    ScheduleLessonTool(plannerService: plannerService, localeName: localeName),
+    // Shared gate (#3351): the pending lesson confirmation must survive a
+    // registry rebuild, exactly like the other gated mutating tools (#1681).
+    ScheduleLessonTool(
+      plannerService: plannerService,
+      localeName: localeName,
+      confirmationGate: confirmationGate,
+    ),
     ScheduleRestDayTool(
       plannerService: plannerService,
       localeName: localeName,

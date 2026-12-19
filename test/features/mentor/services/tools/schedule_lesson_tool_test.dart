@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_lesson_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -142,6 +143,41 @@ void main() {
       );
     });
 
+    test(
+        'a proposal made by one tool instance is confirmed by another '
+        'sharing the gate (#3351)', () async {
+      planner.scheduleResult = true;
+      // A registry rebuild constructs a new tool around the same shared
+      // gate; the pending proposal must survive that.
+      final gate = ConfirmationGate();
+      final toolBeforeRebuild = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        confirmationGate: gate,
+      );
+      final toolAfterRebuild = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        confirmationGate: gate,
+      );
+      final scheduledTime = DateTime.now();
+
+      final proposal = await toolBeforeRebuild.execute(
+        request(scheduledTime: scheduledTime),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      final result = await toolAfterRebuild.execute(
+        request(scheduledTime: scheduledTime, confirmationToken: token),
+      );
+
+      expect(result['success'], isTrue,
+          reason: 'the token must remain confirmable across the rebuild');
+      expect(result['confirmationToken'], isNull,
+          reason: 'a successful confirmation must not silently re-propose');
+      expect(planner.scheduleLessonCallCount, 1);
+    });
+
     test('an expired token never schedules and returns a fresh proposal',
         () async {
       planner.scheduleResult = true;
@@ -150,6 +186,7 @@ void main() {
         plannerService: planner,
         localeName: 'en',
         clock: clock,
+        confirmationGate: ConfirmationGate(clock: clock),
       );
       final scheduledTime = DateTime(2026, 1, 2, 10);
 
@@ -192,6 +229,7 @@ void main() {
         plannerService: planner,
         localeName: 'en',
         clock: clock,
+        confirmationGate: ConfirmationGate(clock: clock),
       );
       final scheduledTime = DateTime(2026, 1, 2, 10);
 

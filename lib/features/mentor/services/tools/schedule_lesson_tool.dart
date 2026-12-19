@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:uuid/uuid.dart';
 
 /// Agent tool that proposes and then (after explicit student confirmation)
 /// schedules a lesson.
@@ -15,8 +15,9 @@ import 'package:uuid/uuid.dart';
 ///
 /// The tool therefore never books on its first invocation:
 ///
-/// 1. First call validates the request, stores it in memory, and returns
-///    `requiresConfirmation: true` plus a one-time `confirmationToken`.
+/// 1. First call validates the request, stores it in the shared
+///    [ConfirmationGate], and returns `requiresConfirmation: true` plus a
+///    one-time `confirmationToken`.
 /// 2. The model must show the proposal to the student and ask them to confirm.
 /// 3. Only after the student explicitly agrees does the model call the tool
 ///    again with the same arguments plus that token; only then is
@@ -24,16 +25,12 @@ import 'package:uuid/uuid.dart';
 ///
 /// The token is single-use and bound to the exact topic/time/duration, so a
 /// stale or edited proposal can never be booked with an earlier token. The
-/// TTL is also enforced at confirmation time (mirroring
-/// `ConfirmationGate.consume`): an expired token is removed and never books,
-/// even if no newer proposal has been created since it was issued.
+/// gate owns the TTL and the bound on pending proposals, and it lives in a
+/// provider that outlives the tool registry: a proposal made before a
+/// provider/config rebuild can still be confirmed by the rebuilt instance
+/// (#3351). Keeping the map in the tool instance silently voided it.
 class ScheduleLessonTool extends AgentTool {
   static final Logger _logger = const Logger('ScheduleLessonTool');
-
-  /// Pending proposals are short-lived and bounded so a chatty model cannot
-  /// grow the in-memory store without limit.
-  static const int _maxPendingProposals = 32;
-  static const Duration _proposalTtl = Duration(minutes: 15);
 
   /// Tolerance for a scheduledTime that is "now": the model may propose the
   /// current minute and execution latency must not make it look past.
@@ -44,15 +41,17 @@ class ScheduleLessonTool extends AgentTool {
   final PlannerService _plannerService;
   final String _localeName;
   final Clock _clock;
-  final Map<String, _ScheduleProposal> _pendingProposals = {};
+  final ConfirmationGate _gate;
 
   ScheduleLessonTool({
     required PlannerService plannerService,
     required String localeName,
     Clock? clock,
+    ConfirmationGate? confirmationGate,
   }) : _plannerService = plannerService,
        _localeName = localeName,
-       _clock = clock ?? SystemClock();
+       _clock = clock ?? SystemClock(),
+       _gate = confirmationGate ?? ConfirmationGate();
 
   @override
   String get name => 'schedule_lesson';
@@ -211,82 +210,56 @@ class ScheduleLessonTool extends AgentTool {
             '$maxDurationMinutes minutes (got $durationMinutes).',
       };
     }
+    // Bind the token to the exact lesson the student confirmed. The map
+    // preserves the semantics of the old private proposal record: the parsed
+    // instant (epoch ms) rather than the raw string, because the gate
+    // canonicalizes strings but cannot equate `10:00Z` with `10:00+00:00`;
+    // `topicTitle` stays unbound (display text only), as before.
+    final proposal = <String, dynamic>{
+      'topicId': topicId,
+      'subjectId': subjectId,
+      'scheduledTime': scheduledTime.millisecondsSinceEpoch,
+      'durationMinutes': durationMinutes,
+    };
     final token = args['confirmationToken']?.toString().trim() ?? '';
-    var tokenExpired = false;
 
-    if (token.isNotEmpty) {
-      final pending = _pendingProposals[token];
-      if (pending == null) {
-        _logger.w(
-          'schedule_lesson received unknown or expired confirmationToken',
-        );
-      } else if (_clock.now().difference(pending.createdAt) > _proposalTtl) {
-        // Enforce the TTL here, not only when the next proposal is pruned:
-        // an old token must never book, however long ago it was issued
-        // (mirrors `ConfirmationGate.consume`, which checks expiry before
-        // the fingerprint and discards the token either way).
-        _logger.w(
-          'schedule_lesson confirmationToken expired; refusing to book',
-        );
-        _pendingProposals.remove(token);
-        tokenExpired = true;
-      } else if (!pending.matches(
+    if (token.isNotEmpty && _gate.consume(token, proposal)) {
+      // Single-use: the gate consumed the token before scheduling, so a
+      // retry cannot double-book.
+      final successResult = await _plannerService.scheduleLesson(
         topicId: topicId,
+        topicTitle: topicTitle,
         subjectId: subjectId,
         scheduledTime: scheduledTime,
         durationMinutes: durationMinutes,
-      )) {
+      );
+      if (successResult.isFailure) {
+        // Surface the planner's actionable reason (e.g. the daily-cap
+        // explanation) to the model instead of discarding it behind a
+        // generic failure, so it can propose a shorter lesson or another
+        // day instead of retrying the identical request (#2025).
         _logger.w(
-          'schedule_lesson confirmationToken does not match the current '
-          'proposal; refusing to book the edited request',
+          'schedule_lesson failed to schedule "$topicTitle"',
+          successResult.error,
         );
-        _pendingProposals.remove(token);
-      } else {
-        // Single-use: consume before scheduling so a retry cannot double-book.
-        _pendingProposals.remove(token);
-        final successResult = await _plannerService.scheduleLesson(
-          topicId: topicId,
-          topicTitle: topicTitle,
-          subjectId: subjectId,
-          scheduledTime: scheduledTime,
-          durationMinutes: durationMinutes,
-        );
-        if (successResult.isFailure) {
-          // Surface the planner's actionable reason (e.g. the daily-cap
-          // explanation) to the model instead of discarding it behind a
-          // generic failure, so it can propose a shorter lesson or another
-          // day instead of retrying the identical request (#2025).
-          _logger.w(
-            'schedule_lesson failed to schedule "$topicTitle"',
-            successResult.error,
-          );
-          final reason = successResult.error?.trim() ?? '';
-          return {
-            'success': false,
-            'message': reason.isEmpty
-                ? l10n.toolScheduleLessonFail
-                : '${l10n.toolScheduleLessonFail} Reason: $reason',
-          };
-        }
-        final success = successResult.data ?? false;
+        final reason = successResult.error?.trim() ?? '';
         return {
-          'success': success,
-          'message': success
-              ? l10n.toolScheduleLessonResult(topicTitle)
-              : l10n.toolScheduleLessonFail,
+          'success': false,
+          'message': reason.isEmpty
+              ? l10n.toolScheduleLessonFail
+              : '${l10n.toolScheduleLessonFail} Reason: $reason',
         };
       }
+      final success = successResult.data ?? false;
+      return {
+        'success': success,
+        'message': success
+            ? l10n.toolScheduleLessonResult(topicTitle)
+            : l10n.toolScheduleLessonFail,
+      };
     }
 
-    final newToken = const Uuid().v4();
-    _pendingProposals[newToken] = _ScheduleProposal(
-      topicId: topicId,
-      subjectId: subjectId,
-      scheduledTime: scheduledTime,
-      durationMinutes: durationMinutes,
-      createdAt: _clock.now(),
-    );
-    _prunePendingProposals();
+    final newToken = _gate.propose(proposal);
 
     return {
       'success': false,
@@ -300,58 +273,22 @@ class ScheduleLessonTool extends AgentTool {
         'durationMinutes': durationMinutes,
       },
       // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
-      // stay in `en`); the model paraphrases this for the student.
-      'message': tokenExpired
-          ? 'The confirmation token has expired and is invalid. No lesson '
-                'has been booked. Present this new proposal to the student '
-                '("$topicTitle" on ${scheduledTime.toIso8601String()} for '
-                '$durationMinutes minutes) and ask them to explicitly '
-                'confirm. Only after they agree, call schedule_lesson again '
-                'with the same arguments plus confirmationToken "$newToken".'
-          : 'No lesson has been booked. Present this proposal to the '
+      // stay in `en`); the model paraphrases this for the student. The gate
+      // reports only success/failure, so the fallback message honestly names
+      // every possible reason instead of pretending to know which one.
+      'message': token.isEmpty
+          ? 'No lesson has been booked. Present this proposal to the '
                 'student ("$topicTitle" on ${scheduledTime.toIso8601String()} '
                 'for $durationMinutes minutes) and ask them to explicitly '
                 'confirm. Only after they agree, call schedule_lesson again '
-                'with the same arguments plus confirmationToken "$newToken".',
+                'with the same arguments plus confirmationToken "$newToken".'
+          : 'The confirmation token is unknown, expired, already used, or '
+                'does not match this proposal; no lesson has been booked. '
+                'Present this new proposal to the student ("$topicTitle" on '
+                '${scheduledTime.toIso8601String()} for $durationMinutes '
+                'minutes) and ask them to explicitly confirm. Only after they '
+                'agree, call schedule_lesson again with the same arguments '
+                'plus confirmationToken "$newToken".',
     };
-  }
-
-  void _prunePendingProposals() {
-    final now = _clock.now();
-    _pendingProposals.removeWhere(
-      (_, proposal) => now.difference(proposal.createdAt) > _proposalTtl,
-    );
-    while (_pendingProposals.length > _maxPendingProposals) {
-      _pendingProposals.remove(_pendingProposals.keys.first);
-    }
-  }
-}
-
-class _ScheduleProposal {
-  final String topicId;
-  final String subjectId;
-  final DateTime scheduledTime;
-  final int durationMinutes;
-  final DateTime createdAt;
-
-  const _ScheduleProposal({
-    required this.topicId,
-    required this.subjectId,
-    required this.scheduledTime,
-    required this.durationMinutes,
-    required this.createdAt,
-  });
-
-  bool matches({
-    required String topicId,
-    required String subjectId,
-    required DateTime scheduledTime,
-    required int durationMinutes,
-  }) {
-    return this.topicId == topicId &&
-        this.subjectId == subjectId &&
-        this.scheduledTime.millisecondsSinceEpoch ==
-            scheduledTime.millisecondsSinceEpoch &&
-        this.durationMinutes == durationMinutes;
   }
 }
