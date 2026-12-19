@@ -519,6 +519,7 @@ void main() {
 
       final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Current Session: ')));
       expect(after.label, isNot(before), reason: 'the visible elapsed value still updates');
+      expect(after.label, isNot(contains('\n')), reason: 'the elapsed value is read once, not duplicated');
       expect(after.flagsCollection.isLiveRegion, isFalse);
       expect(liveLabels(), initialLive, reason: 'no per-tick live-region announcement');
 

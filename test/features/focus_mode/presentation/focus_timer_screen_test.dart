@@ -1251,6 +1251,7 @@ void main() {
 
       final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Break remaining')));
       expect(after.label, isNot(before), reason: 'the readable countdown still updates');
+      expect(after.label, contains('04 58'), reason: 'two fake ticks decrement the readable value');
       expect(after.flagsCollection.isLiveRegion, isFalse);
       expect(liveLabels().where((l) => l.isNotEmpty), initialLive,
           reason: 'the live label stays constant while the countdown ticks');

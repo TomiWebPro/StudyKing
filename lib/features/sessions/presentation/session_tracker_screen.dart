@@ -580,12 +580,14 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                       label: _isTrackingSession
                           ? '${l10n.currentSession}: ${formatDurationFromContext(context, Duration(seconds: _elapsedSeconds))}'
                           : l10n.tapStartToBegin,
-                      child: Text(
-                        _isTrackingSession ? formatDurationFromContext(context, Duration(seconds: _elapsedSeconds)) : l10n.tapStartToBegin,
-                        style: theme.textTheme.displayLarge?.copyWith(
-                          fontWeight: AppWeight.title,
-                          fontSize: (MediaQuery.sizeOf(context).shortestSide * 0.09).clamp(36.0, 64.0),
-                          color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
+                      child: ExcludeSemantics(
+                        child: Text(
+                          _isTrackingSession ? formatDurationFromContext(context, Duration(seconds: _elapsedSeconds)) : l10n.tapStartToBegin,
+                          style: theme.textTheme.displayLarge?.copyWith(
+                            fontWeight: AppWeight.title,
+                            fontSize: (MediaQuery.sizeOf(context).shortestSide * 0.09).clamp(36.0, 64.0),
+                            color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
+                          ),
                         ),
                       ),
                     ),
