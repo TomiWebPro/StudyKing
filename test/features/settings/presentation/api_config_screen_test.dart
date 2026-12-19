@@ -167,6 +167,7 @@ Widget buildApiConfigScreen({
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
   FakeSecureApiKeyService? secureApiKeyService,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -185,7 +186,7 @@ Widget buildApiConfigScreen({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: const ApiConfigScreen(),
     ),
@@ -203,6 +204,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
   FakeSecureApiKeyService? secureApiKeyService,
+  Locale locale = const Locale('en'),
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -218,6 +220,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
     secureApiKeyService: secureApiKeyService,
+    locale: locale,
   ));
   await tester.pumpAndSettle();
 }
@@ -2337,6 +2340,85 @@ void main() {
 
         expect(find.textContaining('Connection failed'), findsOneWidget);
       });
+    });
+  });
+
+  group('provider field localization (#435)', () {
+    Future<void> pumpFor(
+      WidgetTester tester, {
+      required LlmProvider provider,
+      required Locale locale,
+      String baseUrl = 'https://example.com/v1',
+    }) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.reset);
+      await pumpApiConfigScreen(
+        tester,
+        initialProvider: provider,
+        initialBaseUrl: baseUrl,
+        locale: locale,
+      );
+    }
+
+    testWidgets('OpenAI key description is localized in English', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.openAI, locale: const Locale('en'));
+
+      expect(
+        find.text('Sent to OpenAI. Get your key from https://platform.openai.com/api-keys'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Custom provider label, hint and description are localized in English', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.custom, locale: const Locale('en'), baseUrl: '');
+
+      expect(find.text('Custom API Key'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(DropdownButtonFormField<LlmProvider>).first,
+          matching: find.text('Custom'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('your-api-key'), findsOneWidget);
+      expect(find.text('Sent as a Bearer token to your custom endpoint.'), findsOneWidget);
+    });
+
+    testWidgets('Ollama key hint is localized in English', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.ollama, locale: const Locale('en'), baseUrl: 'http://localhost:11434');
+
+      expect(find.text('Not required for local Ollama'), findsOneWidget);
+    });
+
+    testWidgets('Custom provider strings are translated in Spanish', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.custom, locale: const Locale('es'), baseUrl: '');
+
+      expect(find.text('Clave de API de Personalizado'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(DropdownButtonFormField<LlmProvider>).first,
+          matching: find.text('Personalizado'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('tu-clave-api'), findsOneWidget);
+      expect(find.text('Se envía como token Bearer a su endpoint personalizado.'), findsOneWidget);
+    });
+
+    testWidgets('OpenAI key description is translated in Spanish', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.openAI, locale: const Locale('es'));
+
+      expect(
+        find.text('Se envía a OpenAI. Obtenga su clave en https://platform.openai.com/api-keys'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Ollama key hint is translated in Spanish', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.ollama, locale: const Locale('es'), baseUrl: 'http://localhost:11434');
+
+      expect(find.text('No se requiere para Ollama local'), findsOneWidget);
     });
   });
 
