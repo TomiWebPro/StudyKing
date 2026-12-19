@@ -1,16 +1,6 @@
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/utils/clock.dart';
-
-/// Calendar-day difference `a - b` in whole days. Both
-/// arguments are local timestamps; the computation is done
-/// on UTC-normalized dates so a DST transition (a 23h or
-/// 25h calendar day) cannot shift the result the way
-/// elapsed-time `difference().inDays` does.
-int _calendarDayDiff(DateTime a, DateTime b) {
-  final utcA = DateTime.utc(a.year, a.month, a.day);
-  final utcB = DateTime.utc(b.year, b.month, b.day);
-  return utcA.difference(utcB).inDays;
-}
+import 'package:studyking/core/utils/time_utils.dart';
 
 class MasteryCalculationService {
   MasteryCalculationService({Clock? clock}) : _clock = clock ?? SystemClock();
@@ -113,7 +103,7 @@ class MasteryCalculationService {
   }
 
   double _updateForgettingRisk(double accuracy, DateTime lastAttempt, DateTime now) {
-    final daysSinceLastAttempt = _calendarDayDiff(now, lastAttempt);
+    final daysSinceLastAttempt = calendarDaysBetween(now, lastAttempt);
     final retentionDecay = accuracy * (1 - (daysSinceLastAttempt / 30.0).clamp(0.0, 1.0));
     return 1 - retentionDecay;
   }
@@ -133,7 +123,7 @@ class MasteryCalculationService {
   }
 
   double _recencyScore(DateTime lastAttempt, DateTime now) {
-    final daysSince = _calendarDayDiff(now, lastAttempt);
+    final daysSince = calendarDaysBetween(now, lastAttempt);
     if (daysSince == 0) return 1.0;
     if (daysSince <= 1) return 0.9;
     if (daysSince <= 3) return 0.7;
@@ -164,7 +154,7 @@ class MasteryCalculationService {
   }
 
   double _updateReviewUrgency(double forgettingRisk, DateTime lastAttempt, DateTime now) {
-    final daysSinceAttempt = _calendarDayDiff(now, lastAttempt);
+    final daysSinceAttempt = calendarDaysBetween(now, lastAttempt);
     // Shared with the read-time path (MasteryState.reviewUrgencyAt) so the
     // urgency persisted here and the urgency scored later use one set of
     // bands (#1351).
