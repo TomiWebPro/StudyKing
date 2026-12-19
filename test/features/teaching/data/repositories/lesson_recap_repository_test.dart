@@ -71,10 +71,26 @@ LessonRecapModel makeRecap({
 }
 
 void main() {
-  group('LessonRecapRepository (fake)', () {
-    late FakeLessonRecapRepository repo;
+  group('LessonRecapRepository (real Hive)', () {
+    late LessonRecapRepository repo;
 
-    setUp(() => repo = FakeLessonRecapRepository());
+    setUpAll(() {
+      if (!Hive.isAdapterRegistered(30)) {
+        Hive.registerAdapter(LessonRecapAdapter());
+      }
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('recap_repo_test_');
+      Hive.init(dir.path);
+      repo = LessonRecapRepository();
+      await repo.init();
+    });
+
+    tearDown(() async {
+      await repo.box.close();
+      await Hive.deleteBoxFromDisk('lesson_recaps');
+    });
 
     test('saveRecap persists and getBySession returns it', () async {
       final recap = makeRecap(id: 'a', sessionId: 'sess-A');
@@ -178,6 +194,12 @@ void main() {
       expect(remaining.data, hasLength(1));
       expect(remaining.data!.single.id, 'keep');
     });
+  });
+
+  group('LessonRecapRepository (error injection)', () {
+    late FakeLessonRecapRepository repo;
+
+    setUp(() => repo = FakeLessonRecapRepository());
 
     test('deleteForSession propagates delete failures', () async {
       await repo.saveRecap(makeRecap(id: 'a', sessionId: 'sess-X'));
@@ -246,75 +268,6 @@ void main() {
         isTrue,
         reason: 'a read failure must be logged, not masked as empty: $logs',
       );
-    });
-  });
-
-  group('LessonRecapRepository (real Hive)', () {
-    late LessonRecapRepository repo;
-
-    setUpAll(() {
-      if (!Hive.isAdapterRegistered(30)) {
-        Hive.registerAdapter(LessonRecapAdapter());
-      }
-    });
-
-    setUp(() async {
-      final dir = await Directory.systemTemp.createTemp('recap_repo_test_');
-      Hive.init(dir.path);
-      repo = LessonRecapRepository();
-      await repo.init();
-    });
-
-    tearDown(() async {
-      await repo.box.close();
-      await Hive.deleteBoxFromDisk('lesson_recaps');
-    });
-
-    test('saveRecap persists and getBySession retrieves it', () async {
-      final recap = makeRecap(id: 'h1', sessionId: 'sess-H', lessonId: 'LH');
-      final save = await repo.saveRecap(recap);
-      expect(save.isSuccess, isTrue);
-
-      final bySession = await repo.getBySession('sess-H');
-      expect(bySession.isSuccess, isTrue);
-      expect(bySession.data?.id, 'h1');
-      expect(bySession.data?.lessonId, 'LH');
-    });
-
-    test('getByLesson filters persisted recaps', () async {
-      await repo.saveRecap(makeRecap(id: 'h1', lessonId: 'LH1'));
-      await repo.saveRecap(makeRecap(id: 'h2', lessonId: 'LH2'));
-      final result = await repo.getByLesson('LH1');
-      expect(result.data?.id, 'h1');
-    });
-
-    test('getBySession returns newest duplicate from Hive', () async {
-      await repo.saveRecap(makeRecap(
-        id: 'old',
-        sessionId: 'sess-HD',
-        generatedAt: DateTime(2026, 1, 1),
-      ));
-      await repo.saveRecap(makeRecap(
-        id: 'new',
-        sessionId: 'sess-HD',
-        generatedAt: DateTime(2026, 3, 1),
-      ));
-      final result = await repo.getBySession('sess-HD');
-      expect(result.data?.id, 'new');
-    });
-
-    test('deleteForSession removes all duplicates from Hive', () async {
-      await repo.saveRecap(makeRecap(id: 'a', sessionId: 'sess-HX'));
-      await repo.saveRecap(makeRecap(
-        id: 'b',
-        sessionId: 'sess-HX',
-        generatedAt: DateTime(2026, 2, 1),
-      ));
-      await repo.saveRecap(makeRecap(id: 'keep', sessionId: 'sess-HY'));
-      final deleted = await repo.deleteForSession('sess-HX');
-      expect(deleted.isSuccess, isTrue);
-      expect((await repo.getBySession('sess-HX')).data, isNull);
-      expect((await repo.getBySession('sess-HY')).data?.id, 'keep');
     });
   });
 }

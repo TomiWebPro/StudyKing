@@ -2,53 +2,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
-
-class _FakeRoadmapRepository extends RoadmapRepository {
-  final Map<String, RoadmapModel> _storage = {};
-
-  @override
-  Future<Result<void>> init() async {
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> saveRoadmap(RoadmapModel roadmap) async {
-    _storage[roadmap.id] = roadmap;
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<RoadmapModel?>> loadRoadmap(String id) async {
-    return Result.success(_storage[id]);
-  }
-
-  @override
-  Future<Result<List<RoadmapModel>>> getRoadmapsByStudent(String studentId) async {
-    return Result.success(
-      _storage.values.where((r) => r.studentId == studentId).toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
-    );
-  }
-
-  @override
-  Future<Result<List<RoadmapModel>>> getAllRoadmaps() async {
-    return Result.success(_storage.values.toList());
-  }
-
-  @override
-  Future<Result<void>> deleteRoadmap(String id) async {
-    _storage.remove(id);
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<bool>> hasRoadmap(String id) async {
-    return Result.success(_storage.containsKey(id));
-  }
-}
 
 RoadmapModel createTestRoadmap({
   String id = 'roadmap-1',
@@ -65,16 +20,29 @@ RoadmapModel createTestRoadmap({
 }
 
 void main() {
-  group('RoadmapRepository', () {
-    late _FakeRoadmapRepository repository;
+  setUpAll(() {
+    Hive.registerAdapter(_TestMilestoneAdapter());
+    Hive.registerAdapter(_TestRoadmapAdapter());
+  });
 
-    setUp(() {
-      repository = _FakeRoadmapRepository();
+  group('RoadmapRepository (real Hive)', () {
+    late RoadmapRepository repository;
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('roadmap_repo_test_');
+      Hive.init(dir.path);
+      repository = RoadmapRepository();
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk('roadmaps');
     });
 
     group('init', () {
-      test('completes successfully', () async {
-        await repository.init();
+      test('completes successfully and is idempotent', () async {
+        expect((await repository.init()).isSuccess, isTrue);
       });
     });
 
@@ -187,50 +155,6 @@ void main() {
       final roadmap = createTestRoadmap();
       final result = await repo.saveRoadmap(roadmap);
       expect(result.isFailure, isTrue);
-    });
-  });
-
-  group('RoadmapRepository (init with real Hive)', () {
-    late RoadmapRepository repository;
-    late String hivePath;
-
-    setUpAll(() {
-      Hive.registerAdapter(_TestMilestoneAdapter());
-      Hive.registerAdapter(_TestRoadmapAdapter());
-    });
-
-    setUp(() async {
-      final dir = await Directory.systemTemp.createTemp('roadmap_repo_test_');
-      hivePath = dir.path;
-      Hive.init(hivePath);
-      repository = RoadmapRepository();
-      await repository.init();
-    });
-
-    tearDown(() async {
-      await repository.box.close();
-      await Hive.deleteBoxFromDisk('roadmaps');
-    });
-
-    test('init opens box and supports CRUD', () async {
-      final roadmap = createTestRoadmap(id: 'hive-1', goal: 'Hive Test');
-      await repository.saveRoadmap(roadmap);
-      final stored = await repository.loadRoadmap('hive-1');
-      expect(stored.data, isNotNull);
-      expect(stored.data!.goal, 'Hive Test');
-    });
-
-    test('getRoadmapsByStudent works after init', () async {
-      await repository.saveRoadmap(createTestRoadmap(id: 'r1', studentId: 's1'));
-      await repository.saveRoadmap(createTestRoadmap(id: 'r2', studentId: 's1'));
-      await repository.saveRoadmap(createTestRoadmap(id: 'r3', studentId: 's2'));
-      expect((await repository.getRoadmapsByStudent('s1')).data, hasLength(2));
-    });
-
-    test('deleteRoadmap works after init', () async {
-      await repository.saveRoadmap(createTestRoadmap(id: 'd1'));
-      await repository.deleteRoadmap('d1');
-      expect((await repository.loadRoadmap('d1')).data, isNull);
     });
   });
 }

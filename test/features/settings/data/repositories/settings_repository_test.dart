@@ -1,7 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
@@ -48,7 +53,7 @@ class InMemorySettingsRepository implements FakeSettingsRepository {
   Future<Result<SettingsBox>> getSettings() async {
     _ensureInitialized();
     return Result.success(SettingsBox(
-      apiKey: _settings['apiKey'] ?? '',
+      apiKey: '',
       apiBaseUrl: _settings['apiBaseUrl'] ?? 'https://openrouter.ai/api/v1',
       selectedModel: _settings['selectedModel'] ?? '',
       themeMode: _settings['themeMode'] ?? 0,
@@ -117,8 +122,9 @@ class InMemorySettingsRepository implements FakeSettingsRepository {
     required String key,
   }) async {
     _ensureInitialized();
-    _settings['apiKey'] = key;
-    if (service != 'default') {
+    if (service == 'default') {
+      _settings['apiKey'] = key;
+    } else {
       _settings['apiKey_$service'] = key;
     }
     return Result.success(null);
@@ -128,7 +134,7 @@ class InMemorySettingsRepository implements FakeSettingsRepository {
   Future<Result<String?>> getApiKey({required String service}) async {
     _ensureInitialized();
     if (service == 'default') {
-      return Result.success(_settings['apiKey']);
+      return Result.success(_settings['apiKey'] ?? '');
     } else {
       return Result.success(_settings['apiKey_$service']);
     }
@@ -315,7 +321,8 @@ void main() {
         await repo.updateSettings(SettingsUpdate(selectedModel: 'model3', studyRemindersEnabled: false));
         final settingsResult = await repo.getSettings();
         final settings = settingsResult.data!;
-        expect(settings.apiKey, equals('key1'));
+        expect(settings.apiKey, equals(''));
+        expect((await repo.getApiKey(service: 'default')).data, equals('key1'));
         expect(settings.apiBaseUrl, equals('https://url2.com'));
         expect(settings.selectedModel, equals('model3'));
         expect(settings.themeMode, equals(ThemeMode.dark.index));
@@ -368,7 +375,7 @@ void main() {
         await repo.saveProfileData(UserProfile(id: 'prof1', name: 'Profile User'));
 
         final settingsResult = await repo.getSettings();
-        expect(settingsResult.data!.apiKey, equals('sk-settings-key'));
+        expect(settingsResult.data!.apiKey, equals(''));
 
         final profileResult = await repo.getProfileData();
         expect(profileResult.data!.name, equals('Profile User'));
@@ -391,7 +398,8 @@ void main() {
         await repo.clearProfile();
 
         final settingsAfterClearResult = await repo.getSettings();
-        expect(settingsAfterClearResult.data!.apiKey, equals('sk-profile-test'));
+        expect(settingsAfterClearResult.data!.apiKey, equals(''));
+        expect((await repo.getApiKey(service: 'default')).data, equals('sk-profile-test'));
         expect(settingsAfterClearResult.data!.fontSize, equals(20.0));
 
         final result = await repo.getProfileData();
@@ -410,12 +418,12 @@ void main() {
         expect((await repo.getApiKey(service: 'other')).data, isNull);
       });
 
-      test('default key is updated when custom service key is saved', () async {
+      test('custom service key does not overwrite default key', () async {
         final repo = InMemorySettingsRepository();
         await repo.init();
         await repo.saveApiKey(service: 'default', key: 'sk-default');
         await repo.saveApiKey(service: 'custom', key: 'sk-custom');
-        expect((await repo.getApiKey(service: 'default')).data, equals('sk-custom'));
+        expect((await repo.getApiKey(service: 'default')).data, equals('sk-default'));
         expect((await repo.getApiKey(service: 'custom')).data, equals('sk-custom'));
       });
 
@@ -471,11 +479,44 @@ void main() {
         await repo.updateSettings(SettingsUpdate());
         final settingsResult = await repo.getSettings();
         final settings = settingsResult.data!;
-        expect(settings.apiKey, equals('sk-existing'));
+        expect(settings.apiKey, equals(''));
+        expect((await repo.getApiKey(service: 'default')).data, equals('sk-existing'));
         expect(settings.fontSize, equals(18.0));
         expect(settings.themeMode, equals(ThemeMode.dark.index));
       });
     });
 
+  });
+
+  group('SettingsRepository (real Hive)', () {
+    late SettingsRepository repository;
+    late String hivePath;
+
+    setUpAll(() {
+      Hive.registerAdapter(SettingsBoxAdapter());
+      Hive.registerAdapter(UserProfileAdapter());
+      Hive.registerAdapter(AccessibilityPreferencesAdapter());
+    });
+
+    setUp(() async {
+      FlutterSecureStorage.setMockInitialValues({});
+      hivePath = (await Directory.systemTemp.createTemp('settings_repo_test_')).path;
+      Hive.init(hivePath);
+      repository = SettingsRepository();
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await Hive.close();
+      await Directory(hivePath).delete(recursive: true);
+    });
+
+    // The same contract suite the fake group above runs, now against the
+    // production Hive-backed repository, so fake/production drift fails here.
+    sharedSettingsRepositoryTests(
+      createInitialized: () => repository,
+      createUninitialized: () => SettingsRepository(),
+      label: 'SettingsRepository (real Hive)',
+    );
   });
 }

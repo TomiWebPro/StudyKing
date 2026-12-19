@@ -88,11 +88,25 @@ Topic createTestTopic({
 }
 
 void main() {
-  group('TopicRepository', () {
-    late _FakeTopicRepository repository;
+  group('TopicRepository (real Hive)', () {
+    late TopicRepository repository;
 
-    setUp(() {
-      repository = _FakeTopicRepository();
+    setUpAll(() {
+      if (!Hive.isAdapterRegistered(0)) {
+        Hive.registerAdapter(_TestTopicAdapter());
+      }
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('topic_repo_test_');
+      Hive.init(dir.path);
+      repository = TopicRepository();
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk('topics');
     });
 
     group('create', () {
@@ -327,21 +341,20 @@ void main() {
       });
 
       test('surfaces failure when the parent read fails', () async {
-        final parent = createTestTopic(id: 'parent-1', subjectId: 's1', title: 'Parent');
-        await repository.create(parent);
-        repository.failGet = true;
+        final failingRepo = _FakeTopicRepository()..failGet = true;
         final child = createTestTopic(id: 'child-1', title: 'Child');
-        final result = await repository.addParent(child, 'parent-1');
+        final result = await failingRepo.addParent(child, 'parent-1');
         expect(result.isFailure, isTrue);
         expect(result.error, contains('simulated read failure'));
       });
 
       test('surfaces failure when the child write fails', () async {
         final parent = createTestTopic(id: 'parent-1', subjectId: 's1', title: 'Parent');
-        await repository.create(parent);
-        repository.failCreate = true;
+        final failingRepo = _FakeTopicRepository();
+        await failingRepo.create(parent);
+        failingRepo.failCreate = true;
         final child = createTestTopic(id: 'child-1', title: 'Child');
-        final result = await repository.addParent(child, 'parent-1');
+        final result = await failingRepo.addParent(child, 'parent-1');
         expect(result.isFailure, isTrue);
         expect(result.error, contains('simulated write failure'));
       });
@@ -817,7 +830,9 @@ void main() {
     late String hivePath;
 
     setUpAll(() {
-      Hive.registerAdapter(_TestTopicAdapter());
+      if (!Hive.isAdapterRegistered(0)) {
+        Hive.registerAdapter(_TestTopicAdapter());
+      }
     });
 
     setUp(() async {
