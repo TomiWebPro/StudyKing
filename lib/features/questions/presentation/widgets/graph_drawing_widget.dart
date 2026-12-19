@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -42,16 +43,27 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
 
   DrawingTool _currentTool = DrawingTool.freehand;
   Color _currentColor = Colors.black;
+  bool _userPickedColor = false;
   double _currentStrokeWidth = 2.0;
 
   static const List<Color> _presetColors = [
-    Colors.black,
     Colors.red,
     Colors.blue,
     Colors.green,
     Colors.orange,
     Colors.purple,
   ];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The graph canvas paints colorScheme.surface, so the default ink must be
+    // the matching onSurface colour: a fixed black stroke is invisible on the
+    // dark-theme canvas (1.21:1 contrast).
+    if (!_userPickedColor) {
+      _currentColor = Theme.of(context).colorScheme.onSurface;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -202,7 +214,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
             const SizedBox(width: 4),
             _buildToolButton(l10n.toolEraser, DrawingTool.eraser, Icons.auto_fix_high),
             const SizedBox(width: 12),
-            ..._presetColors.map((color) => Padding(
+            ..._swatchColors(Theme.of(context).colorScheme).map((color) => Padding(
               padding: const EdgeInsetsDirectional.only(end: 4),
               child: _buildColorButton(color),
             )),
@@ -261,12 +273,24 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     );
   }
 
+  /// The default ink first, then every preset that stays visible on the
+  /// canvas background (>= 3:1, the WCAG non-text minimum).
+  List<Color> _swatchColors(ColorScheme scheme) {
+    return [
+      scheme.onSurface,
+      ...ColorUtils.contrastingPalette(_presetColors, scheme.surface),
+    ];
+  }
+
   Widget _buildColorButton(Color color) {
     final isSelected = _currentColor == color;
     return Semantics(
       button: true,
       child: GestureDetector(
-        onTap: () => setState(() => _currentColor = color),
+        onTap: () => setState(() {
+          _userPickedColor = true;
+          _currentColor = color;
+        }),
         child: Container(
           width: 24,
           height: 24,
