@@ -94,19 +94,26 @@ class Source extends HiveObject {
   @HiveField(24, defaultValue: '')
   final String topicConfidence;
 
+  /// Which classifier(s) produced [topicId]'s winning votes: `jev`, `llm`,
+  /// `jev+llm`, or empty when no classification produced the topic. Recorded
+  /// next to [topicConfidence] so a stored confidence is never anonymous about
+  /// the classifier that earned it (#3304).
+  @HiveField(25, defaultValue: '')
+  final String topicClassifier;
+
   /// Full multi-topic assignment for this source. [topicId] remains the
   /// primary link for back-compat (first element of [topicIds] when non-empty).
   /// Populated by multi-topic classification (`matchTopicNames` +
   /// `resolveClassifiedTopics`) and by syllabus extraction (all extracted
   /// topics). Empty when no classification has run.
-  @HiveField(25, defaultValue: [])
+  @HiveField(26, defaultValue: [])
   final List<String> topicIds;
 
   /// Syllabus→topic edges: when [type] is `SourceType.syllabus`, the topic ids
   /// extracted from the syllabus content. Mirrors the [topicIds] for syllabus
   /// sources so syllabus→topic links are explicit and queryable without
   /// scanning all topics. Empty for non-syllabus sources.
-  @HiveField(26, defaultValue: [])
+  @HiveField(27, defaultValue: [])
   final List<String> syllabusTopicIds;
 
   Source({
@@ -137,6 +144,7 @@ class Source extends HiveObject {
     this.topicConfidence = '',
     this.topicIds = const [],
     this.syllabusTopicIds = const [],
+    this.topicClassifier = '',
   });
 
   ProcessingStatus get statusEnum => ProcessingStatus.values.firstWhere(
@@ -189,6 +197,7 @@ class Source extends HiveObject {
     'topicConfidence': topicConfidence,
     'topicIds': topicIds,
     'syllabusTopicIds': syllabusTopicIds,
+    'topicClassifier': topicClassifier,
   };
 
   factory Source.fromJson(Map<String, dynamic> json) => Source(
@@ -231,6 +240,7 @@ class Source extends HiveObject {
             ?.map((e) => e as String)
             .toList() ??
         [],
+    topicClassifier: json['topicClassifier'] as String? ?? '',
   );
 
   Source copyWith({
@@ -261,6 +271,7 @@ class Source extends HiveObject {
     String? topicConfidence,
     List<String>? topicIds,
     List<String>? syllabusTopicIds,
+    String? topicClassifier,
   }) {
     return Source(
       id: id ?? this.id,
@@ -290,6 +301,7 @@ class Source extends HiveObject {
       topicConfidence: topicConfidence ?? this.topicConfidence,
       topicIds: topicIds ?? this.topicIds,
       syllabusTopicIds: syllabusTopicIds ?? this.syllabusTopicIds,
+      topicClassifier: topicClassifier ?? this.topicClassifier,
     );
   }
 }

@@ -82,7 +82,7 @@ void main() {
         lessonRepository: repo,
         database: _dummyDatabase(),
       );
-      final lesson = await service.generateLessonFromSource(
+      final result = await service.generateLessonFromSource(
         subjectId: 'sub1',
         topicId: 't1',
         topicTitle: 'T',
@@ -90,6 +90,8 @@ void main() {
         localeName: 'en',
         sourceId: 'src-123',
       );
+      expect(result.isSuccess, isTrue);
+      final lesson = result.data;
       expect(lesson, isNotNull);
       // Behavioral: the persisted lesson carries the originating source id.
       expect(lesson!.sourceId, 'src-123');
@@ -105,12 +107,14 @@ void main() {
         lessonRepository: repo,
         database: _dummyDatabase(),
       );
-      final lesson = await service.generateLesson(
+      final result = await service.generateLesson(
         subjectId: 'sub1',
         topicId: 't1',
         topicTitle: 'T',
         localeName: 'en',
       );
+      expect(result.isSuccess, isTrue);
+      final lesson = result.data;
       expect(lesson, isNotNull);
       expect(lesson!.sourceId, isEmpty);
       expect(repo.lastSourceId, isEmpty);
@@ -124,13 +128,15 @@ void main() {
         lessonRepository: repo,
         database: _dummyDatabase(),
       );
-      final lesson = await service.generateLesson(
+      final result = await service.generateLesson(
         subjectId: 'sub1',
         topicId: 't1',
         topicTitle: 'T',
         localeName: 'en',
         sourceId: 'src-9',
       );
+      expect(result.isSuccess, isTrue);
+      final lesson = result.data;
       expect(lesson!.sourceId, 'src-9');
       expect(repo.lastSourceId, 'src-9');
     });

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -10,6 +11,7 @@ import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/providers/app_providers.dart'
@@ -57,6 +59,16 @@ class TutorScreen extends ConsumerStatefulWidget {
   /// question.
   final String? initialPrompt;
 
+  /// Optional id of the practice question the student was stuck on, carried
+  /// from the launching screen via `TutorArgs.contextQuestionId` so the
+  /// session can be correlated with that question (#2073).
+  final String? contextQuestionId;
+
+  /// Optional id of an already-opened lesson the session should reuse, so
+  /// the tutor does not create a duplicate lesson and the recap lands under
+  /// the id the lesson detail screen reads (#1853).
+  final String? lessonId;
+
   const TutorScreen({
     super.key,
     required this.topicId,
@@ -66,6 +78,8 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.tutorService,
     this.scheduledSessionId,
     this.initialPrompt,
+    this.contextQuestionId,
+    this.lessonId,
   });
 
   @override
@@ -87,7 +101,22 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   bool _showSlides = false;
   bool _isSending = false;
   bool _initError = false;
+
+  /// Set when the student leaves during startup: a `startLesson` that is
+  /// still in flight must cancel the session it persists instead of
+  /// orphaning it as `inProgress` (#1449).
+  bool _cancelRequested = false;
+
+  /// Set once the lesson has been saved: the ended lesson must stay inert
+  /// (no further turns, voice, image or drawing) so nothing after the save
+  /// is silently dropped (#1455).
+  bool _lessonEnded = false;
   String? _retryMessage;
+
+  /// Message ids already rated via thumbs feedback in this lesson; repeat
+  /// taps are ignored so each message stores exactly one feedback row
+  /// (#1749).
+  final Set<String> _ratedMessageIds = {};
 
   /// Screen-level message list that mirrors the manager history plus a
   /// streaming tutor placeholder, so replies render progressively while the
@@ -104,6 +133,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   @override
   bool get wantKeepAlive => true;
+
+  /// The lesson length used by the countdown, progress bar and closing
+  /// timer. Non-positive durations (unvalidated route args or a planner
+  /// that persisted zero/negative minutes, #2047) are normalised to the
+  /// default once, matching [TutorService.startLesson] (#2563).
+  int get _plannedDurationMinutes =>
+      widget.durationMinutes > 0
+          ? widget.durationMinutes
+          : Timeouts.defaultLessonDurationMinutes;
 
   @override
   void initState() {
@@ -123,8 +161,23 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       _tutorService = ref.read(tutorServiceProvider);
     }
 
-    final studentId =
-        ref.read(studentIdServiceProvider).getStudentId().data ?? '';
+    // Resolve the identity once before building the agent or checking
+    // prerequisites: the id namespaces every memory key of `llmAgentProvider`
+    // and the prerequisite check needs real mastery data, so a failed read
+    // must never silently run the tutor identity-less (#2465).
+    var studentId = '';
+    try {
+      studentId = await ref.requireStudentId();
+    } catch (e) {
+      _logger.w('Failed to read student id', e);
+    }
+    if (studentId.isEmpty) {
+      _logger.w(
+        'Student id unavailable; skipping tutor agent and prerequisite check',
+      );
+      if (mounted) setState(() => _initError = true);
+      return;
+    }
     final agent = ref.read(llmAgentProvider(studentId));
     _tutorService.llmAgent = agent;
 
@@ -156,26 +209,80 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   Future<void> _startLesson() async {
     try {
-      final studentId = ref.read(studentIdValueProvider);
+      // Retry after an init/greeting failure: a manager from the failed
+      // attempt is still assigned and its TutorSession is still
+      // `inProgress` in storage. Cancel it before starting a new lesson so
+      // retry does not orphan the first session (#1011). TutorService also
+      // cleans up a stale manager in startLesson as a safeguard. A failed
+      // cancel keeps the old state (and the screen) so it can be retried
+      // instead of silently orphaning the session (#1583, #2398).
+      if (_manager != null) {
+        final cancelResult = await _tutorService.cancelActiveSession();
+        if (!mounted) return;
+        if (cancelResult.isFailure) {
+          _showCancelSessionFailure(cancelResult, onRetry: _startLesson);
+          return;
+        }
+        _timer?.cancel();
+        _cancelClosingGraceTimer();
+        if (!mounted) return;
+        setState(() {
+          _manager = null;
+          _isInitialized = false;
+          _displayMessages = [];
+          _elapsedMinutes = 0;
+          _lessonPlan = null;
+          // Clean retry state: a leftover retry banner or slides view from
+          // the failed attempt must not survive into the new lesson (#1748).
+          _retryMessage = null;
+          _showSlides = false;
+          _ratedMessageIds.clear();
+        });
+      }
       final l10n = AppLocalizations.of(context)!;
-      final manager = await _tutorService.startLesson(
+      // The first action on a fresh launch must be attributed to the real
+      // student id, never '' (#765).
+      final studentId = await ref.requireStudentId();
+      final startResult = await _tutorService.startLesson(
         studentId: studentId,
         subjectId: widget.subjectId,
         topicId: widget.topicId,
         topicTitle: widget.topicTitle,
         durationMinutes: widget.durationMinutes,
         scheduledSessionId: widget.scheduledSessionId,
+        openedLessonId: widget.lessonId,
         localeName: l10n.localeName,
       );
 
-      if (!mounted) return;
+      if (!mounted || _cancelRequested) {
+        // The route was left (Cancel/back) while startLesson was still in
+        // flight: cancel the session it just persisted instead of leaving it
+        // `inProgress`. Scoped to this session id so a newer lesson started
+        // in the meantime is never cancelled (#1449). The leaving handler
+        // already popped the route, so do not pop again here.
+        final startedManager = startResult.data;
+        if (startedManager != null) {
+          await _tutorService.cancelActiveSession(
+            sessionId: startedManager.sessionId,
+          );
+        }
+        return;
+      }
+      if (startResult.isFailure) {
+        _logger.w('Failed to start tutor lesson: ${startResult.error}');
+        setState(() {
+          _initError = true;
+        });
+        return;
+      }
+      final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
         setState(() => _elapsedMinutes++);
-        if (_elapsedMinutes >= widget.durationMinutes && _manager != null) {
+        if (_elapsedMinutes >= _plannedDurationMinutes && _manager != null) {
           _manager!.transitionToClosing();
           _startClosingGraceTimer();
         }
@@ -191,6 +298,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _displayMessages = List.of(manager.messages);
           _isInitialized = true;
           _initError = false;
+          // Start every lesson with a clean retry/slides state (#1748).
+          _retryMessage = null;
+          _showSlides = false;
+          _ratedMessageIds.clear();
         });
 
         _sendInitialGreeting();
@@ -203,6 +314,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         });
       }
     }
+  }
+
+  /// Cancel pressed on the startup loading screen: mark the in-flight start
+  /// so it is cancelled when it resolves, then leave the route (#1449).
+  void _cancelStartup() {
+    _cancelRequested = true;
+    Navigator.of(context).pop();
   }
 
   Future<void> _sendInitialGreeting() async {
@@ -256,7 +374,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     // the practice screen "Ask Tutor" button), deliver it as the first user
     // message so the tutor explains the question instead of asking the student
     // to re-describe it.
-    if (mounted && widget.initialPrompt != null && _manager != null) {
+    if (mounted &&
+        !_initError &&
+        widget.initialPrompt != null &&
+        _manager != null) {
       await _sendText(widget.initialPrompt!);
     }
   }
@@ -272,7 +393,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   Future<void> _sendMessage() async {
     final text = _textController.text.trim();
-    if (text.isEmpty || _isSending || _manager == null) return;
+    if (text.isEmpty || _isSending || _manager == null || _lessonEnded) return;
     _textController.clear();
     _retryMessage = null;
     await _sendText(text);
@@ -280,15 +401,28 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   Future<void> _retryLastMessage() async {
     final text = _retryMessage;
-    if (text == null || text.isEmpty || _isSending || _manager == null) return;
+    if (text == null ||
+        text.isEmpty ||
+        _isSending ||
+        _manager == null ||
+        _lessonEnded) {
+      return;
+    }
     _retryMessage = null;
-    await _sendText(text);
+    // The failed turn already persisted this message and graded any exercise
+    // answer; the manager keys the retry to that unfinished turn (#2251).
+    await _sendText(text, isRetry: true);
   }
 
-  Future<void> _sendText(String text) async {
+  /// Sends [text] through the tutor.
+  ///
+  /// [isRetry] is display-only: a retried message is already in the manager
+  /// history, so it must not be rendered twice. The manager keys the retry
+  /// idempotence to the unfinished turn itself (#2251).
+  Future<void> _sendText(String text, {bool isRetry = false}) async {
     setState(() => _isSending = true);
     final buffer = StringBuffer();
-    _beginStreamingExchange(studentContent: text);
+    _beginStreamingExchange(studentContent: isRetry ? null : text);
     setState(() {});
     _scrollToBottom();
     try {
@@ -408,7 +542,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _pickImage() async {
-    if (_manager == null || _isSending) return;
+    if (_manager == null || _isSending || _lessonEnded) return;
 
     final l10n = AppLocalizations.of(context)!;
     final source = await showDialog<ImageSource>(
@@ -442,7 +576,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
     setState(() => _isSending = true);
 
-    final bytes = await pickedFile.readAsBytes();
+    Uint8List bytes;
+    try {
+      bytes = await pickedFile.readAsBytes();
+    } catch (e) {
+      // The picked temp file can already be cleaned up or unreadable; without
+      // this the composer would stay in the sending state with no error
+      // shown and no way back (#1454).
+      _logger.w('Failed to read picked image', e);
+      if (mounted) setState(() => _isSending = false);
+      return;
+    }
     // The byte read is file I/O and can outlive a route pop
     // (back → confirm exit); guard the post-await UI mutation
     // like the other async paths do.
@@ -482,7 +626,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _openDrawingCanvas() async {
-    if (_manager == null || _isSending) return;
+    if (_manager == null || _isSending || _lessonEnded) return;
 
     final l10n = AppLocalizations.of(context)!;
     final result = await showDialog<CanvasSubmitResult>(
@@ -517,7 +661,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         }
       } else if (result.imageData != null) {
         final base64Drawing = base64Encode(result.imageData!);
-        await for (final chunk in _manager!.processImage(base64Drawing)) {
+        await for (final chunk in _manager!
+            .processImage(base64Drawing, mediaType: 'image/png')) {
           if (!mounted) return;
           buffer.write(chunk);
           _updateStreamingMessage(buffer);
@@ -562,11 +707,28 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             child: Text(l10n.cancel),
           ),
           FilledButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              _manager!.clearMessages();
-              _displayMessages = List.of(_manager!.messages);
-              setState(() {});
+              // Clear the persisted transcript too, not just memory: a
+              // "cleared" conversation must not come back from Hive (#2190).
+              final clearResult = await _manager!.clearMessages();
+              if (!mounted) return;
+              if (clearResult.isFailure) {
+                _logger.w(
+                  'Failed to clear the conversation: ${clearResult.error}',
+                );
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      l10n.failedToDeleteSession(clearResult.error ?? ''),
+                    ),
+                  ),
+                );
+                return;
+              }
+              setState(() {
+                _displayMessages = List.of(_manager!.messages);
+              });
             },
             child: Text(l10n.clearConversation),
           ),
@@ -576,7 +738,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   void _showEndLessonConfirmation() {
-    if (_manager == null) return;
+    if (_manager == null || _lessonEnded) return;
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
@@ -601,9 +763,19 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _handleBackNavigation() async {
+    if (_lessonEnded) {
+      // The lesson is already saved; back just leaves the ended screen.
+      Navigator.of(context).pop();
+      return;
+    }
     if (_manager == null) {
+      // A start may still be in flight (Cancel/back during startup); mark it
+      // so _startLesson cancels the session it persists instead of
+      // orphaning it as `inProgress` (#1449).
+      _cancelRequested = true;
       if (_initError) {
-        await _tutorService.cancelActiveSession();
+        await _cancelAfterInitErrorAndExit();
+        return;
       }
       if (!mounted) return;
       Navigator.of(context).pop();
@@ -633,45 +805,145 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     );
     if (result == 'cancel' || result == null) return;
     if (result == 'discard') {
-      _cancelClosingGraceTimer();
-      await _tutorService.cancelActiveSession();
-      _manager = null;
-      if (mounted) Navigator.of(context).pop();
+      await _discardAndExit();
       return;
     }
     if (result == 'save') {
-      await _endLessonInternal();
-      if (mounted) Navigator.of(context).pop();
+      // Only pop once the lesson actually persisted; on failure stay on
+      // the screen with a retryable error instead of claiming "saved".
+      await _tryEndLesson(() {
+        if (mounted) Navigator.of(context).pop();
+      });
     }
+  }
+
+  /// Discards the active lesson and leaves the screen, but only once the
+  /// cancelled status actually persisted. A failed cancel keeps the screen
+  /// (and the tutor state) so the student can retry instead of leaving an
+  /// orphaned `inProgress` session behind (#1583, #2398).
+  Future<void> _discardAndExit() async {
+    _cancelClosingGraceTimer();
+    final cancelResult = await _tutorService.cancelActiveSession();
+    if (!mounted) return;
+    if (cancelResult.isFailure) {
+      _showCancelSessionFailure(cancelResult, onRetry: _discardAndExit);
+      return;
+    }
+    _manager = null;
+    Navigator.of(context).pop();
+  }
+
+  /// Leaves the error state after a failed init, cancelling the in-progress
+  /// session first. A failed cancel keeps the screen so it can be retried
+  /// (#1583, #2398).
+  Future<void> _cancelAfterInitErrorAndExit() async {
+    final cancelResult = await _tutorService.cancelActiveSession();
+    if (!mounted) return;
+    if (cancelResult.isFailure) {
+      _showCancelSessionFailure(
+        cancelResult,
+        onRetry: _cancelAfterInitErrorAndExit,
+      );
+      return;
+    }
+    Navigator.of(context).pop();
+  }
+
+  /// Surfaces a failed [TutorService.cancelActiveSession] with a retry
+  /// action. The service keeps the tutor state on failure, so retrying the
+  /// same operation is safe and the only way to avoid an orphaned session.
+  void _showCancelSessionFailure(
+    Result<void> result, {
+    required Future<void> Function() onRetry,
+  }) {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    _logger.w('Failed to cancel the active tutor session: ${result.error}');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.failedToSaveSession(result.error ?? '')),
+        action: SnackBarAction(
+          label: l10n.retry,
+          onPressed: () => unawaited(onRetry()),
+        ),
+      ),
+    );
   }
 
   Future<void> _endLesson() async {
-    await _endLessonInternal();
-    if (!mounted) return;
-    _showSummaryDialog();
+    await _tryEndLesson(() {
+      if (mounted) _showSummaryDialog();
+    });
   }
 
-  Future<String> _endLessonInternal() async {
-    if (_manager == null) return '';
-    _cancelClosingGraceTimer();
-    final summaryResult = await _manager!.generateSummary();
-    if (summaryResult.isFailure) {
-      _logger.w('Failed to generate summary: ${summaryResult.error}');
+  /// Ends the lesson and runs [onEnded] only when the final save succeeded.
+  /// A failed save is surfaced with a retry action and the "saved" summary
+  /// (or the exit pop) is withheld (#1008).
+  Future<void> _tryEndLesson(FutureOr<void> Function() onEnded) async {
+    final result = await _endLessonInternal();
+    if (!mounted) return;
+    if (result.isFailure) {
+      _showEndLessonSaveFailure(
+        result,
+        onRetry: () => _tryEndLesson(onEnded),
+      );
+      return;
     }
-    final summary = summaryResult.data ?? '';
-    await _tutorService.endLesson();
+    // The lesson is saved: from here on nothing may start another turn, so
+    // the ended screen cannot talk to a completed manager (#1455).
+    setState(() => _lessonEnded = true);
+    await onEnded();
+  }
+
+  void _showEndLessonSaveFailure(
+    Result<void> result, {
+    required Future<void> Function() onRetry,
+  }) {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    _logger.w('Failed to save ended lesson: ${result.error}');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.failedToSaveSession(result.error ?? '')),
+        action: SnackBarAction(
+          label: l10n.retry,
+          onPressed: () => unawaited(onRetry()),
+        ),
+      ),
+    );
+  }
+
+  Future<Result<void>> _endLessonInternal() async {
+    if (_manager == null) return Result.success(null);
+    _cancelClosingGraceTimer();
+    // TutorService.endLesson already generates and stores the session
+    // summary and lesson recap; generating another summary here would be a
+    // duplicate LLM call whose text no caller displays. Its Result is
+    // honoured: only a successful save counts as "saved" (#1008).
+    final result = await _tutorService.endLesson();
+    if (result.isFailure) {
+      // Keep `_timer`/`_manager` alive so the student can retry the save
+      // from the error snackbar instead of losing the lesson.
+      return result;
+    }
     _timer?.cancel();
-    return summary;
+    return result;
   }
 
   void _startClosingGraceTimer() {
-    _closingTimer?.cancel();
+    // Idempotent: the periodic timer calls this every minute once the
+    // duration has elapsed, so re-arming here would cancel the pending
+    // grace timer each tick and it could never fire.
+    if (_closingTimer != null) return;
     _closingTimer = Timer(const Duration(minutes: 3), () {
+      _closingTimer = null;
       if (!mounted || _manager == null) return;
       _logger.i('Closing grace period expired, auto-ending lesson');
-      _endLessonInternal().then((_) {
-        if (mounted) _showSummaryDialog();
-      });
+      unawaited(
+        _tryEndLesson(() {
+          if (mounted) _showSummaryDialog();
+        }),
+      );
     });
   }
 
@@ -689,6 +961,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       arguments: FocusTimerScreenArgs(
         preselectedSubjectId: widget.subjectId,
         preselectedTopicId: widget.topicId,
+        preselectedTopicTitle: widget.topicTitle,
       ),
     );
   }
@@ -714,6 +987,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
     showDialog(
       context: context,
+      // Done (or back navigation) is the only way out: dismissing the
+      // summary with a barrier tap used to leave the ended lesson
+      // interactive, silently dropping later turns (#1455).
+      barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.lessonComplete),
         content: SingleChildScrollView(
@@ -866,12 +1143,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   Widget build(BuildContext context) {
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
-    final remaining = widget.durationMinutes - _elapsedMinutes;
+    final remaining = _plannedDurationMinutes - _elapsedMinutes;
     final isEnding = remaining <= 0;
     final voiceController = ref.watch(voiceServiceProvider);
 
     return PopScope(
-      canPop: !_isInitialized,
+      // Always route back through the screen: during startup this lets
+      // _handleBackNavigation cancel an in-flight startLesson instead of
+      // popping the route and orphaning the persisted session (#1449).
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         _handleBackNavigation();
@@ -905,7 +1185,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
               AppBarAction(
                 Icons.stop_circle_outlined,
                 l10n.endLesson,
-                _showEndLessonConfirmation,
+                _lessonEnded ? null : _showEndLessonConfirmation,
               ),
               AppBarAction(
                 Icons.refresh,
@@ -927,7 +1207,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                     children: [
                       LessonProgressBar(
                         elapsedMinutes: _elapsedMinutes,
-                        plannedDurationMinutes: widget.durationMinutes,
+                        plannedDurationMinutes: _plannedDurationMinutes,
                         exerciseCount: _manager!.exerciseCount,
                         correctCount: _manager!.correctCount,
                         topicTitle: widget.topicTitle,
@@ -952,7 +1232,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                                   ref.watch(settingsProvider).reduceMotion ||
                                       MediaQuery.disableAnimationsOf(context),
                                 ))
-                        : const TutorLoading(),
+                        : TutorLoading(onCancel: _cancelStartup),
                   ),
                 if (isEnding && _isInitialized && _manager != null)
                   _buildTimeEndedBanner(l10n),
@@ -997,7 +1277,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                   ConversationInput(
                     controller: _textController,
                     focusNode: _inputFocusNode,
-                    isEnabled: _isInitialized,
+                    isEnabled: _isInitialized && !_lessonEnded,
                     isLoading: _isSending,
                     hintText: ResponsiveUtils.breakpointOf(context).isXs
                         ? l10n.tutorComposerHintShort
@@ -1012,7 +1292,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                           child: VoiceBar(
                             controller: voiceController,
                             onTranscriptionSubmitted: _onTranscriptionSubmitted,
-                            isEnabled: _isInitialized && !_isSending,
+                            isEnabled: _isInitialized && !_isSending && !_lessonEnded,
                             reduceMotion:
                                 ref.watch(settingsProvider).reduceMotion ||
                                 MediaQuery.disableAnimationsOf(context),
@@ -1020,14 +1300,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                         ),
                         IconButton(
                           icon: const Icon(Icons.image_outlined),
-                          onPressed: _isInitialized && !_isSending
+                          onPressed: _isInitialized && !_isSending && !_lessonEnded
                               ? _pickImage
                               : null,
                           tooltip: l10n.captureImage,
                         ),
                         IconButton(
                           icon: const Icon(Icons.draw_outlined),
-                          onPressed: _isInitialized && !_isSending
+                          onPressed: _isInitialized && !_isSending && !_lessonEnded
                               ? _openDrawingCanvas
                               : null,
                           tooltip: l10n.openDrawingCanvas,
@@ -1198,6 +1478,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   ) async {
     final manager = _manager;
     if (manager == null || message.id.isEmpty) return;
+    // One rating per message: ignore repeat taps (including a rapid
+    // double-tap while the first submit is still in flight, since the id
+    // is recorded synchronously before the await) (#1749).
+    if (_ratedMessageIds.contains(message.id)) return;
+    _ratedMessageIds.add(message.id);
     final l10n = AppLocalizations.of(context);
     try {
       final repo = ref.read(lessonFeedbackRepositoryProvider);
@@ -1207,17 +1492,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         messageId: message.id,
         sentiment: sentiment.name,
       );
-      if (result.isFailure && mounted && l10n != null) {
-        _logger.w('Failed to submit message feedback: ${result.error}');
-      } else if (mounted && l10n != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.feedbackThanks),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+      if (result.isFailure) {
+        // Not rated after all: allow the student to try again.
+        _ratedMessageIds.remove(message.id);
+        if (mounted && l10n != null) {
+          _logger.w('Failed to submit message feedback: ${result.error}');
+        }
+      } else if (mounted) {
+        // Rebuild so the thumbs callbacks for this message null out.
+        setState(() {});
+        if (l10n != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.feedbackThanks),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
       }
     } catch (e) {
+      _ratedMessageIds.remove(message.id);
       _logger.w('Unexpected error submitting message feedback', e);
     }
   }
@@ -1259,10 +1553,16 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                       .read(voiceServiceProvider)
                       .speak(msg.content, localeName: l10n.localeName)
                 : null,
-            onThumbsUp: isTutor && !msg.isStreaming
+            onThumbsUp:
+                isTutor &&
+                    !msg.isStreaming &&
+                    !_ratedMessageIds.contains(msg.id)
                 ? () => _submitMessageFeedback(msg, FeedbackSentiment.positive)
                 : null,
-            onThumbsDown: isTutor && !msg.isStreaming
+            onThumbsDown:
+                isTutor &&
+                    !msg.isStreaming &&
+                    !_ratedMessageIds.contains(msg.id)
                 ? () => _submitMessageFeedback(msg, FeedbackSentiment.negative)
                 : null,
           );
@@ -1392,7 +1692,11 @@ class TutorEmptyConversation extends StatelessWidget {
 }
 
 class TutorLoading extends StatelessWidget {
-  const TutorLoading({super.key});
+  const TutorLoading({super.key, this.onCancel});
+
+  /// Called when the student taps Cancel. Defaults to popping the route;
+  /// TutorScreen passes a handler that also cancels an in-flight start (#1449).
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -1404,7 +1708,7 @@ class TutorLoading extends StatelessWidget {
           const LoadingScreen(),
           const SizedBox(height: 32),
           OutlinedButton.icon(
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: onCancel ?? () => Navigator.of(context).pop(),
             icon: const Icon(Icons.close),
             label: Text(l10n.cancel),
           ),

@@ -448,7 +448,7 @@ class _RecordingLessonAgentService extends LessonAgentService {
         );
 
   @override
-  Future<Lesson?> generateLessonFromSource({
+  Future<Result<Lesson>> generateLessonFromSource({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -460,7 +460,10 @@ class _RecordingLessonAgentService extends LessonAgentService {
   }) async {
     capturedSourceId = sourceId;
     capturedSubjectId = subjectId;
-    return lessonToReturn;
+    final lesson = lessonToReturn;
+    return lesson == null
+        ? Result.failure('simulated lesson generation failure')
+        : Result.success(lesson);
   }
 }
 
@@ -496,29 +499,36 @@ ContentPipeline _buildPipeline({
 
 void main() {
   group('ContentPipeline.matchTopicNames (pure multi-topic matcher)', () {
-    test('returns all matches for a JSON array response', () {
+    test('matches every candidate named as a whole token', () {
       final matched = ContentPipeline.matchTopicNames(
-        '["Algebra", "Geometry"]',
+        'algebra, GEOMETRY',
         ['Algebra', 'Geometry', 'Calculus'],
       );
       // Behavioral: single-topic-only would return just the first; multi returns both.
       expect(matched, ['Algebra', 'Geometry']);
     });
 
-    test('matches comma list with normalized casing', () {
-      final matched = ContentPipeline.matchTopicNames(
-        'algebra, GEOMETRY',
-        ['Algebra', 'Geometry'],
-      );
-      expect(matched, ['Algebra', 'Geometry']);
-    });
-
-    test('matches substring either direction and dedupes', () {
+    test('matches a candidate inside a longer answer on token boundaries', () {
       final matched = ContentPipeline.matchTopicNames(
         'Advanced Algebra topics',
         ['Algebra', 'Geometry'],
       );
       expect(matched, ['Algebra']);
+    });
+
+    test('never matches fragments inside unrelated words', () {
+      // Behavioral: the banned bidirectional substring match would return
+      // 'Art' for 'Arthropods' and 'Algebra' for 'Algebraic geometry'.
+      expect(ContentPipeline.matchTopicNames('Arthropods', ['Art']), isEmpty);
+      expect(ContentPipeline.matchTopicNames('Algebraic geometry', ['Algebra']),
+          isEmpty);
+    });
+
+    test('does not match a candidate longer than the answer', () {
+      expect(
+        ContentPipeline.matchTopicNames('Algebra', ['Advanced Algebra']),
+        isEmpty,
+      );
     });
 
     test('returns empty when nothing matches', () {
@@ -548,6 +558,19 @@ void main() {
       expect(ContentPipeline.matchSubjectId('cooking recipes', [Subject(id: 'p', name: 'Physics')]),
           isEmpty);
     });
+
+    test('never matches fragments inside unrelated words', () {
+      // Behavioral: the banned substring match would return 'art' for
+      // 'Arthropods' and 'ai' for 'said'.
+      expect(
+        ContentPipeline.matchSubjectId('Arthropods notes', [Subject(id: 'art', name: 'Art')]),
+        isEmpty,
+      );
+      expect(
+        ContentPipeline.matchSubjectId('he said nothing', [Subject(id: 'ai', name: 'AI')]),
+        isEmpty,
+      );
+    });
   });
 
   group('ContentPipeline.detectSubject', () {
@@ -574,7 +597,16 @@ void main() {
     });
 
     test('falls back to LLM when keyword misses', () async {
-      final llm = _ScriptLlmService(['Chemistry']);
+      // Structured choice answer over criteria {s0: Chemistry, s1: Physics,
+      // unsure}: the model picks a candidate key, never a prose name.
+      final llm = _ScriptLlmService([
+        jsonEncode({
+          'type': 'choice',
+          'choice': 's0',
+          'confidence': 0.9,
+          'probabilities': {'s0': 0.9, 's1': 0.05, 'unsure': 0.05},
+        }),
+      ]);
       final pipeline = _buildPipeline(
         llm: llm,
         sources: _FakeSourceRepository(),
@@ -910,16 +942,6 @@ void main() {
       );
     }
 
-    test('matchTopicNames falls back to split parsing on invalid JSON array', () {
-      // Invalid JSON (trailing comma / unterminated) must not lose the
-      // topics: the catch falls back to delimiter splitting.
-      final matched = ContentPipeline.matchTopicNames(
-        '[Algebra, Geometry',
-        ['Algebra', 'Geometry'],
-      );
-      expect(matched, ['Algebra', 'Geometry']);
-    });
-
     test('detectSubject fails cleanly on keyword miss with no model', () async {
       final pipeline = pipelineWith(
         subjects: _FakeSubjectRepository([Subject(id: 'phys', name: 'Physics')]),
@@ -1033,28 +1055,6 @@ void main() {
         subjectId: 's1',
       );
       expect(topics.created, hasLength(1));
-      expect(ids, isEmpty);
-    });
-
-    test('classifyTopics returns empty when the LLM call fails', () async {
-      final pipeline = pipelineWith(llm: _FailingLlmService());
-      final ids = await pipeline.classifyTopics(
-        'algebra content',
-        const ['Algebra'],
-        'm',
-        's1',
-      );
-      expect(ids, isEmpty);
-    });
-
-    test('classifyTopics returns empty when the LLM call throws', () async {
-      final pipeline = pipelineWith(llm: _ThrowingLlmService());
-      final ids = await pipeline.classifyTopics(
-        'algebra content',
-        const ['Algebra'],
-        'm',
-        's1',
-      );
       expect(ids, isEmpty);
     });
 

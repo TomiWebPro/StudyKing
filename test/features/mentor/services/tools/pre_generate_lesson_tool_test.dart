@@ -55,7 +55,7 @@ class FakeLessonAgentServicePrep extends LessonAgentService {
         );
 
   @override
-  Future<Lesson?> generateLesson({
+  Future<Result<Lesson>> generateLesson({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -75,17 +75,19 @@ class FakeLessonAgentServicePrep extends LessonAgentService {
       outputTokens: 500,
       taskType: lastTaskType,
     );
-    if (onGenerateLesson != null) {
-      return onGenerateLesson!(
-        subjectId: subjectId,
-        topicId: topicId,
-        topicTitle: topicTitle,
-        localeName: localeName,
-        feature: feature,
-        taskType: taskType,
-      );
-    }
-    return null;
+    final lesson = onGenerateLesson != null
+        ? await onGenerateLesson!(
+            subjectId: subjectId,
+            topicId: topicId,
+            topicTitle: topicTitle,
+            localeName: localeName,
+            feature: feature,
+            taskType: taskType,
+          )
+        : null;
+    return lesson == null
+        ? Result.failure('Failed to generate lesson')
+        : Result.success(lesson);
   }
 }
 
@@ -164,10 +166,14 @@ void main() {
 
       test('estimated tokens are positive', () {
         final tool = PreGenerateLessonTool(lessonAgentService: fakeService);
-        expect(tool.estimatedInputTokens, greaterThan(0));
-        expect(tool.estimatedOutputTokens, greaterThan(0));
-        expect(tool.estimatedTotalTokens,
-            equals(tool.estimatedInputTokens + tool.estimatedOutputTokens));
+        final estimate = tool.estimateTokens({
+          'subjectId': 'math',
+          'topicId': 'fractions',
+          'topicTitle': 'Fractions',
+        });
+        expect(estimate.input, greaterThan(0));
+        expect(estimate.output, greaterThan(0));
+        expect(estimate.total, equals(estimate.input + estimate.output));
       });
 
       test('cpuClass is heavy and needsNetwork is true', () {
@@ -473,7 +479,7 @@ void main() {
         expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isTrue);
       });
 
-      test('completes task even when generation returns null', () async {
+      test('does not complete the task when generation fails (#2743)', () async {
         final tm = LlmTaskManager();
         final tool = PreGenerateLessonTool(
           lessonAgentService: fakeService,
@@ -485,7 +491,55 @@ void main() {
           'topicTitle': 'Algebra Basics',
         });
 
-        expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isTrue);
+        expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isFalse);
+        expect(tm.tasks.any((t) => t.status == LlmTaskStatus.failed), isTrue);
+      });
+
+      test('books the actual LLM usage, not the pre-run estimate', () async {
+        final tm = LlmTaskManager();
+        fakeService.onGenerateLesson =
+            ({
+              required String subjectId,
+              required String topicId,
+              required String topicTitle,
+              String localeName = 'en',
+              String feature = 'lesson_agent',
+              String? taskType,
+            }) async {
+          final child = tm.createTask(
+            feature: 'llm_call',
+            modelId: 'lesson_generation',
+          );
+          tm.startTask(child);
+          tm.completeTaskWithTokenSplit(
+            child,
+            tokensUsed: 321,
+            inputTokens: 200,
+            outputTokens: 121,
+          );
+          return _buildTestLesson(
+            subjectId: subjectId,
+            topicId: topicId,
+            topicTitle: topicTitle,
+          );
+        };
+
+        final tool = PreGenerateLessonTool(
+          lessonAgentService: fakeService,
+          taskManager: tm,
+        );
+        final result = await tool.execute({
+          'subjectId': 'subj-1',
+          'topicId': 'topic-1',
+          'topicTitle': 'Algebra Basics',
+        });
+
+        expect(result['success'], isTrue);
+        final task = tm.tasks.singleWhere((t) => t.feature == 'lesson_prep');
+        expect(task.status, LlmTaskStatus.done);
+        expect(task.tokensUsed, 321);
+        expect(task.inputTokens, 200);
+        expect(task.outputTokens, 121);
       });
     });
 

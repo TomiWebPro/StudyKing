@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -62,11 +64,28 @@ class _FailingLlmService extends LlmService {
       Result.failure('llm down');
 }
 
+
+/// A valid structured-choice answer over {t0..tN-1, unsure}: the model picks
+/// the candidate key at [index], never a prose topic name.
+String _topicChoice(int index, int topicCount) {
+  final keys = [for (var i = 0; i < topicCount; i++) 't$i', 'unsure'];
+  const best = 0.5;
+  final rest = (1 - best) / (keys.length - 1);
+  return jsonEncode({
+    'type': 'choice',
+    'choice': 't$index',
+    'confidence': best,
+    'probabilities': {
+      for (final key in keys) key: key == 't$index' ? best : rest,
+    },
+  });
+}
+
 void main() {
   group('ChunkedContentProcessor.classifyChunksMulti', () {
     test('links all topics with chunk support (multi-topic, not winner-only)', () async {
       final processor = ChunkedContentProcessor(
-        llmService: _SequenceLlmService(['Algebra', 'Geometry', 'Algebra']),
+        llmService: _SequenceLlmService([_topicChoice(0, 2), _topicChoice(1, 2), _topicChoice(0, 2)]),
         localeName: 'en',
         retryInitialDelay: Duration.zero,
       );
@@ -89,9 +108,9 @@ void main() {
       expect(result.confidences['Geometry']!, closeTo(1 / 3, 0.001));
     });
 
-    test('canonicalizes casing variants to possibleTopics', () async {
+    test('resolves answers to canonical possibleTopics titles', () async {
       final processor = ChunkedContentProcessor(
-        llmService: _SequenceLlmService(['  ALGEBRA ', 'geometry']),
+        llmService: _SequenceLlmService([_topicChoice(0, 2), _topicChoice(1, 2)]),
         localeName: 'en',
         retryInitialDelay: Duration.zero,
       );
@@ -109,7 +128,7 @@ void main() {
 
     test('caps at maxTopics', () async {
       final processor = ChunkedContentProcessor(
-        llmService: _SequenceLlmService(['A', 'B', 'C', 'D']),
+        llmService: _SequenceLlmService([for (var i = 0; i < 4; i++) _topicChoice(i, 4)]),
         localeName: 'en',
         retryInitialDelay: Duration.zero,
       );

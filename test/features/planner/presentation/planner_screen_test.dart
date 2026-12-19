@@ -16,6 +16,7 @@ import 'package:studyking/features/planner/data/models/plan_adherence_model.dart
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -138,11 +139,15 @@ class _FakeMasteryGraphRepository extends MasteryGraphRepository {
 }
 
 class _FakeTopicRepository extends TopicRepository {
+  final Map<String, Topic> _topics = {};
+
+  void addTopic(Topic topic) => _topics[topic.id] = topic;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<Topic?>> get(String id) async => Result.success(null);
+  Future<Result<Topic?>> get(String id) async => Result.success(_topics[id]);
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
@@ -269,6 +274,34 @@ class _FakePendingActionRepository extends PendingActionRepository {
     if (action != null) {
       _storage[id] = action.copyWith(status: 'completed');
     }
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> markExecuting(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'executing');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> markPending(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'pending');
     return Result.success(null);
   }
 
@@ -415,6 +448,9 @@ Widget _buildTestApp({
     overrides: [
       plannerServiceProvider.overrideWith((ref) => svc),
       subjectRepositoryProvider.overrideWith((ref) => subjectRepo),
+      subjectListProvider.overrideWith(
+        (ref) async => (await subjectRepo.getAll()).data ?? const <Subject>[],
+      ),
       topicRepositoryProvider.overrideWith((ref) => topicRepo),
       if (clock != null) clockProvider.overrideWithValue(clock),
     ],
@@ -1525,8 +1561,18 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
           },
         ));
 
+        // Accepting re-validates the topic before booking.
+        final topicRepo = _FakeTopicRepository()
+          ..addTopic(Topic(
+            id: 'topic-1',
+            subjectId: 'subj-1',
+            title: 'Physics',
+            description: '',
+            syllabusText: '',
+          ));
         await tester.pumpWidget(_buildTestApp(
           pendingActionRepository: pendingRepo,
+          topicRepository: topicRepo,
           fixedStudentId: 'test-student',
         ));
         await tester.pumpAndSettle();

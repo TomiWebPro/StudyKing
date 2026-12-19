@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 
@@ -23,7 +25,9 @@ Uint8List _buildPdf(List<String> pageTexts) {
     kids.add('${3 + i * 2} 0 R');
   }
   buffer.writeln('2 0 obj');
-  buffer.writeln('<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${pageTexts.length} >>');
+  buffer.writeln(
+    '<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${pageTexts.length} >>',
+  );
   buffer.writeln('endobj');
 
   // Per-page: page object + content stream object.
@@ -32,8 +36,10 @@ Uint8List _buildPdf(List<String> pageTexts) {
     final contentNum = 4 + i * 2;
     final content = 'BT /F1 12 Tf 72 720 Td (${pageTexts[i]}) Tj ET';
     buffer.writeln('$pageNum 0 obj');
-    buffer.writeln('<< /Type /Page /Parent 2 0 R /Contents $contentNum 0 R '
-        '/Resources << /Font << /F1 $fontNum 0 R >> >> >>');
+    buffer.writeln(
+      '<< /Type /Page /Parent 2 0 R /Contents $contentNum 0 R '
+      '/Resources << /Font << /F1 $fontNum 0 R >> >> >>',
+    );
     buffer.writeln('endobj');
     buffer.writeln('$contentNum 0 obj');
     buffer.writeln('<< /Length ${content.length} >>');
@@ -56,6 +62,216 @@ Uint8List _buildPdf(List<String> pageTexts) {
   buffer.writeln('%%EOF');
 
   return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// Wraps object bodies (index+1 is the object number) in a minimal PDF.
+Uint8List _wrapPdf(List<String> bodies) {
+  final buffer = StringBuffer('%PDF-1.4\n');
+  for (var i = 0; i < bodies.length; i++) {
+    buffer.writeln('${i + 1} 0 obj');
+    buffer.writeln(bodies[i]);
+    buffer.writeln('endobj');
+  }
+  buffer.writeln('trailer');
+  buffer.writeln('<< /Root 1 0 R >>');
+  buffer.writeln('startxref');
+  buffer.writeln('0');
+  buffer.writeln('%%EOF');
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// A stream object body with a direct (authoritative) `/Length`.
+String _streamBody(String dictEntries, List<int> streamBytes) {
+  final bytes = String.fromCharCodes(streamBytes);
+  return '<< $dictEntries /Length ${streamBytes.length} >>\n'
+      'stream\n$bytes\nendstream';
+}
+
+String _ascii85Encode(List<int> bytes) {
+  final buf = StringBuffer();
+  for (var i = 0; i < bytes.length; i += 4) {
+    final chunk = bytes.sublist(i, (i + 4).clamp(0, bytes.length));
+    if (chunk.length == 4 && chunk.every((b) => b == 0)) {
+      buf.write('z');
+      continue;
+    }
+    var value = 0;
+    for (var j = 0; j < 4; j++) {
+      value = (value << 8) | (j < chunk.length ? chunk[j] : 0);
+    }
+    final chars = List<String>.filled(5, '');
+    var v = value;
+    for (var j = 4; j >= 0; j--) {
+      chars[j] = String.fromCharCode((v % 85) + 33);
+      v ~/= 85;
+    }
+    buf.write(
+      chars.join().substring(0, chunk.length == 4 ? 5 : chunk.length + 1),
+    );
+  }
+  return buf.toString();
+}
+
+List<int> _hexBytesOfHex(String hex) {
+  final out = <int>[];
+  for (var i = 0; i + 1 < hex.length; i += 2) {
+    out.add(int.parse(hex.substring(i, i + 2), radix: 16));
+  }
+  return out;
+}
+
+Uint8List _buildPdfWithFormText({required bool selfReferencing}) {
+  final formContent = selfReferencing
+      ? '/Fm1 Do BT /F1 12 Tf (HelloForm) Tj ET'
+      : 'BT /F1 12 Tf (HelloForm) Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /XObject << /Fm1 5 0 R >> /Font << /F1 6 0 R >> >> >>',
+    _streamBody('', '/Fm1 Do'.codeUnits),
+    _streamBody(
+      '/Type /XObject /Subtype /Form /BBox [0 0 200 20] '
+      '/Resources << /Font << /F1 6 0 R >> >>',
+      formContent.codeUnits,
+    ),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF with visible text plus a single image XObject (`/img_1`)
+/// reachable according to [resourcesMode]: inline on the page, inherited
+/// from the `/Pages` node, or via indirect `/Resources` + `/XObject`.
+/// The page paints the image via `/img_1 Do` unless [invokeImage] is
+/// false (#1297: merely listing it in `/Resources` must not emit it).
+Uint8List _buildPdfWithImage({
+  required String resourcesMode,
+  required List<int> imageStreamBytes,
+  String imageDictExtra = '',
+  String colorSpace = '/DeviceRGB',
+  int width = 1,
+  int height = 1,
+  bool invokeImage = true,
+}) {
+  final pagesBody = resourcesMode == 'inherited'
+      ? '<< /Type /Pages /Kids [3 0 R] /Count 1 '
+            '/Resources << /XObject << /img_1 7 0 R >> >> >>'
+      : '<< /Type /Pages /Kids [3 0 R] /Count 1 >>';
+  final pageBody = switch (resourcesMode) {
+    'indirect' =>
+      '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources 8 0 R >>',
+    'direct' =>
+      '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+          '/Resources << /XObject << /img_1 7 0 R >> >> >>',
+    _ => '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+  };
+  final content = invokeImage
+      ? 'BT /F1 12 Tf (HelloImageText) Tj ET /img_1 Do'
+      : 'BT /F1 12 Tf (HelloImageText) Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    pagesBody,
+    pageBody,
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< >>',
+    _streamBody(
+      '/Type /XObject /Subtype /Image /Width $width /Height $height '
+      '/ColorSpace $colorSpace /BitsPerComponent 8 $imageDictExtra',
+      imageStreamBytes,
+    ),
+    resourcesMode == 'indirect' ? '<< /XObject 9 0 R >>' : '<< >>',
+    resourcesMode == 'indirect' ? '<< /img_1 7 0 R >>' : '<< >>',
+  ]);
+}
+
+/// Two-page PDF whose `/Pages` node carries one shared image resource
+/// (`/img_1`, object 9) inherited by both pages (#1297). Page 1 always
+/// paints it; page 2 paints it only when [secondPageInvokes] is true.
+Uint8List _buildPdfSharedInheritedImage({required bool secondPageInvokes}) {
+  final pageTwoContent = secondPageInvokes
+      ? 'BT /F1 12 Tf (SharedPageTwo) Tj ET /img_1 Do'
+      : 'BT /F1 12 Tf (SharedPageTwo) Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 '
+        '/Resources << /XObject << /img_1 9 0 R >> >> >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (SharedPageOne) Tj ET /img_1 Do'.codeUnits),
+    _streamBody('', pageTwoContent.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< >>',
+    _streamBody(
+      '/Type /XObject /Subtype /Image /Width 1 /Height 1 '
+      '/ColorSpace /DeviceRGB /BitsPerComponent 8',
+      const [9, 8, 7],
+    ),
+  ]);
+}
+
+/// Two-page PDF sharing a resource dictionary with two distinct images;
+/// page 1 paints only `/img_1` (object 9), page 2 only `/img_2`
+/// (object 10) (#1297).
+Uint8List _buildPdfSharedDistinctImages() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 '
+        '/Resources << /XObject << /img_1 9 0 R /img_2 10 0 R >> >> >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (DistinctPageOne) Tj ET /img_1 Do'.codeUnits),
+    _streamBody('', 'BT /F1 12 Tf (DistinctPageTwo) Tj ET /img_2 Do'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< >>',
+    _streamBody(
+      '/Type /XObject /Subtype /Image /Width 1 /Height 1 '
+      '/ColorSpace /DeviceRGB /BitsPerComponent 8',
+      const [1, 2, 3],
+    ),
+    _streamBody(
+      '/Type /XObject /Subtype /Image /Width 1 /Height 1 '
+      '/ColorSpace /DeviceRGB /BitsPerComponent 8',
+      const [4, 5, 6],
+    ),
+  ]);
+}
+
+/// One-page PDF whose page paints a Form XObject (`/Fm1`, object 5) that
+/// in turn paints an image (`/img_1`, object 6) from its own resources
+/// (#1297: the invoked-name walk must follow forms).
+Uint8List _buildPdfWithFormImage() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /XObject << /Fm1 5 0 R >> /Font << /F1 8 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (FormPageText) Tj ET /Fm1 Do'.codeUnits),
+    _streamBody(
+      '/Type /XObject /Subtype /Form /BBox [0 0 200 20] '
+      '/Resources << /XObject << /img_1 6 0 R >> /Font << /F1 8 0 R >> >>',
+      '/img_1 Do BT /F1 12 Tf (FormImageText) Tj ET'.codeUnits,
+    ),
+    _streamBody(
+      '/Type /XObject /Subtype /Image /Width 1 /Height 1 '
+      '/ColorSpace /DeviceRGB /BitsPerComponent 8',
+      const [7, 7, 7],
+    ),
+    '<< >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+Uint8List _buildPdfWithFilteredContent({
+  required String filterDict,
+  required List<int> streamBytes,
+}) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody(filterDict, streamBytes),
+  ]);
 }
 
 void main() {
@@ -89,7 +305,10 @@ void main() {
       test('returns empty_content for empty bytes', () async {
         final result = await extractor.extractFromBytes(Uint8List(0));
         expect(result.isSuccess, isTrue);
-        expect(result.fold((d) => d.extractionMethod, (_) => ''), 'empty_content');
+        expect(
+          result.fold((d) => d.extractionMethod, (_) => ''),
+          'empty_content',
+        );
       });
 
       test('extracts text from a generated single-page PDF', () async {
@@ -104,29 +323,32 @@ void main() {
         expect(data.pageCount, 1);
       });
 
-      test('extracts text and tracks page metadata for multi-page PDF', () async {
-        final bytes = _buildPdf([
-          'Page one content here',
-          'Page two content here',
-          'Page three content here',
-        ]);
-        final result = await extractor.extractFromBytes(bytes);
+      test(
+        'extracts text and tracks page metadata for multi-page PDF',
+        () async {
+          final bytes = _buildPdf([
+            'Page one content here',
+            'Page two content here',
+            'Page three content here',
+          ]);
+          final result = await extractor.extractFromBytes(bytes);
 
-        expect(result.isSuccess, isTrue);
-        final data = result.fold((d) => d, (_) => null);
-        expect(data, isNotNull);
-        expect(data!.pageCount, 3);
-        expect(data.pages, isNotNull);
-        expect(data.pages!.length, 3);
-        expect(data.pages![0].pageNumber, 1);
-        expect(data.pages![0].text, contains('Page one'));
-        expect(data.pages![1].pageNumber, 2);
-        expect(data.pages![1].text, contains('Page two'));
-        expect(data.pages![2].pageNumber, 3);
-        expect(data.pages![2].text, contains('Page three'));
-        expect(data.text, contains('Page one content here'));
-        expect(data.text, contains('Page three content here'));
-      });
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data, isNotNull);
+          expect(data!.pageCount, 3);
+          expect(data.pages, isNotNull);
+          expect(data.pages!.length, 3);
+          expect(data.pages![0].pageNumber, 1);
+          expect(data.pages![0].text, contains('Page one'));
+          expect(data.pages![1].pageNumber, 2);
+          expect(data.pages![1].text, contains('Page two'));
+          expect(data.pages![2].pageNumber, 3);
+          expect(data.pages![2].text, contains('Page three'));
+          expect(data.text, contains('Page one content here'));
+          expect(data.text, contains('Page three content here'));
+        },
+      );
 
       test('decodes escaped characters in text strings', () async {
         final bytes = _buildPdf([r'Hello \(escaped\) and \n newline']);
@@ -134,6 +356,36 @@ void main() {
         expect(result.isSuccess, isTrue);
         final data = result.fold((d) => d, (_) => null);
         expect(data!.text, contains('Hello (escaped) and'));
+      });
+
+      test('ignores backslash-LF continuation in literal strings', () async {
+        // PDF 32000-1 §7.3.4.2: `\` + EOL inside `( ... )` is ignored.
+        final bytes = _buildPdf(['Hello \\\nWorld']);
+        final result = await extractor.extractFromBytes(bytes);
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
+      });
+
+      test('ignores backslash-CRLF continuation in literal strings', () async {
+        final bytes = _buildPdf(['Hello \\\r\nWorld']);
+        final result = await extractor.extractFromBytes(bytes);
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
+      });
+
+      test('line continuation inside a TJ array string', () async {
+        const content = 'BT /F1 12 Tf [(Hello \\\nWorld)] TJ ET';
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
       });
 
       test('extracts text from TJ arrays', () async {
@@ -158,6 +410,743 @@ void main() {
         final result = await extractor.extractFromBytes(bytes);
         expect(result.isFailure, isTrue);
         expect(result.fold((_) => '', (e) => e), contains('extraction_failed'));
+      });
+    });
+
+    group('quote text-showing operators (#1295)', () {
+      test("extracts literal text shown with the ' operator", () async {
+        const content = "BT /F1 12 Tf (HelloSingleQuote) ' ET";
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloSingleQuote'));
+      });
+
+      test("extracts hex text shown with the ' operator", () async {
+        // <48656C6C6F486578> is "HelloHex".
+        const content = "BT /F1 12 Tf <48656C6C6F486578> ' ET";
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloHex'));
+      });
+
+      test('extracts literal text shown with the " operator', () async {
+        // The aw/ac spacing operands before the string are ignored for
+        // extraction; only the shown string matters.
+        const content = 'BT /F1 12 Tf 3 5 (HelloDoubleQuote) " ET';
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloDoubleQuote'));
+      });
+
+      test('extracts hex text shown with the " operator', () async {
+        // <48656C6C6F486578> is "HelloHex".
+        const content = 'BT /F1 12 Tf 3 5 <48656C6C6F486578> " ET';
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloHex'));
+      });
+
+      test(
+        'extracts Tj, single-quote and double-quote text together',
+        () async {
+          const content =
+              'BT /F1 12 Tf (ViaTj) Tj (ViaSingle) \' 2 4 (ViaDouble) " ET';
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithFilteredContent(
+              filterDict: '',
+              streamBytes: content.codeUnits,
+            ),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('ViaTj'));
+          expect(data.text, contains('ViaSingle'));
+          expect(data.text, contains('ViaDouble'));
+        },
+      );
+    });
+
+    group('Form XObject text (#693)', () {
+      test('extracts text that lives only inside a Form XObject', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFormText(selfReferencing: false),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloForm'));
+      });
+
+      test(
+        'self-referencing form terminates and still extracts text',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithFormText(selfReferencing: true),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('HelloForm'));
+        },
+      );
+    });
+
+    group('inherited/indirect resources (#694)', () {
+      for (final mode in ['inherited', 'indirect', 'direct']) {
+        test('yields the /img_1 image with $mode resources', () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: mode,
+              imageStreamBytes: const [9, 8, 7],
+            ),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('HelloImageText'));
+          expect(data.images, isNotNull);
+          expect(data.images!.length, 1);
+          expect(data.images!.single.name, 'img_1');
+          expect(data.images!.single.bytes, [9, 8, 7]);
+        });
+      }
+
+      test('PDF without images returns an empty image list', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdf(['Hello World from a proper parser']),
+        );
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.images, isEmpty);
+      });
+    });
+
+    group('inherited resources de-duplication (#1297)', () {
+      test(
+        'shared inherited image painted on both pages is emitted once',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfSharedInheritedImage(secondPageInvokes: true),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('SharedPageOne'));
+          expect(data.text, contains('SharedPageTwo'));
+          expect(data.images, hasLength(1));
+          expect(data.images!.single.name, 'img_1');
+          expect(data.images!.single.pageNumber, 1);
+          expect(data.images!.single.bytes, [9, 8, 7]);
+        },
+      );
+
+      test(
+        'shared inherited image painted only on page 1 is emitted on page 1',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfSharedInheritedImage(secondPageInvokes: false),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.images, hasLength(1));
+          expect(data.images!.single.pageNumber, 1);
+          expect(data.images!.single.bytes, [9, 8, 7]);
+        },
+      );
+
+      test(
+        'image listed in resources but never invoked is not emitted',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: 'direct',
+              imageStreamBytes: const [9, 8, 7],
+              invokeImage: false,
+            ),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('HelloImageText'));
+          expect(data.images, isEmpty);
+        },
+      );
+
+      test('image painted inside a form is emitted for that page', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFormImage(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('FormImageText'));
+        expect(data.images, hasLength(1));
+        expect(data.images!.single.name, 'img_1');
+        expect(data.images!.single.pageNumber, 1);
+        expect(data.images!.single.bytes, [7, 7, 7]);
+      });
+
+      test('distinct shared images keep their painting page', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfSharedDistinctImages(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.images, hasLength(2));
+        expect(data.images![0].name, 'img_1');
+        expect(data.images![0].pageNumber, 1);
+        expect(data.images![0].bytes, [1, 2, 3]);
+        expect(data.images![1].name, 'img_2');
+        expect(data.images![1].pageNumber, 2);
+        expect(data.images![1].bytes, [4, 5, 6]);
+      });
+    });
+
+    group('ordered filter chains (#695)', () {
+      test('ASCII85-then-Flate content stream yields its text', () async {
+        const content = 'BT /F1 12 Tf (Hello85Flate) Tj ET';
+        final compressed = const ZLibEncoder().encode(content.codeUnits);
+        final encoded = _ascii85Encode(compressed).codeUnits;
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '/Filter [/ASCII85Decode /FlateDecode]',
+            streamBytes: encoded,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello85Flate'));
+      });
+
+      test('ASCIIHex content stream yields its text', () async {
+        const content = 'BT /F1 12 Tf (HelloHex) Tj ET';
+        final hexBody = content.codeUnits
+            .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
+            .join();
+        final hex = '$hexBody>';
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '/Filter /ASCIIHexDecode',
+            streamBytes: hex.codeUnits,
+          ),
+        );
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloHex'));
+      });
+
+      test('RunLength content stream yields its text', () async {
+        const content = 'BT /F1 12 Tf (HelloRL) Tj ET';
+        final encoded = <int>[content.length - 1, ...content.codeUnits, 128];
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '/Filter /RunLengthDecode',
+            streamBytes: encoded,
+          ),
+        );
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloRL'));
+      });
+
+      test('LZW content stream yields its text', () async {
+        // Golden vector produced by pypdf's LzwCodec for the payload
+        // 'BT /F1 12 Tf (HelloLzw) Tj ET' (independent of this decoder).
+        final encoded = _hexBytesOfHex(
+          '80108a820179186220188c84054330805048329b0d86f261e8ee29859a840452a404',
+        );
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '/Filter /LZWDecode',
+            streamBytes: encoded,
+          ),
+        );
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloLzw'));
+      });
+
+      test('unsupported filter produces no garbage text', () async {
+        const content = 'BT /F1 12 Tf (GarbageText) Tj ET';
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '/Filter /JBIG2Decode',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+      });
+
+      test('image with a filter array is decoded, never raw bytes', () async {
+        final compressed = const ZLibEncoder().encode(const [10, 20, 30, 40]);
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: _ascii85Encode(compressed).codeUnits,
+            imageDictExtra: '/Filter [/ASCII85Decode /FlateDecode]',
+            width: 2,
+            height: 2,
+          ),
+        );
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.images, hasLength(1));
+        expect(data.images!.single.bytes, [10, 20, 30, 40]);
+        expect(data.images!.single.filter, 'ASCII85Decode,FlateDecode');
+      });
+
+      test(
+        'image with an unsupported filter is skipped, not returned',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: 'direct',
+              imageStreamBytes: 'raw!'.codeUnits,
+              imageDictExtra: '/Filter /JBIG2Decode',
+            ),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('HelloImageText'));
+          expect(data.images, isEmpty);
+        },
+      );
+
+      test('Flate image honours DecodeParms PNG predictor', () async {
+        // Row 1: filter None, pixels [10, 20].
+        // Row 2: filter Up, deltas [1, 1] -> pixels [11, 21].
+        final encoded = const ZLibEncoder().encode(const [0, 10, 20, 2, 1, 1]);
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: encoded,
+            imageDictExtra:
+                '/Filter /FlateDecode '
+                '/DecodeParms << /Predictor 12 /Columns 2 /Colors 1 '
+                '/BitsPerComponent 8 >>',
+            width: 2,
+            height: 2,
+          ),
+        );
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.images, hasLength(1));
+        expect(data.images!.single.bytes, [10, 20, 11, 21]);
+      });
+
+      test(
+        'enormous PNG predictor /Columns is rejected without a large allocation',
+        () async {
+          // Tiny Flate payload declaring a ~1e9-column row (#1296): the
+          // row buffer must never be sized from this value. The image is
+          // skipped and the page text still extracts (no OOM/hang).
+          final encoded = const ZLibEncoder().encode(const [0, 10, 20]);
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: 'direct',
+              imageStreamBytes: encoded,
+              imageDictExtra:
+                  '/Filter /FlateDecode '
+                  '/DecodeParms << /Predictor 12 /Columns 1000000000 '
+                  '/Colors 1 /BitsPerComponent 8 >>',
+              width: 2,
+              height: 2,
+            ),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('HelloImageText'));
+          expect(data.images, isEmpty);
+        },
+      );
+
+      test('PNG predictor row longer than the payload is rejected', () async {
+        // 1_000_000 columns is under the absolute cap but still far
+        // longer than the 3-byte decompressed payload (#1296).
+        final encoded = const ZLibEncoder().encode(const [0, 10, 20]);
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: encoded,
+            imageDictExtra:
+                '/Filter /FlateDecode '
+                '/DecodeParms << /Predictor 12 /Columns 1000000 '
+                '/Colors 1 /BitsPerComponent 8 >>',
+            width: 2,
+            height: 2,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloImageText'));
+        expect(data.images, isEmpty);
+      });
+
+      test('TIFF predictor row longer than the payload is rejected', () async {
+        // 1_000_000 columns is under the absolute cap but still far
+        // longer than the 3-byte decompressed payload (#1296).
+        final encoded = const ZLibEncoder().encode(const [0, 10, 20]);
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: encoded,
+            imageDictExtra:
+                '/Filter /FlateDecode '
+                '/DecodeParms << /Predictor 2 /Columns 1000000 '
+                '/Colors 1 /BitsPerComponent 8 >>',
+            width: 2,
+            height: 2,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloImageText'));
+        expect(data.images, isEmpty);
+      });
+
+      test(
+        'PNG predictor resolves ICCBased array /ColorSpace to 3 components',
+        () async {
+          // 2x2 RGB image, /Colors absent: the component count must come
+          // from [/ICCBased <profile>] (/N 3), else rowSize is 2 not 6.
+          // Row 1: filter None, pixels [10,20,30,40,50,60].
+          // Row 2: filter Up, deltas [1..6] -> [11,22,33,44,55,66].
+          final encoded = const ZLibEncoder().encode(
+            const [0, 10, 20, 30, 40, 50, 60, 2, 1, 2, 3, 4, 5, 6],
+          );
+          final pdf = _wrapPdf([
+            '<< /Type /Catalog /Pages 2 0 R >>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+                '/Resources << /XObject << /img_1 6 0 R >> >> >>',
+            // The image must be painted: this branch only emits invoked
+            // XObjects (#1297). Painting keeps this test focused on the
+            // ICCBased component count (#1977).
+            _streamBody(
+              '',
+              'BT /F1 12 Tf (HelloImageText) Tj ET /img_1 Do'.codeUnits,
+            ),
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+            _streamBody(
+              '/Type /XObject /Subtype /Image /Width 2 /Height 2 '
+              '/ColorSpace [/ICCBased 7 0 R] /BitsPerComponent 8 '
+              '/Filter /FlateDecode '
+              '/DecodeParms << /Predictor 12 /Columns 2 >>',
+              encoded,
+            ),
+            '<< /N 3 >>',
+          ]);
+          final result = await extractor.extractFromBytes(pdf);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.images, hasLength(1));
+          expect(data.images!.single.bytes, [
+            10, 20, 30, 40, 50, 60, //
+            11, 22, 33, 44, 55, 66,
+          ]);
+        },
+      );
+
+      test(
+        'PNG predictor resolves CalRGB array /ColorSpace to 3 components',
+        () async {
+          final encoded = const ZLibEncoder().encode(
+            const [0, 1, 2, 3, 4, 5, 6, 2, 1, 1, 1, 1, 1, 1],
+          );
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: 'direct',
+              imageStreamBytes: encoded,
+              colorSpace: '[/CalRGB << /WhitePoint [0.95 1 1.09] >>]',
+              imageDictExtra:
+                  '/Filter /FlateDecode /DecodeParms << /Predictor 12 >>',
+              width: 2,
+              height: 2,
+            ),
+          );
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.images, hasLength(1));
+          expect(data.images!.single.bytes, [1, 2, 3, 4, 5, 6, 2, 3, 4, 5, 6, 7]);
+        },
+      );
+    });
+
+    group('indirect /Length (#930)', () {
+      test('extracts the same text as the direct-length PDF', () async {
+        final indirect = await extractor.extractFromBytes(
+          _buildPdfWithIndirectLength(),
+        );
+        final direct = await extractor.extractFromBytes(
+          _buildPdf(['IndirectLengthText']),
+        );
+        expect(indirect.isSuccess, isTrue);
+        final indirectData = indirect.fold((d) => d, (_) => null);
+        final directData = direct.fold((d) => d, (_) => null);
+        expect(indirectData!.text, directData!.text);
+        expect(indirectData.text, contains('IndirectLengthText'));
+      });
+    });
+
+    group('indirect /Contents array (#816)', () {
+      test(
+        'extracts text from streams referenced by an indirect array',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithIndirectContentsArray(),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('FirstPart'));
+          expect(data.text, contains('SecondPart'));
+        },
+      );
+
+      test('cyclic /Contents terminates with no_text_found', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectContentsArray(cyclic: true),
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+      });
+
+      test('missing /Contents object terminates with no_text_found', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithMissingContents(),
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+      });
+    });
+
+    group('CID/Type0 fonts (#817)', () {
+      test('decodes CID text through its /ToUnicode CMap', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithCidText(withToUnicode: true),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloWXY'));
+        expect(data.hasUnmappedCidText, isFalse);
+        expect(data.pages!.single.hasUnmappedCidText, isFalse);
+        expect(data.text, isNot(contains('\u0000')));
+      });
+
+      test(
+        'unmapped CID text fails instead of reporting garbage success',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithCidText(withToUnicode: false),
+          );
+          expect(result.isFailure, isTrue);
+          expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        },
+      );
+
+      test(
+        'mixed page keeps real text, drops CID garbage, flags unmapped',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithMixedSimpleAndUnmappedCidText(),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('RealText'));
+          expect(data.hasUnmappedCidText, isTrue);
+          expect(data.pages!.single.hasUnmappedCidText, isTrue);
+          expect(data.text, isNot(contains('\u0000')));
+        },
+      );
+    });
+
+    group('simple-font base encoding (#1972)', () {
+      test('MacRoman /Encoding decodes high bytes', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithSimpleFontEncoding(
+            encodingEntry: '/Encoding /MacRomanEncoding',
+            stringBytes: const [0x63, 0x61, 0x66, 0x8E],
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('café'));
+        // 0x8E is 'é' in MacRoman but 'Ž' under the default WinAnsi table.
+        expect(data.text, isNot(contains('Ž')));
+      });
+
+      test('/Differences overrides /BaseEncoding', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithSimpleFontEncoding(
+            encodingEntry:
+                '/Encoding << /BaseEncoding /MacRomanEncoding '
+                '/Differences [142 /A] >>',
+            stringBytes: const [0x8E],
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text.trim(), 'A');
+      });
+    });
+
+    group('simple-font /ToUnicode fallback (#1972)', () {
+      test('unmapped byte falls through to the default byte table', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithSimpleFontPartialToUnicode(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        // 0x41 is mapped by /ToUnicode to 'X'; 0x42 is not mapped there and
+        // must fall through to the base/default byte table ('B').
+        expect(data!.text, contains('XB'));
+      });
+    });
+
+    group('mixed codespace skip (#1973)', () {
+      test('keeps codes following an unmapped one', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithMixedCodespaceCidText(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        // <01FF02>: 01 -> A, FF unmapped, 02 -> B. Skipping the longest
+        // code length would swallow 02 and lose B.
+        expect(data!.text, contains('AB'));
+        expect(data.hasUnmappedCidText, isTrue);
+      });
+    });
+
+    group('LZW DecodeParms (#1974)', () {
+      test('LZW stream with a TIFF predictor is unfiltered', () async {
+        const content = 'BT /F1 12 Tf (HelloLzwPredictor) Tj ET';
+        final encoded = _lzwEncodeLiteral(
+          _tiffPredictEncode(content.codeUnits),
+        );
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict:
+                '/Filter /LZWDecode /DecodeParms << /Predictor 2 '
+                '/Columns ${content.length} /Colors 1 /BitsPerComponent 8 >>',
+            streamBytes: encoded,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloLzwPredictor'));
+      });
+    });
+
+    group('indirect /Differences (#1975)', () {
+      test('applies an indirect /Differences array', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectDifferences(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text.trim(), 'B');
+      });
+
+      test('/Encoding as an indirect dictionary applies its /Differences',
+          () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectEncoding('<< /Differences [65 /B] >>'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text.trim(), 'B');
+      });
+
+      test('missing /Differences object logs and keeps default decoding',
+          () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectEncoding('<< /Differences 99 0 R >>'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        // No glyph names applied; 0x41 decodes through the default table.
+        expect(data!.text.trim(), 'A');
+      });
+    });
+
+    group('indirect /Kids array (#2316)', () {
+      test('extracts text when /Kids is an indirect array', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectKids(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('IndirectKidsText'));
+        expect(data.pageCount, 1);
+      });
+    });
+
+    group('object streams (#2315)', () {
+      test('extracts text with catalog/pages inside an ObjStm', () async {
+        final result = await extractor.extractFromBytes(_buildPdfWithObjStm());
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('ObjStmText'));
+        expect(data.pageCount, 1);
+      });
+
+      test('reads /Root from an XRef stream dictionary', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithObjStmAndXRefRoot(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('XRefRootText'));
+        expect(data.pageCount, 1);
+      });
+    });
+
+    group('huge bfrange cap (#2317, #1390)', () {
+      test('completes quickly with an enormous bfrange', () async {
+        final logs = _captureDebugPrint();
+        final stopwatch = Stopwatch()..start();
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithHugeBfrange(),
+        );
+        stopwatch.stop();
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello'));
+        expect(
+          stopwatch.elapsed,
+          lessThan(const Duration(seconds: 10)),
+          reason: 'huge bfrange expansion must be capped',
+        );
+        expect(
+          logs.any((l) => l.contains('bfrange budget')),
+          isTrue,
+          reason: 'a truncated bfrange must be logged',
+        );
+      });
+
+      test('skips a reversed bfrange (last < first) with a log', () async {
+        final logs = _captureDebugPrint();
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithReversedBfrange(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello'));
+        expect(
+          logs.any((l) => l.contains('reversed')),
+          isTrue,
+          reason: 'a skipped reversed bfrange must be logged',
+        );
       });
     });
 
@@ -202,8 +1191,10 @@ Uint8List _buildPdfWithTjArray(String a, String b) {
   buffer.writeln('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
   buffer.writeln('endobj');
   buffer.writeln('3 0 obj');
-  buffer.writeln('<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
-      '/Resources << /Font << /F1 $fontNum 0 R >> >> >>');
+  buffer.writeln(
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+    '/Resources << /Font << /F1 $fontNum 0 R >> >> >>',
+  );
   buffer.writeln('endobj');
   buffer.writeln('4 0 obj');
   buffer.writeln('<< /Length ${content.length} >>');
@@ -255,4 +1246,425 @@ Uint8List _buildPdfWithoutText() {
   buffer.writeln('0');
   buffer.writeln('%%EOF');
   return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// One-page PDF whose content stream uses an indirect `/Length 10 0 R`
+/// (#930). Object 10 holds the stream length as a bare integer, so the
+/// old length regex backtracked `10` down to a 1-byte declared length.
+Uint8List _buildPdfWithIndirectLength() {
+  const content = 'BT /F1 12 Tf (IndirectLengthText) Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    '<< /Length 10 0 R >>\nstream\n$content\nendstream',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< >>',
+    '<< >>',
+    '<< >>',
+    '<< >>',
+    '${content.length}',
+  ]);
+}
+
+/// One-page PDF whose page `/Contents 4 0 R` points at an indirect array
+/// object `[5 0 R 6 0 R]` holding the two content streams (#816). With
+/// [cyclic] the array references itself instead.
+Uint8List _buildPdfWithIndirectContentsArray({bool cyclic = false}) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 7 0 R >> >> >>',
+    cyclic ? '[4 0 R]' : '[5 0 R 6 0 R]',
+    _streamBody('', 'BT /F1 12 Tf (FirstPart) Tj ET'.codeUnits),
+    _streamBody('', 'BT /F1 12 Tf (SecondPart) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF whose page references a nonexistent `/Contents` object.
+Uint8List _buildPdfWithMissingContents() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 99 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (NeverSeen) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF drawing CID codes with a Type0 font (#817): codes
+/// 0001..0005 map to H,e,l,l,o via `bfchar` and 0010..0012 to W,X,Y via
+/// `bfrange` in the `/ToUnicode` CMap (object 7, referenced only when
+/// [withToUnicode] is true). Decoded byte-by-byte the codes would read
+/// as NUL-laden garbage.
+Uint8List _buildPdfWithCidText({required bool withToUnicode}) {
+  const content =
+      'BT /F1 24 Tf [<000100020003> 20 <00030005001000110012>] TJ ET';
+  final cmap = <String>[
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '/CIDSystemInfo',
+    '<< /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def',
+    '/CMapName /Adobe-Identity-UCS def',
+    '/CMapType 2 def',
+    '1 begincodespacerange',
+    '<0000> <FFFF>',
+    'endcodespacerange',
+    '5 beginbfchar',
+    '<0001> <0048>',
+    '<0002> <0065>',
+    '<0003> <006C>',
+    '<0004> <006C>',
+    '<0005> <006F>',
+    'endbfchar',
+    '1 beginbfrange',
+    '<0010> <0012> <0057>',
+    'endbfrange',
+    'endcmap',
+    'CMapName currentdict /CMap defineredef',
+    'pop',
+    'end',
+    'end',
+  ].join('\n');
+  final fontBody = withToUnicode
+      ? '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+            '/Encoding /Identity-H /DescendantFonts [6 0 R] '
+            '/ToUnicode 7 0 R >>'
+      : '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+            '/Encoding /Identity-H /DescendantFonts [6 0 R] >>';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    fontBody,
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
+        '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+    _streamBody('', cmap.codeUnits),
+  ]);
+}
+
+/// One-page PDF whose `/Kids 7 0 R` is an indirect array object (#2316);
+/// object 7 holds `[3 0 R]`.
+Uint8List _buildPdfWithIndirectKids() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids 7 0 R /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (IndirectKidsText) Tj ET'.codeUnits),
+    '<< >>',
+    '<< >>',
+    '[3 0 R]',
+  ]);
+}
+
+/// One-page PDF with the catalog (1) and pages node (2) packed into a
+/// FlateDecode object stream (6), qpdf-style (#2315). Objects 3-5 stay
+/// literal; the classic trailer still declares `/Root 1 0 R`.
+Uint8List _buildPdfWithObjStm() {
+  const catalogBody = '<< /Type /Catalog /Pages 2 0 R >>';
+  const pagesBody = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>';
+  final header = '1 0 2 ${catalogBody.length + 1} ';
+  final plain = '$header$catalogBody $pagesBody';
+  final compressed = const ZLibEncoder().encode(plain.codeUnits);
+  // Objects 1-2 exist ONLY inside the ObjStm (6); emitting literal
+  // placeholders for them would shadow the embedded ones.
+  final bodies = <int, String>{
+    3: '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    4: _streamBody('', 'BT /F1 12 Tf (ObjStmText) Tj ET'.codeUnits),
+    5: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    6: _streamBody(
+      '/Type /ObjStm /N 2 /First ${header.length} /Filter /FlateDecode',
+      compressed,
+    ),
+  };
+  final buffer = StringBuffer('%PDF-1.5\n');
+  bodies.forEach((objNum, body) {
+    buffer.writeln('$objNum 0 obj');
+    buffer.writeln(body);
+    buffer.writeln('endobj');
+  });
+  buffer.writeln('trailer');
+  buffer.writeln('<< /Root 1 0 R >>');
+  buffer.writeln('startxref');
+  buffer.writeln('0');
+  buffer.writeln('%%EOF');
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// Like [_buildPdfWithObjStm] but with no classic trailer: `/Root` is
+/// declared only in the dictionary of a literal `/Type /XRef` stream
+/// object (7), exercising the xref-stream root lookup (#2315).
+Uint8List _buildPdfWithObjStmAndXRefRoot() {
+  const catalogBody = '<< /Type /Catalog /Pages 2 0 R >>';
+  const pagesBody = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>';
+  final header = '1 0 2 ${catalogBody.length + 1} ';
+  final plain = '$header$catalogBody $pagesBody';
+  final compressed = const ZLibEncoder().encode(plain.codeUnits);
+  // Objects 1-2 exist ONLY inside the ObjStm (6).
+  final bodies = <int, String>{
+    3: '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    4: _streamBody('', 'BT /F1 12 Tf (XRefRootText) Tj ET'.codeUnits),
+    5: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    6: _streamBody(
+      '/Type /ObjStm /N 2 /First ${header.length} /Filter /FlateDecode',
+      compressed,
+    ),
+    7: _streamBody('/Type /XRef /Size 8 /Root 1 0 R /W [1 4 2]', const [0, 0]),
+  };
+  final buffer = StringBuffer('%PDF-1.5\n');
+  bodies.forEach((objNum, body) {
+    buffer.writeln('$objNum 0 obj');
+    buffer.writeln(body);
+    buffer.writeln('endobj');
+  });
+  buffer.writeln('startxref');
+  buffer.writeln('0');
+  buffer.writeln('%%EOF');
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// One-page CID PDF whose `/ToUnicode` CMap declares a maliciously huge
+/// `bfrange` (`<00000000> <FFFFFFFF> <0041>`, ~4.3B entries) alongside the
+/// real `bfchar` mappings used by the content (#2317). Extraction must
+/// cap the expansion instead of iterating billions of times.
+Uint8List _buildPdfWithHugeBfrange() =>
+    _buildPdfWithBfrange('<00000000> <FFFFFFFF> <0041>');
+
+/// Like [_buildPdfWithHugeBfrange] but the `bfrange` is reversed
+/// (`<0012> <0010> ...`, i.e. last < first) (#1390): a malformed range that
+/// must be skipped and logged, never expanded (its negative span used to
+/// grow the expansion budget).
+Uint8List _buildPdfWithReversedBfrange() =>
+    _buildPdfWithBfrange('<0012> <0010> <0041>');
+
+/// Captures [debugPrint] output for the current test and restores the
+/// original printer when the test ends.
+List<String> _captureDebugPrint() {
+  final logs = <String>[];
+  final original = debugPrint;
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message != null) logs.add(message);
+  };
+  addTearDown(() => debugPrint = original);
+  return logs;
+}
+
+Uint8List _buildPdfWithBfrange(String rangeLine) {
+  const content = 'BT /F1 24 Tf [<00010002000300040005>] TJ ET';
+  final cmap = <String>[
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '1 begincodespacerange',
+    '<0000> <FFFF>',
+    'endcodespacerange',
+    '5 beginbfchar',
+    '<0001> <0048>',
+    '<0002> <0065>',
+    '<0003> <006C>',
+    '<0004> <006C>',
+    '<0005> <006F>',
+    'endbfchar',
+    '1 beginbfrange',
+    rangeLine,
+    'endbfrange',
+    'endcmap',
+    'end',
+    'end',
+  ].join('\n');
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+        '/Encoding /Identity-H /DescendantFonts [6 0 R] '
+        '/ToUnicode 7 0 R >>',
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
+        '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+    _streamBody('', cmap.codeUnits),
+  ]);
+}
+
+/// Page mixing simple-font text with unmapped Type0 CID text (#817): the
+/// simple text must survive, the CID bytes must be dropped (no NULs), and
+/// the result must be flagged.
+Uint8List _buildPdfWithMixedSimpleAndUnmappedCidText() {
+  const content = 'BT /F1 12 Tf (RealText) Tj ET BT /F2 24 Tf <00010002> Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+        '/Encoding /Identity-H /DescendantFonts [7 0 R] >>',
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
+        '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+  ]);
+}
+
+/// One-page PDF with a simple font whose `/Encoding` entry is
+/// [encodingEntry] (e.g. `/Encoding /MacRomanEncoding`) and whose content
+/// shows [stringBytes] as a literal string (#1972).
+Uint8List _buildPdfWithSimpleFontEncoding({
+  required String encodingEntry,
+  required List<int> stringBytes,
+}) {
+  final content = 'BT /F1 12 Tf (${String.fromCharCodes(stringBytes)}) Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica $encodingEntry >>',
+  ]);
+}
+
+/// One-page PDF with a 1/2-byte codespace CMap whose content is
+/// `<01FF02>`: 0x01 and 0x02 map to A and B while 0xFF is unmapped. The
+/// skip after the unmapped code must not swallow the trailing 0x02 (#1973).
+Uint8List _buildPdfWithMixedCodespaceCidText() {
+  const content = 'BT /F1 24 Tf [<01FF02>] TJ ET';
+  final cmap = <String>[
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '2 begincodespacerange',
+    '<00> <7F>',
+    '<8000> <FFFF>',
+    'endcodespacerange',
+    '2 beginbfchar',
+    '<01> <0041>',
+    '<02> <0042>',
+    'endbfchar',
+    'endcmap',
+    'end',
+    'end',
+  ].join('\n');
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+        '/Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>',
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
+        '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+    _streamBody('', cmap.codeUnits),
+  ]);
+}
+
+/// TIFF predictor 2 pre-encoding (horizontal differencing), the inverse of
+/// the decoder's in-place reconstruction (#1974).
+List<int> _tiffPredictEncode(List<int> bytes) {
+  final out = List<int>.from(bytes);
+  for (var i = out.length - 1; i >= 1; i--) {
+    out[i] = (out[i] - out[i - 1]) & 0xFF;
+  }
+  return out;
+}
+
+/// A valid, deliberately uncompressed LZW stream: every byte is emitted as
+/// its own 9-bit literal code preceded by a clear code, so the decoder's
+/// table never grows and the code width stays 9 bits (#1974).
+List<int> _lzwEncodeLiteral(List<int> bytes) {
+  final codes = <int>[];
+  for (final byte in bytes) {
+    codes
+      ..add(256) // clear
+      ..add(byte);
+  }
+  codes.add(257); // EOD
+  final out = <int>[];
+  var buffer = 0;
+  var bitCount = 0;
+  for (final code in codes) {
+    buffer = (buffer << 9) | code;
+    bitCount += 9;
+    while (bitCount >= 8) {
+      bitCount -= 8;
+      out.add((buffer >> bitCount) & 0xFF);
+    }
+    buffer &= (1 << bitCount) - 1;
+  }
+  if (bitCount > 0) out.add((buffer << (8 - bitCount)) & 0xFF);
+  return out;
+}
+
+/// One-page PDF whose simple font `/Encoding` is the indirect object 6
+/// with body [encodingObject] (e.g. `<< /Differences [65 /B] >>`), so the
+/// indirect-dictionary path and the missing-object warning are exercised
+/// (#1975).
+Uint8List _buildPdfWithIndirectEncoding(String encodingObject) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (A) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/Encoding 6 0 R >>',
+    encodingObject,
+  ]);
+}
+
+/// One-page PDF with a simple font whose `/ToUnicode` CMap maps only code
+/// 0x41 to `X`; the content `(AB)` therefore decodes `A` through the CMap
+/// and `B` through the base/default byte table (#1972).
+Uint8List _buildPdfWithSimpleFontPartialToUnicode() {
+  final cmap = <String>[
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '1 begincodespacerange',
+    '<00> <FF>',
+    'endcodespacerange',
+    '1 beginbfchar',
+    '<41> <0058>',
+    'endbfchar',
+    'endcmap',
+    'end',
+    'end',
+  ].join('\n');
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (AB) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/ToUnicode 6 0 R >>',
+    _streamBody('', cmap.codeUnits),
+  ]);
+}
+
+/// One-page PDF whose simple font has `/Encoding << /Differences 7 0 R >>`:
+/// object 7 is the array `[65 /B]`, mapping code 65 to glyph `B` (#1975).
+Uint8List _buildPdfWithIndirectDifferences() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (A) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/Encoding << /Differences 7 0 R >> >>',
+    '<< >>',
+    '[65 /B]',
+  ]);
 }

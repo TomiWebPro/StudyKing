@@ -1,13 +1,20 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider;
+import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider;
+import '../data/models/settings_update.dart';
+import 'package:studyking/core/errors/result.dart' show Result;
+import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
+import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
+import 'llm_config_reset.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/utils/logger.dart';
+import '../../../../core/utils/string_extensions.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 
 extension _AppLocaleLabel on AppLocale {
@@ -19,6 +26,21 @@ extension _AppLocaleLabel on AppLocale {
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
+
+  /// Human-readable name for a stored avatar icon key, e.g.
+  /// `Icons.local_hospital` becomes `Local hospital`. Used for semantics
+  /// labels so screen readers never announce developer tokens like
+  /// `Icons.school` (#1501).
+  @visibleForTesting
+  static String avatarNameForKey(String iconKey) {
+    const iconPrefix = 'Icons.';
+    final rawName = iconKey.startsWith(iconPrefix)
+        ? iconKey.substring(iconPrefix.length)
+        : iconKey;
+    final words = rawName.replaceAll('_', ' ').trim();
+    if (words.isEmpty) return 'Avatar';
+    return words[0].toUpperCase() + words.substring(1);
+  }
 
   @override
   ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
@@ -36,7 +58,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _isSaving = false;
   String _profileId = 'default_profile';
   bool _notificationsEnabled = true;
+  // Last value known to be persisted in SettingsBox.studyRemindersEnabled
+  // (the effective notifications gate). The Profile switch is wired to
+  // that setting, not only to the legacy UserProfile.notificationsEnabled.
+  bool _persistedNotificationsEnabled = true;
+  // Profile as loaded from the repository, used as the merge base on save
+  // so fields the form does not edit round-trip instead of being dropped.
+  UserProfile? _loadedProfile;
   String _language = 'en';
+  // Language last known to be persisted in the profile, so backing out
+  // without Save can restore the app locale instead of keeping the preview
+  // (#2076).
+  String _persistedLanguage = 'en';
 
   @override
   void initState() {
@@ -68,21 +101,50 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
 
       final profile = profileResult.data;
+      // The effective notifications gate is SettingsBox.studyRemindersEnabled
+      // (consumed by EngagementScheduler); UserProfile.notificationsEnabled
+      // is only a legacy mirror. Initialise the switch from the effective
+      // setting and fall back to the profile field if settings cannot load.
+      final settingsResult = await repository.getSettings();
+      final bool effectiveNotifications;
+      if (settingsResult.isSuccess && settingsResult.data != null) {
+        effectiveNotifications = settingsResult.data!.studyRemindersEnabled;
+      } else {
+        _logger.w('Error loading settings for notifications switch: ${settingsResult.error}');
+        effectiveNotifications = profile?.notificationsEnabled ?? true;
+      }
       if (profile != null && mounted) {
+        // '' means no language chosen yet: fall back to the active locale
+        // (device-detected at startup) so the dropdown always has a value.
+        final requestedLanguage = profile.language.normalized.isNotEmpty
+            ? profile.language.normalized
+            : ref.read(localeProvider).languageCode;
+        final effectiveLanguage = AppLocale.values.any(
+          (l) => l.locale.languageCode == requestedLanguage,
+        )
+            ? requestedLanguage
+            : 'en';
         setState(() {
           _isLoading = false;
+          _loadedProfile = profile;
           _profileId = profile.id;
           _avatarIconKey = profile.avatarIcon;
           _nameController.text = profile.name;
           _learningGoalController.text = profile.learningGoal ?? '';
-          _notificationsEnabled = profile.notificationsEnabled;
-          _language = profile.language;
+          _notificationsEnabled = effectiveNotifications;
+          _persistedNotificationsEnabled = effectiveNotifications;
+          _language = effectiveLanguage;
+          _persistedLanguage = effectiveLanguage;
         });
-        ref.read(localeProvider.notifier).state = Locale(profile.language);
+        ref.read(localeProvider.notifier).state = Locale(effectiveLanguage);
       } else if (mounted) {
         setState(() {
           _isLoading = false;
+          _loadedProfile = null;
           _avatarIconKey = 'Icons.person';
+          _notificationsEnabled = effectiveNotifications;
+          _persistedNotificationsEnabled = effectiveNotifications;
+          _persistedLanguage = ref.read(localeProvider).languageCode;
         });
       }
     } catch (e) {
@@ -94,6 +156,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         });
       }
     }
+  }
+
+  /// Persists the Notifications switch to the settings master switch
+  /// (SettingsBox.studyRemindersEnabled) through the settings controller,
+  /// so EngagementScheduler (which main feeds from settingsProvider)
+  /// actually suppresses reminders when it is off. Reverts the switch
+  /// if the persisted update fails.
+  Future<void> _setNotificationsEnabled(bool value) async {
+    setState(() => _notificationsEnabled = value);
+    final result = await ref
+        .read(settingsProvider.notifier)
+        .updateSettings(SettingsUpdate(studyRemindersEnabled: value));
+    if (!mounted) return;
+    if (result.isFailure) {
+      _logger.w('Error updating notifications setting: ${result.error}');
+      setState(() => _notificationsEnabled = _persistedNotificationsEnabled);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      return;
+    }
+    _persistedNotificationsEnabled = value;
   }
 
   Future<void> _saveProfile() async {
@@ -109,18 +193,47 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     setState(() => _isSaving = true);
 
     try {
-      // Create profile data
+      final repository = ref.read(settingsRepositoryProvider);
+
+      // Persist any notifications toggle that has not reached the
+      // effective settings gate yet (e.g. toggled just before Save).
+      if (_notificationsEnabled != _persistedNotificationsEnabled) {
+        final updateResult = await ref
+            .read(settingsProvider.notifier)
+            .updateSettings(SettingsUpdate(studyRemindersEnabled: _notificationsEnabled));
+        if (updateResult.isFailure) {
+          _logger.w('Error saving notifications setting: ${updateResult.error}');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.errorSavingProfile(updateResult.error!))),
+            );
+          }
+          return;
+        }
+        _persistedNotificationsEnabled = _notificationsEnabled;
+      }
+
+      // Merge onto the loaded profile so fields this form does not edit
+      // (studentId, preferredStudyTime, accessibilityPrefs) round-trip
+      // instead of being dropped by a freshly built record. Built
+      // explicitly rather than via copyWith because copyWith cannot
+      // clear the nullable edited fields (learningGoal/avatarIcon).
+      final base = _loadedProfile ?? UserProfile(id: _profileId, name: trimmedName);
+      final trimmedGoal = _learningGoalController.text.trim();
       final profile = UserProfile(
-        id: _profileId,
+        id: base.id,
         name: trimmedName,
+        studentId: base.studentId,
         avatarIcon: _avatarIconKey,
-        learningGoal: _learningGoalController.text.trim().isEmpty ? null : _learningGoalController.text.trim(),
+        learningGoal: trimmedGoal.isEmpty ? null : trimmedGoal,
+        preferredStudyTime: base.preferredStudyTime,
         notificationsEnabled: _notificationsEnabled,
         language: _language,
+        accessibilityPrefs: base.accessibilityPrefs,
       );
 
       // Save to repository
-      final saveResult = await ref.read(settingsRepositoryProvider).saveProfileData(profile);
+      final saveResult = await repository.saveProfileData(profile);
       if (saveResult.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -129,6 +242,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         }
         return;
       }
+
+      _loadedProfile = profile;
+      _persistedLanguage = _language;
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -218,12 +334,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget _buildAvatarChoice(String iconKey) {
     final l10n = AppLocalizations.of(context);
     final IconData icon = _iconForKey(iconKey);
+    final String avatarName = ProfileScreen.avatarNameForKey(iconKey);
     final bool isSelected = _avatarIconKey == iconKey;
     final colorScheme = Theme.of(context).colorScheme;
     final primary = colorScheme.primary;
 
     return Semantics(
-      label: l10n?.selectAvatar(iconKey) ?? 'Select avatar $iconKey',
+      label: l10n?.selectAvatar(avatarName) ?? 'Select avatar $avatarName',
       selected: isSelected,
       button: true,
       child: InkWell(
@@ -327,7 +444,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       );
     }
 
-    return Scaffold(
+    return PopScope(
+      // The language dropdown previews instantly; without Save the persisted
+      // locale must win again when the screen is left (#2076).
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && _language != _persistedLanguage) {
+          ref.read(localeProvider.notifier).state = Locale(_persistedLanguage);
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(l10n.profile),
         actions: [
@@ -387,31 +512,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 children: [
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(1),
-                    child: Semantics(
+                    child: _buildTextField(
+                      controller: _nameController,
                       label: l10n.fullName,
-                      child: _buildTextField(
-                        controller: _nameController,
-                        label: l10n.fullName,
-                        hintText: l10n.enterYourName,
-                        prefixIcon: Icons.person,
-                        required: true,
-                        inputFormatters: [LengthLimitingTextInputFormatter(60)],
-                      ),
+                      hintText: l10n.enterYourName,
+                      prefixIcon: Icons.person,
+                      required: true,
+                      inputFormatters: [LengthLimitingTextInputFormatter(60)],
                     ),
                   ),
                   const SizedBox(height: 16),
 
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(2),
-                    child: Semantics(
+                    child: _buildTextField(
+                      controller: _learningGoalController,
                       label: l10n.learningGoal,
-                      child: _buildTextField(
-                        controller: _learningGoalController,
-                        label: l10n.learningGoal,
-                        hintText: l10n.learningGoalHint,
-                        prefixIcon: Icons.school,
-                        inputType: TextInputType.text,
-                      ),
+                      hintText: l10n.learningGoalHint,
+                      prefixIcon: Icons.school,
+                      inputType: TextInputType.text,
                     ),
                   ),
                 ],
@@ -464,9 +583,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       label: l10n.notifications,
                       child: SwitchListTile(
                         value: _notificationsEnabled,
-                        onChanged: (value) {
-                          setState(() => _notificationsEnabled = value);
-                        },
+                        onChanged: _setNotificationsEnabled,
                         secondary: const Icon(Icons.notifications_active),
                         title: Text(l10n.notifications),
                       ),
@@ -507,6 +624,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -524,9 +642,36 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
           FilledButton(
             onPressed: () async {
-              final clearResult = await ref.read(settingsRepositoryProvider).clearProfile();
-              if (clearResult.isFailure) return;
+              // Match the confirmation copy: purge the same data the
+              // sign-out flow purges (study data, secure API keys, the
+              // settings box) plus the profile, before reporting success.
+              final settingsRepository = ref.read(settingsRepositoryProvider);
+              final purgeSteps = <String, Future<Result<void>> Function()>{
+                'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+                'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
+                'settings': settingsRepository.clearSettings,
+                'profile': settingsRepository.clearProfile,
+                // Last: this closes Hive and deletes its key, so every
+                // box-backed step above must finish first (#1184).
+                'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
+              };
+              for (final step in purgeSteps.entries) {
+                final result = await step.value();
+                if (result.isFailure) {
+                  _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
+                  if (!context.mounted) return;
+                  // Keep the dialog open so the user can retry or cancel.
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(l10n.somethingWentWrong)),
+                  );
+                  return;
+                }
+              }
               if (!context.mounted) return;
+              // Drop the in-memory LLM configuration too: the purge above
+              // deleted the keys from storage, and llmServiceProvider would
+              // otherwise keep serving them until restart (#1375).
+              resetLlmConfig(ref);
               Navigator.of(context).pop();
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
@@ -559,6 +704,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     bool required = false,
     List<TextInputFormatter>? inputFormatters,
   }) {
+    final theme = Theme.of(context);
+    final hintStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: theme.inputDecorationTheme.hintStyle?.color ??
+          theme.colorScheme.onSurfaceVariant,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -580,15 +730,23 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ),
         const SizedBox(height: 4),
-        TextField(
-          controller: controller,
-          keyboardType: inputType,
-          inputFormatters: inputFormatters,
-          textInputAction: TextInputAction.next,
-          decoration: InputDecoration(
-            hintText: hintText,
-            border: const OutlineInputBorder(),
-            prefixIcon: Icon(prefixIcon),
+        // The visible heading above is not associated with the field, so give
+        // the field itself an accessible name; the example stays visual only
+        // (#2710).
+        Semantics(
+          label: label,
+          child: TextField(
+            controller: controller,
+            keyboardType: inputType,
+            inputFormatters: inputFormatters,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              hint: ExcludeSemantics(
+                child: Text(hintText, style: hintStyle),
+              ),
+              border: const OutlineInputBorder(),
+              prefixIcon: Icon(prefixIcon),
+            ),
           ),
         ),
       ],
