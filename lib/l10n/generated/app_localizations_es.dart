@@ -5831,6 +5831,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get answerOptions => 'Opciones de respuesta';
 
   @override
+  String markOptionCorrect(int number) {
+    return 'Marcar la opción $number como correcta';
+  }
+
+  @override
   String get addOption => 'Agregar opción';
 
   @override

@@ -1609,7 +1609,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Row(
                                 children: [
-                                  Radio<int?>(value: i),
+                                  Semantics(
+                                    label: l10n.markOptionCorrect(i + 1),
+                                    child: Radio<int?>(value: i),
+                                  ),
                                   Expanded(child: TextField(controller: controller, onChanged: (_) => setInnerState(() {}), decoration: InputDecoration(hintText: '${l10n.addOption} ${i + 1}', border: const OutlineInputBorder(), isDense: true))),
                                   if (optionControllers.length > 2)
                                     IconButton(
@@ -1641,6 +1644,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                           child: Row(
                             children: [
                               Checkbox(
+                                semanticLabel: l10n.markOptionCorrect(i + 1),
                                 value: selectedCorrectOptions.contains(i),
                                 onChanged: (v) => setInnerState(() {
                                   if (v == true) { selectedCorrectOptions.add(i); } else { selectedCorrectOptions.remove(i); }
