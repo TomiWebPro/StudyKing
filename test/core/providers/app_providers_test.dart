@@ -481,12 +481,6 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 
   @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
-
-  @override
-  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
-
-  @override
   Future<Result<String?>> getApiKey({required String service}) async => Result.success(null);
 
   @override

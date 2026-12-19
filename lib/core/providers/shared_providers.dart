@@ -180,13 +180,16 @@ class SettingsController extends StateNotifier<SettingsBox> {
   }
 
   Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
-    final updateResult = await _repository.updateSettings(update);
+    // Persist the provider in the same settings record that startup reads
+    // (SettingsBox.llmProviderName in main.dart), not in a second raw Hive
+    // key that nothing reads (#585).
+    final effectiveUpdate = llmProvider == null
+        ? update
+        : update.copyWith(llmProviderName: llmProvider.name);
+    final updateResult = await _repository.updateSettings(effectiveUpdate);
     if (updateResult.isFailure) {
       _logger.w('Error updating settings: ${updateResult.error}');
       return Result.failure(updateResult.error);
-    }
-    if (llmProvider != null) {
-      await _repository.saveProvider(llmProvider);
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {

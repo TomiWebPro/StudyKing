@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -124,15 +123,6 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
-      test('saveProvider before init', () async {
-        final result = await repository.saveProvider(LlmProvider.openRouter);
-        expect(result.isFailure, isTrue);
-      });
-
-      test('getProvider before init', () async {
-        final result = await repository.getProvider();
-        expect(result.isFailure, isTrue);
-      });
     });
 
     group('API keys do not require the settings box (#2082)', () {
@@ -220,46 +210,6 @@ void main() {
       test('empty string key can be saved', () async {
         await repository.saveApiKey(service: 'default', key: '');
         expect((await repository.getApiKey(service: 'default')).data, equals(''));
-      });
-    });
-
-    group('saveProvider and getProvider', () {
-      setUp(() async {
-        await repository.init();
-      });
-
-      test('defaults to openRouter when no provider saved', () async {
-        final result = await repository.getProvider();
-        expect(result.isSuccess, isTrue);
-        expect(result.data, LlmProvider.openRouter);
-      });
-
-      test('saves and retrieves openRouter provider', () async {
-        await repository.saveProvider(LlmProvider.openRouter);
-        expect((await repository.getProvider()).data, LlmProvider.openRouter);
-      });
-
-      test('saves and retrieves ollama provider', () async {
-        await repository.saveProvider(LlmProvider.ollama);
-        expect((await repository.getProvider()).data, LlmProvider.ollama);
-      });
-
-      test('saves and retrieves openAI provider', () async {
-        await repository.saveProvider(LlmProvider.openAI);
-        expect((await repository.getProvider()).data, LlmProvider.openAI);
-      });
-
-      test('overwrites existing provider', () async {
-        await repository.saveProvider(LlmProvider.openRouter);
-        await repository.saveProvider(LlmProvider.openAI);
-        expect((await repository.getProvider()).data, LlmProvider.openAI);
-      });
-
-      test('falls back to openRouter for unknown stored provider name', () async {
-        final box = await Hive.openBox(HiveBoxNames.settings);
-        await box.put('llmProvider', 'non_existent_provider');
-        final result = await repository.getProvider();
-        expect(result.data, LlmProvider.openRouter);
       });
     });
 
@@ -934,18 +884,6 @@ void main() {
         final read = await repository.getApiKey(service: 'default');
         expect(read.isSuccess, isTrue);
         expect(read.data, equals('key'));
-      });
-
-      test('saveProvider handles Hive error gracefully', () async {
-        await Hive.close();
-        final result = await repository.saveProvider(LlmProvider.openRouter);
-        expect(result.isFailure, isTrue);
-      });
-
-      test('getProvider handles Hive error gracefully', () async {
-        await Hive.close();
-        final result = await repository.getProvider();
-        expect(result.isFailure, isTrue);
       });
 
       test('getSettings handles Hive error gracefully', () async {
