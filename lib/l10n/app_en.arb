@@ -5221,6 +5221,10 @@
       }
     }
   },
+  "hoursUnit": "h",
+  "@hoursUnit": {
+    "description": "Short hours unit suffix, painted smaller than the KPI number"
+  },
   "tokensLabel": "{count} tokens",
   "@tokensLabel": {
     "description": "Token count label with formatted number",
