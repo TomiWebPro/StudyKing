@@ -6878,6 +6878,12 @@ abstract class AppLocalizations {
   /// **'Failed to load subjects'**
   String get failedToLoadSubjects;
 
+  /// Hint shown in the subject selector slot while the subjects list is still loading
+  ///
+  /// In en, this message translates to:
+  /// **'Loading subjects...'**
+  String get loadingSubjects;
+
   /// Message shown when user has too few attempts to determine weak areas
   ///
   /// In en, this message translates to:
