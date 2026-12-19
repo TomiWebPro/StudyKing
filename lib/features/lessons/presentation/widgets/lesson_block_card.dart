@@ -482,13 +482,14 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                 onChanged: (v) => setState(() => _exerciseAnswer = v),
               ),
               const SizedBox(height: 12),
-              Row(
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
                 children: [
                   FilledButton(
                     onPressed: _grading || _exerciseAnswer.trim().isEmpty ? null : () => _submit(_exerciseAnswer),
                     child: Text(l10n.submitAnswer),
                   ),
-                  const SizedBox(width: 12),
                   if (widget.onStartTutor != null)
                     OutlinedButton.icon(
                       onPressed: widget.onStartTutor,
