@@ -138,7 +138,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _studentIdService = ref.read(studentIdServiceProvider);
     _masteryRecorder = ref.read(masteryRecorderProvider);
     _mistakeReviewService = ref.read(mistakeReviewServiceProvider);
-    _difficultyAdapter = DifficultyController();
+    _difficultyAdapter = DifficultyController.practice();
     _topicRepo = ref.read(topicRepositoryProvider);
     _sourceRepo = ref.read(sourceRepositoryProvider);
     _clock = ref.read(practiceClockProvider);
@@ -560,16 +560,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   }
 
   void _reorderRemainingByDifficulty() {
-    final targetDifficulty = _difficultyAdapter.currentDifficulty;
     if (_currentIndex >= _questions.length - 1) return;
     final remaining = _questions.sublist(_currentIndex + 1);
-    remaining.sort((a, b) {
-      final aMatch = a.difficulty == targetDifficulty ? 0 : 1;
-      final bMatch = b.difficulty == targetDifficulty ? 0 : 1;
-      final diff = aMatch - bMatch;
-      if (diff != 0) return diff;
-      return a.difficulty.compareTo(b.difficulty);
-    });
+    remaining.sort(
+      (a, b) => _difficultyAdapter.compareDifficulty(a.difficulty, b.difficulty),
+    );
     _questions
       ..removeRange(_currentIndex + 1, _questions.length)
       ..addAll(remaining);
