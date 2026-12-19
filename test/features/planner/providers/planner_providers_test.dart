@@ -1509,6 +1509,14 @@ void main() {
       });
 
       test('concurrent accepts execute only once and clear the guard', () async {
+        // Master's accept path re-validates the topic before booking.
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Kinematics',
+          description: '',
+          syllabusText: '',
+        ));
         pendingActionRepo.addAction(PendingActionModel(
           id: 'action-6',
           studentId: 'test-student',

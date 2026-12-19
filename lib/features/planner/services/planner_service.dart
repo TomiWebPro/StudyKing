@@ -1803,12 +1803,27 @@ class PlannerService {
         final completedResult =
             await pendingActionRepo.markCompleted(actionId);
         if (completedResult.isFailure) {
+          // The side effects already happened, so the claim must never be
+          // handed back (a retry would execute the action twice). Move it
+          // to the terminal `executed-unconfirmed` state instead and
+          // surface the error for manual resolution.
+          final unconfirmedResult =
+              await pendingActionRepo.markExecutedUnconfirmed(actionId);
+          if (unconfirmedResult.isFailure) {
+            _logger.w(
+              'Pending action $actionId was executed but neither marked completed '
+              'nor executed-unconfirmed; it stays executing: ${unconfirmedResult.error}',
+            );
+          }
           _logger.w(
             'Pending action $actionId was executed but failed to mark completed '
             '(left non-pending so it cannot be executed again): ${completedResult.error}',
           );
-          await pendingActionRepo.releaseClaim(actionId);
-          return Result.failure(completedResult.error);
+          return Result.failure(
+            'Pending action $actionId was executed but its completion could not '
+            'be saved; it is left non-pending for manual review: '
+            '${completedResult.error}',
+          );
         }
       } else {
         // Executor ran but reported no booking; restore pending so a

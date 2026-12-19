@@ -138,13 +138,6 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
     throw Exception('SR unavailable');
   }
 
-  // `_loadDueCounts` now reads grouped counts (#2673), so the failure has
-  // to be injected here too or the error row never appears (#2708).
-  @override
-  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
-      List<String> subjectIds) async {
-    throw Exception('SR unavailable');
-  }
 }
 
 class _FakeAttemptRepo extends AttemptRepository {

@@ -53,6 +53,16 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   Future<Result<void>> markPending(String id) =>
       _transitionStatus(id, fromStatus: 'executing', toStatus: 'pending');
 
+  /// Terminal state for an action whose side effects already happened
+  /// but whose completion write failed.
+  ///
+  /// Never revert such an action to `pending` (nor release its claim):
+  /// a retry would execute it a second time. `executed-unconfirmed` is
+  /// not claimable by any accept path, and it must be resolved manually
+  /// (e.g. dismissed as rejected after checking the booked lesson).
+  Future<Result<void>> markExecutedUnconfirmed(String id) => _transitionStatus(
+      id, fromStatus: 'executing', toStatus: 'executed-unconfirmed');
+
   Future<Result<void>> _transitionStatus(
     String id, {
     required String fromStatus,
@@ -102,8 +112,7 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   ///
   /// Only a `pending` action transitions to `executing`; returns
   /// `success(false)` when the action is missing or already handled, so a
-  /// second accept of the same action can never re-execute it. Call
-  /// [releaseClaim] when execution fails so the action becomes retryable.
+  /// second accept of the same action can never re-execute it.
   Future<Result<bool>> claimPendingAction(String id) async {
     try {
       final action = box.get(id);
@@ -125,6 +134,11 @@ class PendingActionRepository extends Repository<PendingActionModel> {
 
   /// Releases a previously claimed action back to `pending` so a failed
   /// execution can be retried. No-op unless the action is `executing`.
+  ///
+  /// Only for failures that happened BEFORE any side effect. Once the
+  /// action has executed, never release its claim: use
+  /// [markExecutedUnconfirmed] instead, otherwise a retry would execute
+  /// it a second time.
   Future<Result<void>> releaseClaim(String id) async {
     try {
       final action = box.get(id);

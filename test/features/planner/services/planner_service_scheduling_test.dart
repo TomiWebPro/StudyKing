@@ -1113,6 +1113,17 @@ void main() {
   });
 
   group('acceptPendingAction', () {
+    setUp(() {
+      // Master's accept path re-validates the topic before booking.
+      topicRepo.addTopic(Topic(
+        id: 'topic-1',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+    });
+
     PendingActionModel scheduleAction(String id) => PendingActionModel(
           id: id,
           studentId: 'test-student',

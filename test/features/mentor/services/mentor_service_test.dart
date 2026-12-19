@@ -2118,6 +2118,8 @@ void main() {
 
         final proposal = ScheduleProposal(
           topicTitle: 'Algebra Basics',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
         );
         final result = await service.confirmSchedule(proposal);

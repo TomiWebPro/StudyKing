@@ -55,6 +55,20 @@ class _FakePendingActionRepository extends PendingActionRepository {
   }
 
   @override
+  Future<Result<void>> markExecutedUnconfirmed(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'executed-unconfirmed');
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markPending(String id) async {
     final action = _storage[id];
     if (action == null) {
@@ -262,6 +276,37 @@ void main() {
       test('markPending fails for a non-executing action', () async {
         await repository.create(createTestAction(id: 'a1', studentId: 's1'));
         final result = await repository.markPending('a1');
+        expect(result.isFailure, isTrue);
+        expect((await repository.get('a1')).data?.status, 'pending');
+      });
+    });
+
+    group('markExecutedUnconfirmed', () {
+      test('moves an executing action to the terminal state', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        await repository.markExecuting('a1');
+        final result = await repository.markExecutedUnconfirmed('a1');
+        expect(result.isSuccess, isTrue);
+        expect(
+            (await repository.get('a1')).data?.status, 'executed-unconfirmed');
+        expect((await repository.getPending('s1')).data, isEmpty);
+      });
+
+      test('is terminal: cannot be claimed or reverted to pending', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        await repository.markExecuting('a1');
+        await repository.markExecutedUnconfirmed('a1');
+        final claim = await repository.markExecuting('a1');
+        expect(claim.isFailure, isTrue);
+        final revert = await repository.markPending('a1');
+        expect(revert.isFailure, isTrue);
+        expect(
+            (await repository.get('a1')).data?.status, 'executed-unconfirmed');
+      });
+
+      test('fails for an action that was never claimed', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        final result = await repository.markExecutedUnconfirmed('a1');
         expect(result.isFailure, isTrue);
         expect((await repository.get('a1')).data?.status, 'pending');
       });
