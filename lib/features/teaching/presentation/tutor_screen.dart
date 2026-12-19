@@ -1448,11 +1448,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              l10n.messageFailedRetry,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
+            child: Semantics(
+              container: true,
+              liveRegion: true,
+              child: Text(
+                l10n.messageFailedRetry,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
+              ),
             ),
           ),
           TextButton.icon(
