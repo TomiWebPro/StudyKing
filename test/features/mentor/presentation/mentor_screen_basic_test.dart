@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
@@ -13,6 +15,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'mentor_screen_test_helpers.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import '../../../helpers/visual_goldens.dart';
 
 class _FailingRecommendationsTracker extends FakeProgressTracker {
   @override
@@ -29,6 +32,34 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('AI Mentor'), findsWidgets);
+    });
+
+    testWidgets('large text at phone width reserves one title line', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 800);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await tester.runAsync(loadScreenshotFonts);
+      await tester.pumpWidget(buildMentorTestApp());
+      await tester.pumpAndSettle();
+
+      final bar = tester.widget<ScreenAppBar>(find.byType(ScreenAppBar));
+      final context = tester.element(find.byType(ScreenAppBar));
+      expect(bar.titleLines, 1);
+      expect(
+        bar.toolbarHeight,
+        lessThan(ScreenAppBar.heightFor(context, titleLines: 2)),
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.byType(ScreenAppBar),
+          matching: find.text('AI Mentor'),
+        ),
+      );
+      expect(paragraph.maxLines, 1);
+      expect(paragraph.didExceedMaxLines, isFalse);
     });
 
     testWidgets('renders chat input and send button', (tester) async {

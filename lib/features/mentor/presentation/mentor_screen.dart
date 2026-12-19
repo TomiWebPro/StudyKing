@@ -935,7 +935,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
     return Scaffold(
       appBar: ScreenAppBar(
-        toolbarHeight: ScreenAppBar.heightFor(context),
+        // The greeting title is a fixed one-liner in every locale, so do
+        // not reserve a second line at large text scales.
+        toolbarHeight: ScreenAppBar.heightFor(context, titleLines: 1),
+        titleLines: 1,
         maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(l10n.mentorGreeting),
         commands: [
