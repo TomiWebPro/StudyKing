@@ -288,6 +288,40 @@ void main() {
     });
   });
 
+  group('calendar day window (#349)', () {
+    test('spans the local day containing now', () {
+      final window = calendarDayWindow(DateTime(2026, 12, 19, 13, 45, 30));
+      expect(window.start, DateTime(2026, 12, 19));
+      expect(window.end, DateTime(2026, 12, 20));
+    });
+
+    test('normalises across month and year ends', () {
+      final window = calendarDayWindow(DateTime(2026, 12, 31, 23, 59));
+      expect(window.start, DateTime(2026, 12, 31));
+      expect(window.end, DateTime(2027, 1, 1));
+    });
+
+    test('is half-open: midnight belongs to its day, next midnight does not',
+        () {
+      final now = DateTime(2026, 12, 19, 12);
+      expect(isInCalendarDay(DateTime(2026, 12, 19), now), isTrue);
+      expect(isInCalendarDay(DateTime(2026, 12, 19, 23, 59, 59), now), isTrue);
+      expect(isInCalendarDay(DateTime(2026, 12, 20), now), isFalse);
+      expect(isInCalendarDay(DateTime(2026, 12, 18, 23, 59, 59), now),
+          isFalse);
+    });
+
+    test('a DST-transition day still contains exactly one midnight', () {
+      // 2026-03-29 is the EU spring-forward Sunday (23h local day).
+      final now = DateTime(2026, 3, 29, 12);
+      final window = calendarDayWindow(now);
+      expect(window.start, DateTime(2026, 3, 29));
+      expect(window.end, DateTime(2026, 3, 30));
+      expect(isInCalendarDay(DateTime(2026, 3, 29), now), isTrue);
+      expect(isInCalendarDay(DateTime(2026, 3, 30), now), isFalse);
+    });
+  });
+
   group('DateTimeX.isSameDay', () {
     test('returns true for same day', () {
       final date1 = DateTime(2026, 1, 15, 10, 30);

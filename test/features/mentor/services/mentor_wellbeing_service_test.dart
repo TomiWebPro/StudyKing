@@ -808,8 +808,53 @@ void main() {
           await box.close();
         });
 
-        test('a full day budget persists nothing even with candidates',
+        test('all four triggers with four nudges already today write exactly one',
             () async {
+          Hive.init(Directory.systemTemp.path);
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.put('dailyCapMinutes', 60);
+
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodayDurationMs(3600000 * 2);
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+          sessionRepo.setConsecutiveDays(7);
+          final mastery = _FakeMasteryGraphService();
+          mastery.setAtRiskQuestions(List.generate(
+            3,
+            (i) => QuestionMasteryState(
+              studentId: 'test-student',
+              questionId: 'q-$i',
+              lastAttempt: now,
+            ),
+          ));
+
+          final nudgeRepo = _FakeNudgeRepo();
+          // One budget slot left, all four creators (overwork, late-night,
+          // revision, streak) have a candidate: exactly one may be written.
+          nudgeRepo.setTodayCount(
+              EngagementNudgeRepository.maxPerStudentPerDay - 1);
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+            masteryService: mastery,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges();
+
+          expect(nudgeRepo.createdNudges, hasLength(1));
+          expect(result.data, hasLength(1));
+
+          await box.clear();
+          await box.close();
+        });
+
+        test('a full day budget persists nothing even with candidates',            () async {
           Hive.init(Directory.systemTemp.path);
           final box = await Hive.openBox(HiveBoxNames.settings);
           await box.delete('dailyCapMinutes');

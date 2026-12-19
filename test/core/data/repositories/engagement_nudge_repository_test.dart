@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 
 class _FakeEngagementNudgeRepository extends EngagementNudgeRepository {
@@ -608,6 +610,186 @@ void main() {
       expect(result.isFailure, isTrue);
     });
   });
+
+  group('EngagementNudgeRepository calendar-day window and write queue (#349)',
+      () {
+    EngagementNudgeRepository repoWith({
+      required DateTime now,
+      Map<dynamic, EngagementNudgeModel>? storage,
+    }) =>
+        EngagementNudgeRepository(clock: _FixedClock(now))
+          ..attachBox(_FakeNudgeBox(storage: storage));
+
+    test('a nudge stamped exactly at midnight counts toward its day',
+        () async {
+      final now = DateTime(2026, 7, 15, 12);
+      final repository = repoWith(now: now, storage: {
+        'midnight': createTestNudge(
+          id: 'midnight',
+          studentId: 's1',
+          sentAt: DateTime(2026, 7, 15),
+        ),
+      });
+      expect((await repository.getTodayCount('s1')).data, 1);
+    });
+
+    test('a nudge stamped at the next midnight does not count', () async {
+      final now = DateTime(2026, 7, 15, 12);
+      final repository = repoWith(now: now, storage: {
+        'next': createTestNudge(
+          id: 'next',
+          studentId: 's1',
+          sentAt: DateTime(2026, 7, 16),
+        ),
+      });
+      expect((await repository.getTodayCount('s1')).data, 0);
+    });
+
+    test('a clock-skewed future nudge only counts on its own day', () async {
+      final box = _FakeNudgeBox(storage: {
+        'future': createTestNudge(
+          id: 'future',
+          studentId: 's1',
+          sentAt: DateTime(2026, 7, 16, 0, 30),
+        ),
+      });
+      for (final (now, expected) in [
+        (DateTime(2026, 7, 15, 12), 0),
+        (DateTime(2026, 7, 16, 12), 1),
+        (DateTime(2026, 7, 17, 12), 0),
+      ]) {
+        final repository = EngagementNudgeRepository(clock: _FixedClock(now))
+          ..attachBox(box);
+        expect((await repository.getTodayCount('s1')).data, expected,
+            reason: 'count on ${now.year}-${now.month}-${now.day}');
+      }
+    });
+
+    test('create counts a midnight-stamped row toward the cap', () async {
+      final now = DateTime(2026, 7, 15, 12);
+      final repository = repoWith(now: now, storage: {
+        'midnight': createTestNudge(
+          id: 'midnight',
+          studentId: 's1',
+          sentAt: DateTime(2026, 7, 15),
+        ),
+        for (var i = 0; i < 3; i++)
+          'n$i': createTestNudge(
+            id: 'n$i',
+            studentId: 's1',
+            sentAt: now.subtract(const Duration(hours: 1)),
+          ),
+      });
+      // 4 rows already today: exactly one more fits.
+      expect(
+        (await repository.create(
+          createTestNudge(id: 'fifth', studentId: 's1', sentAt: now),
+        ))
+            .isSuccess,
+        isTrue,
+      );
+      final overCap = await repository.create(
+        createTestNudge(id: 'sixth', studentId: 's1', sentAt: now),
+      );
+      expect(overCap.isFailure, isTrue);
+      expect(overCap.error, contains('cap'));
+    });
+
+    test('a nudge stamped at the next midnight does not consume today\'s budget',
+        () async {
+      final now = DateTime(2026, 7, 15, 12);
+      final repository = repoWith(now: now, storage: {
+        for (var i = 0; i < EngagementNudgeRepository.maxPerStudentPerDay; i++)
+          'tomorrow$i': createTestNudge(
+            id: 'tomorrow$i',
+            studentId: 's1',
+            sentAt: DateTime(2026, 7, 16, 0, 0),
+          ),
+      });
+      expect((await repository.getTodayCount('s1')).data, 0);
+      expect(
+        (await repository.create(
+          createTestNudge(id: 'today', studentId: 's1', sentAt: now),
+        ))
+            .isSuccess,
+        isTrue,
+      );
+    });
+
+    test('two concurrent creates with four existing today write exactly one',
+        () async {
+      final now = DateTime(2026, 7, 15, 12);
+      // The gated box holds every write open until the gate opens: without
+      // serialisation both creates read the same count of four and both
+      // write; with the write queue the second one re-reads after the first.
+      final box = _GatedNudgeBox(storage: {
+        for (var i = 0; i < 4; i++)
+          'existing$i': createTestNudge(
+            id: 'existing$i',
+            studentId: 's1',
+            sentAt: now.subtract(const Duration(hours: 1)),
+          ),
+      });
+      final repository = EngagementNudgeRepository(clock: _FixedClock(now))
+        ..attachBox(box);
+      final first = repository.create(
+        createTestNudge(id: 'race-a', studentId: 's1', sentAt: now),
+      );
+      final second = repository.create(
+        createTestNudge(id: 'race-b', studentId: 's1', sentAt: now),
+      );
+      await Future<void>.delayed(Duration.zero);
+      box.gate.complete();
+      final results = await Future.wait([first, second]);
+
+      expect(results.where((r) => r.isSuccess), hasLength(1));
+      expect(results.where((r) => r.isFailure).single.error, contains('cap'));
+      expect((await repository.getTodayCount('s1')).data,
+          EngagementNudgeRepository.maxPerStudentPerDay);
+      expect((await repository.getByStudent('s1')).data,
+          hasLength(EngagementNudgeRepository.maxPerStudentPerDay));
+    });
+
+    test('a failed create does not block later creates in the queue',
+        () async {
+      final now = DateTime(2026, 7, 15, 12);
+      final repository = EngagementNudgeRepository(clock: _FixedClock(now));
+      // No box attached: the first write fails, the queue must recover.
+      final failed = await repository.create(
+        createTestNudge(id: 'x1', studentId: 's1', sentAt: now),
+      );
+      expect(failed.isFailure, isTrue);
+
+      repository.attachBox(_FakeNudgeBox());
+      final ok = await repository.create(
+        createTestNudge(id: 'x2', studentId: 's1', sentAt: now),
+      );
+      expect(ok.isSuccess, isTrue);
+    });
+  });
+}
+
+class _FixedClock implements Clock {
+  _FixedClock(this.fixed);
+
+  final DateTime fixed;
+
+  @override
+  DateTime now() => fixed;
+}
+
+/// `_FakeNudgeBox` whose writes block until [gate] completes, so a test can
+/// prove whether two creates overlap or are serialised.
+class _GatedNudgeBox extends _FakeNudgeBox {
+  _GatedNudgeBox({super.storage});
+
+  final Completer<void> gate = Completer<void>();
+
+  @override
+  Future<void> put(dynamic key, EngagementNudgeModel value) async {
+    await gate.future;
+    await super.put(key, value);
+  }
 }
 
 class _TestEngagementNudgeAdapter extends TypeAdapter<EngagementNudgeModel> {
