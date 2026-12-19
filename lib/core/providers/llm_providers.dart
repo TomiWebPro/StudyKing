@@ -1,41 +1,38 @@
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'dart:async' show unawaited;
+
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
-import 'package:studyking/core/utils/logger.dart';
 
-final _llmProvidersLogger = const Logger('LlmProviders');
-
-/// Handles the [Result] of a fire-and-forget service init: the service
-/// reports failure instead of swallowing it, and the caller (here) is
-/// responsible for surfacing it, so it can never become an unhandled async
-/// error.
-void _logInitFailure(String service, Result<void> result) {
-  if (result.isFailure) {
-    _llmProvidersLogger.w('$service init failed: ${result.error}');
-  }
-}
+// #2282: these services are handed out through synchronous providers
+// (many consumers watch them), so init cannot be awaited here. Instead
+// each service makes pre-init use safe: persistence chains await the
+// in-flight init, the box load merges rather than clobbering tasks /
+// records created in the init window, and an init failure is caught
+// and logged by the service (never an unhandled async error, never a
+// silent save skip). Await `ready` where an async boundary exists.
 
 final llmTaskManagerProvider = Provider<LlmTaskManager>((ref) {
   final manager = LlmTaskManager();
-  manager.init().then((result) => _logInitFailure('LlmTaskManager', result));
+  unawaited(manager.init());
   return manager;
 });
 
 final llmUsageMeterProvider = Provider<LlmUsageMeter>((ref) {
   final meter = LlmUsageMeter();
-  meter.init().then((result) => _logInitFailure('LlmUsageMeter', result));
+  unawaited(meter.init());
   ref.onDispose(meter.dispose);
   return meter;
 });
@@ -79,11 +76,15 @@ final systemMonitorServiceProvider = Provider<SystemMonitorService>((ref) {
 
 final llmResponseCacheProvider = Provider<LlmResponseCache>((ref) {
   final cache = LlmResponseCache();
-  cache.init();
+  // See #2282 note above: writes made while init is in flight are
+  // deferred by the cache until the box is ready.
+  unawaited(cache.init());
   return cache;
 });
 
 final backupLlmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);
+
+final jevApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
 final backupApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
@@ -117,6 +118,18 @@ final modelRouterProvider = Provider<ModelRouter>((ref) {
 final llmHttpClientFactoryProvider = Provider<http.Client Function()>(
   (ref) => () => http.Client(),
 );
+
+final jevDocumentServiceProvider = Provider<JevDocumentService?>((ref) {
+  final key = ref.watch(jevApiKeyProvider);
+  if (key.isEmpty) return null;
+  final client = ref.watch(llmHttpClientFactoryProvider)();
+  ref.onDispose(client.close);
+  return JevDocumentService(
+    key: key,
+    client: client,
+    meter: ref.watch(llmUsageMeterProvider),
+  );
+});
 
 final llmServiceProvider = Provider<LlmService>((ref) {
   final apiKey = ref.watch(apiKeyProvider);

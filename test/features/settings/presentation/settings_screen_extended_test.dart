@@ -332,22 +332,25 @@ void main() {
 
     testWidgets('shows connection health tile with success', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(
-        lastConnectionTestMs: 1234567890,
+        lastConnectionTestMs: 120,
         lastLlmError: '',
       ));
 
       expect(find.text('Connection Health'), findsOneWidget);
-      expect(find.textContaining('Connection successful'), findsOneWidget);
+      // The stored latency is rendered, not a hard-coded 0 (#1372).
+      expect(find.text('Connection successful! Latency: 120ms'), findsOneWidget);
     });
 
     testWidgets('shows connection health tile with error state', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(
-        lastConnectionTestMs: 1234567890,
+        lastConnectionTestMs: 0,
         lastLlmError: 'Connection refused',
       ));
 
       expect(find.text('Connection Health'), findsOneWidget);
+      // A failed test is an error state even when no test ever succeeded.
       expect(find.textContaining('An error occurred'), findsOneWidget);
+      expect(find.textContaining('Connection successful'), findsNothing);
     });
 
     testWidgets('shows all break duration options', (tester) async {
