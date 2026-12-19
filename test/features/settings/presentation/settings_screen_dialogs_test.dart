@@ -1,11 +1,29 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'settings_screen_test_helpers.dart';
+
+/// Returns one backup record for the (open) settings box so the import flow
+/// reaches the selective-restore dialog.
+class _SelectiveRestoreBackupService extends FakeDataBackupService {
+  @override
+  Future<Result<Map<String, List<Map<String, dynamic>>>>> restoreData(
+    String filePath, {
+    String? encryptionPassword,
+  }) async =>
+      Result.success({
+        HiveBoxNames.settings: [
+          {'themeMode': 2},
+        ],
+      });
+}
 
 void main() {
   setUp(() {
@@ -450,6 +468,79 @@ void main() {
         Hive.box(HiveBoxNames.settings).get('mentorCheckinFrequencyDays'),
         7,
       );
+    });
+  });
+
+  group('SettingsScreen - selective restore dialog (#3511)', () {
+    const pickerChannel = MethodChannel(
+      'miguelruivo.flutter.plugins.filepicker',
+      StandardMethodCodec(),
+    );
+
+    setUpAll(() async {
+      // The #317 group above normally opens this box already; guard anyway so
+      // the group also works when run alone.
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+        Hive.init(
+          Directory.systemTemp.createTempSync('sk_selective_restore_').path,
+        );
+        await Hive.openBox(HiveBoxNames.settings);
+      }
+    });
+
+    Future<void> pumpRestoreDialog(
+      WidgetTester tester, {
+      required Locale locale,
+      double textScale = 1.0,
+    }) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(375, 800);
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        pickerChannel,
+        (call) async => call.method == 'custom'
+            ? <Map>[
+                {'name': 'backup.skbak', 'path': '/tmp/backup.skbak', 'size': 1},
+              ]
+            : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, null),
+      );
+
+      await tester.pumpWidget(buildSettingsScreen(
+        backupService: _SelectiveRestoreBackupService(),
+        locale: locale,
+        openBackupImport: true,
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('es at 1.0x on a 375dp phone renders both bulk actions '
+        'without overflow', (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('es'));
+      await pumpRestoreDialog(tester, locale: const Locale('es'));
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(l10n.selectAll), findsOneWidget);
+      expect(find.text(l10n.deselectAll), findsOneWidget);
+    });
+
+    testWidgets('en at 2.0x on a 375dp phone renders both bulk actions '
+        'without overflow', (tester) async {
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      await pumpRestoreDialog(
+        tester,
+        locale: const Locale('en'),
+        textScale: 2.0,
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(l10n.selectAll), findsOneWidget);
+      expect(find.text(l10n.deselectAll), findsOneWidget);
     });
   });
 }
