@@ -111,12 +111,16 @@ class _FakeNudgeRepository extends EngagementNudgeRepository {
   // two nudges sharing an id overwrite each other instead of accumulating
   // in a list, so id collisions are visible to tests.
   final Map<String, EngagementNudgeModel> _nudgesById = {};
+  bool failCreate = false;
+  int createCalls = 0;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(EngagementNudgeModel model) async {
+    createCalls++;
+    if (failCreate) return Result.failure('simulated nudge create failure');
     _nudgesById[model.id] = model;
     return Result.success(null);
   }
@@ -1579,6 +1583,123 @@ void main() {
         // "Welcome back! You've been away for 2 days." — the calendar
         // count, not the 1 elapsed day.
         expect(welcomeBack.first.message, contains('2 days'));
+      });
+
+      Future<Box<dynamic>> settingsBox() async =>
+          Hive.isBoxOpen(HiveBoxNames.settings)
+              ? Hive.box(HiveBoxNames.settings)
+              : await Hive.openBox(HiveBoxNames.settings);
+
+      EngagementScheduler backfillScheduler(Clock clock) => EngagementScheduler(
+            tracker: _FakeTracker(),
+            masteryService: _FakeMasteryForScheduler(),
+            notificationService: NotificationService(),
+            nudgeRepository: nudgeRepo,
+            adherenceRepository: adherenceRepo,
+            planOrchestrator: planOrchestrator,
+            sessionRepository: _FakeSessionRepo(),
+            config: const EngagementSchedulerConfig(
+              checkHour: 9,
+              checkMinute: 0,
+              studentId: 'test-student',
+            ),
+            l10n: lookupAppLocalizations(const Locale('en')),
+            clock: clock,
+          );
+
+      test('failed welcome-back create leaves the marker unchanged so the next launch retries',
+          () async {
+        final box = await settingsBox();
+        final lastRun = DateTime(2026, 3, 23, 8, 0);
+        await box.put('scheduler_last_run', lastRun.toIso8601String());
+        addTearDown(() => box.delete('scheduler_last_run'));
+        // Before checkHour, so the daily catch-up cannot advance the marker.
+        final clock = _FixedClock(DateTime(2026, 3, 30, 8, 0));
+        nudgeRepo.failCreate = true;
+        addTearDown(() => nudgeRepo.failCreate = false);
+
+        final result = await backfillScheduler(clock).init();
+
+        expect(result.isSuccess, true);
+        expect(nudgeRepo.createCalls, 1);
+        expect(box.get('scheduler_last_run'), lastRun.toIso8601String());
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'planAdjustment'),
+          isEmpty,
+        );
+
+        // The retry on the next launch still sees the full absence and
+        // persists both the welcome-back nudge and the marker.
+        nudgeRepo.failCreate = false;
+        await backfillScheduler(clock).init();
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'planAdjustment'),
+          hasLength(1),
+        );
+        expect(box.get('scheduler_last_run'), clock.now().toIso8601String());
+      });
+
+      test('failed welcome-back create keeps the marker even when the daily catch-up runs',
+          () async {
+        final box = await settingsBox();
+        final lastRun = DateTime(2026, 3, 23, 8, 0);
+        await box.put('scheduler_last_run', lastRun.toIso8601String());
+        await box.put(
+          'daily_check_last_run',
+          DateTime(2026, 3, 22, 10, 0).toIso8601String(),
+        );
+        addTearDown(() async {
+          await box.delete('scheduler_last_run');
+          await box.delete('daily_check_last_run');
+        });
+        // At/after checkHour, so the daily catch-up runs in the same init
+        // and would normally persist the marker from the morning/evening checks.
+        final clock = _FixedClock(DateTime(2026, 3, 30, 10, 0));
+        nudgeRepo.failCreate = true;
+        addTearDown(() => nudgeRepo.failCreate = false);
+
+        await backfillScheduler(clock).init();
+
+        // The catch-up did run...
+        expect(box.get('daily_check_last_run'), clock.now().toIso8601String());
+        // ...but it must not overwrite the marker the retry depends on.
+        expect(box.get('scheduler_last_run'), lastRun.toIso8601String());
+      });
+
+      test('successful welcome-back create advances the marker', () async {
+        final box = await settingsBox();
+        await box.put(
+          'scheduler_last_run',
+          DateTime(2026, 3, 23, 8, 0).toIso8601String(),
+        );
+        addTearDown(() => box.delete('scheduler_last_run'));
+        final clock = _FixedClock(DateTime(2026, 3, 30, 8, 0));
+
+        await backfillScheduler(clock).init();
+
+        expect(box.get('scheduler_last_run'), clock.now().toIso8601String());
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'planAdjustment'),
+          hasLength(1),
+        );
+      });
+
+      test('no welcome-back nudge due still advances the marker', () async {
+        final box = await settingsBox();
+        await box.put(
+          'scheduler_last_run',
+          DateTime(2026, 3, 29, 8, 0).toIso8601String(),
+        );
+        addTearDown(() => box.delete('scheduler_last_run'));
+        final clock = _FixedClock(DateTime(2026, 3, 30, 8, 0));
+
+        await backfillScheduler(clock).init();
+
+        expect(box.get('scheduler_last_run'), clock.now().toIso8601String());
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'planAdjustment'),
+          isEmpty,
+        );
       });
     });
 
