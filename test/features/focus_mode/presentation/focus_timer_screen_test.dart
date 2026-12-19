@@ -56,9 +56,13 @@ void _uninstallLogCapture() {
 class _FakeSubjectRepo extends SubjectRepository {
   final List<Subject> subjects;
   _FakeSubjectRepo({this.subjects = const []});
+  int loads = 0;
 
   @override
-  Future<Result<List<Subject>>> getAll() async => Result.success(subjects);
+  Future<Result<List<Subject>>> getAll() async {
+    loads++;
+    return Result.success(subjects);
+  }
 }
 
 class _TestSubjectsNotifier extends SubjectsRepositoryNotifier {
@@ -667,13 +671,21 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
 
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _box;
+  int reads = 0;
+  int visits = 0;
   _FakeSettingsRepository({SettingsBox? box}) : _box = box ?? SettingsBox(sessionDurationMinutes: 25);
 
   @override
-  Future<Result<SettingsBox>> getSettings() async => Result.success(_box);
+  Future<Result<SettingsBox>> getSettings() async {
+    reads++;
+    return Result.success(_box);
+  }
 
   @override
-  Future<Result<void>> updateSettings(SettingsUpdate update) async => Result.success(null);
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (update.firstFocusVisit == false) visits++;
+    return Result.success(null);
+  }
 }
 
 /// Settings repository whose writes always fail, either as a failed
@@ -2210,6 +2222,38 @@ void main() {
   });
 
   group('FocusTimerScreen - first focus visit flag (#1571, #2020)', () {
+    testWidgets('hidden Focus tab waits for first activation (#3516)',
+        (tester) async {
+      final settings = _FakeSettingsRepository();
+      final subjects = _FakeSubjectRepo();
+      final visible = ValueNotifier(false);
+      addTearDown(visible.dispose);
+      await tester.pumpWidget(_buildTestApp(
+        ValueListenableBuilder<bool>(
+          valueListenable: visible,
+          builder: (_, enabled, child) => TickerMode(enabled: enabled, child: child!),
+          child: const FocusTimerScreen(),
+        ),
+        settingsRepo: settings,
+        subjectRepo: subjects,
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(settings.reads, 0);
+      expect(settings.visits, 0);
+      expect(subjects.loads, 0);
+
+      visible.value = true;
+      await tester.pumpAndSettle();
+      expect(settings.reads, greaterThan(0));
+      expect(settings.visits, 1);
+      expect(find.text('Got it'), findsOneWidget);
+      visible.value = false;
+      await tester.pump();
+      visible.value = true;
+      await tester.pumpAndSettle();
+      expect(settings.visits, 1);
+    });
+
     testWidgets('failed flag write is logged and the onboarding card stays',
         (tester) async {
       _installLogCapture();
