@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
@@ -96,13 +97,22 @@ void main() {
                   ? 'Intentos totales'
                   : 'Total Attempts',
             );
+            expect(
+              metrics.elementAt(1).unit,
+              locale.languageCode == 'es' ? '\u00a0h' : 'h',
+            );
+            expect(
+              metrics.elementAt(1).value,
+              locale.languageCode == 'es' ? '12,5' : '12.5',
+            );
             final labels = tester.semantics
                 .simulatedAccessibilityTraversal()
                 .map((node) => node.label)
                 .where((label) => label.isNotEmpty);
             expect(labels, [
               lookupAppLocalizations(locale).summary,
-              for (final metric in metrics) '${metric.label} ${metric.value}',
+              for (final metric in metrics)
+                '${metric.label} ${metric.value}${metric.unit ?? ''}',
             ]);
           }
         }
@@ -179,6 +189,13 @@ void main() {
 
       expect(find.text('–'), findsOneWidget);
       expect(find.text('0%'), findsNothing);
+      final studyTime = tester.widget<MetricCard>(
+        find.byWidgetPredicate(
+          (widget) => widget is MetricCard && widget.icon == Icons.timer,
+        ),
+      );
+      expect(studyTime.value, '0.0');
+      expect(studyTime.unit, 'h');
       expect(find.text('0.0h'), findsOneWidget);
       expect(find.text('0'), findsAtLeast(1));
     });
@@ -239,6 +256,14 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('12.5h'), findsOneWidget);
+      final studyTime = tester.widget<MetricCard>(
+        find.byWidgetPredicate(
+          (widget) => widget is MetricCard && widget.icon == Icons.timer,
+        ),
+      );
+      expect(studyTime.value, '12.5');
+      expect(studyTime.unit, 'h');
+      expect(find.bySemanticsLabel('Study Time 12.5h'), findsOneWidget);
     });
 
     testWidgets('displays today’s attempt count', (tester) async {
@@ -340,6 +365,62 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.bySemanticsLabel('Total Attempts 42'), findsOneWidget);
+    });
+
+    testWidgets('hours value never wraps at 375 in en/es at 1x and 2x', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.view.physicalSize = const Size(375, 800);
+      for (final locale in [const Locale('en'), const Locale('es')]) {
+        for (final scale in [1.0, 2.0]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: MediaQuery(
+                  data: MediaQueryData(
+                    size: const Size(375, 800),
+                    textScaler: TextScaler.linear(scale),
+                  ),
+                  child: const SingleChildScrollView(
+                    child: SizedBox(
+                      width: 375,
+                      child: SummaryRow(
+                        overallStats: OverallStats(totalStudyTimeHours: 12.5),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          final tile = find.byWidgetPredicate(
+            (widget) => widget is MetricCard && widget.icon == Icons.timer,
+          );
+          final value = tester.widget<Text>(
+            find.descendant(
+              of: tile,
+              matching: find.byWidgetPredicate(
+                (widget) => widget is Text && widget.textSpan != null,
+              ),
+            ),
+          );
+          expect(
+            value.textSpan!.toPlainText(),
+            locale.languageCode == 'es' ? '12,5\u00a0h' : '12.5h',
+          );
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: tile, matching: find.byType(RichText)).first,
+          );
+          expect(paragraph.didExceedMaxLines, isFalse);
+        }
+      }
     });
   });
 }

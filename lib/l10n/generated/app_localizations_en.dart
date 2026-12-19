@@ -330,6 +330,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String quickPracticeUpToQuestions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Up to $count questions, prioritised for you',
+      one: 'Up to 1 question, prioritised for you',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get comingSoon => 'Coming soon';
 
   @override
@@ -480,6 +491,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get accuracy => 'Accuracy';
 
   @override
+  String topicAccuracySemantics(String percent) {
+    return '$percent accuracy';
+  }
+
+  @override
   String get examConfiguration => 'Exam Configuration';
 
   @override
@@ -613,8 +629,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cancel => 'Cancel';
 
   @override
-  String selectAvatar(String iconKey) {
-    return 'Select avatar $iconKey';
+  String selectAvatar(String avatarName) {
+    return 'Select avatar $avatarName';
   }
 
   @override
@@ -804,6 +820,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pleaseConfigureApiKey => 'Please configure your API key first.';
+
+  @override
+  String get llmSetupMissingApiKey =>
+      'API key not configured. Please set up an API key in Settings to use AI features.';
+
+  @override
+  String get llmSetupMissingCustomBaseUrl =>
+      'Base URL not configured. Please set up your AI provider in Settings to use AI features.';
 
   @override
   String get ok => 'OK';
@@ -2919,6 +2943,33 @@ class AppLocalizationsEn extends AppLocalizations {
       'Progress Analytics: plan adherence and mastery improvement metrics for analysis.';
 
   @override
+  String get exportAction => 'Export';
+
+  @override
+  String get exportCsvPrompt => 'Export your full progress report as CSV.';
+
+  @override
+  String get exportPdfPrompt => 'Export your full progress report as PDF.';
+
+  @override
+  String get exportJsonPrompt => 'Export your full progress report as JSON.';
+
+  @override
+  String get exportProgressCsvPrompt =>
+      'Export your progress statistics as CSV.';
+
+  @override
+  String get exportInstrumentationPrompt =>
+      'Export your progress analytics data.';
+
+  @override
+  String get exportCancelled => 'Export cancelled';
+
+  @override
+  String get shareResultUnavailable =>
+      'Shared, but this device cannot confirm the result';
+
+  @override
   String get backupRestoreHint =>
       'For a full data backup (subjects, questions, settings), go to Settings → Backup & Restore.';
 
@@ -3301,6 +3352,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get planAdjustmentTitle => 'Plan adjustment suggested';
 
   @override
+  String get createPlanActionTitle => 'Create study plan';
+
+  @override
+  String createPlanActionDetail(String course, int days) {
+    return 'A $days-day plan for $course';
+  }
+
+  @override
+  String get planChangedSinceProposal =>
+      'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.';
+
+  @override
   String get actionNeeded => 'Action needed';
 
   @override
@@ -3538,6 +3601,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get weeklyDigestDescription =>
       'A weekly summary of your study time, accuracy, weak areas, and badges.';
+
+  @override
+  String get foregroundDeliveryNotice =>
+      'Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.';
 
   @override
   String notificationTimeToReviewBody(int days, String topic) {
@@ -3916,6 +3983,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get hoursUnit => 'h';
+
+  @override
   String tokensLabel(String count) {
     return '$count tokens';
   }
@@ -4222,6 +4292,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dismissAllMissed => 'Dismiss All Missed';
 
   @override
+  String get dismissSession => 'Dismiss session';
+
+  @override
+  String get dismissStaleSessionConfirmation =>
+      'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.';
+
+  @override
+  String get keepSession => 'Keep session';
+
+  @override
   String missedLessonsCount(int count) {
     return 'Missed Lessons ($count)';
   }
@@ -4471,11 +4551,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get classifySystemPrompt =>
-      'You are a content classifier. Respond only with the topic name.';
+      'You are a content classifier. Answer only with the JSON choice object requested by the user.';
 
   @override
   String classifyUserPrompt(String topics, String content) {
-    return 'Classify the following content into one of these topics: $topics.\n\nContent:\n$content\n\nReturn only the single most relevant topic name from the list. Do not explain. Do not add extra text.';
+    return 'Classify the following content into one of these topics:\n$topics\n\nContent:\n$content\n\nAnswer with one JSON object: type must be \"choice\", choice must be one of the keys above or \"unsure\", confidence a number from 0 to 1, probabilities an object containing every key mapped to a number from 0 to 1 that sums to 1. Use the keys, never the topic titles. Choose \"unsure\" if no topic clearly matches. Do not explain.';
   }
 
   @override
@@ -5083,6 +5163,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get allTypes => 'All types';
 
   @override
+  String get allModels => 'All models';
+
+  @override
   String get taskTypeFilterLabel => 'Filter';
 
   @override
@@ -5342,6 +5425,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get noChunksAvailable =>
       'No structured content available for this source';
+
+  @override
+  String unreadableChunks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count stored chunks could not be read',
+      one: '1 stored chunk could not be read',
+    );
+    return '$_temp0';
+  }
 
   @override
   String chunkLabel(int number) {
@@ -6042,6 +6136,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get share => 'Share';
 
   @override
+  String get shareFailed => 'Could not share the results.';
+
+  @override
   String backupShareText(String date) {
     return 'StudyKing Backup — $date';
   }
@@ -6083,7 +6180,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String lessonBuildPrompt(String topicTitle, String localeName) {
-    return 'Generate a structured lesson plan for the topic: \"$topicTitle\". Include slides (key concepts), examples, exercises, and a summary. Respond in $localeName. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields.';
+    return 'Generate a structured lesson plan for the topic: \"$topicTitle\". Include slides (key concepts), examples, exercises, and a summary. Respond in $localeName. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields. For quiz blocks also include \"answerKey\" (the correct answer, \"||\" between alternatives) and \"options\" (a JSON array of choice labels; omit it or use an empty array for open-ended questions).';
   }
 
   @override
@@ -6170,6 +6267,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get incorrectAnswer => 'Incorrect answer';
+
+  @override
+  String get answerSubmittedForReview => 'Answer submitted for review';
 
   @override
   String get loadingWithEllipsis => 'Loading...';
@@ -6341,6 +6441,21 @@ class AppLocalizationsEn extends AppLocalizations {
       'Marks this upload as a syllabus for structured topic generation';
 
   @override
+  String get curriculumTopicsAvailable => 'Curriculum topics available';
+
+  @override
+  String noCurriculumTopicsFor(String name) {
+    return 'No curriculum topics found for \"$name\". You can add topics manually.';
+  }
+
+  @override
+  String get failedToLoadTopics => 'Failed to load topics';
+
+  @override
+  String get undoSkippedSourceExists =>
+      'Undo skipped: this source already exists again.';
+
+  @override
   String get backupProvider => 'Backup Provider';
 
   @override
@@ -6349,6 +6464,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backupApiKey => 'Backup API Key';
+
+  @override
+  String get jevTopicClassification => 'Document preparation with Jev';
+
+  @override
+  String get jevApiKey => 'TypeSafe API key (optional)';
+
+  @override
+  String get jevApiKeyDescription =>
+      'Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.';
 
   @override
   String get backupApiKeyDescription => 'API key for the backup provider';
@@ -6494,6 +6619,27 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backupEncryptionPasswordHint => 'Leave empty for no encryption';
+
+  @override
+  String get backupPasswordConfirm => 'Confirm password';
+
+  @override
+  String get backupPasswordMismatch => 'Passwords do not match';
+
+  @override
+  String backupPasswordTooShort(int minLength) {
+    return 'Use at least $minLength characters';
+  }
+
+  @override
+  String get showPassword => 'Show password';
+
+  @override
+  String get hidePassword => 'Hide password';
+
+  @override
+  String get backupUnavailableOnWeb =>
+      'Backup and restore are not available in the web app. Use the mobile or desktop app.';
 
   @override
   String get practiceTheseTopics => 'Practice These Topics';
@@ -6870,6 +7016,12 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get pipelineErrorCancelled => 'Processing was cancelled.';
+
+  @override
+  String get cancelling => 'Cancelling...';
+
+  @override
   String get pipelineStageExtracting => 'Extracting text from content...';
 
   @override
@@ -7173,4 +7325,41 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get transcriptionUnavailable =>
+      'Transcription is not available. Configure a speech-recognition or AI model in Settings.';
+
+  @override
+  String get transcriptionFileUnreadable => 'The audio file could not be read.';
+
+  @override
+  String get transcriptionServiceFailed =>
+      'The transcription service failed. Try again later.';
+
+  @override
+  String get transcriptionVideoUnavailable =>
+      'No transcript is available for this video.';
+
+  @override
+  String get transcriptionNoSpeech =>
+      'No speech was detected in the recording.';
+
+  @override
+  String get transcriptionUnsupportedFormat =>
+      'Unsupported audio format. Convert the recording to MP3 or WAV, or split it into shorter segments.';
+
+  @override
+  String transcriptionFileTooLarge(String limit) {
+    return 'The audio file is too large to transcribe safely (limit $limit MB). Split the recording into shorter segments or configure an ASR key in Settings.';
+  }
+
+  @override
+  String transcriptionDownloadTooLarge(String limit) {
+    return 'The audio URL is larger than the $limit MB download limit. Download a shorter segment or import the file locally.';
+  }
+
+  @override
+  String get transcriptionDownloadTimeout =>
+      'Timed out downloading the audio. Try again, or download the file locally and import it.';
 }

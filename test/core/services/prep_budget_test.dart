@@ -103,6 +103,33 @@ void main() {
       expect(halved.enabled, isTrue); // unchanged
     });
 
+    // Issue #2121: PrepBudget is a value exposed through providers. Mutating
+    // the collections a caller passed to copyWith must not change it.
+    test('copyWith copies caller collections instead of aliasing them', () {
+      final caps = <PrepCategory, int>{PrepCategory.pdfIngestion: 1000};
+      final disabledSubjects = <String>{'math'};
+
+      final budget = PrepBudget.defaults.copyWith(
+        caps: caps,
+        disabledSubjects: disabledSubjects,
+      );
+
+      caps[PrepCategory.pdfIngestion] = 999999;
+      caps[PrepCategory.embeddings] = 999999;
+      disabledSubjects.add('physics');
+
+      expect(budget.caps[PrepCategory.pdfIngestion], 1000);
+      expect(budget.caps[PrepCategory.embeddings], isNull);
+      expect(budget.disabledSubjects, {'math'});
+      expect(budget.isPrepEnabledForSubject('physics'), isTrue);
+
+      // The fallback branch must copy too: a budget built without overrides
+      // never shares its collections with the source budget.
+      final copy = budget.copyWith();
+      expect(identical(copy.caps, budget.caps), isFalse);
+      expect(identical(copy.disabledSubjects, budget.disabledSubjects), isFalse);
+    });
+
     // Vision §4.4 acceptance #2: halving one category's cap must not starve
     // the others — that is the whole point of per-category caps.
     test('halving a category cap keeps all other categories within cap', () {

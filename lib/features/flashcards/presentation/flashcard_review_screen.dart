@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -106,6 +107,10 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
       _index++;
       _revealed = false;
     });
+    // The dashboard keeps this provider subscribed (wantKeepAlive), so a
+    // cached Future would otherwise show the pre-review due count until an
+    // app restart. Invalidate so the next read refetches.
+    ref.invalidate(flashcardDueCountProvider);
   }
 
   @override

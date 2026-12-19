@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -11,10 +12,12 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
+import 'package:studyking/features/teaching/services/conversation_intent_resolver.dart';
 import 'package:studyking/features/teaching/services/conversation_manager.dart';
 import 'package:studyking/features/teaching/services/conversation_phase.dart';
 import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import '../../../helpers/fakes.dart';
 
 class FakeConversationRepo extends ConversationRepository {
   final List<ConversationMessage> _messages = [];
@@ -66,6 +69,9 @@ class FakeLlmService extends LlmService {
   String? lastStreamMessage;
   List<Map<String, String>>? lastStreamHistory;
 
+  /// Captures the multimodal image passed to chatStream (#2427).
+  String? lastImageDataUrl;
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -99,10 +105,12 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     lastSystemPrompt = systemPrompt;
     lastFeature = feature;
     lastStreamMessage = message;
+    lastImageDataUrl = imageDataUrl;
     // Render the request the way LlmService._buildMessages does: memory
     // history (materialised now, before the assistant reply is added) or
     // the explicit history list, followed by `message` appended after.
@@ -169,6 +177,7 @@ class ControllableStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) =>
       controller.stream;
 }
@@ -296,6 +305,7 @@ class _ToolCallFakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
@@ -361,15 +371,21 @@ class AdvancingClock extends Clock {
   DateTime now() => current;
 }
 
+/// Compact structured decision for scripting [FakeConversationIntentResolver].
+ConversationIntentDecision decided(ConversationIntent intent) =>
+    ConversationIntentDecision({intent});
+
 void main() {
   group('ConversationManager', () {
     late FakeLlmService llmService;
     late FakeExerciseEvaluator exerciseEvaluator;
+    late FakeConversationIntentResolver intentResolver;
     late ConversationManager manager;
 
     setUp(() {
       llmService = FakeLlmService();
       exerciseEvaluator = FakeExerciseEvaluator();
+      intentResolver = FakeConversationIntentResolver();
       manager = ConversationManager(
         llmService: llmService,
         modelId: 'test-model',
@@ -380,6 +396,7 @@ void main() {
         topicId: 'topic-1',
         exerciseEvaluator: exerciseEvaluator,
         localeName: 'en',
+        intentResolver: intentResolver,
       );
     });
 
@@ -579,6 +596,28 @@ void main() {
         await manager.sendMessage('I am ready to learn').toList();
 
         expect(manager.phase, equals(ConversationPhase.teaching));
+      });
+
+      test('a throwing student-intent classification degrades to no-match',
+          () async {
+        intentResolver.throwOnStudentMessage = true;
+
+        await manager.sendMessage('Hello').toList();
+
+        // The turn still completes and the tutor reply is delivered; the
+        // failed classification must not abort the lesson (#2792).
+        expect(manager.messages.length, equals(2));
+        expect(manager.messages[1].role, equals(MessageRole.tutor));
+      });
+
+      test('a throwing tutor-reply classification leaves the phase unchanged',
+          () async {
+        intentResolver.throwOnTutorReply = true;
+
+        await manager.sendMessage('Hello').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.messages.length, equals(2));
       });
 
       test('yields stream chunks to the caller', () async {
@@ -825,6 +864,8 @@ void main() {
       test('captures the generated exercise question on request',
           () async {
         llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
 
         await manager.sendMessage('give me an exercise').toList();
 
@@ -836,6 +877,8 @@ void main() {
       test('evaluates the student answer against the captured question',
           () async {
         llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
         await manager.sendMessage('give me an exercise').toList();
 
         exerciseEvaluator.recordedQuestions.clear();
@@ -848,6 +891,8 @@ void main() {
       test('follow-up teaching reply does not overwrite the captured question',
           () async {
         llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
         await manager.sendMessage('give me an exercise').toList();
 
         llmService.streamResponse = 'Great job! Moving on.';
@@ -860,6 +905,8 @@ void main() {
       test('evaluates two consecutive answers in one exercise block',
           () async {
         llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
         await manager.sendMessage('give me an exercise').toList();
 
         await manager.sendMessage('wrong').toList();
@@ -882,10 +929,14 @@ void main() {
       test('continue signal clears the pending question without evaluating',
           () async {
         llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
         await manager.sendMessage('give me an exercise').toList();
         await manager.sendMessage('correct').toList();
         expect(manager.evaluatedExercises, hasLength(1));
 
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.continueConversation));
         await manager.sendMessage('next').toList();
 
         expect(manager.evaluatedExercises, hasLength(1));
@@ -896,10 +947,13 @@ void main() {
       test('confusion signal is not evaluated as an exercise answer',
           () async {
         llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
         await manager.sendMessage('give me an exercise').toList();
         await manager.sendMessage('correct').toList();
         expect(manager.evaluatedExercises, hasLength(1));
 
+        intentResolver.scriptStudent(decided(ConversationIntent.confusion));
         await manager.sendMessage("I don't get it").toList();
 
         expect(manager.evaluatedExercises, hasLength(1));
@@ -1169,32 +1223,31 @@ void main() {
       });
     });
 
-    group('exercise keyword detection', () {
+    group('exercise request intent detection', () {
       setUp(() async {
         await manager.initialize();
       });
 
-      test('detects "practice" keyword and transitions to exercise', () async {
+      test('transitions to exercise when the LLM decides the student requests practice', () async {
         await manager.sendMessage('Hello').toList();
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
         await manager.sendMessage('I need practice problems').toList();
         expect(manager.phase, equals(ConversationPhase.exercise));
       });
 
-      test('detects "quiz" keyword and transitions to exercise', () async {
+      test('a mention of exercises without a request does not transition', () async {
         await manager.sendMessage('Hello').toList();
-        await manager.sendMessage('Give me a quiz').toList();
-        expect(manager.phase, equals(ConversationPhase.exercise));
-      });
-
-      test('detects "exercise" keyword and transitions to exercise', () async {
-        await manager.sendMessage('Hello').toList();
-        await manager.sendMessage('Give me an exercise').toList();
-        expect(manager.phase, equals(ConversationPhase.exercise));
+        // The model decides this is talk ABOUT exercises, not a request.
+        await manager.sendMessage('I have a question about quiz formats').toList();
+        expect(manager.phase, equals(ConversationPhase.teaching));
       });
 
       test('transitions from adaptiveReview to teaching when student indicates understanding', () async {
         await manager.sendMessage('Hello').toList();
         manager.phase = ConversationPhase.adaptiveReview;
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.continueConversation));
         await manager.sendMessage('I understand now').toList();
         expect(manager.phase, equals(ConversationPhase.teaching));
       });
@@ -1237,11 +1290,13 @@ void main() {
         expect(manager.phase, equals(ConversationPhase.adaptiveReview));
 
         // Transitions to teaching on understanding
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.continueConversation));
         await manager.sendMessage('I understand now').toList();
         expect(manager.phase, equals(ConversationPhase.teaching));
       });
 
-      test('adaptiveReview overridden by exercise keyword when consecutiveIncorrect >= 2', () async {
+      test('adaptiveReview overridden by exercise request intent when consecutiveIncorrect >= 2', () async {
         await manager.sendMessage('Hello').toList();
 
         manager.phase = ConversationPhase.exercise;
@@ -1252,6 +1307,8 @@ void main() {
         manager.phase = ConversationPhase.exercise;
         await manager.sendMessage('wrong').toList();
 
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
         await manager.sendMessage('I need practice').toList();
 
         expect(manager.phase, equals(ConversationPhase.exercise));
@@ -1278,6 +1335,7 @@ void main() {
 
         // Next sendMessage should include confusion directive in the prompt
         manager.phase = ConversationPhase.teaching;
+        intentResolver.scriptStudent(decided(ConversationIntent.confusion));
         await manager.sendMessage("I don't get it").toList();
 
         expect(llmService.lastSystemPrompt, isNotNull);
@@ -1299,11 +1357,13 @@ void main() {
         expect(manager.phase, equals(ConversationPhase.teaching));
 
         // First confusion signal → count = 1, directive not yet fired (needs >= 2)
+        intentResolver.scriptStudent(decided(ConversationIntent.confusion));
         await manager.sendMessage("I don't get it").toList();
         expect(manager.confusionSignalCount, equals(1));
         expect(llmService.lastSystemPrompt!, isNot(contains('STUDENT CONFUSION DETECTED')));
 
         // Second confusion signal → count = 2, directive fires
+        intentResolver.scriptStudent(decided(ConversationIntent.confusion));
         await manager.sendMessage("I'm confused").toList();
         expect(manager.confusionSignalCount, equals(2));
 
@@ -1317,12 +1377,16 @@ void main() {
         await manager.sendMessage('Hello').toList();
 
         // Accumulate two confusion signals
+        intentResolver.scriptStudent(decided(ConversationIntent.confusion));
         await manager.sendMessage("I don't get it").toList();
+        intentResolver.scriptStudent(decided(ConversationIntent.confusion));
         await manager.sendMessage("I'm confused").toList();
         expect(manager.confusionSignalCount, equals(2));
         expect(llmService.lastSystemPrompt!, contains('STUDENT CONFUSION DETECTED'));
 
         // Understanding marker resets the signal and clears the directive
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.continueConversation));
         await manager.sendMessage('I understand now').toList();
         expect(manager.confusionSignalCount, equals(0));
         expect(llmService.lastSystemPrompt!, isNot(contains('STUDENT CONFUSION DETECTED')));
@@ -1339,6 +1403,7 @@ void main() {
         await manager.sendMessage('Hello').toList();
         expect(manager.adaptivePace, equals(1.0));
 
+        intentResolver.scriptStudent(decided(ConversationIntent.paceSlower));
         await manager.sendMessage('This is too fast, please slow down').toList();
 
         expect(manager.adaptivePace, lessThan(0.8));
@@ -1351,6 +1416,7 @@ void main() {
           () async {
         await manager.sendMessage('Hello').toList();
 
+        intentResolver.scriptStudent(decided(ConversationIntent.paceFaster));
         await manager.sendMessage('This is too slow, can we go faster?').toList();
 
         expect(manager.adaptivePace, greaterThan(1.2));
@@ -1364,6 +1430,7 @@ void main() {
         await manager.sendMessage('Hello').toList();
         manager.adaptivePace = 0.5;
 
+        intentResolver.scriptStudent(decided(ConversationIntent.paceSlower));
         await manager.sendMessage('Please slow down').toList();
 
         expect(manager.adaptivePace, equals(0.5));
@@ -1374,6 +1441,7 @@ void main() {
       test('pacing directive is transient and the adjusted pace persists',
           () async {
         await manager.sendMessage('Hello').toList();
+        intentResolver.scriptStudent(decided(ConversationIntent.paceSlower));
         await manager.sendMessage('This is too fast').toList();
         expect(llmService.lastSystemPrompt!, contains('STUDENT PACING FEEDBACK'));
 
@@ -1388,11 +1456,13 @@ void main() {
       });
 
       test('detects localized pacing feedback', () async {
-        // Keyword detection reads the live localeName, so a Spanish student
-        // asking to slow down is recognised without an English phrase.
+        // Intent is decided by the LLM tool call, not a per-locale keyword
+        // table, so a Spanish student asking to slow down is recognised
+        // without an English phrase.
         manager.localeName = 'es';
         await manager.sendMessage('Hola').toList();
 
+        intentResolver.scriptStudent(decided(ConversationIntent.paceSlower));
         await manager.sendMessage('Esto es demasiado rápido, más despacio').toList();
 
         expect(manager.adaptivePace, lessThan(0.8));
@@ -1607,6 +1677,56 @@ void main() {
         );
       });
 
+      test('sends the image as image data, not embedded in the prompt text',
+          () async {
+        await manager.processImage('fakeBase64Data').toList();
+
+        expect(
+          llmService.lastImageDataUrl,
+          'data:image/jpeg;base64,fakeBase64Data',
+          reason: 'the pixel payload must travel as a multimodal part (#2427)',
+        );
+        expect(
+          llmService.lastStreamMessage,
+          isNot(contains('fakeBase64Data')),
+          reason: 'the text prompt must not carry the raw base64 blob',
+        );
+      });
+
+      test('declares png for a PNG drawing payload (#3311)', () async {
+        // The drawing canvas encodes PNG (drawing_capture.dart); the declared
+        // media type must follow the bytes instead of hardcoding JPEG.
+        final png = base64Encode(const [
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, //
+          0x00, 0x00, 0x00, 0x0D,
+        ]);
+
+        await manager.processImage(png).toList();
+
+        expect(llmService.lastImageDataUrl, 'data:image/png;base64,$png');
+      });
+
+      test('declares jpeg for a JPEG photo payload (#3311)', () async {
+        final jpeg = base64Encode(const [
+          0xFF, 0xD8, 0xFF, 0xE0, //
+          0x00, 0x10, 0x4A, 0x46,
+        ]);
+
+        await manager.processImage(jpeg).toList();
+
+        expect(llmService.lastImageDataUrl, 'data:image/jpeg;base64,$jpeg');
+      });
+
+      test('an explicit media type wins over sniffing (#3311)', () async {
+        final png = base64Encode(const [
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, //
+        ]);
+
+        await manager.processImage(png, mediaType: 'image/png').toList();
+
+        expect(llmService.lastImageDataUrl, 'data:image/png;base64,$png');
+      });
+
       test(
           'records an evaluated exercise when an image answers a pending '
           'exercise (#2099)', () async {
@@ -1748,6 +1868,7 @@ void main() {
           exerciseEvaluator: exerciseEvaluator,
           localeName: 'en',
           agentLoop: loop,
+          intentResolver: intentResolver,
         );
         await m.initialize();
 
@@ -1858,6 +1979,7 @@ void main() {
           exerciseEvaluator: exerciseEvaluator,
           localeName: 'en',
           agentLoop: loop,
+          intentResolver: intentResolver,
         );
         await m.initialize();
 
@@ -1881,6 +2003,8 @@ void main() {
       test('grades the answer to a tutor-posed exercise without a keyword',
           () async {
         llmService.streamResponse = "Let's practice: what is 2 + 2?";
+        intentResolver.scriptTutorReply(
+            decided(ConversationIntent.posesExercise));
 
         await manager.sendMessage('Teach me fractions about halves').toList();
 
@@ -1907,10 +2031,14 @@ void main() {
 
       test('chains a second tutor-posed exercise after feedback', () async {
         llmService.streamResponse = "Let's practice: what is 2 + 2?";
+        intentResolver.scriptTutorReply(
+            decided(ConversationIntent.posesExercise));
         await manager.sendMessage('Teach me fractions').toList();
 
         llmService.streamResponse =
             'Now your turn: solve this exercise, what is 3 + 3?';
+        intentResolver.scriptTutorReply(
+            decided(ConversationIntent.posesExercise));
         await manager.sendMessage('correct').toList();
 
         // The feedback reply itself posed the next exercise.
@@ -1937,6 +2065,28 @@ void main() {
         expect(manager.capturedExerciseQuestion, equals(''));
         expect(manager.exerciseCount, equals(0));
       });
+
+      test(
+          'a rhetorical practice mention with a question mark does not grade '
+          'the next message as an exercise answer', () async {
+        llmService.streamResponse =
+            'Practice makes perfect – does that make sense?';
+        // The LLM decides this is teaching prose, not a posed exercise.
+        intentResolver.scriptTutorReply(ConversationIntentDecision.none);
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+
+        llmService.streamResponse = 'Glad it makes sense!';
+        await manager.sendMessage('yes').toList();
+
+        expect(manager.exerciseCount, equals(0));
+        expect(manager.evaluatedExercises, isEmpty);
+        expect(intentResolver.tutorReplies.first,
+            equals('Practice makes perfect – does that make sense?'));
+      });
     });
 
     group('exercise answers containing a keyword (#862)', () {
@@ -1947,6 +2097,8 @@ void main() {
       test('answer containing "practice" does not overwrite the exercise',
           () async {
         llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
         await manager.sendMessage('give me an exercise').toList();
         expect(manager.capturedExerciseQuestion,
             equals('Solve: what is 2 + 2?'));
@@ -1969,11 +2121,309 @@ void main() {
       test('explicit exercise request from teaching still works', () async {
         llmService.streamResponse = 'Solve: what is 5 + 5?';
 
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
         await manager.sendMessage('I need practice problems').toList();
 
         expect(manager.phase, equals(ConversationPhase.exercise));
         expect(manager.capturedExerciseQuestion,
             equals('Solve: what is 5 + 5?'));
+      });
+    });
+
+    group('LLM intent gates (no keyword matching, #2792)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('"I\'m not confused" does not raise the confusion signal',
+          () async {
+        await manager.sendMessage('Hello').toList();
+
+        // The old keyword list matched "confused" inside the negation. The
+        // LLM decides there is no confusion intent, so nothing may count.
+        await manager.sendMessage("I'm not confused").toList();
+
+        expect(manager.confusionSignalCount, equals(0));
+      });
+
+      test('"it isn\'t too fast" does not reduce the pace', () async {
+        await manager.sendMessage('Hello').toList();
+        final before = manager.adaptivePace;
+
+        await manager.sendMessage("it isn't too fast").toList();
+
+        expect(manager.adaptivePace, equals(before));
+      });
+
+      test('"I don\'t want a quiz right now" does not enter the exercise phase',
+          () async {
+        await manager.sendMessage('Hello').toList();
+
+        await manager.sendMessage("I don't want a quiz right now").toList();
+
+        expect(manager.phase, isNot(equals(ConversationPhase.exercise)));
+        expect(manager.capturedExerciseQuestion, equals(''));
+      });
+
+      test('an ambiguous decision changes nothing', () async {
+        await manager.sendMessage('Hello').toList();
+
+        intentResolver.scriptStudent(
+          const ConversationIntentDecision(
+            <ConversationIntent>{},
+            ambiguous: true,
+          ),
+        );
+        await manager.sendMessage('hmm, maybe?').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.adaptivePace, equals(1.0));
+        expect(manager.confusionSignalCount, equals(0));
+      });
+
+      test('intent resolution receives the pending exercise question',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('give me an exercise').toList();
+
+        await manager.sendMessage('4').toList();
+
+        expect(intentResolver.lastPendingExerciseQuestion,
+            equals('Solve: what is 2 + 2?'));
+      });
+    });
+
+    group('aborted exercise request (#1446)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('a stopped exercise request restores the pre-request phase',
+          () async {
+        llmService.streamChunks = ['Solve: what is 2 + 2?', ' More text.'];
+
+        final done = Completer<void>();
+        final subscription = manager.sendMessage('give me an exercise').listen(
+          (_) => manager.requestStop(),
+          onDone: done.complete,
+        );
+        await done.future.timeout(const Duration(seconds: 2));
+        await subscription.cancel();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+      });
+
+      test('a stopped exercise request is not graded as the next answer',
+          () async {
+        llmService.streamChunks = ['Solve: what is 2 + 2?'];
+
+        final done = Completer<void>();
+        final subscription = manager.sendMessage('give me an exercise').listen(
+          (_) => manager.requestStop(),
+          onDone: done.complete,
+        );
+        await done.future.timeout(const Duration(seconds: 2));
+        await subscription.cancel();
+
+        await manager.sendMessage('Tell me about fractions').toList();
+
+        expect(manager.exerciseCount, equals(0));
+        expect(manager.evaluatedExercises, isEmpty);
+        expect(exerciseEvaluator.recordedQuestions, isEmpty);
+      });
+
+      test('a failed exercise request restores the pre-request phase',
+          () async {
+        llmService.shouldThrowStream = true;
+
+        await expectLater(
+          manager.sendMessage('give me an exercise').toList(),
+          throwsA(isA<Exception>()),
+        );
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+
+        llmService.shouldThrowStream = false;
+        await manager.sendMessage('Tell me about fractions').toList();
+
+        expect(manager.exerciseCount, equals(0));
+        expect(manager.evaluatedExercises, isEmpty);
+        expect(exerciseEvaluator.recordedQuestions, isEmpty);
+      });
+    });
+
+    group('tutor-posed exercise detection (#1447)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('praise with an exercise keyword and a question mark does not pose an exercise',
+          () async {
+        llmService.streamResponse =
+            'Nice work on that practice question! Ready for another?';
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+        expect(manager.exerciseCount, equals(0));
+      });
+
+      test('a sentence posing an exercise is still detected', () async {
+        llmService.streamResponse = "Let's practice: what is 2 + 2?";
+        intentResolver
+            .scriptTutorReply(decided(ConversationIntent.posesExercise));
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        expect(manager.phase, equals(ConversationPhase.exercise));
+        expect(manager.capturedExerciseQuestion,
+            equals("Let's practice: what is 2 + 2?"));
+      });
+
+      test('a tutor reply the LLM marks as posing an exercise enters the exercise phase', () async {
+        llmService.streamResponse =
+            'Here is one. Try this practice problem on fractions.';
+        intentResolver
+            .scriptTutorReply(decided(ConversationIntent.posesExercise));
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        expect(manager.phase, equals(ConversationPhase.exercise));
+      });
+
+      test('a pose marker inside a word does not count', () async {
+        llmService.streamResponse = 'I resolved it. Practice helps.';
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+      });
+    });
+
+    group('adaptive review pending exercise (#1451)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('an answer to a pending exercise is evaluated during adaptive review',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('give me an exercise').toList();
+        exerciseEvaluator.recordedQuestions.clear();
+
+        manager.phase = ConversationPhase.adaptiveReview;
+        await manager.sendMessage('correct').toList();
+
+        expect(exerciseEvaluator.recordedQuestions,
+            equals(['Solve: what is 2 + 2?']));
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.lastEvaluationResult, isNotNull);
+      });
+
+      test('a correct answer in adaptive review transitions to teaching',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('give me an exercise').toList();
+
+        manager.phase = ConversationPhase.adaptiveReview;
+        await manager.sendMessage('correct').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+      });
+
+      test('an incorrect answer in adaptive review goes to feedback',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('give me an exercise').toList();
+
+        manager.phase = ConversationPhase.adaptiveReview;
+        await manager.sendMessage('wrong').toList();
+
+        expect(manager.phase, equals(ConversationPhase.feedback));
+      });
+    });
+
+    group('adaptive review exchange budget (#1452)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('re-entering adaptive review after an exercise override allows three exchanges',
+          () async {
+        await manager.sendMessage('Hello').toList();
+
+        // Two wrong answers reach adaptive review through the feedback branch.
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.continueConversation));
+        await manager.sendMessage('ok').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+
+        // Leave the review through an explicit exercise request after one exchange.
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('I need practice').toList();
+        expect(manager.phase, equals(ConversationPhase.exercise));
+
+        // Build the incorrect streak again and re-enter the review.
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('wrong').toList();
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.continueConversation));
+        await manager.sendMessage('ok').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+
+        // The fresh review block must allow exactly three exchanges.
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.teaching));
+      });
+    });
+
+    group('confusion double-count (#1453)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('a confused exercise answer counts as incorrect, not confused',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+
+        await manager.sendMessage("wrong, I'm confused").toList();
+
+        expect(manager.consecutiveIncorrectCount, equals(1));
+        expect(manager.confusionSignalCount, equals(0));
+      });
+
+      test('a confusion phrase in a feedback turn still increments the confusion count',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.feedback;
+        intentResolver.scriptStudent(decided(ConversationIntent.confusion));
+
+        await manager.sendMessage("I'm confused").toList();
+
+        expect(manager.confusionSignalCount, equals(1));
       });
     });
   });
