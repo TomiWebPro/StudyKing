@@ -256,6 +256,10 @@ void main() {
 
   group('LlmTaskType.fromFeature', () {
     test('maps known feature strings', () {
+      expect(
+        LlmTaskType.fromFeature('conversation_intent'),
+        equals(LlmTaskType.classification),
+      );
       expect(LlmTaskType.fromFeature('mentor'), equals(LlmTaskType.mentor));
       expect(LlmTaskType.fromFeature('tutor'), equals(LlmTaskType.tutor));
       // Syllabus topic-extraction is a classification task (ContentPipeline
