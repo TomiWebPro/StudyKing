@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 
@@ -54,6 +55,16 @@ class PendingActionCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       _createPlanDetail(l10n),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ] else if (action.actionType == 'reschedule') ...[
+                    if (action.topicTitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(action.topicTitle, style: theme.textTheme.bodySmall),
+                    ],
+                    const SizedBox(height: 2),
+                    Text(
+                      _rescheduleDetail(l10n),
                       style: theme.textTheme.bodySmall,
                     ),
                   ] else if (action.topicTitle.isNotEmpty) ...[
@@ -136,5 +147,17 @@ class PendingActionCard extends StatelessWidget {
       }
     }
     return action.topicTitle;
+  }
+
+  /// Proposed date/time and duration of a reschedule (#363): the student must
+  /// see what they are confirming, not just "Reschedule lesson".
+  String _rescheduleDetail(AppLocalizations l10n) {
+    final timeStr = action.payload['scheduledTime'] as String?;
+    final time = timeStr == null ? null : DateTime.tryParse(timeStr);
+    final duration = (action.payload['durationMinutes'] as num?)?.toInt();
+    final when = time == null ? '' : localizedDateTime(time, l10n.localeName);
+    if (duration == null) return when;
+    final durationLabel = l10n.minutesValue(duration);
+    return when.isEmpty ? durationLabel : '$when · $durationLabel';
   }
 }
