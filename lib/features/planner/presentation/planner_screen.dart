@@ -330,6 +330,12 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
     final isXs = ResponsiveUtils.breakpointOf(context).isXs;
+    // The plan switcher and the overflow menu squeeze the title width; only
+    // reserve a single line when nothing narrows the title.
+    final hasPlanSwitcher =
+        (ref.watch(plansProvider).valueOrNull ?? const <PersonalLearningPlan>[])
+            .isNotEmpty;
+    final titleLines = isXs && !hasPlanSwitcher ? 1 : 2;
 
     ref.listen<PlannerState>(plannerProvider, (prev, next) {
       if (next.error != null && prev?.error != next.error) {
@@ -357,9 +363,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     return Scaffold(
       appBar: ScreenAppBar(
         // At XS the title is the short form, so one line is enough at large
-        // text scales.
-        toolbarHeight: ScreenAppBar.heightFor(context, titleLines: isXs ? 1 : 2),
-        titleLines: isXs ? 1 : 2,
+        // text scales - unless the plan switcher narrows the title.
+        toolbarHeight: ScreenAppBar.heightFor(context, titleLines: titleLines),
+        titleLines: titleLines,
         maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(
           isXs &&

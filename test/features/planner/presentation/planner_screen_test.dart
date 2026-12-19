@@ -506,6 +506,71 @@ void main() {
         expect(paragraph.didExceedMaxLines, isFalse);
       });
 
+      for (final locale in const [Locale('en'), Locale('es')]) {
+        for (final scale in const [1.5, 2.0]) {
+          testWidgets(
+            'plan switcher visible: title not ellipsized at ${scale}x (${locale.languageCode})',
+            (tester) async {
+              tester.view.devicePixelRatio = 1;
+              tester.view.physicalSize = const Size(375, 800);
+              tester.platformDispatcher.textScaleFactorTestValue = scale;
+              addTearDown(tester.view.reset);
+              addTearDown(
+                tester.platformDispatcher.clearTextScaleFactorTestValue,
+              );
+
+              final planRepo = _FakePlanRepository();
+              await planRepo.savePlan(
+                PersonalLearningPlan(
+                  studentId: 'test-student',
+                  generatedAt: DateTime.now(),
+                  dailyPlans: [],
+                  summary: PlanSummary(
+                    totalQuestions: 50,
+                    totalMinutes: 1200,
+                    newTopics: 3,
+                    reviewTopics: 5,
+                    estimatedCoverage: 0.6,
+                    focusAreas: [],
+                  ),
+                  recommendations: [],
+                  planDurationDays: 30,
+                  targetMinutesPerDay: 120.0,
+                  targetQuestionsPerDay: 15,
+                ),
+              );
+
+              await tester.runAsync(loadScreenshotFonts);
+              await tester.pumpWidget(
+                _buildTestApp(
+                  planRepository: planRepo,
+                  locale: locale,
+                  fixedStudentId: 'test-student',
+                ),
+              );
+              await tester.pumpAndSettle();
+
+              final bar = tester.widget<ScreenAppBar>(
+                find.byType(ScreenAppBar),
+              );
+              // The switcher squeezes the title, so two lines are reserved.
+              expect(bar.titleLines, 2);
+              final l10n = AppLocalizations.of(
+                tester.element(find.byType(ScreenAppBar)),
+              )!;
+              final paragraph = tester.renderObject<RenderParagraph>(
+                find.descendant(
+                  of: find.byType(ScreenAppBar),
+                  matching: find.text(l10n.studyPlannerShort),
+                ),
+              );
+              expect(paragraph.maxLines, 2);
+              expect(paragraph.didExceedMaxLines, isFalse);
+            },
+          );
+        }
+      }
+
       testWidgets('shows three input fields', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           fixedStudentId: 'test-student',
