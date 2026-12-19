@@ -2351,18 +2351,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get semanticsMessageInput => 'Campo de mensaje para guía rápida';
 
   @override
-  String get fallbackExplainResponse =>
-      '¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?';
-
-  @override
-  String get fallbackQuizResponse =>
-      '¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.';
-
-  @override
-  String get fallbackMathResponse =>
-      '¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?';
-
-  @override
   String get fallbackGeneralResponse =>
       '¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.';
 
@@ -4840,6 +4828,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupPartialWarning(String boxes) {
     return 'No se pudieron abrir estas secciones de datos y faltarán en esta copia: $boxes. ¿Exportar de todos modos?';
+  }
+
+  @override
+  String backupUnreadableRecordsWarning(String records) {
+    return 'No se pudieron leer estos registros y faltarán en esta copia: $records. ¿Exportar de todos modos?';
   }
 
   @override

@@ -197,8 +197,14 @@ void main() {
       // would reset SM-2 and drop mastery from a synthetic verdict.
       expect(evaluator.graphCalls, 1);
       expect(recorder.callCount, 0);
-      // Feedback is still rendered for the submitted answer.
-      expect(find.byType(PracticeFeedbackWidget), findsOneWidget);
+      // The answer stays unsubmitted (no graded feedback) and the student
+      // is told it could not be graded yet - it must not be persisted as
+      // a graded incorrect attempt.
+      expect(find.byType(PracticeFeedbackWidget), findsNothing);
+      expect(
+        find.text('${_l10n.somethingWentWrong} ${_l10n.tryAgain}'),
+        findsOneWidget,
+      );
     });
 
     testWidgets(
@@ -248,7 +254,12 @@ void main() {
 
       expect(evaluator.graphCalls, 1);
       expect(recorder.callCount, 0);
-      expect(find.byType(PracticeFeedbackWidget), findsOneWidget);
+      // A failed model grade is retryable, not rendered as graded feedback.
+      expect(find.byType(PracticeFeedbackWidget), findsNothing);
+      expect(
+        find.text('${_l10n.somethingWentWrong} ${_l10n.tryAgain}'),
+        findsOneWidget,
+      );
     });
     testWidgets(
         'audio is judged by the evaluator, not by its file path',

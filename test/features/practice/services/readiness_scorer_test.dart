@@ -98,7 +98,8 @@ void main() {
       final question = _createQuestion(id: 'q1', topicId: 't1');
 
       final freshScorer = ReadinessScorer(topicMasteryMap: {'t1': mastery});
-      final freshScore = (await freshScorer.scoreQuestions([question])).first.score;
+      final freshScore =
+          (await freshScorer.scoreQuestions([question])).data!.first.score;
 
       // The very same persisted state is read 20 days later.
       final agedScorer = ReadinessScorer(
@@ -108,7 +109,8 @@ void main() {
           ),
         },
       );
-      final agedScore = (await agedScorer.scoreQuestions([question])).first.score;
+      final agedScore =
+          (await agedScorer.scoreQuestions([question])).data!.first.score;
 
       expect(agedScore, greaterThan(freshScore));
     });

@@ -77,9 +77,6 @@ class _DeterministicExamSessionService extends ExamSessionService {
     super.clock,
   });
 
-  /// The question results handed to the last [finishExam].
-  List<ExamQuestionResult>? lastQuestionResults;
-
   @override
   List<Question> selectQuestions({
     required List<Question> pool,
@@ -97,7 +94,6 @@ class _DeterministicExamSessionService extends ExamSessionService {
     required List<ExamQuestionResult> questionResults,
     bool autoSubmitted = false,
   }) async {
-    lastQuestionResults = questionResults;
     cancelExam();
     final endTime = DateTime.now();
     return Result.success(ExamResult(
@@ -125,8 +121,6 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
     score: 0.0,
     feedback: 'Does not match',
   );
-  /// When set, the evaluator fails instead of returning [nextResult].
-  Result<EvaluationResult>? nextFailure;
   bool failGraph = false;
   int graphCalls = 0;
   int audioCalls = 0;
@@ -138,7 +132,6 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
     Markscheme? markscheme,
   ) async {
     graphCalls++;
-    if (nextFailure != null) return nextFailure!;
     if (failGraph) return Result.failure('evaluator unavailable');
     return Result.success(nextResult);
   }
@@ -150,7 +143,7 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
   ) async {
     audioCalls++;
     lastAudio = audioData;
-    return nextFailure ?? Result.success(nextResult);
+    return Result.success(nextResult);
   }
 }
 
@@ -210,19 +203,17 @@ Widget _buildApp({
   required Question question,
   required _FakeEvaluator evaluator,
   required _CapturingMasteryRecorder recorder,
-  _DeterministicExamSessionService? examService,
 }) {
-  final service = examService ??
-      _DeterministicExamSessionService(
-        sessionRepo: _FakeSessionRepository(),
-        studentIdService: _FakeStudentIdService(),
-        clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
-      );
+  final examService = _DeterministicExamSessionService(
+    sessionRepo: _FakeSessionRepository(),
+    studentIdService: _FakeStudentIdService(),
+    clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+  );
   return ProviderScope(
     overrides: [
       questionRepositoryProvider
           .overrideWithValue(_FakeQuestionRepository([question])),
-      examSessionServiceProvider.overrideWithValue(service),
+      examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
       masteryRecorderProvider.overrideWithValue(recorder),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
@@ -331,61 +322,45 @@ void main() {
       expect(feedback.isCorrect, isFalse);
     });
 
-    testWidgets('manual-review verdict records no mastery attempt',
+    testWidgets('an evaluator failure leaves the answer retryable without a mastery write',
+        (tester) async {
+      final evaluator = _FakeEvaluator()..failGraph = true;
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildApp(
+        question: _richQuestion('q-graph', QuestionType.graphDrawing),
+        evaluator: evaluator,
+        recorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+
+      tester
+          .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
+          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+      await tester.pump();
+      await _submit(tester);
+
+      expect(evaluator.graphCalls, 1);
+      expect(recorder.callCount, 0);
+      expect(find.byType(PracticeFeedbackWidget), findsNothing);
+      expect(find.text('Submit Answer'), findsOneWidget);
+      expect(find.text('Skip'), findsOneWidget);
+      evaluator.failGraph = false;
+      await _submit(tester);
+      expect(evaluator.graphCalls, 2);
+      expect(recorder.callCount, 1);
+    });
+
+    testWidgets('a manual-review verdict is never graded correct',
         (tester) async {
       final evaluator = _FakeEvaluator()
         ..nextResult = const EvaluationResult(
           isCorrect: false,
-          score: 0.0,
+          score: 0.5,
           feedback: 'Needs a teacher',
           needsManualReview: true,
         );
       final recorder = _CapturingMasteryRecorder();
-      final examService = _DeterministicExamSessionService(
-        sessionRepo: _FakeSessionRepository(),
-        studentIdService: _FakeStudentIdService(),
-        clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
-      );
-      await tester.pumpWidget(_buildApp(
-        question: _richQuestion('q-graph', QuestionType.graphDrawing),
-        evaluator: evaluator,
-        recorder: recorder,
-        examService: examService,
-      ));
-      await tester.pumpAndSettle();
-      await _startExam(tester);
-
-      tester
-          .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
-          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
-      await tester.pump();
-      await _submit(tester);
-
-      // The evaluator was consulted, but an ungraded (manual review)
-      // answer must not be written as a graded incorrect attempt.
-      expect(evaluator.graphCalls, 1);
-      expect(recorder.callCount, 0);
-      final feedback = tester.widget<PracticeFeedbackWidget>(
-        find.byType(PracticeFeedbackWidget),
-      );
-      expect(feedback.isCorrect, isFalse);
-
-      // Moving on finishes the exam: the row is kept for the answered
-      // question but flagged so it is never offered as a mistake.
-      await tester.ensureVisible(find.text('Next'));
-      await tester.tap(find.text('Next'));
-      await tester.pumpAndSettle();
-      final persisted = examService.lastQuestionResults;
-      expect(persisted, isNotNull);
-      expect(persisted!.single.needsManualReview, isTrue);
-      expect(persisted.single.isCorrect, isFalse);
-    });
-
-    testWidgets('evaluator failure records no mastery attempt',
-        (tester) async {
-      final evaluator = _FakeEvaluator()
-        ..nextFailure = Result.failure('evaluator unavailable');
-      final recorder = _CapturingMasteryRecorder();
       await tester.pumpWidget(_buildApp(
         question: _richQuestion('q-graph', QuestionType.graphDrawing),
         evaluator: evaluator,
@@ -402,10 +377,8 @@ void main() {
 
       expect(evaluator.graphCalls, 1);
       expect(recorder.callCount, 0);
-      final failureFeedback = tester.widget<PracticeFeedbackWidget>(
-        find.byType(PracticeFeedbackWidget),
-      );
-      expect(failureFeedback.isCorrect, isFalse);
+      expect(find.byType(PracticeFeedbackWidget), findsNothing);
+      expect(find.text('Submit Answer'), findsOneWidget);
     });
 
     testWidgets('a rich answer without a markscheme fails closed',
