@@ -4831,6 +4831,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String backupUnreadableRecordsWarning(String records) {
+    return 'No se pudieron leer estos registros y faltarán en esta copia: $records. ¿Exportar de todos modos?';
+  }
+
+  @override
   String invalidBackupFileWithError(String error) {
     return 'Archivo de copia no válido: $error';
   }

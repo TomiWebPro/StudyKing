@@ -274,6 +274,15 @@ Future<void> _performAutoBackupCheck({
       );
       return;
     }
+    if (snapshot.data!.hasUnreadableRecords) {
+      // A corrupt record can never heal by retrying, and retention keeps the
+      // previous generations: back up everything readable instead of
+      // aborting every future backup (#3326).
+      _mainLogger.w(
+        'Auto-backup continues without unreadable records '
+        '${snapshot.data!.unreadableRecords}',
+      );
+    }
     final result = await service.exportAllData(
       boxData: boxData,
       outputDir: BackupDirectory.persistent,
