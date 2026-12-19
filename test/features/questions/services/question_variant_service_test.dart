@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -162,6 +163,71 @@ class ThrowingQuestionRepository extends QuestionRepository {
   @override
   Future<Result<List<Question>>> getVariantFamily(String questionId) async {
     throw StateError('getVariantFamily failed');
+  }
+}
+
+/// Hand-written fake of [LlmService] that holds the chat call open until
+/// [gate] completes, so two service calls can overlap deterministically.
+class GatedLlmService extends LlmService {
+  final Completer<void> gate = Completer<void>();
+  final String response;
+  int callCount = 0;
+
+  GatedLlmService({required this.response})
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'k',
+            model: 'm',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    callCount++;
+    await gate.future;
+    return Result.success(response);
+  }
+}
+
+/// Hand-written fake that simulates a second writer linking a variant to the
+/// source while a generation is in flight (after the pre-LLM snapshot but
+/// before the final source save), used to prove the source update merges
+/// instead of overwriting (#2892).
+class InterleavingQuestionRepository extends FakeQuestionRepository {
+  final String sourceId;
+  final String externalVariantId;
+  bool _interleaved = false;
+
+  InterleavingQuestionRepository({
+    required this.sourceId,
+    required this.externalVariantId,
+  });
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    final result = await super.create(question);
+    if (!_interleaved) {
+      _interleaved = true;
+      final current = store[sourceId];
+      if (current != null) {
+        store[sourceId] = current.copyWith(
+          variantGroupId: 'vq-external',
+          variantIds: [...current.variantIds, externalVariantId],
+        );
+      }
+    }
+    return result;
   }
 }
 
@@ -797,6 +863,123 @@ void main() {
       );
       expect(retry.isSuccess, isTrue);
       expect(retry.data!.id, ids[2]);
+    });
+
+    test(
+        'concurrent generations for one source run exactly once (#2770, #2892)',
+        () async {
+      final repo = FakeQuestionRepository();
+      final llm = GatedLlmService(response: validVariantJson);
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+
+      // Both calls overlap while the single LLM call is held open.
+      final first = service.generateVariants(source, count: 2);
+      final second = service.generateVariants(source, count: 2);
+      llm.gate.complete();
+      final results = await Future.wait([first, second]);
+
+      // One LLM call, one variant family, both callers get the same result.
+      expect(llm.callCount, 1);
+      expect(results[0].isSuccess, isTrue);
+      expect(results[1].isSuccess, isTrue);
+      expect(identical(results[0], results[1]), isTrue);
+      expect(repo.created, hasLength(2));
+      final generatedIds = results[0].data!.map((v) => v.id).toSet();
+      final savedSource = repo.store['q1']!;
+      expect(savedSource.variantIds.toSet().length,
+          savedSource.variantIds.length);
+      expect(savedSource.variantIds, containsAll(generatedIds));
+    });
+
+    test('guard is released once a generation finishes', () async {
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [
+          Result.success(validVariantJson),
+          Result.success(validVariantJson),
+        ],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final first =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+      final second =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+
+      expect(first.isSuccess, isTrue);
+      expect(second.isSuccess, isTrue);
+      expect(llm.callCount, 2);
+    });
+
+    test(
+        'merges into a concurrently updated source instead of overwriting it '
+        '(#2892)', () async {
+      final repo = InterleavingQuestionRepository(
+        sourceId: 'q1',
+        externalVariantId: 'qv-external',
+      );
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+      await repo.create(source);
+
+      final result = await service.generateVariants(source, count: 2);
+
+      expect(result.isSuccess, isTrue);
+      final saved = repo.store['q1']!;
+      // The concurrent writer's ids and group id survive the final save.
+      expect(saved.variantGroupId, 'vq-external');
+      expect(saved.variantIds, contains('qv-external'));
+      expect(saved.variantIds, containsAll(result.data!.map((v) => v.id)));
+      expect(saved.variantIds.toSet().length, saved.variantIds.length);
+    });
+
+    test(
+        'keeps the whole variant family in one group after a concurrent '
+        'source update (#3417)', () async {
+      final repo = InterleavingQuestionRepository(
+        sourceId: 'q1',
+        externalVariantId: 'qv-external',
+      );
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+      await repo.create(source);
+
+      final result = await service.generateVariants(source, count: 2);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotEmpty);
+      final savedSource = repo.store['q1']!;
+      expect(savedSource.variantGroupId, isNotEmpty);
+      for (final variant in result.data!) {
+        expect(
+          repo.store[variant.id]!.variantGroupId,
+          savedSource.variantGroupId,
+          reason: 'family member ${variant.id} must share the family group',
+        );
+      }
     });
   });
 

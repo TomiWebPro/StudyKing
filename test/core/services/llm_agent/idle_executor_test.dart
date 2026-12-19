@@ -33,6 +33,146 @@ void main() {
     });
   });
 
+  group('IdleExecutor queue cap eviction (#407)', () {
+    test('a running task is never evicted when the queue overflows', () async {
+      final executor = IdleExecutor();
+      final gate = Completer<void>();
+      final run = executor.enqueue('running task', () async {
+        await gate.future;
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        executor.queue.single.isRunning,
+        isTrue,
+        reason: 'precondition: the long task must be running',
+      );
+
+      for (var i = 0; i < 60; i++) {
+        await executor.enqueue('queued $i', () async {});
+      }
+
+      expect(
+        executor.queue.any(
+          (t) => t.description == 'running task' && t.isRunning,
+        ),
+        isTrue,
+        reason: 'evicting a running task would lose its completion/spend',
+      );
+
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      await run;
+      executor.dispose();
+    });
+
+    test('completed tasks are evicted first and the cap holds', () async {
+      final executor = IdleExecutor();
+      for (var i = 0; i < 55; i++) {
+        await executor.enqueue('task $i', () async {});
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(executor.queue.length, lessThanOrEqualTo(50));
+      expect(
+        executor.queue.any((t) => t.description == 'task 0'),
+        isFalse,
+        reason: 'the oldest completed task is the eviction victim',
+      );
+      expect(
+        executor.queue.any((t) => t.description == 'task 54'),
+        isTrue,
+        reason: 'new work must still be admitted',
+      );
+      executor.dispose();
+    });
+
+    test('pending and deferred tasks are never evicted', () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      for (var i = 0; i < 55; i++) {
+        await executor.enqueue('pending $i', () async {});
+      }
+
+      expect(
+        executor.queue,
+        hasLength(55),
+        reason: 'nothing is completed, so the cap must not drop work',
+      );
+      expect(executor.queue.every((t) => !t.isCompleted), isTrue);
+      executor.dispose();
+    });
+
+    test(
+      'job-owned tasks survive while completed unowned tasks are evicted',
+      () async {
+        var defer = false;
+        final executor = IdleExecutor(shouldDeferForQuietHours: (_) => defer);
+        await executor.enqueue('completed unowned', () async {});
+        await Future<void>.delayed(Duration.zero);
+        expect(executor.queue.single.isCompleted, isTrue);
+
+        defer = true;
+        await executor.enqueue(
+          'job-owned pending',
+          () async {},
+          jobId: 'job-1',
+        );
+        for (var i = 0; i < 48; i++) {
+          await executor.enqueue('pending $i', () async {});
+        }
+        expect(executor.queue, hasLength(50));
+
+        await executor.enqueue('overflow', () async {});
+        expect(executor.queue, hasLength(50));
+        expect(
+          executor.queue.any((t) => t.description == 'completed unowned'),
+          isFalse,
+        );
+        expect(
+          executor.queue.any((t) => t.description == 'job-owned pending'),
+          isTrue,
+          reason: 'a durable job owner must still find and retry its task',
+        );
+        executor.dispose();
+      },
+    );
+
+    test('enqueuePrepTool overflow also keeps a running task', () async {
+      final executor = IdleExecutor();
+      final gate = Completer<void>();
+      unawaited(
+        executor.enqueue('running task', () async {
+          await gate.future;
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(executor.queue.single.isRunning, isTrue);
+
+      for (var i = 0; i < 55; i++) {
+        await executor.enqueuePrepTool(
+          'prep $i',
+          () async => {'success': true},
+          requiresHeavy: false,
+          feature: 'pdf_ingestion',
+          taskType: 'pdf_ingestion',
+        );
+      }
+
+      expect(
+        executor.queue.any(
+          (t) => t.description == 'running task' && t.isRunning,
+        ),
+        isTrue,
+        reason: 'both enqueue paths must share the safe eviction policy',
+      );
+
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      executor.dispose();
+    });
+  });
+
   group('IdleExecutor quiet-hours deferral', () {
     test('defers task when shouldDeferForQuietHours returns true', () async {
       // Simulates a 2am time inside a 22:00–08:00 quiet-hours window.
@@ -2262,6 +2402,56 @@ void main() {
       executor.dispose();
     });
 
+    test('try-now with a task id runs only the tapped task', () async {
+      var quietHours = true;
+      final ran = <String>[];
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+
+      await executor.enqueue('first prep', () async {
+        ran.add('first');
+      });
+      await executor.enqueue('second prep', () async {
+        ran.add('second');
+      });
+      final secondId = executor.queuedTasks
+          .firstWhere((t) => t.description == 'second prep')
+          .id;
+
+      quietHours = false;
+      await executor.retryDeferredNow(taskId: secondId);
+
+      expect(ran, ['second'],
+          reason: 'try-now must run the tapped card, not the oldest task');
+      expect(
+        executor.queuedTasks.map((t) => t.description),
+        ['first prep'],
+      );
+
+      executor.dispose();
+    });
+
+    test('try-now with an unknown task id is a no-op', () async {
+      var quietHours = true;
+      var ran = false;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+
+      await executor.enqueue('waiting prep', () async {
+        ran = true;
+      });
+
+      quietHours = false;
+      await executor.retryDeferredNow(taskId: 'missing-task');
+
+      expect(ran, isFalse);
+      expect(executor.queuedTasks, hasLength(1));
+
+      executor.dispose();
+    });
+
     test('cancelQueuedTask removes deferred work and rejects unknown ids',
         () async {
       var ran = false;
@@ -2599,6 +2789,70 @@ void main() {
 
       expect(ran, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+  });
+
+  group('IdleExecutor task cancellation handlers (issue #577)', () {
+    test('handler receives the cancelled task exactly once', () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      final cancelled = <IdleTask>[];
+      executor.addTaskCancellationHandler(cancelled.add);
+
+      await executor.enqueue('cancel me', () async {});
+      final task = executor.queuedTasks.single;
+
+      expect(executor.cancelQueuedTask(task.id), isTrue);
+      expect(cancelled, hasLength(1));
+      expect(cancelled.single, same(task),
+          reason: 'the handler must see the exact queued task');
+      expect(executor.queuedTasks, isEmpty);
+
+      expect(executor.cancelQueuedTask(task.id), isFalse);
+      expect(cancelled, hasLength(1),
+          reason: 'an unknown/already removed id must not re-notify');
+
+      executor.dispose();
+    });
+
+    test('handler is not called for a running or unknown id', () async {
+      final gate = Completer<void>();
+      final executor = IdleExecutor();
+      final cancelled = <IdleTask>[];
+      executor.addTaskCancellationHandler(cancelled.add);
+
+      final run = executor.enqueue('running task', () async {
+        await gate.future;
+      });
+      await Future<void>.delayed(Duration.zero);
+      final running = executor.queue.single;
+      expect(running.isRunning, isTrue);
+
+      expect(executor.cancelQueuedTask(running.id), isFalse);
+      expect(executor.cancelQueuedTask('missing-task'), isFalse);
+      expect(cancelled, isEmpty,
+          reason: 'running/unknown tasks cannot be cancelled from the queue');
+
+      gate.complete();
+      await run;
+      executor.dispose();
+    });
+
+    test('handlers are additive and a throwing handler does not block',
+        () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      final seen = <String>[];
+      executor.addTaskCancellationHandler((_) => throw StateError('boom'));
+      executor.addTaskCancellationHandler((task) => seen.add(task.id));
+
+      await executor.enqueue('cancel me', () async {});
+      final task = executor.queuedTasks.single;
+
+      expect(executor.cancelQueuedTask(task.id), isTrue);
+      expect(seen, [task.id],
+          reason: 'a second owner must still be notified after a failure');
+      expect(executor.queuedTasks, isEmpty);
 
       executor.dispose();
     });

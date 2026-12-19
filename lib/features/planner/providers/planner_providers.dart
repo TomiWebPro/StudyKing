@@ -138,6 +138,7 @@ class PlannerState {
       pendingActions: pendingActions,
       scheduledLessons: scheduledLessons,
       missedLessons: missedLessons,
+      missedLessonsFailed: missedLessonsFailed,
       adherenceDeviation: identical(adherenceDeviation, _unset)
           ? this.adherenceDeviation
           : adherenceDeviation as AdherenceDeviation?,
@@ -320,10 +321,22 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   Future<void> dismissAllMissed(AppLocalizations l10n) async {
     try {
-      await _service.dismissAllMissed();
+      final result = await _service.dismissAllMissed();
+      // #367: a failed save can leave the lessons before it already
+      // dismissed, so reload on both outcomes to show what persisted.
+      // copyWith keeps the message fields (#2052), so clear them
+      // explicitly before setting the outcome message.
+      await loadMissedLessons();
+      state = state.clearMessages();
+      if (result.isFailure) {
+        _logger.w('Failed to dismiss all missed lessons', result.error);
+        state = state.copyWith(error: l10n.failedToDismissMissed);
+        return;
+      }
       state = state.copyWith(successMessage: l10n.missedDismissed);
     } catch (e) {
       _logger.w('Failed to dismiss all missed lessons', e);
+      await loadMissedLessons();
       state = state.copyWith(error: l10n.failedToDismissMissed);
     }
   }
@@ -491,14 +504,23 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     String? subjectId,
   }) async {
     try {
-      await _service.updateRoadmap(
+      final result = await _service.updateRoadmap(
         roadmapId: roadmapId,
         goal: goal,
         days: days,
         l10n: l10n,
         subjectId: subjectId,
       );
+      // #367: reload first, then report the actual outcome. copyWith keeps
+      // the message fields (#2052), so clear them explicitly before
+      // setting the new one.
       await loadRoadmaps();
+      state = state.clearMessages();
+      if (result.isFailure) {
+        _logger.w('Failed to update roadmap', result.error);
+        state = state.copyWith(error: l10n.failedToCreateRoadmap);
+        return;
+      }
       state = state.copyWith(successMessage: l10n.roadmapUpdated);
     } catch (e) {
       _logger.w('Failed to update roadmap', e);
@@ -572,20 +594,21 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   Future<void> dismissPendingAction(String actionId, AppLocalizations l10n) async {
     try {
-      final dismissResult = await _service.dismissPendingAction(actionId);
-      if (dismissResult.isFailure) {
-        // The action is still pending: reloading would just re-render the
-        // same card with no explanation, so surface the failure instead.
-        _logger.w('Failed to dismiss pending action', dismissResult.error);
+      final result = await _service.dismissPendingAction(actionId);
+      // #367: a failed save can leave partial state, so reload on every
+      // outcome to show what persisted. #2369/#2052: copyWith keeps the
+      // message fields now, so the reload no longer resets them - clear
+      // explicitly and then surface the real outcome instead of silently
+      // re-rendering the still-pending card.
+      await loadPendingActions();
+      state = state.clearMessages();
+      if (result.isFailure) {
+        _logger.w('Failed to dismiss pending action', result.error);
         state = state.copyWith(error: l10n.failedToDismissAction);
-        return;
-      }
-      if (!(dismissResult.data ?? false)) {
+      } else if (!(result.data ?? false)) {
         _logger.w('Pending action $actionId was not dismissed');
         state = state.copyWith(error: l10n.failedToDismissAction);
-        return;
       }
-      await loadPendingActions();
     } catch (e) {
       _logger.w('Failed to dismiss pending action', e);
       state = state.copyWith(error: l10n.failedToDismissAction);

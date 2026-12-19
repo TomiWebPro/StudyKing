@@ -416,61 +416,39 @@ class OcrExtractor {
   /// so every hop is re-validated before a request is sent to it. Mirrors
   /// the bounded pattern in `WebScraper.fetchPageContent`.
   Future<Uint8List?> _downloadBounded(Uri uri) async {
-    var current = uri;
-    for (var hop = 0; hop <= 5; hop++) {
-      if (!await _isAllowedPublicHttpsUrl(current)) {
-        throw _BlockedDownload();
-      }
-      final request = http.Request('GET', current);
-      request.followRedirects = false;
-      final response = await _httpClient.send(request);
-      // Note: `response.isRedirect` reports whether the client already
-      // followed redirects, which is false here because followRedirects is
-      // disabled — detect the redirect from the status code instead.
-      final isRedirectStatus =
-          response.statusCode == 301 ||
-          response.statusCode == 302 ||
-          response.statusCode == 303 ||
-          response.statusCode == 307 ||
-          response.statusCode == 308;
-      if (isRedirectStatus) {
-        final location = response.headers['location'];
-        await response.stream.listen(null).cancel();
-        if (location == null || location.isEmpty || hop == 5) {
-          return null;
-        }
-        current = current.resolve(location);
-        continue;
-      }
-      if (response.statusCode != 200) {
-        await response.stream.listen(null).cancel();
-        return null;
-      }
-      if ((response.contentLength ?? 0) > maxImageBytes) {
-        await response.stream.listen(null).cancel();
-        throw _OversizeDownload();
-      }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.stream) {
-        if (bytes.length + chunk.length > maxImageBytes) {
-          throw _OversizeDownload();
-        }
-        bytes.add(chunk);
-      }
-      return bytes.takeBytes();
-    }
-    return null;
-  }
-
-  /// SSRF guard for OCR image URLs: only public HTTPS URLs without userinfo
-  /// are fetched, via the shared [SsrfGuard] (see ssrf_guard.dart).
-  Future<bool> _isAllowedPublicHttpsUrl(Uri uri) {
-    return SsrfGuard.isAllowedPublicUrl(
-      uri,
+    // Shared with WebScraper and the audio download: the guard validates the
+    // URL and every redirect hop before a request is sent to it.
+    final guarded = await SsrfGuard.fetchFollowingRedirects(
+      uri: uri,
+      client: _httpClient,
       allowedSchemes: const {'https'},
       hostResolver: _hostResolver,
     );
+    if (guarded.isFailure) {
+      if (guarded.error?.startsWith(SsrfGuard.blockedHostFailure) ?? false) {
+        throw _BlockedDownload();
+      }
+      return null;
+    }
+    final response = guarded.data!.response;
+    if (response.statusCode != 200) {
+      await response.stream.listen(null).cancel();
+      return null;
+    }
+    if ((response.contentLength ?? 0) > maxImageBytes) {
+      await response.stream.listen(null).cancel();
+      throw _OversizeDownload();
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.stream) {
+      if (bytes.length + chunk.length > maxImageBytes) {
+        throw _OversizeDownload();
+      }
+      bytes.add(chunk);
+    }
+    return bytes.takeBytes();
   }
+
 }
 
 /// Sentinel thrown when a bounded download breaches its byte ceiling, so the
