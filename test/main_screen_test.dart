@@ -553,6 +553,8 @@ void main() {
       await ConceptMapRepository().init();
       await FlashcardRepository().init();
       await StudyGuideRepository().init();
+      await StudentIdService.shared.init();
+      expect(StudentIdService.shared.getStudentId().isSuccess, isTrue);
     });
 
     Future<void> pumpAndSettleSafe(WidgetTester tester) async {
@@ -969,70 +971,101 @@ void main() {
       },
     );
 
+    Future<void> pumpInitializedApp(WidgetTester tester) async {
+      final mentor = MentorService(
+        database: DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: TutorSessionRepository(),
+        ),
+        llmService: _FakeLlmService(apiKey: 'test-key'),
+        masteryService: _FakeMasteryGraphService(),
+        progressTracker: _FakeStudyProgressTracker(),
+        modelId: 'test-model',
+        studentId: 'test-student',
+        plannerService: PlannerService(),
+        localeName: 'en',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            // The live mentor source the root app watches.
+            studentIdValueProvider.overrideWithValue('test-student'),
+            mentorServiceProvider('test-student')
+                .overrideWithValue(mentor),
+            // Shell dependencies (same stubs as _buildTestApp).
+            subjectsRepositoryProvider.overrideWith(
+              () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+            ),
+            spacedRepetitionServiceProvider.overrideWithValue(
+              _FakeSpacedRepetitionService(),
+            ),
+            questionRepositoryProvider
+                .overrideWithValue(_FakeQuestionRepository()),
+            masteryGraphServiceProvider
+                .overrideWithValue(_FakeMasteryGraphService()),
+            llmServiceProvider.overrideWithValue(_FakeLlmService()),
+            mentorProgressTrackerProvider
+                .overrideWithValue(_FakeStudyProgressTracker()),
+            mentorModelIdProvider.overrideWithValue('test-model'),
+            settingsProvider.overrideWith(
+              (ref) => SettingsController(_FakeSettingsRepository()),
+            ),
+          ],
+          child: StudyKingApp(
+            startupInitializer: () async => Result<void>.success(null),
+          ),
+        ),
+      );
+      // Splash frame, then the successful startup callback, then the
+      // initialized shell (which schedules the live-mentor sync).
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await pumpAndSettleSafe(tester);
+    }
+
     testWidgets(
       'initialized root app builds the shell and resolves the live mentor (#1127)',
       (tester) async {
-        final mentor = MentorService(
-          database: DatabaseService(
-            topicRepository: TopicRepository(),
-            questionRepository: QuestionRepository(),
-            attemptRepository: AttemptRepository(),
-            lessonRepository: LessonRepository(),
-            sessionRepository: SessionRepository(),
-            subjectRepository: SubjectRepository(),
-            conversationRepository: ConversationRepository(),
-            tutorSessionRepository: TutorSessionRepository(),
-          ),
-          llmService: _FakeLlmService(apiKey: 'test-key'),
-          masteryService: _FakeMasteryGraphService(),
-          progressTracker: _FakeStudyProgressTracker(),
-          modelId: 'test-model',
-          studentId: 'test-student',
-          plannerService: PlannerService(),
-          localeName: 'en',
-        );
-
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              // The live mentor source the root app watches.
-              studentIdValueProvider.overrideWithValue('test-student'),
-              mentorServiceProvider('test-student')
-                  .overrideWithValue(mentor),
-              // Shell dependencies (same stubs as _buildTestApp).
-              subjectsRepositoryProvider.overrideWith(
-                () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
-              ),
-              spacedRepetitionServiceProvider.overrideWithValue(
-                _FakeSpacedRepetitionService(),
-              ),
-              questionRepositoryProvider
-                  .overrideWithValue(_FakeQuestionRepository()),
-              masteryGraphServiceProvider
-                  .overrideWithValue(_FakeMasteryGraphService()),
-              llmServiceProvider.overrideWithValue(_FakeLlmService()),
-              mentorProgressTrackerProvider
-                  .overrideWithValue(_FakeStudyProgressTracker()),
-              mentorModelIdProvider.overrideWithValue('test-model'),
-              settingsProvider.overrideWith(
-                (ref) => SettingsController(_FakeSettingsRepository()),
-              ),
-            ],
-            child: StudyKingApp(
-              startupInitializer: () async => Result<void>.success(null),
-            ),
-          ),
-        );
-        // Splash frame, then the successful startup callback, then the
-        // initialized shell (which schedules the live-mentor sync).
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
-        await pumpAndSettleSafe(tester);
-
+        await pumpInitializedApp(tester);
         expect(find.byType(MainScreen), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('only foreground heartbeats refresh student activity (#3455)',
+        (tester) async {
+      final service = StudentIdService.shared;
+      final box = Hive.box(HiveBoxNames.studentId);
+      final old = DateTime.now().subtract(const Duration(days: 3));
+      await tester.runAsync(() => box.put('lastActivityAt', old.toIso8601String()));
+      await pumpInitializedApp(tester);
+      final binding = tester.binding;
+      try {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(hours: 25));
+        expect(service.getLastActivityAt(), old);
+        expect(service.getDaysSinceLastActivity(), greaterThanOrEqualTo(1));
+      } finally {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+      await tester.pump();
+      expect(service.getDaysSinceLastActivity(), 0);
+
+      final resumedAt = service.getLastActivityAt()!;
+      await tester.pump(const Duration(hours: 1));
+      expect(service.getLastActivityAt()!.isAfter(resumedAt), isTrue);
+    });
 
     testWidgets(
       'a reset-initiated startup offers the backup restore entry (#3403)',
