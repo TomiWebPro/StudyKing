@@ -363,7 +363,6 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         router.resolve(LlmTaskType.summarization);
       final generationModelId =
         router.resolve(LlmTaskType.generation);
-      final oldIds = _keepOldQuestions ? <String>[] : List<String>.from(source.generatedQuestionIds);
       final result = await pipeline.reprocessSource(
         source,
         classificationModelId: classificationModelId,
@@ -372,12 +371,13 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         // Always regenerate questions on reprocess: a source whose
         // question stage failed (empty bank) must be able to retry it,
         // and an existing bank is regenerated too (keep-old only controls
-        // whether the old IDs are deleted via oldQuestionIds above).
+        // whether the existing bank stays linked).
         generateQuestions: true,
         onProgress: (status, description) {
           if (mounted) setState(() { _reprocessingStage = description; });
         },
-        oldQuestionIds: oldIds,
+        oldQuestionIds: List<String>.from(source.generatedQuestionIds),
+        keepOldQuestions: _keepOldQuestions,
       );
 
       if (!mounted) return;

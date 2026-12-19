@@ -398,6 +398,7 @@ class ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     // #3335: reprocessing a source that already has extracted text must
     // not run that text through media extraction again (an image would be
     // OCR'd on its own OCR output). When non-null the text is used as the
@@ -433,6 +434,7 @@ class ContentPipeline {
         onProgress: onProgress,
         existingSourceId: existingSourceId,
         oldQuestionIds: oldQuestionIds,
+        keepOldQuestions: keepOldQuestions,
         reuseExtractedText: reuseExtractedText,
         runToken: runToken,
       ).whenComplete(() {
@@ -467,6 +469,7 @@ class ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    bool keepOldQuestions = false,
     String? reuseExtractedText,
     required PipelineCancelToken runToken,
   }) async {
@@ -904,7 +907,10 @@ class ContentPipeline {
 
         if (questionIds.isNotEmpty) {
           updated = updated.copyWith(
-            generatedQuestionIds: questionIds,
+            // Keep validation scoped to this run while linking the full bank.
+            generatedQuestionIds: keepOldQuestions
+                ? {...questionIds, ...oldQuestionIds}.toList()
+                : questionIds,
           );
           final questionsSave = await _saveSource(updated);
           if (questionsSave.isFailure) {
@@ -914,7 +920,8 @@ class ContentPipeline {
           // persisted BEFORE any stale question is removed, so a failed
           // regeneration can never empty the bank. Only delete stale ids
           // that were actually superseded by the new bank.
-          for (final oldId in oldQuestionIds) {
+          final staleIds = keepOldQuestions ? const <String>[] : oldQuestionIds;
+          for (final oldId in staleIds) {
             if (questionIds.contains(oldId)) continue;
             final deleteResult = await _questionRepository.delete(oldId);
             if (deleteResult.isFailure) {
@@ -1291,6 +1298,7 @@ class ContentPipeline {
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
     ProcessingProgressCallback? onProgress,
     List<String>? oldQuestionIds,
+    bool keepOldQuestions = false,
   }) async {
     final hasExtractedText = source.extractedText.isNotEmpty;
     final textToProcess =
@@ -1327,6 +1335,7 @@ class ContentPipeline {
       onProgress: onProgress,
       existingSourceId: source.id,
       oldQuestionIds: oldIds,
+      keepOldQuestions: keepOldQuestions,
     );
   }
 
