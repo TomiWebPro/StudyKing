@@ -44,6 +44,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
   final List<SyllableEntry> _syllabusEntries = [];
   bool _useMultiSyllabus = false;
   bool _showValidation = false;
+  bool _isSubmittingPlan = false;
 
   @override
   void dispose() {
@@ -82,6 +83,19 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
   }
 
   Future<void> _generatePlan() async {
+    // #3454: the first awaits (topic reads) run before the notifier sets
+    // `isGenerating`, so a double tap re-entered this method and persisted
+    // two plans. Guard synchronously for the whole run.
+    if (_isSubmittingPlan) return;
+    setState(() => _isSubmittingPlan = true);
+    try {
+      await _generatePlanOnce();
+    } finally {
+      if (mounted) setState(() => _isSubmittingPlan = false);
+    }
+  }
+
+  Future<void> _generatePlanOnce() async {
     final l10nGen = AppLocalizations.of(context)!;
     // Capture the notifier before any await: this tab is disposed when
     // switched offscreen, and `ref` must not be used after disposal.
@@ -519,12 +533,16 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
               ? double.infinity
               : null,
           child: FilledButton.icon(
-            onPressed: state.isGenerating ? null : _generatePlan,
-            icon: state.isGenerating
+            onPressed: state.isGenerating || _isSubmittingPlan
+                ? null
+                : _generatePlan,
+            icon: state.isGenerating || _isSubmittingPlan
                 ? ResponsiveUtils.loaderInTouchTarget(size: AppIconSize.inline)
                 : const Icon(Icons.auto_awesome),
             label: Text(
-              state.isGenerating ? l10n.generating : l10n.generatePlan,
+              state.isGenerating || _isSubmittingPlan
+                  ? l10n.generating
+                  : l10n.generatePlan,
             ),
           ),
         ),

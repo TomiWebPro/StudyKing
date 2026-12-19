@@ -100,13 +100,35 @@ class _SeededPlannerNotifier extends PlannerNotifier {
 class _ControlledTopicRepository extends TopicRepository {
   final Completer<Result<List<Topic>>> topicsResult =
       Completer<Result<List<Topic>>>();
+  int getBySubjectCalls = 0;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) {
+    getBySubjectCalls++;
     return topicsResult.future;
+  }
+}
+
+class _CountingPlannerService extends _FakePlannerService {
+  int generateCalls = 0;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> generatePlan({
+    required String course,
+    required int daysValue,
+    required int hoursValue,
+    String? name,
+  }) {
+    generateCalls++;
+    return super.generatePlan(
+      course: course,
+      daysValue: daysValue,
+      hoursValue: hoursValue,
+      name: name,
+    );
   }
 }
 
@@ -310,6 +332,59 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('StudyPlanTab - generate re-entry (#3454)', () {
+    testWidgets('a double tap during the topic lookup generates one plan', (
+      tester,
+    ) async {
+      final topics = _ControlledTopicRepository();
+      final service = _CountingPlannerService();
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [_algebra],
+          topics: topics,
+          plannerService: service,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final numberFields = find.byWidgetPredicate(
+        (w) => w is TextField && w.keyboardType == TextInputType.number,
+      );
+      await tester.enterText(numberFields.at(0), '30');
+      await tester.enterText(numberFields.at(1), '2');
+      await tester.ensureVisible(find.text('Generate Plan'));
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The topic read is still pending: the button is already disabled, and
+      // a second tap must not start another generation.
+      final button = find.byType(FilledButton);
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      await tester.tap(button);
+      await tester.pump();
+
+      topics.topicsResult.complete(
+        Result.success([
+          Topic(
+            id: 't1',
+            subjectId: 's',
+            title: 'Linear equations',
+            description: '',
+            syllabusText: '',
+          ),
+        ]),
+      );
+      await tester.pumpAndSettle();
+
+      // One topic lookup, one generation, one saved plan.
+      expect(topics.getBySubjectCalls, 1);
+      expect(service.generateCalls, 1);
+      // The guard is released when the run finishes.
+      expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
     });
   });
 
