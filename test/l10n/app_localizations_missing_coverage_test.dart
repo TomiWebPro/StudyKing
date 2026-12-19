@@ -1122,10 +1122,7 @@ void main() {
     test('extraLarge', () => expect(l10n.extraLarge, 'Extra Large'));
     test('extractedText', () => expect(l10n.extractedText, 'Extracted Text'));
     test('extracting', () => expect(l10n.extracting, 'Extracting'));
-    test('fallbackExplainResponse', () => expect(l10n.fallbackExplainResponse, 'Sure! I can help explain concepts. What topic would you like me to explain?'));
     test('fallbackGeneralResponse', () => expect(l10n.fallbackGeneralResponse, 'That\'s an interesting question! Let me help you understand it better.'));
-    test('fallbackMathResponse', () => expect(l10n.fallbackMathResponse, 'I\'d be happy to help with math! What specific problem or topic would you like to work on?'));
-    test('fallbackQuizResponse', () => expect(l10n.fallbackQuizResponse, 'I can help with questions! Ask away and I\'ll do my best.'));
     test('featureLabelGeneral', () => expect(l10n.featureLabelGeneral, 'General'));
     test('featureLabelIngestion', () => expect(l10n.featureLabelIngestion, 'Ingestion'));
     test('feedbackCommentHint', () => expect(l10n.feedbackCommentHint, 'Add a comment (optional)'));
@@ -2252,7 +2249,7 @@ void main() {
 
     test('Mentor Other', () {
       expect(l10n.mentor, 'Mentor');
-      expect(l10n.mentorAccuracy, 'Exactitud');
+      expect(l10n.mentorAccuracy, 'Precisión');
       expect(l10n.mentorActivityCheckError, 'Tuve problemas al verificar su actividad. ¿Cómo puedo ayudarle hoy?');
       expect(l10n.mentorApiKeyMissing, 'Servicio de IA no configurado.');
       expect(l10n.mentorAreasNeedingAttention, '\nÁreas que necesitan atención:');
@@ -2697,7 +2694,7 @@ void main() {
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
     test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'El estudiante lo está haciendo bien. Acelere el ritmo.'));
-    test('accuracy', () => expect(l10n.accuracy, 'Exactitud'));
+    test('accuracy', () => expect(l10n.accuracy, 'Precisión'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Tendencia de precisión'));
     test('achievements', () => expect(l10n.achievements, 'Logros'));
     test('actionAccepted', () => expect(l10n.actionAccepted, 'Acción aceptada'));
@@ -2889,10 +2886,7 @@ void main() {
     test('extraLarge', () => expect(l10n.extraLarge, 'Extra grande'));
     test('extractedText', () => expect(l10n.extractedText, 'Texto extraído'));
     test('extracting', () => expect(l10n.extracting, 'Extrayendo'));
-    test('fallbackExplainResponse', () => expect(l10n.fallbackExplainResponse, '¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?'));
     test('fallbackGeneralResponse', () => expect(l10n.fallbackGeneralResponse, '¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.'));
-    test('fallbackMathResponse', () => expect(l10n.fallbackMathResponse, '¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?'));
-    test('fallbackQuizResponse', () => expect(l10n.fallbackQuizResponse, '¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.'));
     test('featureLabelGeneral', () => expect(l10n.featureLabelGeneral, 'General'));
     test('featureLabelIngestion', () => expect(l10n.featureLabelIngestion, 'Ingestión'));
     test('feedbackCommentHint', () => expect(l10n.feedbackCommentHint, 'Agregue un comentario (opcional)'));

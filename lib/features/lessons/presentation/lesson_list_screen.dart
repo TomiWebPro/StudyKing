@@ -31,6 +31,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   final Map<String, LessonStatusDisplay> _statusCache = {};
   bool _isLoading = true;
   bool _loadFailed = false;
+  bool _isRetrying = false;
   bool _statusLoadFailed = false;
 
   @override
@@ -41,11 +42,9 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   }
 
   Future<void> _loadLessons() async {
-    if (_loadFailed) {
-      setState(() {
-        _loadFailed = false;
-        _isLoading = true;
-      });
+    final retrying = _loadFailed;
+    if (retrying) {
+      setState(() => _isRetrying = true);
     }
     try {
       final repo = ref.read(lessonRepositoryProvider);
@@ -63,6 +62,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
       if (!mounted) return;
       setState(() {
         _lessons = all.where((l) => l.topicId == widget.args.topicId).toList();
+        _loadFailed = false;
         _isLoading = false;
       });
     } catch (e) {
@@ -72,6 +72,10 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
         _loadFailed = true;
         _isLoading = false;
       });
+    } finally {
+      if (retrying && mounted) {
+        setState(() => _isRetrying = false);
+      }
     }
   }
 
@@ -189,6 +193,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
         ),
         body: ErrorRetryWidget(
           title: l10n.lessonsLoadFailed,
+          retrying: _isRetrying,
           onRetry: _loadLessons,
         ),
       );

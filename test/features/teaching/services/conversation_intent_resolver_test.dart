@@ -57,6 +57,21 @@ void main() {
       );
 
   group('LlmConversationIntentResolver.classifyStudentMessage', () {
+    test('model selects a known syllabus and ambiguous or invalid targets are ignored', () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":[],"syllabusIndex":1}'),
+        Result.success('{"intents":[],"syllabusIndex":0,"ambiguous":true}'),
+        Result.success('{"intents":[],"syllabusIndex":2}'),
+        Result.success('{"intents":[],"syllabusIndex":-1}'),
+      ]);
+      final resolver = LlmConversationIntentResolver(llmService: llm, modelId: 'm', syllabusTitles: ['Math','Physics']);
+      for (final expected in [1, null, null, -1]) {
+        final response = await resolver.classifyStudentMessage(message: 'Pasemos a física', phase: ConversationPhase.teaching);
+        expect(response.data!.syllabusIndex, expected);
+        expect(llm.capturedMessage, contains('Physics'));
+      }
+    });
+
     test('explicit intent yields the structured decision', () async {
       final llm = ScriptedLlmService([
         Result.success('{"intents":["confusion"]}'),

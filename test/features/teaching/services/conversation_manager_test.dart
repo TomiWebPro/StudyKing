@@ -21,6 +21,10 @@ import '../../../helpers/fakes.dart';
 
 class FakeConversationRepo extends ConversationRepository {
   final List<ConversationMessage> _messages = [];
+  final List<String> deletedSessionIds = [];
+  bool failDelete = false;
+
+  List<ConversationMessage> get savedMessages => List.unmodifiable(_messages);
 
   @override
   Future<Result<void>> saveMessage(ConversationMessage message) async {
@@ -31,6 +35,14 @@ class FakeConversationRepo extends ConversationRepository {
   @override
   Future<Result<List<ConversationMessage>>> getSessionMessages(String sessionId) async {
     return Result.success(_messages.where((m) => m.sessionId == sessionId).toList());
+  }
+
+  @override
+  Future<Result<void>> deleteSessionMessages(String sessionId) async {
+    if (failDelete) return Result.failure('Simulated delete failure');
+    deletedSessionIds.add(sessionId);
+    _messages.removeWhere((m) => m.sessionId == sessionId);
+    return Result.success(null);
   }
 }
 
@@ -618,6 +630,19 @@ void main() {
 
         expect(manager.phase, equals(ConversationPhase.teaching));
         expect(manager.messages.length, equals(2));
+
+        // #3473: the failed reply is kept and re-classified once on the next
+        // turn instead of being treated as a confident no-match.
+        intentResolver.throwOnTutorReply = false;
+        llmService.streamResponse = 'Anything else?';
+        await manager.sendMessage('Next').toList();
+
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Mock tutor response'),
+          hasLength(2),
+        );
+        expect(manager.phase, equals(ConversationPhase.teaching));
       });
 
       test('yields stream chunks to the caller', () async {
@@ -1196,7 +1221,8 @@ void main() {
         await manager.sendMessage('Hello').toList();
         expect(manager.messages.length, equals(2));
 
-        manager.clearMessages();
+        final result = await manager.clearMessages();
+        expect(result.isSuccess, isTrue);
         expect(manager.messages, isEmpty);
       });
     });
@@ -1628,6 +1654,165 @@ void main() {
         expect(m.messages.length, equals(2));
         expect(m.messages[0].content, equals('Welcome back!'));
         expect(m.messages[1].content, equals('Hello again!'));
+      });
+
+      ConversationManager persistedManager(FakeConversationRepo repo) =>
+          ConversationManager(
+            llmService: llmService,
+            modelId: 'test-model',
+            sessionId: 'persist-session',
+            studentId: 'student-123',
+            topicTitle: 'Test',
+            subjectId: 'test',
+            topicId: 't1',
+            exerciseEvaluator: exerciseEvaluator,
+            persistenceRepo: repo,
+            localeName: 'en',
+            intentResolver: intentResolver,
+          );
+
+      test('clearMessages deletes the persisted session messages (#2190)',
+          () async {
+        final repo = FakeConversationRepo();
+        final m = persistedManager(repo);
+        await m.initialize();
+        await m.sendMessage('Hello').toList();
+        expect(repo.savedMessages, isNotEmpty);
+
+        final result = await m.clearMessages();
+
+        expect(result.isSuccess, isTrue);
+        expect(repo.deletedSessionIds, equals(['persist-session']));
+        // Hive no longer holds the transcript a reload would bring back.
+        expect(repo.savedMessages, isEmpty);
+        expect(m.messages, isEmpty);
+      });
+
+      test('clearMessages keeps the transcript when the delete fails (#2190)',
+          () async {
+        final repo = FakeConversationRepo()..failDelete = true;
+        final m = persistedManager(repo);
+        await m.initialize();
+        await m.sendMessage('Hello').toList();
+        final messagesBefore = m.messages.length;
+
+        final result = await m.clearMessages();
+
+        expect(result.isFailure, isTrue);
+        // Not half-cleared: memory still matches what is on disk.
+        expect(m.messages, hasLength(messagesBefore));
+      });
+
+      test(
+          'retry after a failed stream neither re-persists the message nor '
+          're-evaluates the exercise answer (#2251)', () async {
+        final repo = FakeConversationRepo();
+        final m = persistedManager(repo);
+        await m.initialize();
+
+        // Tutor poses an exercise, so the next student turn is graded.
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await m.sendMessage('give me an exercise').toList();
+        expect(m.phase, equals(ConversationPhase.exercise));
+
+        // The answer is persisted and evaluated, then the reply stream fails.
+        llmService.shouldThrowStream = true;
+        await expectLater(
+          m.sendMessage('correct').toList(),
+          throwsA(isA<Exception>()),
+        );
+        int studentRows() => repo.savedMessages
+            .where((msg) =>
+                msg.role == MessageRole.student && msg.content == 'correct')
+            .length;
+        expect(studentRows(), equals(1));
+        expect(m.evaluatedExercises, hasLength(1));
+        expect(m.exerciseCount, equals(1));
+
+        // Retry: only the reply is regenerated.
+        llmService.shouldThrowStream = false;
+        llmService.streamResponse = 'Great job!';
+        await m.sendMessage('correct').toList();
+
+        expect(studentRows(), equals(1));
+        expect(
+          m.messages
+              .where((msg) =>
+                  msg.role == MessageRole.student && msg.content == 'correct')
+              .length,
+          equals(1),
+        );
+        expect(m.evaluatedExercises, hasLength(1));
+        expect(m.exerciseCount, equals(1));
+        // The retry does not re-enter the pending exercise: the failed
+        // attempt already graded this answer and left the tutor in feedback.
+        expect(m.phase, equals(ConversationPhase.feedback));
+      });
+
+      test(
+          'an image turn between a failed answer and its retry keeps the '
+          'retry markers (#2251)', () async {
+        final repo = FakeConversationRepo();
+        final m = persistedManager(repo);
+        await m.initialize();
+
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await m.sendMessage('give me an exercise').toList();
+        expect(m.phase, equals(ConversationPhase.exercise));
+
+        llmService.shouldThrowStream = true;
+        await expectLater(
+          m.sendMessage('correct').toList(),
+          throwsA(isA<Exception>()),
+        );
+        int studentRows() => repo.savedMessages
+            .where((msg) =>
+                msg.role == MessageRole.student && msg.content == 'correct')
+            .length;
+        expect(studentRows(), equals(1));
+        expect(m.exerciseCount, equals(1));
+
+        // A successful image turn is not the failed text turn and does not
+        // complete it: it must not discard the retry marker, or the retry
+        // below re-persists the message and re-grades the answer.
+        llmService.shouldThrowStream = false;
+        llmService.streamResponse = 'I can see your work!';
+        await m.processImage('fakeBase64Data').toList();
+
+        // Retry: only the reply is regenerated.
+        llmService.streamResponse = 'Great job!';
+        await m.sendMessage('correct').toList();
+
+        expect(studentRows(), equals(1));
+        expect(m.exerciseCount, equals(1));
+      });
+
+      test(
+          'a completed turn clears the retry markers: sending the same '
+          'message again is a new turn (#2251)', () async {
+        final repo = FakeConversationRepo();
+        final m = persistedManager(repo);
+        await m.initialize();
+
+        await m.sendMessage('Hello').toList();
+        await m.sendMessage('Hello').toList();
+
+        expect(
+          repo.savedMessages.where((msg) =>
+              msg.role == MessageRole.student && msg.content == 'Hello'),
+          hasLength(2),
+        );
+        expect(
+          m.messages
+              .where((msg) =>
+                  msg.role == MessageRole.student && msg.content == 'Hello')
+              .length,
+          equals(2),
+        );
       });
     });
 
@@ -2304,6 +2489,82 @@ void main() {
 
         expect(manager.phase, equals(ConversationPhase.teaching));
         expect(manager.capturedExerciseQuestion, equals(''));
+      });
+    });
+
+    group('failed tutor-reply classification defers one re-classification (#3473)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('grades the next answer when the deferred reply is confirmed as an exercise',
+          () async {
+        llmService.streamResponse = 'Solve this: what is 3 + 4?';
+        intentResolver.failTutorReplyTimes = 1;
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        // A failed resolution is not "no exercise": nothing is captured yet,
+        // but the reply is kept for one re-classification.
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+
+        llmService.streamResponse = 'Go ahead and answer when ready.';
+        intentResolver
+            .scriptTutorReply(decided(ConversationIntent.posesExercise));
+        await manager.sendMessage('7').toList();
+
+        // The deferred reply was re-classified once and the answer graded
+        // against it instead of silently dropping mastery.
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Solve this: what is 3 + 4?'),
+          hasLength(2),
+        );
+        expect(exerciseEvaluator.recordedQuestions,
+            equals(['Solve this: what is 3 + 4?']));
+        expect(manager.evaluatedExercises, hasLength(1));
+      });
+
+      test('drops the deferred reply after a second failure (bounded, never guessed)',
+          () async {
+        llmService.streamResponse = 'Solve this: what is 3 + 4?';
+        intentResolver.failTutorReplyTimes = 2;
+
+        await manager.sendMessage('Teach me fractions').toList();
+        llmService.streamResponse = 'Take your time.';
+        await manager.sendMessage('7').toList();
+
+        // The second failure clears the candidate; the message was not graded.
+        expect(exerciseEvaluator.recordedQuestions, isEmpty);
+        expect(manager.evaluatedExercises, isEmpty);
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Solve this: what is 3 + 4?'),
+          hasLength(2),
+        );
+
+        // No third attempt on later turns.
+        await manager.sendMessage('Hello').toList();
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Solve this: what is 3 + 4?'),
+          hasLength(2),
+        );
+      });
+
+      test('does not promote when the re-classification resolves to no exercise',
+          () async {
+        llmService.streamResponse = 'Solve this: what is 3 + 4?';
+        intentResolver.failTutorReplyTimes = 1;
+
+        await manager.sendMessage('Teach me fractions').toList();
+        intentResolver.scriptTutorReply(ConversationIntentDecision.none);
+        await manager.sendMessage('7').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(exerciseEvaluator.recordedQuestions, isEmpty);
+        expect(manager.evaluatedExercises, isEmpty);
       });
     });
 

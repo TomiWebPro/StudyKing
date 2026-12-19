@@ -43,6 +43,32 @@ String? importedFeatureOf(String importingFile, String importUri) {
   return RegExp(r'^lib/features/(\w+)/').firstMatch(target)?.group(1);
 }
 
+/// Returns the `expect(x.hashCode, x.hashCode)` tautologies in [content].
+///
+/// Comparing an expression's hashCode with itself can never fail, so it
+/// proves nothing about the property it names (equal values ⇒ equal
+/// hashCodes). Only same-receiver pairs are returned: `expect(a.hashCode,
+/// b.hashCode)` on distinct instances and matcher forms like
+/// `expect(a.hashCode, isNotNull)` are left alone. (#471)
+List<String> tautologicalHashCodeAsserts(String content) {
+  // A doc comment that quotes the anti-pattern is not a test assertion, so
+  // comments are blanked before matching (strings are kept: a real assertion
+  // can never live inside a string literal).
+  final code = content
+      .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
+      .split('\n')
+      .map((line) => line.replaceFirst(RegExp(r'//.*$'), ''))
+      .join('\n');
+  final pattern = RegExp(
+    r'expect\(\s*([\w.()]+?)\.hashCode\s*,\s*([\w.()]+?)\.hashCode\s*\)',
+  );
+  return pattern
+      .allMatches(code)
+      .where((match) => match.group(1) == match.group(2))
+      .map((match) => match.group(0)!)
+      .toList();
+}
+
 void main() {
   group('Architectural constraints', () {
     final projectRoot = Directory.current.path.replaceAll(r'\', '/');
@@ -437,6 +463,90 @@ void main() {
       });
     });
 
+    group('Planner save Result discards (#517)', () {
+      // Regression gate for the failure-as-success class: a `savePlan` /
+      // `saveRoadmap` Result awaited without being captured can never be
+      // checked, so a failed write is reported as success. Baseline was 4
+      // bare sites when #517 was filed; the fix took it to 0 and this guard
+      // keeps it there.
+      final saveCallPattern =
+          RegExp(r'await\s+[\w.]*\.(savePlan|saveRoadmap)\s*\(');
+
+      /// Returns the bare (uncaptured) save calls in [content], one
+      /// `line N: text` entry per hit. A call counts as captured when the
+      /// same line assigns it (`= await ...`), or when the previous
+      /// non-blank line ends with `=` (multi-line assignment).
+      List<String> uncheckedSaveCalls(String content) {
+        final lines = content.split('\n');
+        final violations = <String>[];
+        var inBlockComment = false;
+        for (var i = 0; i < lines.length; i++) {
+          final line = lines[i];
+          final trimmed = line.trim();
+          if (inBlockComment) {
+            if (trimmed.contains('*/')) inBlockComment = false;
+            continue;
+          }
+          if (trimmed.startsWith('/*')) {
+            if (!trimmed.substring(2).contains('*/')) inBlockComment = true;
+            continue;
+          }
+          if (trimmed.startsWith('//')) continue;
+          for (final match in saveCallPattern.allMatches(line)) {
+            final before = line.substring(0, match.start);
+            if (before.contains('=')) continue; // captured on this line
+            var j = i - 1;
+            while (j >= 0 && lines[j].trim().isEmpty) {
+              j--;
+            }
+            if (j >= 0 && lines[j].trimRight().endsWith('=')) continue;
+            violations.add('line ${i + 1}: $trimmed');
+          }
+        }
+        return violations;
+      }
+
+      test('no bare savePlan/saveRoadmap Result discards in planner services',
+          () {
+        final plannerServiceFiles = Directory('$libDir/features/planner/services')
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+        expect(plannerServiceFiles, isNotEmpty);
+
+        final violations = <String>[
+          for (final file in plannerServiceFiles)
+            ...uncheckedSaveCalls(file.readAsStringSync()).map((v) =>
+                '${file.path.replaceAll(r'\', '/').substring(projectRoot.length + 1)}: $v'),
+        ];
+
+        expect(
+          violations,
+          isEmpty,
+          reason: 'A savePlan/saveRoadmap Result must be captured and checked '
+              '(#517): a failed write must never be reported as success.',
+        );
+      });
+
+      test('seeded bare saves are detected (positive control)', () {
+        const seeded = '''
+Future<void> f() async {
+  await _planRepository.savePlan(plan);
+  final saveResult = await _planRepository.savePlan(plan);
+  final multi =
+      await roadmapRepo.saveRoadmap(roadmap);
+  await roadmapRepo.saveRoadmap(roadmap);
+}
+''';
+        final hits = uncheckedSaveCalls(seeded);
+        expect(hits, hasLength(2));
+        expect(hits[0], contains('savePlan'));
+        expect(hits[1], contains('saveRoadmap'));
+      });
+    });
+
     group('Service/Repository throw statements', () {
       // Baseline allowlist: pre-existing, intentional `throw`/`rethrow`/
       // `Future.error` sites. The value is the exact number of sites (as
@@ -574,8 +684,19 @@ void main() {
       // it must stay absent from both maps. Lower a file's entry when it
       // is drained; never raise it. A file not listed must have zero
       // matches.
+      //
+      // Re-measured after merging master ea4ddf62 (2026-12-19T15:30Z) for
+      // four entries raised by master-side changes since ea8da2d, each
+      // verified post-isFailure-guard (the failure branch returns or falls
+      // back explicitly; the `??` only covers a null payload on success):
+      // plan_adherence_repository 1->2 (getAverageAdherence and
+      // getConsecutiveLowAdherenceDays both return the failure first),
+      // mentor_service 13->14 (:224 isFailure return, then the decode),
+      // practice_session_screen 5->6 (:218 logs the failure then falls back
+      // to shuffle), dashboard_data_providers 15->16 (:286 returns early
+      // for the pace estimate).
       final dataFallbackBaseline = <String, int>{
-        'lib/core/data/repositories/plan_adherence_repository.dart': 1,
+        'lib/core/data/repositories/plan_adherence_repository.dart': 2,
         'lib/core/data/repositories/topic_repository.dart': 1,
         'lib/core/providers/llm_agent_providers.dart': 5,
         'lib/core/providers/service_providers.dart': 2,
@@ -594,7 +715,7 @@ void main() {
         'lib/features/dashboard/presentation/screens/topic_detail_screen.dart': 1,
         'lib/features/dashboard/presentation/widgets/next_up_card.dart': 2,
         'lib/features/dashboard/presentation/widgets/weak_areas_card.dart': 2,
-        'lib/features/dashboard/providers/dashboard_data_providers.dart': 15,
+        'lib/features/dashboard/providers/dashboard_data_providers.dart': 16,
         'lib/features/dashboard/services/dashboard_service.dart': 7,
         'lib/features/flashcards/data/repositories/flashcard_repository.dart': 1,
         'lib/features/flashcards/presentation/flashcard_review_screen.dart': 1,
@@ -615,7 +736,7 @@ void main() {
         'lib/features/mentor/services/mentor_context_builder.dart': 9,
         'lib/features/mentor/services/mentor_planning_intent_resolver.dart': 1,
         'lib/features/mentor/services/mentor_schedule_handler.dart': 5,
-        'lib/features/mentor/services/mentor_service.dart': 13,
+        'lib/features/mentor/services/mentor_service.dart': 14,
         'lib/features/mentor/services/mentor_wellbeing_service.dart': 1,
         'lib/features/mentor/services/tools/create_plan_tool.dart': 1,
         'lib/features/mentor/services/tools/create_practice_session_tool.dart': 9,
@@ -650,7 +771,7 @@ void main() {
         'lib/features/planner/services/syllabus_resolver.dart': 3,
         'lib/features/practice/presentation/screens/exam_session_screen.dart': 1,
         'lib/features/practice/presentation/screens/practice_screen.dart': 20,
-        'lib/features/practice/presentation/screens/practice_session_screen.dart': 5,
+        'lib/features/practice/presentation/screens/practice_session_screen.dart': 6,
         'lib/features/practice/presentation/widgets/weak_areas_sheet.dart': 2,
         'lib/features/practice/services/exam_session_service.dart': 2,
         'lib/features/practice/services/mistake_review_service.dart': 3,
@@ -740,6 +861,53 @@ void main() {
             'final c = result.data;\n';
         expect(dataFallbackPattern.allMatches(seeded), hasLength(1));
         expect(successDataPattern.allMatches(seeded), hasLength(1));
+      });
+    });
+
+    group('Tautological hashCode assertions (#471)', () {
+      test('no test asserts an expression hashCode against itself', () {
+        final testDir = Directory('$projectRoot/test');
+        final scannedFiles = <String>[];
+        final violations = <String>[];
+        for (final entity in testDir.listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('_test.dart')) continue;
+          final relative =
+              entity.path.replaceAll(r'\', '/').substring(projectRoot.length + 1);
+          scannedFiles.add(relative);
+          for (final match
+              in tautologicalHashCodeAsserts(entity.readAsStringSync())) {
+            violations.add('$relative: $match');
+          }
+        }
+        if (scannedFiles.isEmpty) {
+          fail('No *_test.dart files found under ${testDir.path}; '
+              'the hashCode guard would be vacuous');
+        }
+        if (violations.isNotEmpty) {
+          fail('Tautological hashCode assertions (${violations.length}):\n'
+              '${violations.join('\n')}');
+        }
+      });
+
+      test('seeded tautology fixture fails detection', () {
+        // Split literals keep this fixture from tripping the file scan above.
+        final seeded = 'expect(' 'widget.hashCode, ' 'widget.hashCode);';
+        expect(tautologicalHashCodeAsserts(seeded), hasLength(1));
+      });
+
+      test('meaningful hashCode assertions are not flagged', () {
+        expect(
+          tautologicalHashCodeAsserts('expect(a.hashCode, b.hashCode);'),
+          isEmpty,
+        );
+        expect(
+          tautologicalHashCodeAsserts('expect(a.hashCode, isNotNull);'),
+          isEmpty,
+        );
+        expect(
+          tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);'),
+          isEmpty,
+        );
       });
     });
 
