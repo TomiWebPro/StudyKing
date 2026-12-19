@@ -182,8 +182,10 @@ void main() {
       await memory.addUserMessage('msg2');
       await memory.addAssistantMessage('resp2');
       await memory.addUserMessage('msg3');
-      expect(memory.messages.length, equals(5));
-      expect(memory.messages.first.content, equals('resp1'));
+      // The truncation notice occupies a reserved slot, so the hard cap of
+      // maxTurns * 2 is never exceeded (#1423).
+      expect(memory.messages.length, equals(4));
+      expect(memory.messages.first.content, equals('msg2'));
       expect(memory.messages.last.content, contains('trimmed'));
     });
 
@@ -343,7 +345,7 @@ void main() {
         debugPrint = originalDebugPrint;
       });
 
-      test('logs a warning when repository save fails', () async {
+      test('returns a failure and logs a warning when repository save fails', () async {
         final repo = _FailingConversationRepository();
         final memory = ConversationMemory(
           sessionId: 'sess1',
@@ -352,7 +354,8 @@ void main() {
 
         final result = await memory.addUserMessage('persist me');
 
-        expect(result.isSuccess, isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, equals('Hive box not open'));
         expect(repo.saveAttempts, hasLength(1));
         expect(repo.saveAttempts.first.content, equals('persist me'));
         expect(
@@ -679,6 +682,59 @@ void main() {
           memory.messages.any((m) => m.content.contains('trimmed')),
           isTrue,
         );
+      });
+
+      test('summarized drop keeps the list at the hard cap', () async {
+        final memory = ConversationMemory(
+          maxTurns: 10,
+          summarizer: (msgs) async => 'Summary of ${msgs.length} messages',
+        );
+        // A list already over the cap, as when history is loaded from
+        // storage before the next message arrives.
+        for (var i = 0; i < 21; i++) {
+          memory.messages.add(
+            ConversationMessage(
+              id: 'm$i',
+              sessionId: '',
+              role: MessageRole.student,
+              type: MessageType.text,
+              content: 'msg$i',
+              timestamp: DateTime.now(),
+            ),
+          );
+        }
+
+        await memory.addUserMessage('trigger');
+
+        expect(memory.messages.length, equals(20));
+        expect(
+          memory.messages.first.content,
+          contains('[Earlier conversation summary]'),
+        );
+      });
+
+      test('a failing summarizer is called at most once per added message', () async {
+        var calls = 0;
+        Future<String?> summarizer(List<ConversationMessage> msgs) async {
+          calls++;
+          return null;
+        }
+
+        final memory = ConversationMemory(
+          maxTurns: 10,
+          summarizer: summarizer,
+        );
+
+        for (var i = 0; i < 21; i++) {
+          await memory.addUserMessage('msg$i');
+        }
+        final callsAfterCap = calls;
+
+        await memory.addUserMessage('one more');
+
+        // Before the fix, the failed compression was immediately retried by
+        // the drop path for an overlapping prefix: two calls per message.
+        expect(calls - callsAfterCap, equals(1));
       });
 
       test('compression runs before hard-limit drop', () async {

@@ -238,6 +238,23 @@ class _FakePendingActionRepository extends PendingActionRepository {
   }
 }
 
+/// Pending-action repository whose [init] answers from a script, so a test
+/// can make the first attempt fail and the retry succeed (#1832).
+class _ScriptedInitPendingActionRepository extends _FakePendingActionRepository {
+  final List<Result<void>> initResults;
+  int initCalls = 0;
+
+  _ScriptedInitPendingActionRepository(this.initResults);
+
+  @override
+  Future<Result<void>> init() async {
+    final index =
+        initCalls < initResults.length ? initCalls : initResults.length - 1;
+    initCalls++;
+    return initResults[index];
+  }
+}
+
 void main() {
   late _FakeAgentMemoryStore fakeStore;
   late _FakePendingActionRepository fakeRepo;
@@ -462,7 +479,8 @@ void main() {
         store: _FakeAgentMemoryStore(),
         pendingActionRepo: _FakePendingActionRepository(),
       );
-      await expectLater(freshLtm.init(), completes);
+      final result = await freshLtm.init();
+      expect(result.isSuccess, isTrue);
     });
 
     test('a failed init can be retried (#1675)', () async {
@@ -472,14 +490,65 @@ void main() {
         pendingActionRepo: _FakePendingActionRepository(),
       );
 
-      await expectLater(retryingLtm.init(), throwsA(isA<StateError>()));
-      await retryingLtm.init();
+      final first = await retryingLtm.init();
+      expect(first.isFailure, isTrue);
+      expect(first.error, contains('memory store init failed'));
+
+      final second = await retryingLtm.init();
+      expect(second.isSuccess, isTrue);
       expect(flakyStore.initCalls, 2,
           reason: 'the failed attempt must not latch the initialized flag');
 
       // Once success has been reached, later calls stay no-ops.
       await retryingLtm.init();
       expect(flakyStore.initCalls, 2);
+    });
+
+    test('surfaces a failed PendingActionRepository init (#1832)', () async {
+      final failingRepo = _ScriptedInitPendingActionRepository(
+        [Result.failure('box closed')],
+      );
+      final failingLtm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: failingRepo,
+      );
+
+      final result = await failingLtm.init();
+      expect(result.isFailure, isTrue,
+          reason: 'a failed box open must not complete as a healthy init');
+      expect(result.error, contains('box closed'));
+    });
+
+    test('succeeds and allows addActionItem when PendingActionRepository init succeeds (#1832)',
+        () async {
+      final repo = _ScriptedInitPendingActionRepository([Result.success(null)]);
+      final readyLtm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: repo,
+      );
+
+      final initResult = await readyLtm.init();
+      expect(initResult.isSuccess, isTrue);
+
+      final addResult = await readyLtm.addActionItem('student1', 'review');
+      expect(addResult.isSuccess, isTrue);
+      final items = await readyLtm.getPendingActionItems('student1');
+      expect(items.data, hasLength(1));
+    });
+
+    test('a failed pending init stays retryable (#1832)', () async {
+      final repo = _ScriptedInitPendingActionRepository(
+        [Result.failure('box closed'), Result.success(null)],
+      );
+      final retryLtm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: repo,
+      );
+
+      expect((await retryLtm.init()).isFailure, isTrue);
+      expect((await retryLtm.init()).isSuccess, isTrue);
+      expect(repo.initCalls, 2,
+          reason: 'the failed attempt must not latch the initialized flag');
     });
 
     test('concurrent callers await the in-flight init (#1675)', () async {

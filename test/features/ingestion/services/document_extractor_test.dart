@@ -463,6 +463,122 @@ void main() {
     });
   });
 
+  // --- #3355: a .txt upload must not bypass the local-file size ceiling. ---
+  group('DocumentExtractor txt file URI size guard (#3355)', () {
+    test('rejects an oversized txt before reading it for every text source',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('sk_txt_3355');
+      try {
+        final path = '${dir.path}/big-notes.txt';
+        await File(path).writeAsString('x' * 4096);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          maxInputBytes: 1024,
+        );
+
+        for (final sourceType in [
+          SourceType.externalResource,
+          SourceType.lectureNotes,
+        ]) {
+          final result = await extractor.extractText(
+            rawContent: 'file://$path',
+            sourceType: sourceType,
+          );
+
+          expect(result.isError, isTrue, reason: '$sourceType');
+          expect(result.extractionMethod, 'file_too_large',
+              reason: '$sourceType');
+          expect(result.text, isEmpty, reason: '$sourceType');
+          expect(result.text, isNot(contains('file://')),
+              reason: '$sourceType');
+          expect(result.errorMessage, contains('4 KB'), reason: '$sourceType');
+          expect(result.errorMessage, contains('1 KB'), reason: '$sourceType');
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('reads a txt at or below the ceiling', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_txt_3355_ok');
+      try {
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          maxInputBytes: 1024,
+        );
+
+        final belowPath = '${dir.path}/notes.txt';
+        const below = 'Below the ceiling, this text still reads fine.';
+        await File(belowPath).writeAsString(below);
+        final belowResult = await extractor.extractText(
+          rawContent: 'file://$belowPath',
+          sourceType: SourceType.externalResource,
+        );
+        expect(belowResult.isError, isFalse, reason: belowResult.errorMessage);
+        expect(belowResult.text, below);
+
+        // Exactly at the ceiling is still accepted (`<=` in the guard).
+        final atPath = '${dir.path}/at-ceiling.txt';
+        await File(atPath).writeAsString('y' * 1024);
+        final atResult = await extractor.extractText(
+          rawContent: 'file://$atPath',
+          sourceType: SourceType.externalResource,
+        );
+        expect(atResult.isError, isFalse, reason: atResult.errorMessage);
+        expect(atResult.text.length, 1024);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('rejects an oversized txt without reading any of its bytes',
+        () async {
+      if (Platform.isWindows) {
+        markTestSkipped('POSIX file permissions are required');
+        return;
+      }
+      final dir = await Directory.systemTemp.createTemp('sk_txt_3355_noread');
+      try {
+        final path = '${dir.path}/unreadable.txt';
+        await File(path).writeAsString('x' * 4096);
+        final chmod = await Process.run('chmod', ['000', path]);
+        expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
+        try {
+          var readable = true;
+          try {
+            await File(path).readAsBytes();
+          } on FileSystemException {
+            readable = false;
+          }
+          if (readable) {
+            // Running as root: permissions cannot prove the bytes were not
+            // read, so the ceiling assertions above are the only evidence.
+            markTestSkipped('file stays readable (running as root?)');
+            return;
+          }
+
+          final extractor = buildExtractor(
+            const OcrExtractionResult(text: '', extractionMethod: 'x'),
+            maxInputBytes: 1024,
+          );
+          final result = await extractor.extractText(
+            rawContent: 'file://$path',
+            sourceType: SourceType.externalResource,
+          );
+
+          // `length()` is a stat and still works on the unreadable file; any
+          // attempt to buffer the bytes would surface as file_unreadable.
+          expect(result.extractionMethod, 'file_too_large',
+              reason: result.errorMessage);
+        } finally {
+          await Process.run('chmod', ['644', path]);
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
   group('DocumentExtractor chapter heading detection', () {
     test('detects chapter heading with title in PDF text', () async {
       final extractor = buildExtractor(
