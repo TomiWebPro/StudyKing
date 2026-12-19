@@ -3231,6 +3231,7 @@
   "@accuracyTrend": {
     "description": "Heading for accuracy trend chart"
   },
+  "accuracyTrendSummary": "Tendencia de precisión en los últimos {count} intentos: {correct} correctos ({percent} de precisión), último {last}.",
   "loadingSyllabusProgress": "Cargando progreso del plan de estudios...",
   "@loadingSyllabusProgress": {
     "description": "Loading text shown while syllabus progress is being fetched"

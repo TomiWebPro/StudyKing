@@ -2568,6 +2568,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get accuracyTrend => 'Tendencia de precisión';
 
   @override
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  ) {
+    return 'Tendencia de precisión en los últimos $count intentos: $correct correctos ($percent de precisión), último $last.';
+  }
+
+  @override
   String get loadingSyllabusProgress =>
       'Cargando progreso del plan de estudios...';
 

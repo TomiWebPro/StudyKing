@@ -2543,6 +2543,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get accuracyTrend => 'Accuracy Trend';
 
   @override
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  ) {
+    return 'Accuracy trend over the last $count attempts: $correct correct ($percent accuracy), latest $last.';
+  }
+
+  @override
   String get loadingSyllabusProgress => 'Loading syllabus progress...';
 
   @override
