@@ -15,6 +15,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
@@ -312,7 +313,7 @@ class ContentPipeline {
         final length = await _contentHashFileReader.length(path);
         if (length > _documentExtractor.maxInputBytes) {
           _logger.w(
-            'Not hashing "$path" ($length bytes): above the '
+            'Not hashing "${redactPath(path)}" ($length bytes): above the '
             '${_documentExtractor.maxInputBytes}-byte ingestion ceiling; '
             'hashing the URI instead',
           );
