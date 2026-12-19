@@ -11,6 +11,7 @@ import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
+import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/study_utils.dart';
@@ -441,6 +442,7 @@ class _FakeLlmService extends LlmService {
 class _FakeMentorService extends MentorService {
   final List<String> nudges;
   int checkCount = 0;
+  bool failChecks = false;
 
   _FakeMentorService({
     this.nudges = const ['Wellbeing check: remember to take a break.'],
@@ -469,6 +471,7 @@ class _FakeMentorService extends MentorService {
   @override
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
     checkCount++;
+    if (failChecks) return Result.failure('mentor check failed');
     return Result.success(nudges);
   }
 }
@@ -3467,6 +3470,17 @@ void main() {
     });
 
     group('mentor wellbeing nudge', () {
+      setUp(() async {
+        // The cadence baseline lives in the settings box shared by the whole
+        // test process. Clear it so each test starts from "never checked in"
+        // instead of inheriting a baseline written by an earlier test.
+        if (Hive.isBoxOpen(HiveBoxNames.settings)) {
+          final box = Hive.box(HiveBoxNames.settings);
+          await box.delete(SettingsService.mentorLastCheckinKey);
+          await box.put('mentorCheckinFrequencyDays', 1);
+        }
+      });
+
       test('runDailyChecksNow delivers a mentor wellbeing notification when mentorService is present',
           () async {
         final notif = _FakeNotificationService();
@@ -3575,6 +3589,7 @@ void main() {
       EngagementScheduler mentorScheduler({
         required NotificationService notificationService,
         MentorService? mentorService,
+        Clock? clock,
       }) {
         return EngagementScheduler(
           tracker: _FakeTracker(),
@@ -3594,6 +3609,7 @@ void main() {
             studentId: 'test-student',
           ),
           l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
         );
       }
 
@@ -3629,9 +3645,14 @@ void main() {
           () async {
         final notif = _FakeNotificationService();
         final oldMentor = _FakeMentorService(nudges: ['Old key nudge']);
+        // Mutable clock so the check-in cadence (at most once per day) does
+        // not suppress the second run; the cadence itself is covered by the
+        // dedicated #317 group.
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
         final scheduler = mentorScheduler(
           notificationService: notif,
           mentorService: oldMentor,
+          clock: clock,
         );
         await scheduler.updateLocalization(
           lookupAppLocalizations(const Locale('en')),
@@ -3642,6 +3663,7 @@ void main() {
         expect(notif.mentorMessages, hasLength(1));
 
         // Key rotated: the new mentor replaces the stale snapshot.
+        clock.advance(const Duration(days: 1));
         final rotatedMentor = _FakeMentorService(nudges: ['Rotated key nudge']);
         await scheduler.updateMentorService(rotatedMentor);
         await scheduler.runDailyChecksNow();
@@ -3657,6 +3679,151 @@ void main() {
         await scheduler.runDailyChecksNow();
         expect(rotatedMentor.checkCount, 1);
         expect(notif.mentorMessages, hasLength(2));
+      });
+    });
+
+    group('mentor check-in cadence (#317)', () {
+      late Box settingsBox;
+
+      setUp(() async {
+        settingsBox = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await settingsBox.delete(SettingsService.mentorLastCheckinKey);
+        await settingsBox.put('mentorCheckinFrequencyDays', 1);
+      });
+
+      tearDown(() async {
+        await settingsBox.delete(SettingsService.mentorLastCheckinKey);
+        await settingsBox.delete('mentorCheckinFrequencyDays');
+      });
+
+      EngagementScheduler cadenceScheduler({
+        required Clock clock,
+        required MentorService mentor,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: _FakePlannerService(),
+          mentorService: mentor,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+      }
+
+      test('frequency 7 runs on day 0, skips days 1-6 and runs again on day 7',
+          () async {
+        await settingsBox.put('mentorCheckinFrequencyDays', 7);
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final mentor = _FakeMentorService(nudges: ['nudge']);
+        final scheduler = cadenceScheduler(clock: clock, mentor: mentor);
+
+        await scheduler.runMorningChecksNow();
+        expect(mentor.checkCount, 1);
+
+        clock.advance(const Duration(days: 1));
+        await scheduler.runMorningChecksNow();
+        expect(mentor.checkCount, 1, reason: 'day 1 is inside the 7-day window');
+
+        clock.advance(const Duration(days: 5));
+        await scheduler.runMorningChecksNow();
+        expect(mentor.checkCount, 1, reason: 'day 6 is still inside the window');
+
+        clock.advance(const Duration(days: 1));
+        await scheduler.runMorningChecksNow();
+        expect(mentor.checkCount, 2, reason: 'day 7 is due again');
+      });
+
+      test('a DST-shortened week still counts as 7 calendar days', () async {
+        await settingsBox.put('mentorCheckinFrequencyDays', 7);
+        // Last check-in Mon 2026-03-23 23:00; now Mon 2026-03-30 01:00 spans
+        // the Europe/Berlin spring-forward (2026-03-29): 7 calendar days but
+        // only 6 elapsed days, which elapsed-time arithmetic would truncate.
+        await settingsBox.put(
+          SettingsService.mentorLastCheckinKey,
+          DateTime(2026, 3, 23, 23).toIso8601String(),
+        );
+        final mentor = _FakeMentorService(nudges: ['nudge']);
+
+        await cadenceScheduler(
+          clock: _FixedClock(DateTime(2026, 3, 30, 1)),
+          mentor: mentor,
+        ).runMorningChecksNow();
+
+        expect(mentor.checkCount, 1);
+      });
+
+      test('frequency 1 runs at most once per calendar day', () async {
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final mentor = _FakeMentorService(nudges: ['nudge']);
+        final scheduler = cadenceScheduler(clock: clock, mentor: mentor);
+
+        await scheduler.runMorningChecksNow();
+        clock.advance(const Duration(hours: 12));
+        await scheduler.runMorningChecksNow();
+        expect(mentor.checkCount, 1, reason: 'same calendar day');
+
+        clock.advance(const Duration(hours: 12));
+        await scheduler.runMorningChecksNow();
+        expect(mentor.checkCount, 2, reason: 'next calendar day');
+      });
+
+      test('frequency 0 never runs the mentor check', () async {
+        await settingsBox.put('mentorCheckinFrequencyDays', 0);
+        final mentor = _FakeMentorService(nudges: ['nudge']);
+
+        await cadenceScheduler(
+          clock: _FixedClock(DateTime(2026, 6, 1, 9)),
+          mentor: mentor,
+        ).runMorningChecksNow();
+
+        expect(mentor.checkCount, 0);
+      });
+
+      test('a failed mentor check still consumes the window', () async {
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final mentor = _FakeMentorService(nudges: ['nudge'])..failChecks = true;
+        final scheduler = cadenceScheduler(clock: clock, mentor: mentor);
+
+        await scheduler.runMorningChecksNow();
+        expect(mentor.checkCount, 1);
+
+        clock.advance(const Duration(hours: 2));
+        await scheduler.runMorningChecksNow();
+        expect(mentor.checkCount, 1,
+            reason: 'a failure must not be retried on every daily tick');
+
+        clock.advance(const Duration(days: 1));
+        await scheduler.runMorningChecksNow();
+        expect(mentor.checkCount, 2, reason: 'the next due day retries');
+      });
+
+      test('the attempt timestamp is persisted so restarts honour it',
+          () async {
+        final clock = _FixedClock(DateTime(2026, 6, 1, 9));
+
+        await cadenceScheduler(
+          clock: clock,
+          mentor: _FakeMentorService(nudges: ['nudge']),
+        ).runMorningChecksNow();
+
+        expect(
+          settingsBox.get(SettingsService.mentorLastCheckinKey),
+          DateTime(2026, 6, 1, 9).toIso8601String(),
+        );
       });
     });
 

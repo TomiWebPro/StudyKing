@@ -558,6 +558,19 @@ class EngagementScheduler {
     if (!_isNotificationEnabled('mentor')) return;
     final frequencyDays = _getMentorCheckinFrequency();
     if (frequencyDays == 0) return;
+    final now = _clock.now();
+    final lastCheckin = _getMentorLastCheckin();
+    // Calendar-day arithmetic via the canonical helper: elapsed-time
+    // `difference().inDays` truncates a 23h/25h DST day and would delay the
+    // next check-in by one day.
+    if (lastCheckin != null &&
+        calendarDaysBetween(now, lastCheckin) < frequencyDays) {
+      return;
+    }
+    // Record the attempt up front so the cadence is "at most once per N
+    // days" even when the mentor check fails: a failure is logged and
+    // retried on the next due day, not on every daily tick (#317).
+    await _persistMentorLastCheckin(now);
     try {
       final result = await mentorService.checkWellbeingAndGenerateNudges();
       if (result.isFailure) {
@@ -588,6 +601,28 @@ class EngagementScheduler {
     } catch (e) {
       _logger.w('Failed to get mentor checkin frequency: $e');
       return 1;
+    }
+  }
+
+  DateTime? _getMentorLastCheckin() {
+    try {
+      return SettingsService.getMentorLastCheckin();
+    } catch (e) {
+      _logger.w('Failed to get mentor last check-in: $e');
+      return null;
+    }
+  }
+
+  Future<void> _persistMentorLastCheckin(DateTime at) async {
+    try {
+      final saved = await SettingsService.setMentorLastCheckin(at);
+      if (!saved) {
+        _logger.w(
+          'Mentor last check-in not persisted (settings box unavailable)',
+        );
+      }
+    } catch (e) {
+      _logger.w('Failed to persist mentor last check-in: $e');
     }
   }
 

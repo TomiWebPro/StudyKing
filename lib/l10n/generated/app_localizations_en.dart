@@ -7362,4 +7362,19 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get transcriptionDownloadTimeout =>
       'Timed out downloading the audio. Try again, or download the file locally and import it.';
+
+  @override
+  String get mentorCheckinFrequency => 'Mentor check-in frequency';
+
+  @override
+  String mentorCheckinFrequencyDaysValue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Every $count days',
+      one: 'Every day',
+      zero: 'Off',
+    );
+    return '$_temp0';
+  }
 }
