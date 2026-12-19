@@ -329,6 +329,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
+    final isXs = ResponsiveUtils.breakpointOf(context).isXs;
 
     ref.listen<PlannerState>(plannerProvider, (prev, next) {
       if (next.error != null && prev?.error != next.error) {
@@ -355,10 +356,13 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
 
     return Scaffold(
       appBar: ScreenAppBar(
-        toolbarHeight: ScreenAppBar.heightFor(context),
+        // At XS the title is the short form, so one line is enough at large
+        // text scales.
+        toolbarHeight: ScreenAppBar.heightFor(context, titleLines: isXs ? 1 : 2),
+        titleLines: isXs ? 1 : 2,
         maxWidth: ResponsiveUtils.formMaxWidth,
         title: Text(
-          ResponsiveUtils.breakpointOf(context).isXs &&
+          isXs &&
                   (state.plan != null || MediaQuery.textScalerOf(context).scale(16) > 20)
               ? l10n.studyPlannerShort
               : l10n.studyPlanner,

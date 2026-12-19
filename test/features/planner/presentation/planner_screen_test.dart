@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/features/planner/presentation/widgets/scheduled_lessons_section.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +35,7 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/core/utils/clock.dart';
+import '../../../helpers/visual_goldens.dart';
 
 final _l10n = AppLocalizationsEn();
 
@@ -473,6 +476,34 @@ void main() {
         expect(find.text(_l10n.studyPlanner), findsWidgets);
         expect(find.text(_l10n.createStudyPlan).evaluate().length, greaterThanOrEqualTo(0));
         expect(find.text(_l10n.generatePlan).evaluate().length, greaterThanOrEqualTo(0));
+      });
+
+      testWidgets('large text at phone width reserves one title line', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(375, 800);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await tester.runAsync(loadScreenshotFonts);
+        await tester.pumpWidget(_buildTestApp(fixedStudentId: 'test-student'));
+        await tester.pumpAndSettle();
+
+        final bar = tester.widget<ScreenAppBar>(find.byType(ScreenAppBar));
+        final context = tester.element(find.byType(ScreenAppBar));
+        expect(bar.titleLines, 1);
+        expect(
+          bar.toolbarHeight,
+          lessThan(ScreenAppBar.heightFor(context, titleLines: 2)),
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.byType(ScreenAppBar),
+            matching: find.text(_l10n.studyPlannerShort),
+          ),
+        );
+        expect(paragraph.maxLines, 1);
+        expect(paragraph.didExceedMaxLines, isFalse);
       });
 
       testWidgets('shows three input fields', (tester) async {
