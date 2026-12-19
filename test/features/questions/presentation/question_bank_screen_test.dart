@@ -103,11 +103,17 @@ class _FakeQuestionRepo extends QuestionRepository {
   @override
   Future<Result<void>> setValidationStatus(
     String questionId,
-    ValidationStatus status,
-  ) async {
+    ValidationStatus status, {
+    AnswerVerification? answerVerification,
+    VerificationSource? verificationSource,
+  }) async {
     final index = _questions.indexWhere((q) => q.id == questionId);
     if (index == -1) return Result.failure('Question_not_found');
-    _questions[index] = _questions[index].copyWith(validationStatus: status);
+    _questions[index] = _questions[index].copyWith(
+      validationStatus: status,
+      answerVerification: answerVerification,
+      verificationSource: verificationSource,
+    );
     return Result.success(null);
   }
 }
@@ -1988,6 +1994,9 @@ void main() {
       expect(find.text('Needs review'), findsNothing);
       final stored = await repo.get('ai-q');
       expect(stored.data!.validationStatus, ValidationStatus.approved);
+      // #3309: human approval is what verifies the key.
+      expect(stored.data!.answerVerification, AnswerVerification.verified);
+      expect(stored.data!.verificationSource, VerificationSource.humanReview);
     });
 
     testWidgets('AI-generated filter includes legacy pending questions',

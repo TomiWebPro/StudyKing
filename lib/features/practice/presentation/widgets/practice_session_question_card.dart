@@ -157,8 +157,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
               ),
               // Never let an unreviewed AI-generated question look like a
               // vetted one (agent_must_read.md §9; vision_next_term.md §4.3).
-              if (question.validationStatus == ValidationStatus.pending ||
-                  question.validationStatus == ValidationStatus.needsReview) ...[
+              if (question.answerVerification !=
+                  AnswerVerification.verified) ...[
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,

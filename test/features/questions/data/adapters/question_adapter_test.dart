@@ -203,6 +203,40 @@ void main() {
       await box.close();
     });
 
+    test('write/read round-trip preserves answer verification (#3309)',
+        () {
+      final created = DateTime(2026, 5, 12);
+      final question = Question(
+        id: 'q7',
+        text: 'What is 7+7?',
+        type: QuestionType.singleChoice,
+        subjectId: 'sub7',
+        topicId: 'top7',
+        createdAt: created,
+        updatedAt: created,
+        answerVerification: AnswerVerification.verified,
+        verificationSource: VerificationSource.humanReview,
+      );
+
+      final cache = _writtenCache(question);
+      expect(cache[_fieldSlot(cache, 22)], AnswerVerification.verified.index);
+      expect(cache[_fieldSlot(cache, 23)], VerificationSource.humanReview.index);
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+      expect(restored.answerVerification, AnswerVerification.verified);
+      expect(restored.verificationSource, VerificationSource.humanReview);
+    });
+
+    test('legacy frames without answer verification use safe defaults', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.essay));
+      // The legacy format ends after field 21.
+      final end = _fieldSlot(cache, 21);
+      cache.removeWhere((slot, _) => slot > end);
+      cache[0] = end ~/ 2;
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
+      expect(restored.answerVerification, AnswerVerification.unverified);
+      expect(restored.verificationSource, VerificationSource.none);
+    });
+
     test(
       'write/read round-trip defaults to pending when field absent',
       () async {

@@ -31,10 +31,16 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   ///
   /// Vision Next-Term §4.3: generated artefacts stay flagged until a
   /// human/validator approves them. This is the only transition path.
+  ///
+  /// [answerVerification]/[verificationSource] update the answer-key
+  /// verification state in the same write (#3309), so a status and its
+  /// verification can never disagree. Omitted values keep the stored ones.
   Future<Result<void>> setValidationStatus(
     String questionId,
-    ValidationStatus status,
-  ) async {
+    ValidationStatus status, {
+    AnswerVerification? answerVerification,
+    VerificationSource? verificationSource,
+  }) async {
     try {
       if (!isOpen) {
         return Result.failure('Question_box_not_open');
@@ -45,6 +51,8 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
       }
       final updated = question.copyWith(
         validationStatus: status,
+        answerVerification: answerVerification,
+        verificationSource: verificationSource,
         updatedAt: DateTime.now(),
       );
       return await save(questionId, updated);

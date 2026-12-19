@@ -12,9 +12,12 @@ typedef QuestionDataValidator = bool Function(Map<String, dynamic> questionData)
 /// Used at generation time (raw LLM question data, before persistence) and
 /// again by the ingestion pipeline's validating stage (persisted
 /// [Question]s, re-read from the repository) so both paths enforce exactly
-/// the same rules and drive the same `pending -> approved/needsReview`
-/// [ValidationStatus] lifecycle. Rich-answer evaluation (#2420) validates
-/// student *answers*, not question structure, and stays fail-closed there.
+/// the same rules and drive the same `pending -> pending/needsReview`
+/// [ValidationStatus] lifecycle: passing the structural rules never approves
+/// a question (#3309), because structure says nothing about whether the
+/// stored answer key is correct. Only a human/validator review approves.
+/// Rich-answer evaluation (#2420) validates student *answers*, not question
+/// structure, and stays fail-closed there.
 class QuestionValidator {
   /// Question type names accepted by default at generation time.
   static const List<String> defaultAllowedTypes = [
@@ -131,10 +134,12 @@ class QuestionValidator {
     return reasons;
   }
 
-  /// The [ValidationStatus] a validated question should transition to:
-  /// `approved` when [reasons] is empty, otherwise `needsReview`.
+  /// The [ValidationStatus] structural validation alone can justify:
+  /// `pending` when [reasons] is empty (well-formed, key still unchecked),
+  /// otherwise `needsReview`. It never returns `approved` (#3309): approval
+  /// requires independent key verification, which this validator cannot do.
   ValidationStatus statusForReasons(List<String> reasons) =>
-      reasons.isEmpty ? ValidationStatus.approved : ValidationStatus.needsReview;
+      reasons.isEmpty ? ValidationStatus.pending : ValidationStatus.needsReview;
 
   List<String> _answerKeyReasons({
     required QuestionType type,
