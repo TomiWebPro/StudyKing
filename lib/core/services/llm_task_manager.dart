@@ -435,6 +435,9 @@ class LlmTaskManager with InitGate {
       _notify();
       return;
     }
+    // Terminal states are sticky (#170): a late completion must not
+    // rewrite a done/failed row either (cancelled is handled above).
+    if (_isTerminal(task.status)) return;
     _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.done,
       endTime: DateTime.now(),
@@ -520,6 +523,11 @@ class LlmTaskManager with InitGate {
       _notify();
       return;
     }
+    // A late failure must not overwrite an earlier failure's error (#170).
+    // A done row is deliberately still updatable: the streaming catch
+    // meters the partial usage first (completing the row) and only then
+    // marks the stream failed.
+    if (task.status == LlmTaskStatus.failed) return;
     _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.failed,
       endTime: DateTime.now(),
