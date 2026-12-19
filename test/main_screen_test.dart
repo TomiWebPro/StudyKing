@@ -82,6 +82,7 @@ import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.da
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
+import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
 
 class _FakeSubjectRepository extends SubjectRepository {
   @override
@@ -597,6 +598,25 @@ void main() {
 
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
       expect(navBar.selectedIndex, 2);
+    });
+
+    testWidgets('checklist Start Practicing switches to the Practice tab', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_buildTestApp());
+      await pumpAndSettleSafe(tester);
+
+      final startPracticing = find.text('Start Practicing');
+      expect(startPracticing, findsOneWidget);
+      await tester.ensureVisible(startPracticing);
+      await pumpAndSettleSafe(tester);
+      await tester.tap(startPracticing);
+      await pumpAndSettleSafe(tester);
+
+      final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      expect(navBar.selectedIndex, 2);
+      expect(find.byType(PracticeScreen), findsOneWidget);
+      expect(find.byType(SubjectSelectionScreen), findsNothing);
     });
 
     testWidgets('switching to mentor tab updates selected index', (
