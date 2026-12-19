@@ -29,6 +29,9 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
     score: 0.0,
     feedback: 'Does not match',
   );
+
+  /// When set, the evaluator fails instead of returning [nextResult].
+  Result<EvaluationResult>? nextFailure;
   int graphCalls = 0;
   int audioCalls = 0;
   String? lastDrawing;
@@ -41,7 +44,7 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
   ) async {
     graphCalls++;
     lastDrawing = drawingBase64;
-    return Result.success(nextResult);
+    return nextFailure ?? Result.success(nextResult);
   }
 
   @override
@@ -51,7 +54,7 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
   ) async {
     audioCalls++;
     lastAudio = audioData;
-    return Result.success(nextResult);
+    return nextFailure ?? Result.success(nextResult);
   }
 }
 
@@ -164,6 +167,50 @@ void main() {
       expect(feedback.isCorrect, isFalse);
     });
 
+    testWidgets('manual-review verdict records no mastery attempt',
+        (tester) async {
+      final evaluator = _FakeEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: false,
+          score: 0.0,
+          feedback: 'Needs a teacher',
+          needsManualReview: true,
+        );
+      final recorder = _CapturingMasteryRecorder();
+      await openRichQuestion(
+        tester,
+        type: QuestionType.graphDrawing,
+        evaluator: evaluator,
+        recorder: recorder,
+      );
+      await submitDrawing(tester);
+
+      // The evaluator was consulted, but an ungraded (manual review)
+      // answer must not be written as a graded incorrect attempt: that
+      // would reset SM-2 and drop mastery from a synthetic verdict.
+      expect(evaluator.graphCalls, 1);
+      expect(recorder.callCount, 0);
+      // Feedback is still rendered for the submitted answer.
+      expect(find.byType(PracticeFeedbackWidget), findsOneWidget);
+    });
+
+    testWidgets('evaluator failure records no mastery attempt',
+        (tester) async {
+      final evaluator = _FakeEvaluator()
+        ..nextFailure = Result.failure('evaluator unavailable');
+      final recorder = _CapturingMasteryRecorder();
+      await openRichQuestion(
+        tester,
+        type: QuestionType.graphDrawing,
+        evaluator: evaluator,
+        recorder: recorder,
+      );
+      await submitDrawing(tester);
+
+      expect(evaluator.graphCalls, 1);
+      expect(recorder.callCount, 0);
+      expect(find.byType(PracticeFeedbackWidget), findsOneWidget);
+    });
     testWidgets(
         'audio is judged by the evaluator, not by its file path',
         (tester) async {

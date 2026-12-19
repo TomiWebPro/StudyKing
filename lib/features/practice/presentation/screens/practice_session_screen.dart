@@ -505,6 +505,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         question.type == QuestionType.fileUpload ||
         question.type == QuestionType.audioRecording;
     bool isCorrect;
+    // An ungraded answer (evaluator unavailable/failed, or the evaluation
+    // itself asks for manual review) must never be persisted as a graded
+    // incorrect attempt (#3327): that would reset SM-2 and drop mastery
+    // from a synthetic verdict. Feedback still shows, but there is no
+    // mastery/SM-2 write, no mistake entry and no retry variant.
+    bool needsManualReview = false;
     if (isRichAnswer) {
       final evalResult = await _validationService.evaluateRichAnswer(
         question,
@@ -514,9 +520,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       if (evalResult.isFailure) {
         _logger.w('Rich answer evaluation failed', evalResult.error);
         isCorrect = false;
+        needsManualReview = true;
       } else {
         final evaluation = evalResult.data!;
-        if (evaluation.needsManualReview) {
+        needsManualReview = evaluation.needsManualReview;
+        if (needsManualReview) {
           _logger.w('Rich answer flagged for manual review: ${question.id}');
         }
         isCorrect = evaluation.isCorrect;
@@ -530,47 +538,54 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         : 0;
     final userAnswer = _currentAnswer!;
 
-    final recordResult = await _masteryRecorder.recordAttempt(
-      studentId: _studentIdService.getStudentId().data ?? '',
-      questionId: question.id,
-      subjectId: question.subjectId,
-      topicId: question.topicId,
-      isCorrect: isCorrect,
-      timeSpentMs: timeSpentMs,
-      confidence: _currentConfidence,
-      userAnswer: userAnswer,
-    );
-
-    // The mastery write performs several sequential repository
-    // writes, so the screen may be disposed (parent pop, routed
-    // navigation) while it is in flight. Guard the post-await
-    // UI mutation like the other async paths do.
-    if (!mounted) return;
-
-    if (recordResult.isFailure) {
-      // MasteryRecorder only reports failure when nothing was persisted
-      // (a later sub-write failure is compensated by deleting the
-      // attempt and restoring the question), so re-enabling Submit for
-      // a retry cannot store a second attempt or advance SM-2 twice.
-      _logger.w('Failed to record mastery attempt', recordResult.error);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context)!.somethingWentWrong),
-        ),
+    if (!needsManualReview) {
+      final recordResult = await _masteryRecorder.recordAttempt(
+        studentId: _studentIdService.getStudentId().data ?? '',
+        questionId: question.id,
+        subjectId: question.subjectId,
+        topicId: question.topicId,
+        isCorrect: isCorrect,
+        timeSpentMs: timeSpentMs,
+        confidence: _currentConfidence,
+        userAnswer: userAnswer,
       );
-      setState(() => _isSubmitting = false);
-      return;
+
+      // The mastery write performs several sequential repository
+      // writes, so the screen may be disposed (parent pop, routed
+      // navigation) while it is in flight. Guard the post-await
+      // UI mutation like the other async paths do.
+      if (!mounted) return;
+
+      if (recordResult.isFailure) {
+        // MasteryRecorder only reports failure when nothing was persisted
+        // (a later sub-write failure is compensated by deleting the
+        // attempt and restoring the question), so re-enabling Submit for
+        // a retry cannot store a second attempt or advance SM-2 twice.
+        _logger.w('Failed to record mastery attempt', recordResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+          ),
+        );
+        setState(() => _isSubmitting = false);
+        return;
+      }
     }
 
     if (isCorrect) _correctAnswers++;
-    _answerRecords.add(PracticeAnswerRecord(
-      questionId: question.id,
-      questionType: question.type,
-      isCorrect: isCorrect,
-      timeSpent: Duration(milliseconds: timeSpentMs),
-      userAnswer: userAnswer,
-    ));
-    if (!isCorrect) {
+    // Manual-review answers are ungraded: no answer record (it feeds the
+    // topic breakdown and results review as a wrong answer), no mistake
+    // entry and no retry variant.
+    if (!needsManualReview) {
+      _answerRecords.add(PracticeAnswerRecord(
+        questionId: question.id,
+        questionType: question.type,
+        isCorrect: isCorrect,
+        timeSpent: Duration(milliseconds: timeSpentMs),
+        userAnswer: userAnswer,
+      ));
+    }
+    if (!isCorrect && !needsManualReview) {
       _mistakeQuestionIds.add(question.id);
       unawaited(_maybeQueueRetryVariant(question));
     }
@@ -581,8 +596,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     );
     _draftAnswerByQuestionId.remove(question.id);
 
-    _difficultyAdapter.recordResult(isCorrect);
-    _difficultyAdapter.suggestNextDifficulty();
+    if (!needsManualReview) {
+      _difficultyAdapter.recordResult(isCorrect);
+      _difficultyAdapter.suggestNextDifficulty();
+    }
 
     setState(() {
       _isSubmitted = true;

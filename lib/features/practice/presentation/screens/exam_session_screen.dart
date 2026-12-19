@@ -343,6 +343,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         question.type == QuestionType.fileUpload ||
         question.type == QuestionType.audioRecording;
     bool isCorrect;
+    // Ungraded answers (evaluator unavailable/failed or manual review)
+    // are not persisted as graded incorrect attempts (#3327): no
+    // SM-2/mastery write, and the exam result row is flagged so it is
+    // not offered as a mistake. Feedback still shows.
+    bool needsManualReview = false;
     if (isRichAnswer &&
         question.markscheme != null &&
         question.markscheme!.correctAnswer.isNotEmpty) {
@@ -354,9 +359,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       if (evalResult.isFailure) {
         _logger.w('Rich answer evaluation failed', evalResult.error);
         isCorrect = false;
+        needsManualReview = true;
       } else {
         final evaluation = evalResult.data!;
-        if (evaluation.needsManualReview) {
+        needsManualReview = evaluation.needsManualReview;
+        if (needsManualReview) {
           _logger.w('Rich answer flagged for manual review: ${question.id}');
         }
         isCorrect = evaluation.isCorrect;
@@ -367,6 +374,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _logger.w('Rich answer has no markscheme; flagging manual review: ${question.id}');
       setState(() => _isCorrect = false);
       isCorrect = false;
+      needsManualReview = true;
     } else {
       isCorrect = _validateAnswer(question, _currentAnswer!);
     }
@@ -389,6 +397,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         isCorrect: false,
         timeSpentMs: timeSpentMs,
         wasSkipped: false,
+        needsManualReview: needsManualReview,
       ));
       setState(() {
         _isSubmitted = true;
@@ -398,45 +407,47 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       return;
     }
 
-    Result<void> recordResult;
-    try {
-      recordResult = await _masteryRecorder.recordAttempt(
-        studentId: _studentIdService.getStudentId().data ?? '',
-        questionId: question.id,
-        subjectId: question.subjectId,
-        topicId: question.topicId,
-        isCorrect: isCorrect,
-        timeSpentMs: timeSpentMs,
-        confidence: _currentConfidence,
-        userAnswer: userAnswer,
-      );
-    } catch (e) {
-      _logger.w('Failed to record mastery attempt', e);
+    if (!needsManualReview) {
+      Result<void> recordResult;
+      try {
+        recordResult = await _masteryRecorder.recordAttempt(
+          studentId: _studentIdService.getStudentId().data ?? '',
+          questionId: question.id,
+          subjectId: question.subjectId,
+          topicId: question.topicId,
+          isCorrect: isCorrect,
+          timeSpentMs: timeSpentMs,
+          confidence: _currentConfidence,
+          userAnswer: userAnswer,
+        );
+      } catch (e) {
+        _logger.w('Failed to record mastery attempt', e);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        );
+        setState(() => _isSubmitting = false);
+        return;
+      }
+
+      // The mastery write performs several sequential repository
+      // writes, so the screen may be disposed (parent pop, routed
+      // navigation) while it is in flight. Guard the post-await
+      // UI mutation like the other async paths do.
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
-      );
-      setState(() => _isSubmitting = false);
-      return;
-    }
 
-    // The mastery write performs several sequential repository
-    // writes, so the screen may be disposed (parent pop, routed
-    // navigation) while it is in flight. Guard the post-await
-    // UI mutation like the other async paths do.
-    if (!mounted) return;
-
-    if (recordResult.isFailure) {
-      // MasteryRecorder only reports failure when nothing was persisted
-      // (a later sub-write failure is compensated by deleting the
-      // attempt and restoring the question), so re-enabling Submit for
-      // a retry cannot store a second attempt or advance SM-2 twice.
-      _logger.w('Failed to record mastery attempt', recordResult.error);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
-      );
-      setState(() => _isSubmitting = false);
-      return;
+      if (recordResult.isFailure) {
+        // MasteryRecorder only reports failure when nothing was persisted
+        // (a later sub-write failure is compensated by deleting the
+        // attempt and restoring the question), so re-enabling Submit for
+        // a retry cannot store a second attempt or advance SM-2 twice.
+        _logger.w('Failed to record mastery attempt', recordResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        );
+        setState(() => _isSubmitting = false);
+        return;
+      }
     }
 
     _results.add(ExamQuestionResult(
@@ -445,6 +456,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
       wasSkipped: false,
+      needsManualReview: needsManualReview,
     ));
 
     setState(() {
@@ -561,7 +573,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
   void _showMistakeReview() {
     final mistakes = _results
-        .where((r) => !r.isCorrect && !r.wasSkipped)
+        .where((r) => !r.isCorrect && !r.wasSkipped && !r.needsManualReview)
         .map((r) => MistakeEntry(
               question: r.question,
               correctAnswer: r.question.markscheme?.correctAnswer ?? '',

@@ -42,12 +42,17 @@ class ExamQuestionResult {
   final int timeSpentMs;
   final bool wasSkipped;
 
+  /// The answer was answered but never graded (evaluator unavailable or
+  /// manual review): it must not count as a mistake.
+  final bool needsManualReview;
+
   ExamQuestionResult({
     required this.question,
     this.userAnswer,
     required this.isCorrect,
     required this.timeSpentMs,
     this.wasSkipped = false,
+    this.needsManualReview = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -56,6 +61,7 @@ class ExamQuestionResult {
     'isCorrect': isCorrect,
     'timeSpentMs': timeSpentMs,
     'wasSkipped': wasSkipped,
+    'needsManualReview': needsManualReview,
   };
 
   factory ExamQuestionResult.fromJson(Map<String, dynamic> json, Question q) => ExamQuestionResult(
@@ -64,6 +70,7 @@ class ExamQuestionResult {
     isCorrect: json['isCorrect'] as bool,
     timeSpentMs: json['timeSpentMs'] as int,
     wasSkipped: json['wasSkipped'] as bool? ?? false,
+    needsManualReview: json['needsManualReview'] as bool? ?? false,
   );
 }
 
