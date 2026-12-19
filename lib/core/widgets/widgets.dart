@@ -9,6 +9,7 @@ export 'loading_screen.dart';
 export 'metric_card.dart';
 export 'not_found_screen.dart';
 export 'practice_performance_card.dart';
+export 'restart_required_screen.dart';
 export 'result_state_view.dart';
 export 'shimmer_widget.dart';
 export 'snackbar_utils.dart';

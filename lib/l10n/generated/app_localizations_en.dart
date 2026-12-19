@@ -6640,6 +6640,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileDeleted => 'Profile deleted successfully';
 
   @override
+  String get restartRequiredTitle => 'Restart required';
+
+  @override
+  String get restartRequiredBody =>
+      'Your account data was deleted. Close and reopen StudyKing to continue.';
+
+  @override
+  String get closeApp => 'Close app';
+
+  @override
   String get restoreBackupPassword => 'Backup password';
 
   @override

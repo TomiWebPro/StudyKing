@@ -10769,6 +10769,24 @@ abstract class AppLocalizations {
   /// **'Profile deleted successfully'**
   String get profileDeleted;
 
+  /// Title of the non-dismissible screen shown after the account purge closed local storage
+  ///
+  /// In en, this message translates to:
+  /// **'Restart required'**
+  String get restartRequiredTitle;
+
+  /// Explains why the app must restart after the account purge closed Hive
+  ///
+  /// In en, this message translates to:
+  /// **'Your account data was deleted. Close and reopen StudyKing to continue.'**
+  String get restartRequiredBody;
+
+  /// Button that leaves the app from the restart-required screen
+  ///
+  /// In en, this message translates to:
+  /// **'Close app'**
+  String get closeApp;
+
   /// No description provided for @restoreBackupPassword.
   ///
   /// In en, this message translates to:

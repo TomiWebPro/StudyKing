@@ -672,20 +672,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               // deleted the keys from storage, and llmServiceProvider would
               // otherwise keep serving them until restart (#1375).
               resetLlmConfig(ref);
-              Navigator.of(context).pop();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.profileDeleted)),
+              // The purge just closed Hive and deleted its data key, so no
+              // box-backed screen can work anymore. Replace the whole stack
+              // (dialog included) with the restart-required surface instead
+              // of returning to the Dashboard (#3340).
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute<void>(
+                  builder: (_) => const RestartRequiredScreen(),
+                ),
+                (route) => false,
               );
-              if (!context.mounted) return;
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-              } else {
-                Navigator.of(context).pushNamedAndRemoveUntil(
-                  '/dashboard',
-                  (route) => false,
-                );
-              }
             },
             style: FilledButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
             child: Text(l10n.delete),
