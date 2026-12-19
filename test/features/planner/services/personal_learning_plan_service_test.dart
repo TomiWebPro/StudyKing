@@ -2773,6 +2773,101 @@ void main() {
           );
         });
 
+        test('spreads the missed minutes exactly instead of ceil per day',
+            () async {
+          // Issue #516: 5 missed minutes over three 30-minute days must be
+          // 2+2+1 = 5, not ceil(5/3)=2 for every day (6, one minute
+          // invented out of nowhere).
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (var i = 1; i <= 3; i++)
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 30,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 90,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 5, plan,
+            strategy: 'days:3',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          expect(saved.dailyPlans.map((d) => d.targetMinutes), [32, 32, 31]);
+          expect(
+            saved.summary.totalMinutes,
+            saved.dailyPlans.fold<int>(0, (s, d) => s + d.targetMinutes),
+          );
+        });
+
+        test('respects each day cap and spills the rest to spare capacity',
+            () async {
+          // Issue #516: the first day absorbs at most ceil(30*0.5)=15 extra
+          // minutes, so the 100 missed minutes fill it to its cap and spill
+          // onto the second day (cap ceil(300*0.5)=150).
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now.add(const Duration(days: 1)),
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 30,
+                focus: 'Study',
+              ),
+              DailyPlan(
+                date: now.add(const Duration(days: 2)),
+                dayNumber: 2,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 150,
+                targetMinutes: 300,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 165, totalMinutes: 330,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 100, plan,
+            strategy: 'days:2',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          expect(saved.dailyPlans.map((d) => d.targetMinutes), [45, 385]);
+        });
+
         test("'all' spreads over remaining days only, not past plan days", () async {
           // Issue #1868: on a plan with past/today days, 'all' must
           // divide over the remaining days only.
