@@ -47,12 +47,13 @@ class FakeConversationRepo extends ConversationRepository {
 }
 
 class FakeLlmService extends LlmService {
-  FakeLlmService()
+  FakeLlmService({LlmConfiguration? config})
       : super(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: '',
-          ),
+          config: config ??
+              const LlmConfiguration(
+                provider: LlmProvider.openRouter,
+                apiKey: '',
+              ),
         );
 
   String chatResponse = '{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}';
@@ -84,6 +85,10 @@ class FakeLlmService extends LlmService {
   /// Captures the multimodal image passed to chatStream (#2427).
   String? lastImageDataUrl;
 
+  /// Model id of every [chat] call, in call order, so tests can prove the
+  /// intent call is routed to the classification model (#3471).
+  final List<String> chatModelIds = [];
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -96,6 +101,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    chatModelIds.add(modelId);
     if (shouldThrowOnChat) return Result.failure('Simulated LLM chat error');
     // Simulate the real LlmService._recordCompletion path that invokes the
     // onTokenUsage callback with actual API-returned token counts.
@@ -622,27 +628,104 @@ void main() {
         expect(manager.messages[1].role, equals(MessageRole.tutor));
       });
 
-      test('a throwing tutor-reply classification leaves the phase unchanged',
-          () async {
-        intentResolver.throwOnTutorReply = true;
+      test(
+          'a throwing classification after a tutor reply leaves the phase '
+          'unchanged', () async {
+        await manager.sendMessage('Hello').toList();
+        intentResolver.throwOnStudentMessage = true;
 
+        await manager.sendMessage('next').toList();
+
+        // The folded pose judgement is lost with the failed call, exactly
+        // like the old separate reply call: no exercise phase is entered and
+        // the turn still completes (#3471).
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.messages.length, equals(4));
+      });
+
+      test('one intent call per turn, routed to intentModelId (#3471)',
+          () async {
+        final llm = FakeLlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+        final m = ConversationManager(
+          llmService: llm,
+          modelId: 'tutor-model',
+          intentModelId: 'classification-model',
+          sessionId: 'intent-model-session',
+          studentId: 'student-123',
+          topicTitle: 'Fractions',
+          subjectId: 'math',
+          topicId: 't1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+        );
+        await m.initialize();
+
+        await m.sendMessage('Hello').toList();
+
+        // Exactly one extra LLM call for the turn, and it is the intent
+        // decision on the cheap classification model - never the tutor model.
+        expect(llm.chatModelIds, equals(['classification-model']));
+      });
+
+      test('a wrap-up turn is never flipped back into an exercise answer',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToClosing();
+
+        intentResolver.scriptStudent(
+            decided(ConversationIntent.posesExercise));
+        await manager.sendMessage('thanks, bye').toList();
+
+        // The previous reply is judged but the closing guard drops it: no
+        // exercise answer is recorded during wrap-up (#3471).
+        expect(manager.phase, equals(ConversationPhase.closing));
+        expect(manager.evaluatedExercises, isEmpty);
+      });
+
+      test('re-initializing drops the pending reply judgement', () async {
+        await manager.sendMessage('Hello').toList();
+        await manager.initialize();
+
+        intentResolver.scriptStudent(
+            decided(ConversationIntent.posesExercise));
+        await manager.sendMessage('fresh lesson topic').toList();
+
+        expect(intentResolver.previousTutorReplies.last, isNull);
+        expect(manager.evaluatedExercises, isEmpty);
+      });
+
+      test('a failed folded judgement is re-classified exactly once (#3473)',
+          () async {
         await manager.sendMessage('Hello').toList();
 
-        expect(manager.phase, equals(ConversationPhase.teaching));
-        expect(manager.messages.length, equals(2));
+        // The folded student-intent call fails: the reply judgement is not a
+        // confident no-match and must not be dropped.
+        intentResolver.throwOnStudentMessage = true;
+        await manager.sendMessage('failed turn').toList();
+        intentResolver.throwOnStudentMessage = false;
 
-        // #3473: the failed reply is kept and re-classified once on the next
-        // turn instead of being treated as a confident no-match.
-        intentResolver.throwOnTutorReply = false;
-        llmService.streamResponse = 'Anything else?';
+        intentResolver.scriptTutorReply(
+            decided(ConversationIntent.posesExercise));
         await manager.sendMessage('Next').toList();
 
+        // One bounded retry through the dedicated reply classification, then
+        // the confirmed exercise is captured and the answer graded against it
+        // instead of losing mastery.
         expect(
           intentResolver.tutorReplies
               .where((r) => r == 'Mock tutor response'),
-          hasLength(2),
+          hasLength(1),
         );
-        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(
+          exerciseEvaluator.recordedQuestions,
+          equals(['Mock tutor response']),
+        );
+        expect(manager.evaluatedExercises, hasLength(1));
       });
 
       test('yields stream chunks to the caller', () async {
@@ -1846,6 +1929,32 @@ void main() {
         );
       });
 
+      test(
+          'an image answer to a folded tutor-posed exercise is still recorded '
+          '(#2099, #3471)', () async {
+        // The text reply poses an exercise; with the fold it is judged on the
+        // next turn, which here is the image turn.
+        llmService.streamResponse = "Let's practice: what is 2 + 2?";
+        await manager.sendMessage('Teach me fractions').toList();
+        expect(manager.phase, equals(ConversationPhase.teaching));
+
+        intentResolver.scriptStudent(
+            decided(ConversationIntent.posesExercise));
+        await manager.processImage('fakeBase64Data').toList();
+
+        // The folded judgement ran on the image turn and captured the
+        // pending question before the image was routed as an answer.
+        expect(intentResolver.previousTutorReplies.last,
+            equals("Let's practice: what is 2 + 2?"));
+        // No vision service in this test: the answer is still recorded as
+        // unevaluable instead of vanishing.
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.single.questionText,
+            equals("Let's practice: what is 2 + 2?"));
+        expect(manager.evaluatedExercises.single.evaluable, isFalse);
+        expect(manager.phase, equals(ConversationPhase.feedback));
+      });
+
       test('attributes image-analysis tokens under the tutor task type', () async {
         // processImage is visual tutoring; its chatStream call must pass a
         // feature that classifies as LlmTaskType.tutor (Vision Next-Term §0:
@@ -2188,19 +2297,25 @@ void main() {
       test('grades the answer to a tutor-posed exercise without a keyword',
           () async {
         llmService.streamResponse = "Let's practice: what is 2 + 2?";
-        intentResolver.scriptTutorReply(
-            decided(ConversationIntent.posesExercise));
 
         await manager.sendMessage('Teach me fractions about halves').toList();
 
-        expect(manager.phase, equals(ConversationPhase.exercise));
-        expect(manager.capturedExerciseQuestion,
-            equals("Let's practice: what is 2 + 2?"));
+        // The pose judgement is folded into the NEXT turn's single intent
+        // call (#3471), so the phase flips when the student answers.
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
         expect(manager.exerciseCount, equals(0));
+        expect(intentResolver.studentCallCount, equals(1));
 
         llmService.streamResponse = 'Great job, that is right!';
+        intentResolver.scriptStudent(
+            decided(ConversationIntent.posesExercise));
         await manager.sendMessage('correct').toList();
 
+        // One intent call for the turn, and it judged the previous reply.
+        expect(intentResolver.studentCallCount, equals(2));
+        expect(intentResolver.previousTutorReplies.last,
+            equals("Let's practice: what is 2 + 2?"));
         expect(manager.exerciseCount, equals(1));
         expect(manager.correctCount, equals(1));
         expect(manager.evaluatedExercises, hasLength(1));
@@ -2216,27 +2331,28 @@ void main() {
 
       test('chains a second tutor-posed exercise after feedback', () async {
         llmService.streamResponse = "Let's practice: what is 2 + 2?";
-        intentResolver.scriptTutorReply(
-            decided(ConversationIntent.posesExercise));
         await manager.sendMessage('Teach me fractions').toList();
 
         llmService.streamResponse =
             'Now your turn: solve this exercise, what is 3 + 3?';
-        intentResolver.scriptTutorReply(
+        intentResolver.scriptStudent(
             decided(ConversationIntent.posesExercise));
         await manager.sendMessage('correct').toList();
 
-        // The feedback reply itself posed the next exercise.
-        expect(manager.phase, equals(ConversationPhase.exercise));
-        expect(manager.capturedExerciseQuestion,
-            equals('Now your turn: solve this exercise, what is 3 + 3?'));
+        expect(manager.exerciseCount, equals(1));
 
+        // The feedback reply itself posed the next exercise; the following
+        // turn's folded decision captures it before grading.
+        intentResolver.scriptStudent(
+            decided(ConversationIntent.posesExercise));
         llmService.streamResponse = 'Great job, that is right!';
         await manager.sendMessage('correct').toList();
 
         expect(manager.exerciseCount, equals(2));
         expect(manager.correctCount, equals(2));
         expect(manager.evaluatedExercises, hasLength(2));
+        expect(manager.evaluatedExercises.last.questionText,
+            equals('Now your turn: solve this exercise, what is 3 + 3?'));
       });
 
       test('teaching prose mentioning practice does not pose an exercise',
@@ -2245,10 +2361,16 @@ void main() {
             'Fractions are parts of a whole. Practice helps you learn them.';
 
         await manager.sendMessage('Teach me fractions').toList();
+        await manager.sendMessage('Interesting').toList();
 
         expect(manager.phase, equals(ConversationPhase.teaching));
         expect(manager.capturedExerciseQuestion, equals(''));
         expect(manager.exerciseCount, equals(0));
+        // The prose was still handed to the model for judgement...
+        expect(intentResolver.previousTutorReplies.last,
+            equals('Fractions are parts of a whole. Practice helps you learn them.'));
+        // ...which decided it was not a posed exercise.
+        expect(manager.evaluatedExercises, isEmpty);
       });
 
       test(
@@ -2256,20 +2378,20 @@ void main() {
           'the next message as an exercise answer', () async {
         llmService.streamResponse =
             'Practice makes perfect – does that make sense?';
-        // The LLM decides this is teaching prose, not a posed exercise.
-        intentResolver.scriptTutorReply(ConversationIntentDecision.none);
 
         await manager.sendMessage('Teach me fractions').toList();
 
         expect(manager.phase, equals(ConversationPhase.teaching));
         expect(manager.capturedExerciseQuestion, equals(''));
 
+        // The LLM decides this is teaching prose, not a posed exercise.
+        intentResolver.scriptStudent(ConversationIntentDecision.none);
         llmService.streamResponse = 'Glad it makes sense!';
         await manager.sendMessage('yes').toList();
 
         expect(manager.exerciseCount, equals(0));
         expect(manager.evaluatedExercises, isEmpty);
-        expect(intentResolver.tutorReplies.first,
+        expect(intentResolver.previousTutorReplies.last,
             equals('Practice makes perfect – does that make sense?'));
       });
     });
@@ -2461,25 +2583,29 @@ void main() {
 
       test('a sentence posing an exercise is still detected', () async {
         llmService.streamResponse = "Let's practice: what is 2 + 2?";
-        intentResolver
-            .scriptTutorReply(decided(ConversationIntent.posesExercise));
-
         await manager.sendMessage('Teach me fractions').toList();
 
-        expect(manager.phase, equals(ConversationPhase.exercise));
+        intentResolver.scriptStudent(
+            decided(ConversationIntent.posesExercise));
+        await manager.sendMessage('4').toList();
+
         expect(manager.capturedExerciseQuestion,
             equals("Let's practice: what is 2 + 2?"));
+        expect(manager.exerciseCount, equals(1));
       });
 
       test('a tutor reply the LLM marks as posing an exercise enters the exercise phase', () async {
         llmService.streamResponse =
             'Here is one. Try this practice problem on fractions.';
-        intentResolver
-            .scriptTutorReply(decided(ConversationIntent.posesExercise));
-
         await manager.sendMessage('Teach me fractions').toList();
 
-        expect(manager.phase, equals(ConversationPhase.exercise));
+        intentResolver.scriptStudent(
+            decided(ConversationIntent.posesExercise));
+        await manager.sendMessage('ok').toList();
+
+        expect(manager.phase, equals(ConversationPhase.feedback));
+        expect(manager.capturedExerciseQuestion,
+            equals('Here is one. Try this practice problem on fractions.'));
       });
 
       test('a pose marker inside a word does not count', () async {
@@ -2500,12 +2626,15 @@ void main() {
       test('grades the next answer when the deferred reply is confirmed as an exercise',
           () async {
         llmService.streamResponse = 'Solve this: what is 3 + 4?';
-        intentResolver.failTutorReplyTimes = 1;
 
         await manager.sendMessage('Teach me fractions').toList();
 
-        // A failed resolution is not "no exercise": nothing is captured yet,
-        // but the reply is kept for one re-classification.
+        // The folded judgement fails: a failed resolution is not "no
+        // exercise", so nothing is captured yet but the reply is kept.
+        intentResolver.throwOnStudentMessage = true;
+        await manager.sendMessage('hmm, not sure').toList();
+        intentResolver.throwOnStudentMessage = false;
+
         expect(manager.phase, equals(ConversationPhase.teaching));
         expect(manager.capturedExerciseQuestion, equals(''));
 
@@ -2519,7 +2648,7 @@ void main() {
         expect(
           intentResolver.tutorReplies
               .where((r) => r == 'Solve this: what is 3 + 4?'),
-          hasLength(2),
+          hasLength(1),
         );
         expect(exerciseEvaluator.recordedQuestions,
             equals(['Solve this: what is 3 + 4?']));
@@ -2529,19 +2658,24 @@ void main() {
       test('drops the deferred reply after a second failure (bounded, never guessed)',
           () async {
         llmService.streamResponse = 'Solve this: what is 3 + 4?';
-        intentResolver.failTutorReplyTimes = 2;
 
         await manager.sendMessage('Teach me fractions').toList();
+        intentResolver.throwOnStudentMessage = true;
+        await manager.sendMessage('hmm, not sure').toList();
+        intentResolver.throwOnStudentMessage = false;
+
+        // The one bounded retry also fails: the candidate is cleared and the
+        // message is not graded.
+        intentResolver.failTutorReplyTimes = 1;
         llmService.streamResponse = 'Take your time.';
         await manager.sendMessage('7').toList();
 
-        // The second failure clears the candidate; the message was not graded.
         expect(exerciseEvaluator.recordedQuestions, isEmpty);
         expect(manager.evaluatedExercises, isEmpty);
         expect(
           intentResolver.tutorReplies
               .where((r) => r == 'Solve this: what is 3 + 4?'),
-          hasLength(2),
+          hasLength(1),
         );
 
         // No third attempt on later turns.
@@ -2549,16 +2683,19 @@ void main() {
         expect(
           intentResolver.tutorReplies
               .where((r) => r == 'Solve this: what is 3 + 4?'),
-          hasLength(2),
+          hasLength(1),
         );
       });
 
       test('does not promote when the re-classification resolves to no exercise',
           () async {
         llmService.streamResponse = 'Solve this: what is 3 + 4?';
-        intentResolver.failTutorReplyTimes = 1;
 
         await manager.sendMessage('Teach me fractions').toList();
+        intentResolver.throwOnStudentMessage = true;
+        await manager.sendMessage('hmm, not sure').toList();
+        intentResolver.throwOnStudentMessage = false;
+
         intentResolver.scriptTutorReply(ConversationIntentDecision.none);
         await manager.sendMessage('7').toList();
 
