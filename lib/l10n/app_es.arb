@@ -7556,6 +7556,10 @@
   "@excludeSensitiveData": {
     "description": "Option to exclude sensitive data from backup"
   },
+  "includeSensitiveData": "Incluir datos sensibles",
+  "@includeSensitiveData": {
+    "description": "Explicit opt-in action to keep credentials in the backup export"
+  },
   "sensitiveDataWillBeExcluded": "Los datos sensibles serán excluidos. Necesitará reingresar su clave API después de la restauración.",
   "@sensitiveDataWillBeExcluded": {
     "description": "Info about sensitive data exclusion"

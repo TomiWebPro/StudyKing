@@ -332,7 +332,7 @@ void main() {
       expect(find.text('Daily Study Cap'), findsOneWidget);
     });
 
-    testWidgets('tapping Export Backup opens dialog with 3 buttons', (tester) async {
+    testWidgets('tapping Export Backup opens dialog with explicit actions', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.widgetWithText(ListTile, 'Export Backup'));
@@ -340,7 +340,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Cancel'), findsOneWidget);
-      expect(find.text('Exclude sensitive data'), findsOneWidget);
+      expect(find.text('Include sensitive data'), findsOneWidget);
       expect(find.text('Export Backup'), findsWidgets);
     });
 
@@ -354,20 +354,21 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Exclude sensitive data'), findsNothing);
+      expect(find.text('Include sensitive data'), findsNothing);
     });
 
-    testWidgets('Exclude sensitive data button shows preview dialog', (tester) async {
-      await pumpWithSettings(tester);
+    testWidgets('primary Export Backup button shows the export summary dialog', (tester) async {
+      await pumpWithSettings(tester, backupService: FakeDataBackupService());
 
       await scrollToWidget(tester, find.widgetWithText(ListTile, 'Export Backup'));
       await tester.tap(find.widgetWithText(ListTile, 'Export Backup'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Exclude sensitive data'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
       await tester.pumpAndSettle();
 
       expect(find.text('Export Backup'), findsWidgets);
+      expect(find.textContaining('Sensitive data will be excluded'), findsOneWidget);
     });
 
     testWidgets('about dialog shows app information', (tester) async {
@@ -381,14 +382,14 @@ void main() {
       expect(find.text('StudyKing'), findsWidgets);
     });
 
-    testWidgets('Export Backup (full) button shows sensitive data warning dialog', (tester) async {
+    testWidgets('include sensitive data action shows the sensitive data warning dialog', (tester) async {
       await pumpWithSettings(tester);
 
       await scrollToWidget(tester, find.widgetWithText(ListTile, 'Export Backup'));
       await tester.tap(find.widgetWithText(ListTile, 'Export Backup'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup').last);
+      await tester.tap(find.widgetWithText(TextButton, 'Include sensitive data'));
       await tester.pumpAndSettle();
 
       expect(find.text('Export Backup'), findsWidgets);
