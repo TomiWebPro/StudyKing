@@ -3,7 +3,6 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/stat_tile.dart';
 import 'package:studyking/core/widgets/widgets.dart';
-import 'package:studyking/core/widgets/stat_tile.dart';
 
 Widget wrapApp(Widget child) {
   return MaterialApp(
