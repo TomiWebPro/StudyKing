@@ -204,8 +204,7 @@ void main() {
     });
 
     test('write/read round-trip preserves answer verification (#3309)',
-        () async {
-      final box = await Hive.openBox<Question>('questions_verification');
+        () {
       final created = DateTime(2026, 5, 12);
       final question = Question(
         id: 'q7',
@@ -219,33 +218,23 @@ void main() {
         verificationSource: VerificationSource.humanReview,
       );
 
-      await box.put('q7', question);
-      final restored = box.get('q7')!;
-
+      final cache = _writtenCache(question);
+      expect(cache[_fieldSlot(cache, 22)], AnswerVerification.verified.index);
+      expect(cache[_fieldSlot(cache, 23)], VerificationSource.humanReview.index);
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
       expect(restored.answerVerification, AnswerVerification.verified);
       expect(restored.verificationSource, VerificationSource.humanReview);
-      await box.close();
     });
 
-    test('write/read defaults to unverified/none when fields absent', () async {
-      final box = await Hive.openBox<Question>('questions_verification_default');
-      final created = DateTime(2026, 5, 12);
-      final question = Question(
-        id: 'q8',
-        text: 'Explain mitosis.',
-        type: QuestionType.essay,
-        subjectId: 'sub8',
-        topicId: 'top8',
-        createdAt: created,
-        updatedAt: created,
-      );
-
-      await box.put('q8', question);
-      final restored = box.get('q8')!;
-
+    test('legacy frames without answer verification use safe defaults', () {
+      final cache = _writtenCache(_sampleQuestion(QuestionType.essay));
+      // The legacy format ends after field 21.
+      final end = _fieldSlot(cache, 21);
+      cache.removeWhere((slot, _) => slot > end);
+      cache[0] = end ~/ 2;
+      final restored = QuestionAdapter().read(TestBinaryReader(cache));
       expect(restored.answerVerification, AnswerVerification.unverified);
       expect(restored.verificationSource, VerificationSource.none);
-      await box.close();
     });
 
     test(
