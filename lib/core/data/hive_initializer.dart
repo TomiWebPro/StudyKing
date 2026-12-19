@@ -61,6 +61,37 @@ import 'database_migration.dart';
 import 'hive_box_names.dart';
 import 'hive_type_ids.dart';
 
+/// Why the Hive data key could not be used.
+///
+/// Only the permanent kinds justify offering an in-app data reset: for
+/// them the key cannot come back by retrying. [unreadable] and
+/// [unwritable] stay retry-only because a Keystore error is often
+/// transient (device still locked, key temporarily invalidated) and
+/// [docs/storage.md] says never to reset on a read failure (#1698,
+/// #3403).
+enum HiveKeyFailureKind {
+  /// No key is stored on this device although encrypted data exists.
+  missingKey,
+
+  /// Secure storage could not be read (often transient).
+  unreadable,
+
+  /// A freshly provisioned key could not be written back.
+  unwritable,
+
+  /// Encrypted boxes exist but the encryption manifest is gone.
+  manifestMissing,
+
+  /// The stored key does not decrypt the existing manifest/boxes.
+  keyMismatch;
+
+  /// Whether retrying can never succeed without external data (the
+  /// original device key or a backup): the data is unreadable with the
+  /// current key, so a confirmed reset is a legitimate exit.
+  bool get isPermanent =>
+      this == missingKey || this == manifestMissing || this == keyMismatch;
+}
+
 /// The Hive data key is missing, unreadable, or cannot decrypt the
 /// existing boxes.
 ///
@@ -68,12 +99,14 @@ import 'hive_type_ids.dart';
 /// retry action, because a Keystore error is often transient (device still
 /// locked, key temporarily invalidated) and retrying after the device is
 /// unlocked can succeed. Encrypted boxes are never deleted in this state
-/// (#1698).
+/// (#1698). [kind] lets the startup UI distinguish the permanent cases,
+/// where it may additionally offer a confirmed local-data reset (#3403).
 class HiveKeyUnavailableException implements Exception {
   final String message;
+  final HiveKeyFailureKind kind;
   final Object? cause;
 
-  const HiveKeyUnavailableException(this.message, [this.cause]);
+  const HiveKeyUnavailableException(this.message, this.kind, [this.cause]);
 
   const HiveKeyUnavailableException.missingKey()
     : this(
@@ -81,12 +114,14 @@ class HiveKeyUnavailableException implements Exception {
         'key is missing from this device. Retry after unlocking the '
         'device. If the key was lost, restore the app data from a device '
         'backup.',
+        HiveKeyFailureKind.missingKey,
       );
 
   HiveKeyUnavailableException.unreadable(Object cause)
     : this(
         'Your encrypted study data cannot be opened because its storage '
         'key is unavailable. Retry after unlocking the device.',
+        HiveKeyFailureKind.unreadable,
         cause,
       );
 
@@ -94,6 +129,7 @@ class HiveKeyUnavailableException implements Exception {
     : this(
         'The storage key for your study data could not be saved on this '
         'device. Retry after unlocking the device.',
+        HiveKeyFailureKind.unwritable,
       );
 
   const HiveKeyUnavailableException.manifestMissing()
@@ -101,6 +137,7 @@ class HiveKeyUnavailableException implements Exception {
         'Encrypted study data exists on this device but its encryption '
         'manifest is missing. Restore the original device key or the app '
         'data from a backup. A new key will not be created over it.',
+        HiveKeyFailureKind.manifestMissing,
       );
 
   HiveKeyUnavailableException.keyMismatch(Object cause)
@@ -108,6 +145,7 @@ class HiveKeyUnavailableException implements Exception {
         'Your encrypted study data cannot be opened because the storage '
         'key on this device does not match the existing data. Restore the '
         'original device key or the app data from a backup.',
+        HiveKeyFailureKind.keyMismatch,
         cause,
       );
 

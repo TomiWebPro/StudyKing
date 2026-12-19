@@ -404,7 +404,7 @@ class FakeMentorSourceRepository extends SourceRepository {
 
 class FakeLongTermMemory extends LongTermMemory {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<String> buildMemoryContext(String studentId) async => '';
@@ -470,6 +470,7 @@ Widget buildMentorTestApp({
   TopicRepository? topicRepository,
   PlannerService? plannerService,
   MentorService? mentorService,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -510,7 +511,7 @@ Widget buildMentorTestApp({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: const MentorScreen(),
     ),
