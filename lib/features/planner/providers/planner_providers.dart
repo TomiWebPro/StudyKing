@@ -274,10 +274,21 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   Future<void> dismissAllMissed(AppLocalizations l10n) async {
     try {
-      await _service.dismissAllMissed();
+      final result = await _service.dismissAllMissed();
+      // #367: a failed save can leave the lessons before it already
+      // dismissed, so reload on both outcomes to show what persisted.
+      // The reload resets the message fields through copyWith, so the
+      // outcome message must be set after it.
+      await loadMissedLessons();
+      if (result.isFailure) {
+        _logger.w('Failed to dismiss all missed lessons', result.error);
+        state = state.copyWith(error: l10n.failedToDismissMissed);
+        return;
+      }
       state = state.copyWith(successMessage: l10n.missedDismissed);
     } catch (e) {
       _logger.w('Failed to dismiss all missed lessons', e);
+      await loadMissedLessons();
       state = state.copyWith(error: l10n.failedToDismissMissed);
     }
   }
@@ -438,14 +449,21 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     String? subjectId,
   }) async {
     try {
-      await _service.updateRoadmap(
+      final result = await _service.updateRoadmap(
         roadmapId: roadmapId,
         goal: goal,
         days: days,
         l10n: l10n,
         subjectId: subjectId,
       );
+      // #367: reload first - it resets the message fields through
+      // copyWith - then report the actual outcome.
       await loadRoadmaps();
+      if (result.isFailure) {
+        _logger.w('Failed to update roadmap', result.error);
+        state = state.copyWith(error: l10n.failedToCreateRoadmap);
+        return;
+      }
       state = state.copyWith(successMessage: l10n.roadmapUpdated);
     } catch (e) {
       _logger.w('Failed to update roadmap', e);
@@ -519,8 +537,14 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   Future<void> dismissPendingAction(String actionId, AppLocalizations l10n) async {
     try {
-      await _service.dismissPendingAction(actionId);
+      final result = await _service.dismissPendingAction(actionId);
+      // #367: reload first - it resets the message fields through
+      // copyWith - then report the actual outcome.
       await loadPendingActions();
+      if (result.isFailure) {
+        _logger.w('Failed to dismiss pending action', result.error);
+        state = state.copyWith(error: l10n.failedToDismissAction);
+      }
     } catch (e) {
       _logger.w('Failed to dismiss pending action', e);
       state = state.copyWith(error: l10n.failedToDismissAction);

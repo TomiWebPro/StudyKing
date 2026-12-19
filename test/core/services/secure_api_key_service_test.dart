@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 
 class InMemoryFlutterSecureStorage extends FlutterSecureStorage {
@@ -197,6 +198,56 @@ void main() {
         expect((await service.getApiKey()).data, '');
         expect((await service.getBackupApiKey()).data, '');
       });
+    });
+  });
+
+  group('ApiCredential.resolve', () {
+    const previous = ApiCredential('previous-key');
+
+    test('keeps the previous credential when the read fails', () {
+      final resolved = ApiCredential.resolve(
+        Result<String?>.failure('keyring locked'),
+        previous,
+      );
+
+      expect(resolved.reveal(), 'previous-key');
+    });
+
+    test('clears the credential when the read succeeds empty', () {
+      final resolved = ApiCredential.resolve(
+        Result<String?>.success(''),
+        previous,
+      );
+
+      expect(resolved.isEmpty, isTrue);
+    });
+
+    test('treats a successful null read as absent', () {
+      final resolved = ApiCredential.resolve(
+        Result<String?>.success(null),
+        previous,
+      );
+
+      expect(resolved.isEmpty, isTrue);
+    });
+
+    test('replaces the credential when the read succeeds with a value', () {
+      final resolved = ApiCredential.resolve(
+        Result<String?>.success('stored-key'),
+        previous,
+      );
+
+      expect(resolved.reveal(), 'stored-key');
+    });
+
+    test('keeps the previous credential when the read fails with no '
+        'previous value', () {
+      final resolved = ApiCredential.resolve(
+        Result<String?>.failure('keyring locked'),
+        const ApiCredential(''),
+      );
+
+      expect(resolved.isEmpty, isTrue);
     });
   });
 }

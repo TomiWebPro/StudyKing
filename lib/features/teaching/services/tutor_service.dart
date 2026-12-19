@@ -278,8 +278,18 @@ class TutorService {
     // again (e.g. TutorScreen retrying after an init/greeting failure).
     // Cancel its TutorSession first so it is not left `inProgress` in
     // storage as an orphan while `_currentManager` is overwritten (#1011).
+    // If that cancel cannot persist, keep the old session and fail instead
+    // of silently orphaning it (#1583, #2398).
     if (_currentManager != null) {
-      await cancelActiveSession();
+      final cancelResult = await cancelActiveSession();
+      if (cancelResult.isFailure) {
+        _logger.w(
+          'Failed to cancel the previous tutor session before starting a '
+          'new lesson',
+          cancelResult.error,
+        );
+        return Result.failure(cancelResult.error);
+      }
     }
     _localeName = localeName;
     _scheduledSessionId = scheduledSessionId;
@@ -646,8 +656,10 @@ class TutorService {
       );
       return saveResult;
     }
-    // Mastery/attempt attribution scope: exercises answered after a mid-lesson
-    // syllabus switch belong to the switched syllabus, while the persisted
+    // Mastery/attempt attribution scope: this final scope is the fallback for
+    // answers that did not capture their own identity and for the coarse
+    // session-level attempt; every exercise is attributed to the
+    // syllabus/topic active when it was answered (#3307). The persisted
     // TutorSession row keeps the original lesson identity (#1651).
     final attribution = session.copyWith(
       subjectId: manager.effectiveSubjectId,
@@ -663,10 +675,21 @@ class TutorService {
       // coarse session-level attempt so topic mastery still moves.
       await _recordMasteryAttempt(attribution);
     }
-    await _markTopicsForPriorityReview(
-      attribution,
-      missedQuestionIds: missedQuestionIds,
-    );
+    // Priority review runs for every topic this lesson wrote into, not only
+    // the scope active at lesson end (#3307): an answer given before a
+    // syllabus switch is persisted - and possibly missed - under its own
+    // topic, so that topic's due/missed questions must be promoted too.
+    final touchedTopicIds = <String>{
+      attribution.topicId,
+      for (final exercise in manager.evaluatedExercises)
+        if (exercise.evaluable && exercise.topicId != null) exercise.topicId!,
+    };
+    for (final topicId in touchedTopicIds) {
+      await _markTopicForPriorityReview(
+        topicId,
+        missedQuestionIds: missedQuestionIds,
+      );
+    }
     await _recordLessonActivity(session);
     await _recordLearningMethodEffectiveness(session);
     await _saveAsSessionModel(session);
@@ -826,13 +849,13 @@ class TutorService {
   /// [_persistAndRecordExerciseAttempts] via the SM-2 engine) would discard
   /// the SM-2 schedule while leaving `srDataJson` untouched, flooding the
   /// review queue after every lesson.
-  Future<void> _markTopicsForPriorityReview(
-    TutorSession session, {
+  Future<void> _markTopicForPriorityReview(
+    String topicId, {
     Set<String> missedQuestionIds = const {},
   }) async {
     try {
       final questionsResult =
-          await _spacedRepetitionService.getTopicTimeDue(session.topicId);
+          await _spacedRepetitionService.getTopicTimeDue(topicId);
       if (questionsResult.isFailure) {
         _logger.w(
           'Failed to load topic questions for priority review',
@@ -1167,7 +1190,17 @@ class TutorService {
           validationStatus: ValidationStatus.pending,
         );
         await _lessonRepository.init();
-        await _lessonRepository.create(lesson);
+        final createResult = await _lessonRepository.create(lesson);
+        if (createResult.isFailure) {
+          // Never announce a lesson id that was not persisted: the caller
+          // (idle prep) would record a successful prep and startLesson would
+          // then find nothing and pay for live generation again (#1582).
+          _logger.w(
+            'Failed to persist pre-generated lesson ${lesson.id}',
+            createResult.error,
+          );
+          return {'success': false, 'error': createResult.error};
+        }
         return {'success': true, 'lessonId': lesson.id};
       }
       return {'success': true};
@@ -1532,11 +1565,24 @@ class TutorService {
 
     var recorded = 0;
     for (final exercise in gradable) {
+      // Attribute each answer to the syllabus/topic scope it was answered in,
+      // not to whatever scope is active at lesson end: a mid-lesson switch
+      // must never re-attribute earlier answers (#3307).
+      final exerciseSubjectId = exercise.subjectId ?? session.subjectId;
+      final exerciseTopicId = exercise.topicId ?? session.topicId;
+      final exerciseSession =
+          exerciseSubjectId == session.subjectId &&
+                  exerciseTopicId == session.topicId
+              ? session
+              : session.copyWith(
+                  subjectId: exerciseSubjectId,
+                  topicId: exerciseTopicId,
+                );
       final questionText = exercise.questionText.isNotEmpty
           ? exercise.questionText
           : _findExerciseQuestionFromMessages(manager, session.topicTitle);
       final question = _buildExerciseQuestion(
-        session: session,
+        session: exerciseSession,
         questionText: questionText,
         evalResult: exercise.result,
       );
@@ -1555,8 +1601,8 @@ class TutorService {
       final attemptResult = await recorder.recordAttempt(
         studentId: session.studentId,
         questionId: question.id,
-        subjectId: session.subjectId,
-        topicId: session.topicId,
+        subjectId: exerciseSubjectId,
+        topicId: exerciseTopicId,
         isCorrect: exercise.isCorrect,
         timeSpentMs: perExerciseMs,
         confidence: confidence,
@@ -1589,7 +1635,8 @@ class TutorService {
 
     final exercises = manager.evaluatedExercises;
     if (exercises.isEmpty) return;
-    if (!exercises.last.evaluable) {
+    final lastExercise = exercises.last;
+    if (!lastExercise.evaluable) {
       _logger.w(
         'Skipping bank persistence for unevaluable exercise in session ${session.id}',
       );
@@ -1602,8 +1649,13 @@ class TutorService {
     final questionText = manager.capturedExerciseQuestion.isNotEmpty
         ? manager.capturedExerciseQuestion
         : _findExerciseQuestionFromMessages(manager, session.topicTitle);
+    // File the question under the scope the answer was given in (#3307).
+    final questionSession = session.copyWith(
+      subjectId: lastExercise.subjectId ?? session.subjectId,
+      topicId: lastExercise.topicId ?? session.topicId,
+    );
     final question = _buildExerciseQuestion(
-      session: session,
+      session: questionSession,
       questionText: questionText,
       evalResult: evalResult,
     );
@@ -1737,14 +1789,20 @@ class TutorService {
   /// active manager belongs to a different session (a newer lesson may have
   /// started while an abandoned start was still resolving), nothing is
   /// cancelled (#1449).
-  Future<void> cancelActiveSession({String? sessionId}) async {
+  ///
+  /// Returns a failure when the cancelled status (or the restore of the
+  /// booked scheduled session) does not persist. In that case the in-memory
+  /// state (manager, scheduled session, lesson) is retained so the caller can
+  /// surface the error and retry, instead of dropping the only handle while
+  /// the TutorSession stays `inProgress` in storage (#1583, #2398).
+  Future<Result<void>> cancelActiveSession({String? sessionId}) async {
     final manager = _currentManager;
-    if (manager == null) return;
+    if (manager == null) return Result.success(null);
     if (sessionId != null && manager.sessionId != sessionId) {
       _logger.i(
         'Skipping cancel of $sessionId: active session is ${manager.sessionId}',
       );
-      return;
+      return Result.success(null);
     }
     final session = manager.toSession();
     final cancelled = session.copyWith(
@@ -1754,16 +1812,29 @@ class TutorService {
         await _database.tutorSessionRepository.saveSession(cancelled);
     if (cancelResult.isFailure) {
       _logger.w(
-        'Failed to persist cancelled status for session ${session.id}',
+        'Failed to persist cancelled status for session ${session.id}; '
+        'keeping the tutor state so the cancel can be retried',
         cancelResult.error,
       );
+      return Result.failure(cancelResult.error);
     }
 
     if (_scheduledSessionId != null) {
+      final scheduledId = _scheduledSessionId!;
       try {
-        final existingResult = await _database.sessionRepository.get(_scheduledSessionId!);
-        if (existingResult.isSuccess && existingResult.data != null) {
-          final restored = existingResult.data!.copyWith(
+        final existingResult =
+            await _database.sessionRepository.get(scheduledId);
+        if (existingResult.isFailure) {
+          _logger.w(
+            'Failed to load scheduled session $scheduledId for restore '
+            'after discard',
+            existingResult.error,
+          );
+          return Result.failure(existingResult.error);
+        }
+        final existing = existingResult.data;
+        if (existing != null) {
+          final restored = existing.copyWith(
             status: SessionStatus.planned,
             completed: false,
           );
@@ -1771,19 +1842,20 @@ class TutorService {
               .save(restored.id, restored);
           if (restoreResult.isFailure) {
             _logger.w(
-              'Failed to restore scheduled session $_scheduledSessionId after discard',
+              'Failed to restore scheduled session $scheduledId after '
+              'discard; keeping the tutor state so the cancel can be retried',
               restoreResult.error,
             );
+            return Result.failure(restoreResult.error);
           }
         }
       } catch (e) {
         _logger.w('Failed to restore scheduled session after discard', e);
+        return Result.failure(e.toString());
       }
     }
 
-    _currentManager = null;
-    _scheduledSessionId = null;
-    _currentLessonId = null;
-    _currentLessonBlocks = null;
+    _resetState();
+    return Result.success(null);
   }
 }
