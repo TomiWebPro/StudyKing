@@ -8,6 +8,8 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
+import 'package:studyking/core/providers/shared_providers.dart'
+    show setInitialLanguageCode;
 import 'package:studyking/core/widgets/splash_screen.dart';
 import 'package:studyking/main.dart' as app;
 
@@ -215,6 +217,52 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
     });
+  });
+
+  group('startup applies the resolved locale (#3339)', () {
+    setUp(() => setInitialLanguageCode(''));
+    tearDown(() => setInitialLanguageCode(''));
+
+    testWidgets(
+        'a saved es language wins over the en device locale after startup',
+        (tester) async {
+      final gate = Completer<void>();
+      await tester.pumpWidget(
+        ProviderScope(
+          // The real localeProvider: the bug is its one-shot create(),
+          // so it must not be overridden here.
+          child: app.StudyKingApp(
+            startupInitializer: () async {
+              // What _runAppInitialization does once the profile read
+              // resolves the persisted language.
+              setInitialLanguageCode('es');
+              await gate.future;
+              return Result<void>.success(null);
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Splash frame before resolution: the provider was created from the
+      // device fallback and startup's later resolution is not re-read.
+      expect(find.byType(SplashScreen), findsOneWidget);
+      expect(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).locale,
+        const Locale('en'),
+      );
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).locale,
+        const Locale('es'),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
   });
 
   group('startup key-loss recovery (#3403)', () {

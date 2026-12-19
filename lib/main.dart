@@ -921,6 +921,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               });
               return;
             }
+            _applyResolvedLocale();
             _startupStateNotifier.value = AppStartupState.ready;
             setState(() {
               _initialized = true;
@@ -950,6 +951,17 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       _resetLocalDataFailed = false;
     });
     _launchStartup();
+  }
+
+  /// Applies the UI language resolved during startup to [localeProvider]
+  /// (#3339). The provider is created on the splash frame - before startup
+  /// resolves the persisted language - so its one-shot create() only sees
+  /// the device fallback; this write is what makes a saved language win on
+  /// every launch. Mirrors the Profile screen's writes.
+  void _applyResolvedLocale() {
+    final resolved = resolvedInitialLocale;
+    if (resolved == null || ref.read(localeProvider) == resolved) return;
+    ref.read(localeProvider.notifier).state = resolved;
   }
 
   /// Confirmed destructive recovery for a permanent storage-key failure:
