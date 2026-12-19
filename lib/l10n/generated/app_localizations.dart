@@ -140,6 +140,36 @@ abstract class AppLocalizations {
   /// **'Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.'**
   String get liveUnavailable;
 
+  /// No description provided for @liveCameraStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Share camera'**
+  String get liveCameraStart;
+
+  /// No description provided for @liveCameraStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop camera'**
+  String get liveCameraStop;
+
+  /// No description provided for @liveCameraOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera shared with OpenAI · Muting only affects audio'**
+  String get liveCameraOn;
+
+  /// No description provided for @liveCameraNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Your camera feed goes to OpenAI at a higher rate. Keep bystanders and private information out of view.'**
+  String get liveCameraNotice;
+
+  /// No description provided for @liveCameraError.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera unavailable. Check permissions.'**
+  String get liveCameraError;
+
   /// No description provided for @liveConsent.
   ///
   /// In en, this message translates to:

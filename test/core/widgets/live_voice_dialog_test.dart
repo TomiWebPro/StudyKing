@@ -19,7 +19,18 @@ class _FixedClock implements Clock {
   DateTime now() => fixed;
 }
 
-class _Call extends ChangeNotifier implements LiveVoice {
+class _Call extends ChangeNotifier implements LiveVideo {
+  @override
+  bool sharing = false;
+  @override
+  bool get videoBusy => false;
+  @override
+  Future<Result<void>> toggleVideo() async {
+    sharing = !sharing;
+    notifyListeners();
+    return Result.success(null);
+  }
+
   @override
   String get name => 'Test voice';
   @override
@@ -124,6 +135,18 @@ void main() {
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
       expect(find.text('Try dividing'), findsOneWidget);
+      if (reason == 'hang-up') {
+        await tester.tap(find.text('Share camera'));
+        await tester.pump();
+        expect(call.sharing, isFalse);
+        expect(find.textContaining('bystanders'), findsOneWidget);
+        await tester.tap(find.text('Share camera'));
+        await tester.pump();
+        expect(call.sharing, isTrue);
+        await tester.tap(find.text('Stop camera'));
+        await tester.pump();
+        expect(call.sharing, isFalse);
+      }
       await tester.tap(find.text('Mute'));
       await tester.pump();
       expect(call.muted, true);

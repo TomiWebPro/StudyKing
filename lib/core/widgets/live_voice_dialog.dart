@@ -103,6 +103,7 @@ class _LiveVoiceDialogState extends State<LiveVoiceDialog>
   static final _log = const Logger('LiveVoiceDialog');
   Timer? _timer;
   final _elapsed = Stopwatch();
+  bool _confirmCamera = false;
   bool _leaving = false;
   bool _ownsWakeLock = false;
   LiveVoice get session => widget.session;
@@ -189,6 +190,7 @@ class _LiveVoiceDialogState extends State<LiveVoiceDialog>
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final active = session.phase == LivePhase.active;
+    final video = widget.session;
     final status = switch (session.phase) {
       LivePhase.ready || LivePhase.connecting => l.liveConnecting,
       LivePhase.active => session.muted ? l.liveMuted : l.liveActive,
@@ -235,6 +237,15 @@ class _LiveVoiceDialogState extends State<LiveVoiceDialog>
                   liveRegion: true,
                   child: Text(status, textAlign: TextAlign.center),
                 ),
+                if (active && video is LiveVideo && video.sharing)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      l.liveCameraOn,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: colors.error),
+                    ),
+                  ),
                 if (session.caption.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 24),
@@ -253,6 +264,42 @@ class _LiveVoiceDialogState extends State<LiveVoiceDialog>
             spacing: 16,
             runSpacing: 12,
             children: [
+              if (active && video is LiveVideo) ...[
+                if (_confirmCamera) ...[
+                  Text(l.liveCameraNotice),
+                  TextButton(
+                    onPressed: () => setState(() => _confirmCamera = false),
+                    child: Text(
+                      MaterialLocalizations.of(context).cancelButtonLabel,
+                    ),
+                  ),
+                ],
+                OutlinedButton.icon(
+                  icon: Icon(
+                    video.sharing ? Icons.videocam_off : Icons.videocam,
+                  ),
+                  label: Text(
+                    video.sharing ? l.liveCameraStop : l.liveCameraStart,
+                  ),
+                  onPressed: video.videoBusy
+                      ? null
+                      : () async {
+                          if (!video.sharing && !_confirmCamera) {
+                            setState(() => _confirmCamera = true);
+                            return;
+                          }
+                          setState(() => _confirmCamera = false);
+                          final result = await video.toggleVideo();
+                          if (context.mounted &&
+                              result.isFailure &&
+                              session.phase == LivePhase.active) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l.liveCameraError)),
+                            );
+                          }
+                        },
+                ),
+              ],
               if (active)
                 OutlinedButton.icon(
                   onPressed: session.toggleMute,

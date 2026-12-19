@@ -21,6 +21,8 @@ class _FixedClock implements Clock {
 class _Track extends Fake implements MediaStreamTrack {
   @override
   bool enabled = true;
+  @override
+  void Function()? onEnded;
   bool stopped = false;
   @override
   Future<void> stop() async {
@@ -29,6 +31,8 @@ class _Track extends Fake implements MediaStreamTrack {
 }
 
 class _Mic extends Fake implements MediaStream {
+  @override
+  List<MediaStreamTrack> getVideoTracks() => [track];
   final track = _Track();
   @override
   List<MediaStreamTrack> getAudioTracks() => [track];
@@ -63,9 +67,32 @@ class _Channel extends Fake implements RTCDataChannel {
   Future<void> close() async {}
 }
 
-class _Sender extends Fake implements RTCRtpSender {}
+class _Sender extends Fake implements RTCRtpSender {
+  MediaStreamTrack? sent;
+  @override
+  Future<void> replaceTrack(MediaStreamTrack? track) async {
+    sent = track;
+  }
+}
+
+class _Video extends Fake implements RTCRtpTransceiver {
+  @override
+  final _Sender sender = _Sender();
+}
 
 class _Peer extends Fake implements RTCPeerConnection {
+  final video = _Video();
+  @override
+  Future<RTCRtpTransceiver> addTransceiver({
+    MediaStreamTrack? track,
+    RTCRtpMediaType? kind,
+    RTCRtpTransceiverInit? init,
+  }) async {
+    expect(kind, RTCRtpMediaType.RTCRtpMediaTypeVideo);
+    expect(init?.direction, TransceiverDirection.SendOnly);
+    return video;
+  }
+
   final channel = _Channel();
   final answer = Completer<String>();
   bool disposed = false;
@@ -103,6 +130,7 @@ class _Peer extends Fake implements RTCPeerConnection {
 void main() {
   late _Mic mic;
   late _Peer peer;
+  late Completer<MediaStream> camera;
   late http.Request request;
   late OpenAiLiveVoice session;
   int status = 201;
@@ -120,8 +148,10 @@ void main() {
     status = 201;
     mic = _Mic();
     peer = _Peer();
+    camera = Completer<MediaStream>();
     session = OpenAiLiveVoice(
       const ApiCredential('fake'),
+      camera: () => camera.future,
       microphone: () async => mic,
       createPeer: (_) async => peer,
       client: MockClient((req) async {
@@ -129,6 +159,56 @@ void main() {
         return http.Response('{"transport":{"sdp":"answer"}}', status);
       }),
     );
+  });
+  Future<void> connect() async {
+    final starting = session.start(lesson);
+    await peer.answer.future;
+    peer.channel.emit('session.started');
+    await starting;
+  }
+
+  test('camera toggles independently on the same connection', () async {
+    await connect();
+    final video = _Mic();
+    camera.complete(video);
+    expect(peer.video.sender.sent, isNull);
+    expect((await session.toggleVideo()).isSuccess, isTrue);
+    session.toggleMute();
+    expect(peer.video.sender.sent, same(video.track));
+    await session.toggleVideo();
+    expect(video.track.stopped, isTrue);
+    expect(peer.video.sender.sent, isNull);
+    expect(session.phase, LivePhase.active);
+    await session.stop();
+  });
+  test('hangup stops shared camera', () async {
+    await connect();
+    final video = _Mic();
+    camera.complete(video);
+    await session.toggleVideo();
+    await session.stop();
+    expect(video.track.stopped, isTrue);
+    expect(session.sharing, isFalse);
+  });
+  test('late permission cannot share after hangup', () async {
+    await connect();
+    final pending = session.toggleVideo();
+    expect((await session.toggleVideo()).isFailure, isTrue);
+    await session.stop();
+    final video = _Mic();
+    camera.complete(video);
+    expect((await pending).isFailure, isTrue);
+    expect(video.track.stopped, isTrue);
+    expect(peer.video.sender.sent, isNull);
+  });
+  test('camera denial keeps audio active', () async {
+    await connect();
+    final pending = session.toggleVideo();
+    camera.completeError(StateError('denied'));
+    expect((await pending).isFailure, isTrue);
+    expect(session.phase, LivePhase.active);
+    expect(session.sharing, isFalse);
+    await session.stop();
   });
   test(
     'negotiates bounded context, waits for started, mutes and drains once',
@@ -141,7 +221,7 @@ void main() {
       final body = jsonDecode(request.body);
       expect(body['transport'], {'type': 'webrtc', 'sdp': 'offer'});
       final config = body['session'];
-      expect(config['model'], 'gpt-live-1.1');
+      expect(config['model'], 'gpt-live-1.2');
       expect(config['store'], false);
       expect(config['instructions'], contains('Factor'));
       expect(
@@ -182,6 +262,19 @@ void main() {
     expect((await session.start(lesson)).isFailure, true);
   });
 
+  test('system camera stop preserves audio', () async {
+    await connect();
+    final video = _Mic();
+    camera.complete(video);
+    await session.toggleVideo();
+    video.track.onEnded!();
+    await Future<void>.delayed(Duration.zero);
+    expect(session.phase, LivePhase.active);
+    expect(peer.video.sender.sent, isNull);
+    await session.stop();
+    expect(video.track.stopped, isTrue);
+    expect(session.sharing, isFalse);
+  });
   test('late permission after hang-up releases the microphone', () async {
     final pending = Completer<MediaStream>();
     final live = OpenAiLiveVoice(

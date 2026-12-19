@@ -33,6 +33,23 @@ class AppLocalizationsEs extends AppLocalizations {
       'Use la aplicación nativa y configure en Ajustes una clave de API directa de OpenAI con acceso a GPT-Live. Puede continuar en el chat.';
 
   @override
+  String get liveCameraStart => 'Compartir cámara';
+
+  @override
+  String get liveCameraStop => 'Apagar cámara';
+
+  @override
+  String get liveCameraOn =>
+      'Cámara compartida con OpenAI · Silenciar solo afecta al audio';
+
+  @override
+  String get liveCameraNotice =>
+      'OpenAI recibirá el video de su cámara con una tarifa superior. Evite mostrar a otras personas o información privada.';
+
+  @override
+  String get liveCameraError => 'Cámara no disponible. Revise los permisos.';
+
+  @override
   String get liveConsent =>
       '¿Iniciar una llamada de pago? El proveedor recibirá el audio del micrófono, el tema y hasta seis mensajes de texto recientes. Puede interrumpir en cualquier momento. La llamada no modificará el chat, las calificaciones ni el plan.';
 
