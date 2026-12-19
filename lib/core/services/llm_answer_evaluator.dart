@@ -160,7 +160,14 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
         _logger.w('Grading LLM call failed', chatResult.error);
         return Result.failure(chatResult.error ?? 'Grading LLM call failed');
       }
-      final evaluation = parseGradingResponse(chatResult.data!);
+      final chatData = chatResult.data;
+      if (chatData == null) {
+        _logger.w('Grading LLM returned null payload');
+        return Result.failure(
+          'Grading LLM response could not be parsed as grading JSON',
+        );
+      }
+      final evaluation = parseGradingResponse(chatData);
       if (evaluation == null) {
         _logger.w('Grading LLM response was not valid grading JSON');
         return Result.failure(
@@ -251,8 +258,9 @@ LlmEvaluation? parseGradingResponse(String content) {
   final end = content.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
   try {
-    final map = jsonDecode(content.substring(start, end + 1))
-        as Map<String, dynamic>;
+    final decoded = jsonDecode(content.substring(start, end + 1));
+    if (decoded is! Map) return null;
+    final map = Map<String, dynamic>.from(decoded);
     final isCorrect = _parseBoolField(map['isCorrect']);
     final score = _parseRangeField(map['score']);
     final confidence = _parseRangeField(map['confidence']);
@@ -399,8 +407,13 @@ class LlmAnswerEvaluator {
       _logger.w('Graph drawing LLM evaluation failed; flagging manual review', llmResult.error);
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
+    final graphData = llmResult.data;
+    if (graphData == null) {
+      _logger.w('Graph drawing LLM returned null payload; flagging manual review');
+      return Result.success(_manualReview(_messages.specialHandlingRequired));
+    }
 
-    return Result.success(_fromLlm(llmResult.data!));
+    return Result.success(_fromLlm(graphData));
   }
 
   Future<Result<EvaluationResult>> evaluateFileUpload(
@@ -445,8 +458,13 @@ class LlmAnswerEvaluator {
       _logger.w('File upload LLM evaluation failed; flagging manual review', llmResult.error);
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
+    final fileDataResult = llmResult.data;
+    if (fileDataResult == null) {
+      _logger.w('File upload LLM returned null payload; flagging manual review');
+      return Result.success(_manualReview(_messages.specialHandlingRequired));
+    }
 
-    return Result.success(_fromLlm(llmResult.data!));
+    return Result.success(_fromLlm(fileDataResult));
   }
 
   Future<Result<EvaluationResult>> evaluateAudioRecording(
@@ -475,7 +493,11 @@ class LlmAnswerEvaluator {
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
 
-    final transcript = transcriptResult.data!;
+    final transcript = transcriptResult.data;
+    if (transcript == null || transcript.trim().isEmpty) {
+      _logger.w('Audio transcription returned empty payload; flagging manual review');
+      return Result.success(_manualReview(_messages.specialHandlingRequired));
+    }
 
     if (transcript.trim().isEmpty) {
       return Result.success(_manualReview(_messages.specialHandlingRequired));

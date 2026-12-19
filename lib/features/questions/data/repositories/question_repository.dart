@@ -131,23 +131,26 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
         return Result.failure('Question_bank_not_open');
       }
       final questions = box.values.toList();
-      final filtered = questions
-          .where((q) => q.subjectId == subjectId && q.markscheme != null)
-          .toList();
+      final pairs = <QuestionWithMarkscheme>[];
+      for (final q in questions) {
+        if (q.subjectId != subjectId) {
+          continue;
+        }
+        final markscheme = q.markscheme;
+        if (markscheme == null) {
+          continue;
+        }
+        pairs.add(
+          QuestionWithMarkscheme(question: q, markscheme: markscheme),
+        );
+      }
 
-      if (filtered.isEmpty) {
+      if (pairs.isEmpty) {
         return Result.failure(
             'No_markscheme_for_subject: $subjectId');
       }
 
-      return Result.success(
-        filtered
-            .map((q) => QuestionWithMarkscheme(
-                  question: q,
-                  markscheme: q.markscheme!,
-                ))
-            .toList(),
-      );
+      return Result.success(pairs);
     } catch (e) {
       _logger.w('Error getting questions with markscheme', e);
       return Result.failure(e.toString());

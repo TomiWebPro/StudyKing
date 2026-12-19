@@ -304,6 +304,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     return _allTopics.where((t) => t.id == topicId).firstOrNull?.title;
   }
 
+  String _typeFilterLabel(AppLocalizations l10n) {
+    if (_typeFilter.isEmpty) return l10n.allTypes;
+    final parsed = int.tryParse(_typeFilter);
+    if (parsed == null ||
+        parsed < 0 ||
+        parsed >= QuestionType.values.length) {
+      _logger.w('Ignoring malformed question type filter: $_typeFilter');
+      return l10n.allTypes;
+    }
+    return questionTypeLabel(QuestionType.values[parsed], l10n);
+  }
+
   Future<void> _deleteQuestion(Question question) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showConfirmationDialog(context,
@@ -401,8 +413,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
       if (!mounted) return;
       if (result.isSuccess) {
+        final variants = result.data;
+        if (variants == null) {
+          _logger.w('Variant generation returned null payload');
+          return;
+        }
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.variantsGenerated(result.data!.length))),
+          SnackBar(content: Text(l10n.variantsGenerated(variants.length))),
         );
         await _load();
       } else {
@@ -501,8 +518,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       );
       return;
     }
+    final exportFile = result.data;
+    if (exportFile == null) {
+      _logger.w('Question export returned null payload');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+      );
+      return;
+    }
     final shareResult = await QuestionExportUtils.shareFile(
-      result.data!,
+      exportFile,
       sharePositionOrigin: _sharePositionOrigin(),
     );
     if (!mounted) return;
@@ -586,9 +611,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           );
         }
       } else if (importResult.isSuccess && importResult.data != null && mounted) {
+        // Local instead of force-unwrap: null-safe loop over imported data.
+        final imported = importResult.data ?? const <Question>[];
         var saved = 0;
         var failed = 0;
-        for (final q in importResult.data!) {
+        for (final q in imported) {
           final saveResult = await _questionRepo.create(q);
           if (saveResult.isSuccess) {
             saved++;
@@ -629,12 +656,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         withData: false,
       );
       if (picked == null || picked.files.single.path == null) return;
-      await _importFromCsvFile(picked.files.single.path!);
+      final csvPath = picked.files.single.path;
+      if (csvPath == null || csvPath.isEmpty) return;
+      await _importFromCsvFile(csvPath);
     } catch (e) {
       _logger.w('Failed to pick CSV file', e);
       if (!mounted) return;
+      final l10n = AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('en'));
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        SnackBar(content: Text(l10n.somethingWentWrong)),
       );
     }
   }
@@ -654,7 +685,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       );
       return;
     }
-    final csvResult = importResult.data!;
+    final csvResult = importResult.data;
+    if (csvResult == null) {
+      _logger.w('CSV import returned null payload');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
+      return;
+    }
     var saved = 0;
     var failed = 0;
     for (final q in csvResult.questions) {
@@ -736,10 +774,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     var textError = false;
 
     if (question.markscheme != null) {
-      final correct = question.markscheme!.correctAnswer;
-      final optIdx = _indexOfOption(question.options, correct);
-      if (optIdx >= 0) {
-        selectedCorrectOption = optIdx;
+      final markscheme = question.markscheme;
+      final correct = markscheme?.correctAnswer ?? '';
+      if (correct.isNotEmpty) {
+        final optIdx = _indexOfOption(question.options, correct);
+        if (optIdx >= 0) {
+          selectedCorrectOption = optIdx;
+        }
       }
       if (question.type == QuestionType.multiChoice) {
         selectedCorrectOptions.addAll(
@@ -1972,9 +2013,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 const SizedBox(width: 8),
                 _filterChip(
-                  label: _typeFilter.isEmpty
-                      ? l10n.allTypes
-                      : questionTypeLabel(QuestionType.values[int.parse(_typeFilter)], l10n),
+                  label: _typeFilterLabel(l10n),
                   selected: _typeFilter.isNotEmpty,
                   onTap: () => _showTypeFilter(l10n),
                   onClear: _typeFilter.isNotEmpty ? () => setState(() => _typeFilter = '') : null,

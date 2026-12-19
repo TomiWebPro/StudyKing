@@ -431,43 +431,48 @@ Future<Result<void>> _runAppInitialization({
     // Load initial settings, reading API keys from secure storage if available
     var settingsResult = await initSettingsRepo.getSettings();
     if (settingsResult.isSuccess) {
-      settings = settingsResult.data!;
-      // Hand the loaded settings to the caller, which applies them
-      // explicitly to the SettingsController (#1790) so startup settings
-      // do not depend on provider creation order.
-      onSettingsLoaded?.call(settings);
-      final secureKeyResult = await secureApiKeyService.getApiKey();
-      if (secureKeyResult.isFailure) {
-        _mainLogger.w(
-          'Failed to load API key from secure storage: '
-          '${secureKeyResult.error}',
+      final loadedSettings = settingsResult.data;
+      if (loadedSettings == null) {
+        _mainLogger.w('Error loading initial settings: null payload');
+      } else {
+        settings = loadedSettings;
+        // Hand the loaded settings to the caller, which applies them
+        // explicitly to the SettingsController (#1790) so startup settings
+        // do not depend on provider creation order.
+        onSettingsLoaded?.call(settings);
+        final secureKeyResult = await secureApiKeyService.getApiKey();
+        if (secureKeyResult.isFailure) {
+          _mainLogger.w(
+            'Failed to load API key from secure storage: '
+            '${secureKeyResult.error}',
+          );
+        }
+        final secureBackupKeyResult =
+            await secureApiKeyService.getBackupApiKey();
+        if (secureBackupKeyResult.isFailure) {
+          _mainLogger.w(
+            'Failed to load backup API key from secure storage: '
+            '${secureBackupKeyResult.error}',
+          );
+        }
+        final jevKey = await secureApiKeyService
+            .getForService(JevClassifierDescriptor.credentialService);
+        if (jevKey.isFailure) {
+          _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
+        }
+        _effectiveJevApiKey = ApiCredential.resolve(
+          jevKey,
+          _effectiveJevApiKey,
+        );
+        _effectiveApiKey = ApiCredential.resolve(
+          secureKeyResult,
+          _effectiveApiKey,
+        );
+        _effectiveBackupApiKey = ApiCredential.resolve(
+          secureBackupKeyResult,
+          _effectiveBackupApiKey,
         );
       }
-      final secureBackupKeyResult =
-          await secureApiKeyService.getBackupApiKey();
-      if (secureBackupKeyResult.isFailure) {
-        _mainLogger.w(
-          'Failed to load backup API key from secure storage: '
-          '${secureBackupKeyResult.error}',
-        );
-      }
-      final jevKey = await secureApiKeyService
-          .getForService(JevClassifierDescriptor.credentialService);
-      if (jevKey.isFailure) {
-        _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
-      }
-      _effectiveJevApiKey = ApiCredential.resolve(
-        jevKey,
-        _effectiveJevApiKey,
-      );
-      _effectiveApiKey = ApiCredential.resolve(
-        secureKeyResult,
-        _effectiveApiKey,
-      );
-      _effectiveBackupApiKey = ApiCredential.resolve(
-        secureBackupKeyResult,
-        _effectiveBackupApiKey,
-      );
     } else {
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
     }
@@ -1571,7 +1576,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (sessions.isEmpty || !mounted) return;
 
       final session = sessions.first;
-      final l10n = AppLocalizations.of(context)!;
+      final l10n =
+          AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('en'));
       final timeStr = DateFormat.jm(
         l10n.localeName,
       ).format(session.startTime.toLocal());
@@ -1681,7 +1688,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
     final selectedIndex = ref.watch(shellTabProvider).index;
 
     // Derived live from the key provider (#994): the banner disappears as
@@ -1777,7 +1786,9 @@ class StudyKingShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
     final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
     final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
     return Semantics(
