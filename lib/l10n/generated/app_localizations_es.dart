@@ -4028,6 +4028,9 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get hoursUnit => ' h';
+
+  @override
   String tokensLabel(String count) {
     return '$count fichas';
   }

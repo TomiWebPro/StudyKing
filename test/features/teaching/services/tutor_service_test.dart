@@ -2788,7 +2788,15 @@ void main() {
       test(
           'booked lesson leaves one completed Session and counts its '
           'duration once (#1445)', () async {
-        final clock = MutableClock(DateTime.now());
+        // Pin to mid-day of the current local day: getTodayDurationMs() uses
+        // the repository's real clock for the day bounds, so the lesson must
+        // stay inside today - a now()-anchored clock advanced by 30 minutes
+        // crosses local midnight when the suite runs in the last 30 minutes
+        // of the day and the day-overlap split then reports only a fraction
+        // of the duration (#3410).
+        final now = DateTime.now();
+        final clock =
+            MutableClock(DateTime(now.year, now.month, now.day, 12));
         final service = TutorService(
           database: database,
           llmService: llmService,
