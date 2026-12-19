@@ -39,7 +39,6 @@ lib/features/planner/presentation/widgets/missed_lessons_section.dart 1
 lib/features/planner/presentation/widgets/pace_adjustment_card.dart 3
 lib/features/planner/presentation/widgets/roadmaps_tab.dart 1
 lib/features/planner/presentation/widgets/scheduled_lessons_section.dart 2
-lib/features/planner/presentation/widgets/study_plan_tab.dart 1
 lib/features/practice/presentation/screens/exam_session_screen.dart 6
 lib/features/practice/presentation/screens/practice_results_screen.dart 1
 lib/features/practice/presentation/screens/practice_screen.dart 22

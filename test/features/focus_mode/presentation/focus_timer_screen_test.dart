@@ -1275,6 +1275,52 @@ void main() {
       expect(after, isNot(equals(before)));
     });
 
+    testWidgets('break countdown is not a live region; break time announces once (#3349)', (tester) async {
+      final handle = tester.ensureSemantics();
+
+      List<String> liveLabels() {
+        final labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.flagsCollection.isLiveRegion) labels.add(node.label);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+        visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+        return labels;
+      }
+
+      await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+
+      expect(find.text('Break Time!'), findsOneWidget);
+      final initialLive = liveLabels().where((l) => l.isNotEmpty).toList();
+      expect(initialLive, ['Break Time!'], reason: 'exactly the static break announcement');
+
+      final countdownFinder = find.bySemanticsLabel(RegExp('Break remaining'));
+      expect(countdownFinder, findsOneWidget);
+      expect(tester.getSemantics(countdownFinder).flagsCollection.isLiveRegion, isFalse);
+      final before = tester.getSemantics(countdownFinder).label;
+
+      await tester.pump(const Duration(seconds: 2));
+
+      final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Break remaining')));
+      expect(after.label, isNot(before), reason: 'the readable countdown still updates');
+      expect(after.label, contains('04 58'), reason: 'two fake ticks decrement the readable value');
+      expect(after.flagsCollection.isLiveRegion, isFalse);
+      expect(liveLabels().where((l) => l.isNotEmpty), initialLive,
+          reason: 'the live label stays constant while the countdown ticks');
+
+      handle.dispose();
+    });
+
     testWidgets('break ends and returns to setup after timer expires', (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
 

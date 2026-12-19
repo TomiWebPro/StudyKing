@@ -376,6 +376,7 @@ void main() {
         expect(snapshot.skippedBoxes, contains(HiveBoxNames.attempts));
         expect(snapshot.skippedBoxes, isNot(contains(HiveBoxNames.sessions)));
         expect(snapshot.isComplete, isFalse);
+        expect(snapshot.hasUnreadableRecords, isFalse);
       });
 
       test('is complete when every backup box is open', () async {
@@ -392,6 +393,57 @@ void main() {
           reason: 'skipped: ${snapshot.data!.skippedBoxes}',
         );
         expect(snapshot.data!.recordCount, 0);
+      });
+
+      test('keeps every readable box when one record cannot be converted',
+          () async {
+        final sessions = await Hive.openBox(HiveBoxNames.sessions);
+        final attempts = await Hive.openBox(HiveBoxNames.attempts);
+        await sessions.put('good', 'value');
+        // A Map with a non-String key cannot be converted to a backup record.
+        await sessions.put('bad', {1: 'non-string key'});
+        await attempts.put('a1', {'id': 'a1'});
+
+        final result = service.collectAllBoxData();
+
+        expect(result.isSuccess, isTrue);
+        final snapshot = result.data!;
+        expect(snapshot.boxData[HiveBoxNames.sessions], hasLength(1));
+        expect(
+          snapshot.boxData[HiveBoxNames.sessions]!.single['_backupKey'],
+          'good',
+        );
+        expect(snapshot.boxData[HiveBoxNames.attempts], hasLength(1));
+        expect(snapshot.unreadableRecords[HiveBoxNames.sessions], ['bad']);
+        expect(snapshot.hasUnreadableRecords, isTrue);
+        // Only the unopened boxes are skipped; the unreadable record does not
+        // turn its readable box into a skipped one.
+        expect(
+          snapshot.skippedBoxes,
+          isNot(contains(HiveBoxNames.sessions)),
+        );
+      });
+
+      test('skips a record whose stored value cannot be read as the box type',
+          () async {
+        final raw = await Hive.openBox(HiveBoxNames.sessions);
+        await raw.put('good', 'value');
+        await raw.put('bad', 123);
+        await raw.close();
+        // Reopening typed makes reading the int record throw, like a corrupt
+        // record in a real typed box would.
+        await Hive.openBox<String>(HiveBoxNames.sessions);
+
+        final result = service.collectAllBoxData();
+
+        expect(result.isSuccess, isTrue);
+        final snapshot = result.data!;
+        expect(snapshot.boxData[HiveBoxNames.sessions], hasLength(1));
+        expect(
+          snapshot.boxData[HiveBoxNames.sessions]!.single['_backupKey'],
+          'good',
+        );
+        expect(snapshot.unreadableRecords[HiveBoxNames.sessions], ['bad']);
       });
     });
 

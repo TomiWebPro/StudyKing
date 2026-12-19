@@ -594,12 +594,14 @@ class FakeReadinessScorer extends ReadinessScorer {
   FakeReadinessScorer() : super();
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
     List<Question> questions,
   ) async =>
-      questions
-          .map((q) => ScoredQuestion(question: q, score: 1.0))
-          .toList();
+      Result.success(
+        questions
+            .map((q) => ScoredQuestion(question: q, score: 1.0))
+            .toList(),
+      );
 }
 
 class FakeSessionRepository extends SessionRepository {

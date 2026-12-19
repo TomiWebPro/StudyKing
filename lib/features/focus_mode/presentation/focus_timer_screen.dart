@@ -1543,10 +1543,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Widget _buildBreakView(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
-    return Semantics(
-      liveRegion: true,
-      label: l10n.breakRemainingLabel(formatTimer(Duration(seconds: _breakRemaining), l10n: l10n)),
-      child: Card(
+    return Card(
       margin: EdgeInsets.zero,
       child: Padding(
         padding: ResponsiveUtils.cardPadding(context),
@@ -1554,20 +1551,37 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           children: [
             Icon(Icons.self_improvement, size: ResponsiveUtils.emptyStateIconSize(context), color: cs.tertiary),
             const SizedBox(height: 16),
-            Text(
-              l10n.breakTime,
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: AppWeight.emphasis,
-                color: cs.tertiary,
+            // The heading is the view's only live region: its label is
+            // constant while the countdown ticks, so the break is announced
+            // once on mount instead of every second (#3349, #1376).
+            Semantics(
+              container: true,
+              liveRegion: true,
+              label: l10n.breakTime,
+              child: ExcludeSemantics(
+                child: Text(
+                  l10n.breakTime,
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    fontWeight: AppWeight.emphasis,
+                    color: cs.tertiary,
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 8),
             FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(
-                formatTimer(Duration(seconds: _breakRemaining), l10n: l10n),
-                style: theme.textTheme.displayLarge?.copyWith(
-                  fontWeight: AppWeight.emphasis,
+              child: Semantics(
+                container: true,
+                // Readable on demand, never announced per tick (#3349).
+                label: l10n.breakRemainingLabel(formatTimer(Duration(seconds: _breakRemaining), l10n: l10n)),
+                child: ExcludeSemantics(
+                  child: Text(
+                    formatTimer(Duration(seconds: _breakRemaining), l10n: l10n),
+                    style: theme.textTheme.displayLarge?.copyWith(
+                      fontWeight: AppWeight.emphasis,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -1599,7 +1613,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           ],
         ),
       ),
-    ),
     );
   }
 

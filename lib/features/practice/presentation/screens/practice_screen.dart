@@ -389,7 +389,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       }
 
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(subjectQuestions);
+      final scoredResult = await scorer.scoreQuestions(subjectQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score subject questions', scoredResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+        );
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
 
       if (!mounted) return;
@@ -495,7 +504,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       return;
     }
     final scorer = ref.read(readinessScorerProvider);
-    final scored = await scorer.scoreQuestions(prerequisiteQuestions);
+    final scoredResult = await scorer.scoreQuestions(prerequisiteQuestions);
+    if (scoredResult.isFailure) {
+      _logger.w('Failed to score prerequisite questions', scoredResult.error);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+      );
+      return;
+    }
+    final scored = scoredResult.data!;
     final orderedIds = scored.map((s) => s.question.id).toList();
     if (!mounted) return;
     final result = await Navigator.pushNamed(
@@ -542,7 +560,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(topicQuestions);
+      final scoredResult = await scorer.scoreQuestions(topicQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score topic questions', scoredResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+        );
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
       if (!mounted) return;
       final tResult =
@@ -601,6 +628,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final attemptRepo = ref.read(attemptRepositoryProvider);
       final attemptResult = await attemptRepo.getByStudent(studentId);
+      if (attemptResult.isFailure) {
+        _logger.w(
+          'Failed to load attempts for weak-areas practice',
+          attemptResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
       final allAttempts = attemptResult.data ?? [];
       final subjectAttempts = allAttempts
           .where((a) => a.subjectId == subject.id)
@@ -619,9 +657,18 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final insufficientData = allAttempts.length < minAttempts * 3;
       final weakTopicsResult = await masteryService.getWeakTopics(studentId);
-      if (weakTopicsResult.isFailure ||
-          weakTopicsResult.data == null ||
-          weakTopicsResult.data!.isEmpty) {
+      if (weakTopicsResult.isFailure) {
+        _logger.w(
+          'Failed to load weak topics for weak-areas practice',
+          weakTopicsResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      if (weakTopicsResult.data == null || weakTopicsResult.data!.isEmpty) {
         if (!mounted) return;
         if (insufficientData) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -661,7 +708,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       }
 
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(weakQuestions);
+      final scoredResult = await scorer.scoreQuestions(weakQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score weak-area questions', scoredResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedQuestionIds = scored.map((s) => s.question.id).toList();
 
       if (!mounted) return;
@@ -788,9 +844,18 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         if (!canProceed) return;
       }
       final atRiskResult = await masteryService.getAtRiskQuestions(studentId);
-      if (atRiskResult.isFailure ||
-          atRiskResult.data == null ||
-          atRiskResult.data!.isEmpty) {
+      if (atRiskResult.isFailure) {
+        _logger.w(
+          'Failed to load at-risk questions for at-risk practice',
+          atRiskResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      if (atRiskResult.data == null || atRiskResult.data!.isEmpty) {
         if (!mounted) return;
         ScaffoldMessenger.of(
           context,
@@ -827,7 +892,16 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(atRiskQuestions);
+      final scoredResult = await scorer.scoreQuestions(atRiskQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score at-risk questions', scoredResult.error);
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
       if (!mounted) return;
       final result =

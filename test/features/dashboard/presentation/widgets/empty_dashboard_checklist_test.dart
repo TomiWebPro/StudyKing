@@ -1,18 +1,38 @@
 import 'package:flutter/material.dart';
 import '../../../../helpers/visual_goldens.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/empty_dashboard_checklist.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _buildTestApp(Widget child) {
-  return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    locale: const Locale('en'),
-    theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
-    home: Scaffold(body: child),
+Widget _buildTestApp(Widget child, {NavigatorObserver? observer}) {
+  return ProviderScope(
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
+      navigatorObservers: [if (observer != null) observer],
+      routes: {
+        AppRoutes.subjectSelection: (_) =>
+            const Scaffold(body: Text('subject-creation')),
+      },
+      home: Scaffold(body: child),
+    ),
   );
+}
+
+class _RouteRecorder extends NavigatorObserver {
+  final List<String?> pushed = [];
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    pushed.add(route.settings.name);
+    super.didPush(route, previousRoute);
+  }
 }
 
 void main() {
@@ -27,11 +47,13 @@ void main() {
         for (final width in [375.0, 1200.0, 1440.0]) {
           tester.view.physicalSize = Size(width, 900);
           await tester.pumpWidget(
-            visualApp(
-              const SingleChildScrollView(child: EmptyDashboardChecklist()),
-              locale,
-              ThemeMode.light,
-              1,
+            ProviderScope(
+              child: visualApp(
+                const SingleChildScrollView(child: EmptyDashboardChecklist()),
+                locale,
+                ThemeMode.light,
+                1,
+              ),
             ),
           );
           await tester.pumpAndSettle();
@@ -218,6 +240,36 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('0 / 4'), findsNothing);
+    });
+
+    testWidgets('step 1 opens subject creation', (tester) async {
+      final observer = _RouteRecorder();
+      await tester.pumpWidget(
+        _buildTestApp(const EmptyDashboardChecklist(), observer: observer),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add Subject'));
+      await tester.pumpAndSettle();
+
+      expect(observer.pushed, contains(AppRoutes.subjectSelection));
+    });
+
+    testWidgets('step 3 switches the shell to the practice tab', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_buildTestApp(const EmptyDashboardChecklist()));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(EmptyDashboardChecklist)),
+      );
+      expect(container.read(shellTabProvider), ShellTab.home);
+
+      await tester.tap(find.text('Start Practicing'));
+      await tester.pumpAndSettle();
+
+      expect(container.read(shellTabProvider), ShellTab.practice);
     });
   });
 }
