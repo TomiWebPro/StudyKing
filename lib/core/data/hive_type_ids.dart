@@ -22,8 +22,8 @@ import 'package:studyking/features/questions/data/adapters/markscheme_adapter.da
 import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
 import 'package:studyking/features/questions/data/adapters/question_evaluation_adapter.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
+import 'package:studyking/features/settings/data/adapters/legacy_safe_settings_box_adapter.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
-import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/subjects/data/adapters/subject_adapter.dart';
 import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
@@ -98,7 +98,7 @@ void visitHiveAdapters(void Function<T>(TypeAdapter<T>) visit) {
   visit(EvaluationStepAdapter());
   visit(SessionAdapter());
   visit(AccessibilityPreferencesAdapter());
-  visit(SettingsBoxAdapter());
+  visit(LegacySafeSettingsBoxAdapter());
   visit(UserProfileAdapter());
   visit(SubjectAdapter());
   visit(TopicAdapter());
