@@ -1098,54 +1098,56 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           children: [
             Icon(Icons.auto_awesome, color: theme.colorScheme.primary),
             const SizedBox(width: 8),
-            Text(l10n.mentorHelpTitle),
+            Flexible(child: Text(l10n.mentorHelpTitle)),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              l10n.mentorCapabilitiesIntro,
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 16),
-            _helpCapabilityRow(
-              theme,
-              Icons.trending_up,
-              l10n.mentorCapabilityProgress,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.schedule,
-              l10n.mentorCapabilitySchedule,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.map_outlined,
-              l10n.mentorCapabilityPlan,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.emoji_events,
-              l10n.mentorCapabilityMotivate,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.lightbulb_outline,
-              l10n.mentorCapabilityTopics,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.notifications_outlined,
-              l10n.mentorCapabilityNudge,
-            ),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.mentorCapabilitiesIntro,
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              _helpCapabilityRow(
+                theme,
+                Icons.trending_up,
+                l10n.mentorCapabilityProgress,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.schedule,
+                l10n.mentorCapabilitySchedule,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.map_outlined,
+                l10n.mentorCapabilityPlan,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.emoji_events,
+                l10n.mentorCapabilityMotivate,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.lightbulb_outline,
+                l10n.mentorCapabilityTopics,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.notifications_outlined,
+                l10n.mentorCapabilityNudge,
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -1582,7 +1584,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 children: [
                   Icon(Icons.analytics, color: theme.colorScheme.primary),
                   const SizedBox(width: 8),
-                  Text(l10n.progressReport),
+                  Flexible(child: Text(l10n.progressReport)),
                 ],
               ),
               content: SingleChildScrollView(

@@ -2168,4 +2168,54 @@ void main() {
       },
     );
   });
+
+  // #3342: the lesson summary's stat chips were a plain Row, so at the
+  // supported 2.0x text scale (and in es) their intrinsic widths painted a
+  // RenderFlex overflow. They are a Wrap now.
+  group('text scale (#3342)', () {
+    testWidgets('lesson summary dialog fits at 2.0x in es', (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final l10n = await AppLocalizations.delegate.load(const Locale('es'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        locale: const Locale('es'),
+        textScale: 2.0,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // Confirmation dialog: its only FilledButton ends the lesson.
+      final confirmation = find.byType(AlertDialog);
+      expect(confirmation, findsOneWidget);
+      await tester.tap(
+        find.descendant(of: confirmation, matching: find.byType(FilledButton)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      // The summary dialog rendered (its title is localised)...
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text(l10n.lessonComplete), findsOneWidget);
+      // ...without any RenderFlex overflow at 2.0x in es.
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
