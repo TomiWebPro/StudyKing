@@ -11123,6 +11123,18 @@ abstract class AppLocalizations {
   /// **'Mastery progress'**
   String get masteryProgress;
 
+  /// Estimated lessons remaining as a range from pace uncertainty
+  ///
+  /// In en, this message translates to:
+  /// **'~{min}-{max} lessons'**
+  String lessonsRange(int min, int max);
+
+  /// Label shown when the question pace is an assumption (new learner or sparse data)
+  ///
+  /// In en, this message translates to:
+  /// **'Assuming a typical pace - practice more for a personal estimate'**
+  String get lessonPaceAssumed;
+
   /// Label for the active study plan switcher
   ///
   /// In en, this message translates to:
