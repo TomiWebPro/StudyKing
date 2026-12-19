@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -743,6 +744,14 @@ void main() {
         adherenceRepo: fakeAdherenceRepo,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
       );
+      // Accepting a pending schedule re-validates its topic before booking.
+      topicRepo.addTopic(Topic(
+        id: 'topic-1',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
       pendingActionRepo.addAction(PendingActionModel(
         id: 'action-partial',
         studentId: 'test-student',

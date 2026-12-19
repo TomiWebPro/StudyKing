@@ -253,6 +253,36 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
     });
 
+    testWidgets('typed answer field is disabled after submit', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.typedAnswer),
+          currentAnswer: 'my answer',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.enabled, isFalse);
+    });
+
+    testWidgets('essay field is disabled after submit', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.essay),
+          currentAnswer: 'my essay',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.enabled, isFalse);
+    });
+
     testWidgets('renders file upload button for fileUpload type', (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(

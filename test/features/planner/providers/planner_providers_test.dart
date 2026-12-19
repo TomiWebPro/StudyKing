@@ -1264,6 +1264,14 @@ void main() {
 
     group('pending actions', () {
       test('acceptPendingAction removes from pending list', () async {
+        // Accepting re-validates the topic before booking.
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Test Topic',
+          description: '',
+          syllabusText: '',
+        ));
         pendingActionRepo.addAction(PendingActionModel(
           id: 'action-1',
           studentId: 'test-student',
@@ -1301,6 +1309,14 @@ void main() {
       });
 
       test('acceptPendingAction sets success message', () async {
+        // Accepting re-validates the topic before booking.
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Test Topic',
+          description: '',
+          syllabusText: '',
+        ));
         pendingActionRepo.addAction(PendingActionModel(
           id: 'action-3',
           studentId: 'test-student',

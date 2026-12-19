@@ -365,6 +365,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     false,
                               )
                               .toList(),
+                    syllabusTotalTopics: selectedSyllabus == null
+                        ? null
+                        : syllabusBreakdown
+                              .where((b) => b.subjectId == selectedSyllabus)
+                              .firstOrNull
+                              ?.totalTopics,
                     subjectTitle: selectedSyllabus == null
                         ? null
                         : syllabusBreakdown

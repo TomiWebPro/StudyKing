@@ -138,11 +138,15 @@ class _FakeMasteryGraphRepository extends MasteryGraphRepository {
 }
 
 class _FakeTopicRepository extends TopicRepository {
+  final Map<String, Topic> _topics = {};
+
+  void addTopic(Topic topic) => _topics[topic.id] = topic;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<Topic?>> get(String id) async => Result.success(null);
+  Future<Result<Topic?>> get(String id) async => Result.success(_topics[id]);
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
@@ -1553,8 +1557,18 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
           },
         ));
 
+        // Accepting re-validates the topic before booking.
+        final topicRepo = _FakeTopicRepository()
+          ..addTopic(Topic(
+            id: 'topic-1',
+            subjectId: 'subj-1',
+            title: 'Physics',
+            description: '',
+            syllabusText: '',
+          ));
         await tester.pumpWidget(_buildTestApp(
           pendingActionRepository: pendingRepo,
+          topicRepository: topicRepo,
           fixedStudentId: 'test-student',
         ));
         await tester.pumpAndSettle();
