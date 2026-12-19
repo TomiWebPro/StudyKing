@@ -1733,6 +1733,14 @@
   "@quickGuideIsThinking": {
     "description": "Status indicator when AI is thinking"
   },
+  "assistantResponding": "Assistant is responding",
+  "@assistantResponding": {
+    "description": "Screen-reader status while an AI reply streams into the chat"
+  },
+  "assistantResponseComplete": "Response complete",
+  "@assistantResponseComplete": {
+    "description": "Screen-reader announcement once an AI reply has finished streaming"
+  },
   "suggestedPrompts": "Suggested prompts",
   "@suggestedPrompts": {
     "description": "Label for suggested prompt chips"

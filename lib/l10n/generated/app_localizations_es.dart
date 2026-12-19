@@ -1415,6 +1415,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get quickGuideIsThinking => 'Guía Rápida está pensando...';
 
   @override
+  String get assistantResponding => 'El asistente está respondiendo';
+
+  @override
+  String get assistantResponseComplete => 'Respuesta completa';
+
+  @override
   String get suggestedPrompts => 'Sugerencias';
 
   @override
