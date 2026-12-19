@@ -8,6 +8,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/result_extensions.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
@@ -91,7 +92,7 @@ class MentorScheduleHandler {
     if (result.isSuccess) return result.data!;
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final msg = l10n.mentorScheduleFail;
-    await _memory.addAssistantMessage(msg);
+    await _memory.addAssistantMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule reply');
     _logger.w('confirmSchedule failed: ${result.error}');
     return Result.failure(msg);
   }
@@ -151,7 +152,7 @@ class MentorScheduleHandler {
     final resolved = await _resolveTopicIds(proposal);
     if (resolved == null) {
       final msg = l10n.mentorScheduleTopicNotFound(proposal.topicTitle);
-      await _memory.addAssistantMessage(msg);
+      await _memory.addAssistantMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule reply');
       return Result.failure(msg);
     }
     final topicId = resolved.topicId;
@@ -171,7 +172,7 @@ class MentorScheduleHandler {
         hasConflictResult.error,
       );
       final msg = l10n.mentorScheduleFail;
-      await _memory.addAssistantMessage(msg);
+      await _memory.addAssistantMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule reply');
       return Result.failure(msg);
     }
 
@@ -183,7 +184,7 @@ class MentorScheduleHandler {
         localizedDateTime(proposal.proposedTime, _localeName),
         localizedDateTime(nextFree, _localeName),
       );
-      await _memory.addAssistantMessage(msg);
+      await _memory.addAssistantMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule reply');
       return Result.failure(msg);
     }
 
@@ -211,7 +212,7 @@ class MentorScheduleHandler {
         '${successResult.error ?? 'no reason returned'}',
       );
     }
-    await _memory.addAssistantMessage(msg);
+    await _memory.addAssistantMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule reply');
     return success ? Result.success(msg) : Result.failure(msg);
   }
 
@@ -286,7 +287,7 @@ class MentorScheduleHandler {
     if (result.isSuccess) return result.data!;
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final msg = l10n.mentorRescheduleNoFreeSlot(sessionId);
-    await _memory.addSystemMessage(msg);
+    await _memory.addSystemMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule notice');
     _logger.w('suggestReschedule failed: ${result.error}');
     return Result.failure(msg);
   }
@@ -320,7 +321,7 @@ class MentorScheduleHandler {
       if (session == null) {
         final msg =
             lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNotFound;
-        await _memory.addSystemMessage(msg);
+        await _memory.addSystemMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule notice');
         return Result.failure(msg);
       }
       topicTitle = session.topicTitle;
@@ -353,7 +354,7 @@ class MentorScheduleHandler {
       );
       final msg = lookupAppLocalizations(Locale(_localeName))
           .mentorRescheduleNoFreeSlot(topicTitle);
-      await _memory.addSystemMessage(msg);
+      await _memory.addSystemMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule notice');
       return Result.failure(msg);
     }
 
@@ -361,7 +362,7 @@ class MentorScheduleHandler {
       final msg = lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNoFreeSlot(
         topicTitle,
       );
-      await _memory.addSystemMessage(msg);
+      await _memory.addSystemMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule notice');
       return Result.failure(msg);
     }
 
@@ -446,7 +447,7 @@ class MentorScheduleHandler {
       return Result.failure(createResult.error);
     }
 
-    await _memory.addSystemMessage(msg);
+    await _memory.addSystemMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule notice');
     return Result.success(msg);
   }
 }

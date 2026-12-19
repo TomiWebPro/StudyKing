@@ -547,6 +547,164 @@ Future<void> f() async {
       });
     });
 
+    group('Discarded Result gate (#547)', () {
+      // The analyzer gate: `unused_result` is the analyzer warning emitted
+      // for a discarded `@useResult` value (it is not a configurable lint, so
+      // there is no rule to enable). These guards keep the gate from being
+      // silenced and keep the memory API annotated.
+      test('no production file silences the unused_result gate', () {
+        final offenders = <String>[];
+        for (final file in Directory(libDir)
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart'))) {
+          final content = file.readAsStringSync();
+          if (RegExp(r'ignore(_for_file)?:.*\bunused_result\b')
+              .hasMatch(content)) {
+            offenders.add(file.path
+                .replaceAll(r'\', '/')
+                .substring(projectRoot.length + 1));
+          }
+        }
+        expect(
+          offenders,
+          isEmpty,
+          reason: 'Do not silence unused_result in production code: log or '
+              'check the Result instead (#547).',
+        );
+      });
+
+      test('ConversationMemory write API is annotated @useResult', () {
+        final content = File('$libDir/core/services/conversation_memory.dart')
+            .readAsStringSync();
+        for (final method in <String>[
+          'addMessage',
+          'addUserMessage',
+          'addAssistantMessage',
+          'addSystemMessage',
+        ]) {
+          expect(
+            RegExp('@useResult\\s+Future<Result<void>>\\s+$method\\b')
+                .hasMatch(content),
+            isTrue,
+            reason: '$method returns a Result that must not be discarded '
+                'silently; keep its @useResult annotation.',
+          );
+        }
+      });
+
+      // Shrink-only baseline: maximum number of bare memory writes allowed
+      // per file. Every entry is 0 after #547; an entry may only go down
+      // (then be deleted), never up. Files not listed allow 0.
+      final memoryWriteBaseline = <String, int>{
+        'lib/features/mentor/services/mentor_schedule_handler.dart': 0,
+        'lib/features/mentor/services/mentor_service.dart': 0,
+        'lib/features/quickguide/presentation/quick_guide_screen.dart': 0,
+      };
+
+      // A bare write: `await <memory receiver>.addXMessage(` that is neither
+      // captured in an assignment nor routed through `.logFailure(...)`.
+      // The receiver is matched by name (`_memory`, `_getMemory()`, a
+      // null-aware access, ...): a text scan cannot know the static type, and
+      // same-named wrapper methods (ConversationManager.addAssistantMessage
+      // returns Future<void> and logs internally) must not be counted.
+      final memoryWritePattern = RegExp(
+        r'await\s+[\w.]*[Mm]emory\w*(?:\(\))?[!?]?\s*\.(?:addMessage|addUserMessage|addAssistantMessage|addSystemMessage)\s*\(',
+      );
+
+      List<String> discardedMemoryWrites(String content) {
+        final violations = <String>[];
+        final lines = content.split('\n');
+        for (var i = 0; i < lines.length; i++) {
+          final line = lines[i];
+          if (line.trimLeft().startsWith('//')) continue;
+          for (final match in memoryWritePattern.allMatches(line)) {
+            final before = line.substring(0, match.start);
+            // Captured when assigned on this line (`x = await ...`), ignoring
+            // comparisons (`==`, `!=`), or when the previous non-blank line
+            // ends with `=` (multi-line assignment).
+            if (RegExp(r'(^|[^=!<>])=[^=]*$').hasMatch(before)) continue;
+            var j = i - 1;
+            while (j >= 0 && lines[j].trim().isEmpty) {
+              j--;
+            }
+            if (j >= 0 && lines[j].trimRight().endsWith('=')) continue;
+            // Scoped to this statement so a logged write earlier on the same
+            // line cannot mask a later bare one.
+            final statement = line.substring(match.end).split(';').first;
+            if (statement.contains('.logFailure(')) continue;
+            violations.add('line ${i + 1}: ${line.trim()}');
+          }
+        }
+        return violations;
+      }
+
+      test('no memory write discards its Result', () {
+        final files = Directory(libDir)
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+        expect(files, isNotEmpty);
+
+        final violations = <String>[];
+        for (final file in files) {
+          final rel = file.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          final allowed = memoryWriteBaseline[rel] ?? 0;
+          final found = discardedMemoryWrites(file.readAsStringSync());
+          // Exact count: a fixed write must lower the baseline, it never
+          // stays allowed (shrink-only ratchet).
+          if (found.length != allowed) {
+            violations.addAll(found.map((v) => '$rel: $v'));
+            if (found.length < allowed) {
+              violations.add(
+                  '$rel: baseline is $allowed but only ${found.length} '
+                  'remain - lower the baseline');
+            }
+          }
+        }
+
+        expect(
+          violations,
+          isEmpty,
+          reason: 'A memory write Result must be logged (or captured and '
+              'checked): a failed write must never silently drop the turn.',
+        );
+      });
+
+      test('seeded bare memory writes are detected (positive control)', () {
+        const seeded = '''
+Future<void> f() async {
+  await _memory.addAssistantMessage('lost');
+  await _memory.addSystemMessage(notice).logFailure(_logger, 'msg');
+  final captured = await _memory.addUserMessage('x');
+  await _getMemory().addAssistantMessage('lost too');
+  await _memory.addAssistantMessage(ok).logFailure(_logger, 'a'); await _memory.addSystemMessage(other);
+  if (a == b) await _memory.addAssistantMessage(inCondition);
+}
+''';
+        final hits = discardedMemoryWrites(seeded);
+        expect(hits, hasLength(4));
+        expect(hits[0], contains("addAssistantMessage('lost')"));
+        expect(hits[1], contains('_getMemory().addAssistantMessage'));
+        expect(hits[2], contains('addSystemMessage(other)'));
+        expect(hits[3], contains('inCondition'));
+      });
+
+      test('baseline entries reference real files', () {
+        for (final path in memoryWriteBaseline.keys) {
+          expect(
+            File('$projectRoot/$path').existsSync(),
+            isTrue,
+            reason: 'Remove stale baseline entry $path',
+          );
+        }
+      });
+    });
+
     group('Service/Repository throw statements', () {
       // Baseline allowlist: pre-existing, intentional `throw`/`rethrow`/
       // `Future.error` sites. The value is the exact number of sites (as

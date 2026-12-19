@@ -5,6 +5,7 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/result_extensions.dart';
 import 'package:studyking/features/mentor/services/mentor_planning_intent_resolver.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -246,7 +247,7 @@ class MentorService {
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    { final memResult = await _memory.addUserMessage(message); if (memResult.isFailure) _logger.w('Failed to persist mentor message: ${memResult.error}'); }
+    await _memory.addUserMessage(message).logFailure(_logger, 'Failed to persist mentor message');
 
     final memoryContext = await _buildLongTermMemoryContext();
 
@@ -288,7 +289,8 @@ class MentorService {
           // reach long-term storage outside the secure credential store.
           final toolMsg = '[${call.toolName}] '
               '${redactApiKeyValues(call.result ?? 'executed')}';
-          await _memory.addSystemMessage(toolMsg);
+          await _memory.addSystemMessage(toolMsg).logFailure(
+              _logger, 'Failed to persist mentor tool result');
         },
       )) {
         buffer.write(chunk);
@@ -296,7 +298,8 @@ class MentorService {
       }
 
       final content = buffer.toString();
-      await _memory.addAssistantMessage(content);
+      await _memory.addAssistantMessage(content).logFailure(
+          _logger, 'Failed to persist mentor reply');
       await _storeMentorSessionSummary(content);
       // The agent's own tools (schedule_lesson, schedule_rest_day,
       // wellbeing_adjust_schedule, create_plan, modify_plan,
@@ -314,12 +317,14 @@ class MentorService {
     if (isEmptyUser) {
       final guidedMessage = _buildEmptyStartGuidedMessage();
       yield guidedMessage;
-      await _memory.addAssistantMessage(guidedMessage);
+      await _memory.addAssistantMessage(guidedMessage).logFailure(
+          _logger, 'Failed to persist mentor guidance');
       await _storeMentorSessionSummary(guidedMessage);
       final clarification = await _checkAndHandlePlanningIntent(message);
       if (clarification != null) {
         yield clarification;
-        await _memory.addAssistantMessage(clarification);
+        await _memory.addAssistantMessage(clarification).logFailure(
+            _logger, 'Failed to persist mentor clarification');
       }
       return;
     }
@@ -351,18 +356,21 @@ class MentorService {
       _logger.w('Mentor chat stream failed', e);
       final partialContent = buffer.toString();
       if (partialContent.isNotEmpty) {
-        await _memory.addAssistantMessage(partialContent);
+        await _memory.addAssistantMessage(partialContent).logFailure(
+            _logger, 'Failed to persist partial mentor reply');
       }
       rethrow;
     }
 
-    await _memory.addAssistantMessage(buffer.toString());
+    await _memory.addAssistantMessage(buffer.toString()).logFailure(
+        _logger, 'Failed to persist mentor reply');
     await _storeMentorSessionSummary(buffer.toString());
 
     final clarification = await _checkAndHandlePlanningIntent(message);
     if (clarification != null) {
       yield clarification;
-      await _memory.addAssistantMessage(clarification);
+      await _memory.addAssistantMessage(clarification).logFailure(
+          _logger, 'Failed to persist mentor clarification');
     }
   }
 
@@ -593,7 +601,8 @@ class MentorService {
     final result = await _wellbeingService.checkWellbeingAndGenerateNudges();
     if (result.isSuccess && result.data != null) {
       for (final msg in result.data!) {
-        await _memory.addAssistantMessage(msg);
+        await _memory.addAssistantMessage(msg).logFailure(
+            _logger, 'Failed to persist wellbeing nudge');
       }
     }
     return result;
