@@ -49,7 +49,12 @@ class LoadingIndicator extends StatelessWidget {
             ),
             if (message != null) ...[
               const SizedBox(height: 16),
-              Text(message!, style: Theme.of(context).textTheme.bodyMedium),
+              // The ring only grows to the icon cap; keep the label at the
+              // label cap so it cannot overtake the ring at large text.
+              ResponsiveUtils.withTextScaleRole(
+                TextScaleRole.label,
+                Text(message!, style: Theme.of(context).textTheme.bodyMedium),
+              ),
             ],
           ],
         ),

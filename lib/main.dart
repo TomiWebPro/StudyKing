@@ -1530,14 +1530,17 @@ class StudyKingShell extends StatelessWidget {
         ),
         bottomNavigationBar: isWideScreen
             ? null
-            : MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.35,
-                child: NavigationBar(
+            : ResponsiveUtils.withTextScaleRole(
+                TextScaleRole.label,
+                NavigationBar(
                   selectedIndex: selectedIndex,
                   onDestinationSelected: onSelected,
-                  labelBehavior: MediaQuery.textScalerOf(context).scale(14) > 18
-                      ? NavigationDestinationLabelBehavior.onlyShowSelected
-                      : NavigationDestinationLabelBehavior.alwaysShow,
+                  // NavigationBar clamps its own labels to 1.3x, so at the
+                  // label role's cap they are already the size the bar was
+                  // designed for. The old check compared the *raw* scaler to
+                  // 18px and hid four of five labels from ~1.29x for no
+                  // layout benefit (#266); the role caps handle width now.
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
                   destinations: _buildDestinations(l10n).map((d) {
                     return NavigationDestination(
                       icon: Icon(d.icon),
