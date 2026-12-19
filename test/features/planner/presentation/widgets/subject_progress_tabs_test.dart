@@ -161,6 +161,61 @@ void main() {
     });
 
     testWidgets(
+      'renders one card per subject and the subject name exactly once',
+      (tester) async {
+        final plan = PersonalLearningPlan(
+          studentId: 'student',
+          generatedAt: DateTime(2026),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 1,
+            totalMinutes: 10,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 1,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(
+                subjectId: 'math',
+                subjectTitle: 'Math',
+                targetDays: 30,
+              ).toJson(),
+            ],
+          },
+        );
+        await tester.pumpWidget(
+          buildApp(
+            const SubjectProgressTabs(fixedStudentId: 'student'),
+            plan: plan,
+          ),
+        );
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(SubjectProgressTabs)),
+          listen: false,
+        );
+        await scope.read(plannerProvider.notifier).loadExistingPlan();
+        await tester.pumpAndSettle();
+
+        // The embedded syllabus progress must not repeat the subject title
+        // in its own header row.
+        expect(find.text('Math Syllabus'), findsNothing);
+        expect(find.text('Math'), findsOneWidget);
+        // One card border per subject: the progress bar lives inside exactly
+        // one Card (the outer subject card), not a nested duplicate.
+        expect(
+          find.ancestor(
+            of: find.byType(LinearProgressIndicator),
+            matching: find.byType(Card),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
       'subject goal card inset and stack gap follow the responsive token',
       (tester) async {
         tester.view.physicalSize = const Size(375, 800);

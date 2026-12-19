@@ -18,6 +18,12 @@ class SyllabusProgressCard extends StatelessWidget {
   final List<MasteryState>? masteryStatesOverride;
   final int? totalTopicsOverride;
 
+  /// When true the card renders its content without its own [Card] chrome and
+  /// without the repeated subject-title header, for embedding inside a parent
+  /// card that already provides the surface and padding (see
+  /// [SubjectProgressTabs]). The parent is responsible for padding.
+  final bool embedded;
+
   /// Injectable repositories for the default (non-overridden) load path;
   /// tests substitute in-memory fakes so no Hive box is opened.
   final TopicRepository? topicRepository;
@@ -29,6 +35,7 @@ class SyllabusProgressCard extends StatelessWidget {
     required this.goal,
     this.masteryStatesOverride,
     this.totalTopicsOverride,
+    this.embedded = false,
     this.topicRepository,
     this.masteryGraphRepository,
   });
@@ -81,34 +88,42 @@ class SyllabusProgressCard extends StatelessWidget {
     return _ProgressData(masteryStates: states, totalTopics: totalTopics);
   }
 
-  Widget _buildLoading(BuildContext context, AppLocalizations l10n) {
+  /// Wraps [child] in the card surface unless this instance is [embedded], in
+  /// which case the parent already provides the card and its padding.
+  Widget _chrome(BuildContext context, Widget child) {
+    if (embedded) return child;
     return Card(
       child: Padding(
         padding: ResponsiveUtils.cardPadding(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const LinearProgressIndicator(
-              minHeight: AppTheme.regularProgressHeight,
-              borderRadius: AppTheme.progressRadius,
-            ),
-            const SizedBox(height: 12),
-            Text(l10n.loadingSyllabusProgress),
-          ],
-        ),
+        child: child,
+      ),
+    );
+  }
+
+  Widget _buildLoading(BuildContext context, AppLocalizations l10n) {
+    return _chrome(
+      context,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const LinearProgressIndicator(
+            minHeight: AppTheme.regularProgressHeight,
+            borderRadius: AppTheme.progressRadius,
+          ),
+          const SizedBox(height: 12),
+          Text(l10n.loadingSyllabusProgress),
+        ],
       ),
     );
   }
 
   Widget _buildEmpty(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: ResponsiveUtils.cardPadding(context),
-        child: Text(
-          AppLocalizations.of(context)!.noDataUploaded,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+    return _chrome(
+      context,
+      Text(
+        AppLocalizations.of(context)!.noDataUploaded,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     );
@@ -133,57 +148,64 @@ class SyllabusProgressCard extends StatelessWidget {
     // ordinary progress as an error, and the bar and the percent label agree.
     final progressColor = AppTheme.progressColor(progress, context);
 
-    return Card(
-      child: Padding(
-        padding: ResponsiveUtils.cardPadding(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.menu_book,
-                  color: Theme.of(context).colorScheme.primary,
-                  size: AppIconSize.inline,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    goal.subjectTitle.isNotEmpty
-                        ? '${goal.subjectTitle} ${l10n.syllabusLabel}'
-                        : l10n.syllabusLabel,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.emphasis,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    masteredCount == 0
-                        ? l10n.noProgressYet
-                        : '${l10n.mastered} $masteredCount / $totalTopics',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-                Text(
-                  formatPercent(
-                    progress * 100,
-                    l10n.localeName,
-                    minFractionDigits: 0,
-                    maxFractionDigits: 0,
-                  ),
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!embedded) ...[
+          Row(
+            children: [
+              Icon(
+                Icons.menu_book,
+                color: Theme.of(context).colorScheme.primary,
+                size: AppIconSize.inline,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  goal.subjectTitle.isNotEmpty
+                      ? '${goal.subjectTitle} ${l10n.syllabusLabel}'
+                      : l10n.syllabusLabel,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     fontWeight: AppWeight.emphasis,
-                    color: progressColor,
                   ),
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+        ],
+        Row(
+          children: [
+            if (embedded) ...[
+              Icon(
+                Icons.menu_book,
+                color: Theme.of(context).colorScheme.primary,
+                size: AppIconSize.inline,
+              ),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: Text(
+                masteredCount == 0
+                    ? l10n.noProgressYet
+                    : '${l10n.mastered} $masteredCount / $totalTopics',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
+            Text(
+              formatPercent(
+                progress * 100,
+                l10n.localeName,
+                minFractionDigits: 0,
+                maxFractionDigits: 0,
+              ),
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: AppWeight.emphasis,
+                color: progressColor,
+              ),
+            ),
+          ],
+        ),
             const SizedBox(height: 8),
             ClipRRect(
               borderRadius: BorderRadius.circular(AppRadius.xs),
@@ -255,9 +277,8 @@ class SyllabusProgressCard extends StatelessWidget {
               ),
             ],
           ],
-        ),
-      ),
-    );
+        );
+    return _chrome(context, content);
   }
 
   String? _firstTopicId(List<MasteryState> masteryStates) {
