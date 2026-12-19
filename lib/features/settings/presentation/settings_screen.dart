@@ -2153,10 +2153,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(tokenUsageFeatureLabel(e.key, l10n)),
-                      Text(
-                        l10n.tokensLabel(
-                          formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                      Expanded(child: Text(tokenUsageFeatureLabel(e.key, l10n))),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          l10n.tokensLabel(
+                            formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                          ),
+                          textAlign: TextAlign.end,
                         ),
                       ),
                     ],
@@ -3053,10 +3057,13 @@ class _PrepCategoryRow extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: AppWeight.medium,
-                      )),
+              Expanded(
+                child: Text(label,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: AppWeight.medium,
+                        )),
+              ),
+              const SizedBox(width: 8),
               Text(l10n.prepCapPercent(percent),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontWeight: AppWeight.emphasis,
