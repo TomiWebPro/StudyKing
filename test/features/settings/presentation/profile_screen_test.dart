@@ -987,7 +987,7 @@ void main() {
         expect(find.text('English'), findsWidgets);
       });
 
-      testWidgets('backing out after changing language restores the persisted locale (#2076)',
+      testWidgets('backing out after changing language keeps the persisted locale (#2076/#418)',
           (tester) async {
         await fakeRepo.saveProfileData(UserProfile(
           id: 'lang-back-test',
@@ -1040,14 +1040,63 @@ void main() {
         await tester.tap(find.text('English').last);
         await tester.pumpAndSettle();
         expect(container.read(localeProvider).languageCode, 'en');
+        // The choice is persisted immediately, without pressing Save.
+        expect((await fakeRepo.getProfileData()).data!.language, 'en');
 
-        // Leaving without Save reverts the preview to the persisted locale.
+        // Leaving the screen keeps the language: there is no preview left
+        // to revert because the write already happened.
         await tester.pageBack();
         await tester.pumpAndSettle();
 
+        expect(container.read(localeProvider).languageCode, 'en');
+        expect((await fakeRepo.getProfileData()).data!.language, 'en');
+      });
+
+      testWidgets('failed language persist reverts the preview and reports it (#418)',
+          (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'lang-fail-test',
+          name: 'Fail User',
+          language: 'es',
+        ));
+        fakeRepo.setSaveReturnsFailure(true);
+        addTearDown(() => fakeRepo.setSaveReturnsFailure(false));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+
+        final container = ProviderContainer(overrides: [
+          localeProvider.overrideWith((ref) => const Locale('en')),
+          settingsRepositoryProvider.overrideWithValue(fakeRepo),
+          dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+          secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+        ]);
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+            home: const ProfileScreen(),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        expect(container.read(localeProvider).languageCode, 'es');
+
+        await tester.dragUntilVisible(find.byType(DropdownButton<String>), find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.byType(DropdownButton<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('English').last);
+        await tester.pumpAndSettle();
+
+        // The failed write reverts both the preview and the dropdown value.
         expect(container.read(localeProvider).languageCode, 'es');
         expect((await fakeRepo.getProfileData()).data!.language, 'es');
+        expect(find.text('Something went wrong'), findsOneWidget);
       });
+
     });
 
     group('Notifications Toggle', () {
