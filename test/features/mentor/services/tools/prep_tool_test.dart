@@ -159,15 +159,16 @@ void main() {
       },
     );
 
-    test('fails the task and rethrows when the body throws', () async {
+    test('fails the task and returns a failure when the body throws', () async {
       final tm = LlmTaskManager();
       final tool = _PrepTool(PrepCpuClass.heavy, taskManager: tm);
 
-      await expectLater(
-        tool.run<String>(() async => throw StateError('boom')),
-        throwsStateError,
+      final result = await tool.run<String>(
+        () async => throw StateError('boom'),
       );
 
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('boom'));
       final parent = parentOf(tm);
       expect(parent.status, LlmTaskStatus.failed);
       expect(parent.error, contains('boom'));

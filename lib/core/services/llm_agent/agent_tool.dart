@@ -187,8 +187,9 @@ abstract class PrepTool extends AgentTool {
   ///    success completes it with the *actual* tokens (and input/output
   ///    split) of the LLM tasks created during the run, not the pre-run
   ///    estimate;
-  /// 3. a thrown exception fails the task and is rethrown for the tool to
-  ///    translate.
+  /// 3. a thrown exception fails the task and is returned as a failure
+  ///    [Result] (never rethrown), so the tool translates it like any other
+  ///    failure.
   ///
   /// Children are matched by the run's attribution session id when the
   /// idle executor stamped one ([prepAttributionKey], #575), so concurrent
@@ -215,16 +216,13 @@ abstract class PrepTool extends AgentTool {
 
     try {
       final result = await body();
-      if (taskId.isNotEmpty) {
+      final manager = taskManager;
+      if (taskId.isNotEmpty && manager != null) {
         if (result.isFailure) {
-          taskManager?.failTask(taskId, result.error ?? 'Prep task failed');
+          manager.failTask(taskId, result.error ?? 'Prep task failed');
         } else {
-          final settlement = _settleActualUsage(
-            taskManager!,
-            taskId,
-            preRunIds,
-          );
-          taskManager.completeTaskWithTokenSplit(
+          final settlement = _settleActualUsage(manager, taskId, preRunIds);
+          manager.completeTaskWithTokenSplit(
             taskId,
             tokensUsed: settlement.tokens,
             inputTokens: settlement.input,
@@ -234,9 +232,14 @@ abstract class PrepTool extends AgentTool {
         }
       }
       return result;
-    } catch (e) {
+    } catch (e, st) {
       if (taskId.isNotEmpty) taskManager?.failTask(taskId, e.toString());
-      rethrow;
+      AgentTool._logger.w(
+        'Prep task $feature threw; reporting it as a failure',
+        e,
+        st,
+      );
+      return Result.failure(e.toString(), errorKind: classifyResultError(e));
     }
   }
 
