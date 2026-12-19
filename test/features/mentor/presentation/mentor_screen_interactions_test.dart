@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -382,6 +383,11 @@ void main() {
       expect(slider.min, 5);
       expect(slider.max, 180);
       expect(slider.value, 180);
+      await tester.ensureVisible(find.byType(Slider));
+      await tester.pump(const Duration(milliseconds: 400));
+      final data = tester.getSemantics(find.byType(Slider)).getSemanticsData();
+      expect(data.label, contains('Duration'));
+      expect(data.hasAction(SemanticsAction.decrease), isTrue);
       expect(find.text('Duration: 180 minutes'), findsOneWidget);
 
       await tester.tap(find.text('Confirm'));

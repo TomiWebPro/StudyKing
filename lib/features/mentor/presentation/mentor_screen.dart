@@ -632,7 +632,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             children: [
               Text(l10n.scheduleTimeLabel(dateStr)),
               const SizedBox(height: 8),
-              MergeSemantics(
+              Semantics(
+                container: true,
+                explicitChildNodes: true,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -656,14 +658,20 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                               : null,
                         ),
                         Expanded(
-                          child: Slider(
-                            value: editableDuration.toDouble(),
-                            min: 5,
-                            max: 180,
-                            divisions: 35,
-                            label: l10n.minutesValue(editableDuration),
-                            onChanged: (v) => setDialogState(
-                              () => editableDuration = snapDuration(v.round()),
+                          child: MergeSemantics(
+                            child: Semantics(
+                              label: l10n.duration,
+                              child: Slider(
+                                semanticFormatterCallback: (v) => l10n.minutesSemantics(v.round()),
+                                value: editableDuration.toDouble(),
+                                min: 5,
+                                max: 180,
+                                divisions: 35,
+                                label: l10n.minutesValue(editableDuration),
+                                onChanged: (v) => setDialogState(
+                                  () => editableDuration = snapDuration(v.round()),
+                                ),
+                              ),
                             ),
                           ),
                         ),

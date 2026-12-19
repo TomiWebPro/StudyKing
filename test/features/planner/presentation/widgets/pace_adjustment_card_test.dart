@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
@@ -13,6 +14,7 @@ import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/presentation/widgets/pace_adjustment_card.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/slider_semantics.dart';
 
 /// True when the local zone observes the 2026-03-08 US
 /// spring-forward (a 23h day), e.g. America/New_York. The
@@ -256,6 +258,31 @@ void main() {
       expect(find.text('1h/day'), findsOneWidget);
       expect(find.textContaining('Hours/Day'), findsNothing);
       expect(find.byType(Slider), findsNWidgets(2));
+    });
+
+    testWidgets('sliders expose accessible names (#3423)', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(
+        buildApp(const PaceAdjustmentCard(), _FakePlannerService(plan: _twoSubjectPlan())),
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      final sliders = find.byType(Slider);
+      expect(sliders, findsNWidgets(2));
+      final labels = <String>[];
+      for (var i = 0; i < 2; i++) {
+        final semantics = sliderSemantics(tester, sliders.at(i));
+        expect(semantics.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
+        labels.add(semantics.label);
+      }
+      expect(labels.any((l) => l.startsWith('Math')), isTrue, reason: 'labels: $labels');
+      expect(labels.any((l) => l.startsWith('Physics')), isTrue, reason: 'labels: $labels');
+      handle.dispose();
     });
 
     testWidgets('localizes the estimated finish label for the es locale',

@@ -937,13 +937,20 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
             child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
           ),
           Expanded(
-            child: Slider(
-              value: value.toDouble(),
-              min: 0,
-              max: _questionCount.toDouble(),
-              divisions: _questionCount,
-              activeColor: color,
-              onChanged: (v) => onChanged(v.round()),
+            child: MergeSemantics(
+              child: Semantics(
+                label: label,
+                slider: true,
+                value: formatDecimal(value.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                child: Slider(
+                  value: value.toDouble(),
+                  min: 0,
+                  max: _questionCount.toDouble(),
+                  divisions: _questionCount,
+                  activeColor: color,
+                  onChanged: (v) => onChanged(v.round()),
+                ),
+              ),
             ),
           ),
           SizedBox(
