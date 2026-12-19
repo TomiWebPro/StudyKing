@@ -6264,6 +6264,15 @@
       }
     }
   },
+  "backupUnreadableRecordsWarning": "No se pudieron leer estos registros y faltarán en esta copia: {records}. ¿Exportar de todos modos?",
+  "@backupUnreadableRecordsWarning": {
+    "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
+    "placeholders": {
+      "records": {
+        "type": "String"
+      }
+    }
+  },
   "invalidBackupFileWithError": "Archivo de copia no válido: {error}",
   "@invalidBackupFileWithError": {
     "description": "Error message when backup file format is invalid with details",

@@ -7874,6 +7874,12 @@ abstract class AppLocalizations {
   /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
   String backupPartialWarning(String boxes);
 
+  /// Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys
+  ///
+  /// In en, this message translates to:
+  /// **'These records could not be read and will be missing from this backup: {records}. Export anyway?'**
+  String backupUnreadableRecordsWarning(String records);
+
   /// Error message when backup file format is invalid with details
   ///
   /// In en, this message translates to:
