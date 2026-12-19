@@ -6644,6 +6644,12 @@ abstract class AppLocalizations {
   /// **'{hours}h'**
   String hoursAbbreviation(String hours);
 
+  /// Short hours unit suffix, painted smaller than the KPI number
+  ///
+  /// In en, this message translates to:
+  /// **'h'**
+  String get hoursUnit;
+
   /// Token count label with formatted number
   ///
   /// In en, this message translates to:

@@ -375,6 +375,7 @@ class _FakeTutorService extends TutorService {
       topicId: topicId,
       exerciseEvaluator: _FakeExerciseEvaluator(),
       localeName: localeName,
+      intentResolver: FakeConversationIntentResolver(),
     );
     await manager.initialize();
     lastManager = manager;
@@ -501,6 +502,7 @@ class _GatedPersistConversationManager extends ConversationManager {
           topicId: '',
           exerciseEvaluator: _FakeExerciseEvaluator(),
           localeName: 'en',
+          intentResolver: FakeConversationIntentResolver(),
         );
 
   final Completer<void> _persistGate;
