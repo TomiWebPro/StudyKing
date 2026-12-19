@@ -489,6 +489,13 @@ class DataBackupService {
   /// mode. The whole batch is atomic: every touched box is snapshotted
   /// before the first write and all touched boxes are restored from their
   /// snapshots if any step throws.
+  ///
+  /// The settings box is exempt from stale-record deletion: it also holds
+  /// device-local preferences that older backups do not contain
+  /// (`autoBackupIntervalDays`, `onboarding_completed`, `prepBudgetCaps`,
+  /// `lastAutoBackupDate`, ...), and restore is defined to merge onto the
+  /// current settings (see [decodeSettingsRecord]) instead of resetting them
+  /// (#3485).
   static Future<void> _applyRestoreWrites(
     List<_RestoreWrite> writes, {
     required bool merge,
@@ -499,13 +506,14 @@ class DataBackupService {
             write.target.writeAll(write.records)),
       if (!merge)
         for (final write in writes)
-          AtomicBoxStep(write.boxName, write.target, () async {
-            final current = write.target.readAll();
-            final stale = current.keys
-                .where((key) => !write.records.containsKey(key))
-                .toList();
-            if (stale.isNotEmpty) await write.target.deleteKeys(stale);
-          }),
+          if (write.boxName != HiveBoxNames.settings)
+            AtomicBoxStep(write.boxName, write.target, () async {
+              final current = write.target.readAll();
+              final stale = current.keys
+                  .where((key) => !write.records.containsKey(key))
+                  .toList();
+              if (stale.isNotEmpty) await write.target.deleteKeys(stale);
+            }),
     ]);
     if (failure != null) throw _AtomicBatchException(failure);
   }
