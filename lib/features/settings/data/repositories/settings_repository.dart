@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/atomic_box_batch.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -73,12 +74,40 @@ class SettingsRepository {
     final result=await _keys.migrateFromHive(read('apiKey'),read('backupApiKey'),
       services:{for(final name in values.keys.whereType<String>()) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
     if(result.isFailure) return result;
-    if(stored is SettingsBox) await box.put(_settingsKey,stored.toJson());
-    if(map.keys.any(secret)) await box.put(_settingsKey,map..removeWhere((k,v)=>secret(k)));
-    await box.deleteAll(names);
+    // Secure storage now holds every secret, so the plaintext Hive copies are
+    // removed as one atomic batch (#331): a failing write must not leave the
+    // settings record half-rewritten.
+    final sanitizedMap=map.keys.any(secret)
+      ? (Map<String,dynamic>.from(map)..removeWhere((key,_)=>secret(key))) : null;
+    final target=BoxAtomicTarget(box);
+    final failure=await runAtomicBoxBatch([
+      if(stored is SettingsBox)
+        AtomicBoxStep(HiveBoxNames.settings,target,()=>box.put(_settingsKey,stored.toJson())),
+      if(sanitizedMap!=null)
+        AtomicBoxStep(HiveBoxNames.settings,target,()=>box.put(_settingsKey,sanitizedMap)),
+      AtomicBoxStep(HiveBoxNames.settings,target,()=>box.deleteAll(names)),
+    ]);
+    if(failure!=null){
+      // The rollback restored the pre-state, which may still hold plaintext
+      // secrets. The secure write succeeded, so retry the removal; a second
+      // failure is logged without masking the original one.
+      try {
+        await box.deleteAll(names);
+      } catch (e, stackTrace) {
+        _logger.w('Could not remove plaintext credentials after a failed migration batch', e, stackTrace);
+      }
+      _logger.w('Failed to migrate credentials atomically', failure.error);
+      return Result.failure(failure.message);
+    }
     await box.compact();
     return Result.success(null);
   }
+
+  /// Runs the plaintext-credential migration against [box] so a test can
+  /// inject a box that fails mid-write (#331); [init] runs it on the real one.
+  @visibleForTesting
+  Future<Result<void>> migrateCredentials(Box<dynamic> box) =>
+      _migrateCredentials(box);
 
   // API keys live in secure storage, never in the settings box: these must
   // keep working when the settings box failed to open (#2082).
@@ -125,8 +154,17 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
-      await box.put(profile.id, profile);
-      await box.put(_currentProfileKey, profile.id);
+      // One batch (#331): a failing pointer write rolls the profile entry back,
+      // so the profile and current_profile never diverge.
+      final target=BoxAtomicTarget(box);
+      final failure=await runAtomicBoxBatch([
+        AtomicBoxStep(HiveBoxNames.profile,target,()=>box.put(profile.id,profile)),
+        AtomicBoxStep(HiveBoxNames.profile,target,()=>box.put(_currentProfileKey,profile.id)),
+      ]);
+      if(failure!=null){
+        _logger.w('Failed to save profile atomically', failure.error);
+        return Result.failure('Failed to save profile: ${failure.message}');
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save profile', e);
@@ -365,9 +403,11 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
+      // #1231 order: the secure clear is irreversible, so it must not run
+      // when the box clear fails. A single clear needs no batch (#331).
+      await box.clear();
       final cleared=await _keys.clearAll();
       if(cleared.isFailure) return cleared;
-      await box.clear();
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to clear settings', e);
