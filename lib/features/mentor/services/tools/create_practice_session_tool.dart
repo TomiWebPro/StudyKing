@@ -293,7 +293,15 @@ class CreatePracticeSessionTool extends AgentTool {
       };
     }
 
-    final scored = await _scorer.scoreQuestions(weakQuestions);
+    final scoredResult = await _scorer.scoreQuestions(weakQuestions);
+    if (scoredResult.isFailure) {
+      _logger.w('Failed to score weak-area questions', scoredResult.error);
+      return {
+        'success': false,
+        'error': scoredResult.error ?? 'Failed to score questions',
+      };
+    }
+    final scored = scoredResult.data!;
     final selected = scored.take(questionCount).toList();
     final questionIds = selected.map((s) => s.question.id).toList();
     final topics = selected.map((s) => s.question.topicId).toSet().toList();
@@ -353,7 +361,15 @@ class CreatePracticeSessionTool extends AgentTool {
       };
     }
 
-    final scored = await _scorer.scoreQuestions(topicQuestions);
+    final scoredResult = await _scorer.scoreQuestions(topicQuestions);
+    if (scoredResult.isFailure) {
+      _logger.w('Failed to score topic questions', scoredResult.error);
+      return {
+        'success': false,
+        'error': scoredResult.error ?? 'Failed to score questions',
+      };
+    }
+    final scored = scoredResult.data!;
     final selected = scored.take(questionCount).toList();
     final questionIds = selected.map((s) => s.question.id).toList();
 
@@ -432,7 +448,15 @@ class CreatePracticeSessionTool extends AgentTool {
       };
     }
 
-    final scored = await _scorer.scoreQuestions(atRiskQuestions);
+    final scoredResult = await _scorer.scoreQuestions(atRiskQuestions);
+    if (scoredResult.isFailure) {
+      _logger.w('Failed to score at-risk questions', scoredResult.error);
+      return {
+        'success': false,
+        'error': scoredResult.error ?? 'Failed to score questions',
+      };
+    }
+    final scored = scoredResult.data!;
     final selected = scored.take(questionCount).toList();
     final questionIds = selected.map((s) => s.question.id).toList();
     final topics = selected.map((s) => s.question.topicId).toSet().toList();

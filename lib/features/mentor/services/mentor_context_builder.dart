@@ -584,11 +584,20 @@ class MentorContextBuilder {
   Future<List<TopicReadiness>> _loadTopicReadiness() async {
     final scorer = _readinessScorer;
     if (scorer == null) return const [];
-    final result = await Result.capture(
+    final captured = await Result.capture(
       scorer.topicReadiness,
       context: '_loadTopicReadiness',
     );
-    return result.data ?? const [];
+    final readiness = captured.data;
+    if (readiness == null) return const [];
+    if (readiness.isFailure) {
+      _logger.w(
+        'Failed to load topic readiness for mentor context',
+        readiness.error,
+      );
+      return const [];
+    }
+    return readiness.data ?? const [];
   }
 
   /// Builds a bounded, per-question accuracy snapshot of the student's most
