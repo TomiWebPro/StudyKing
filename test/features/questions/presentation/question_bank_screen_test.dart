@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -323,7 +325,19 @@ final sources = [
   Source(id: 'src3', title: 'Practice Worksheets', type: SourceType.pdf, subjectId: 'sub1', studentId: 'stu1', createdAt: DateTime(2024, 1, 1)),
 ];
 
+void _expectSelectedKey(WidgetTester tester, int number) {
+  final label = find.bySemanticsLabel('Mark option $number as correct');
+  expect(label, findsOneWidget);
+  final data = tester.getSemantics(label).getSemanticsData();
+  expect(data.flagsCollection.isChecked, CheckedState.isTrue);
+}
+
 void main() {
+  test('Spanish answer key labels identify the option (#3424)', () {
+    final es = lookupAppLocalizations(const Locale('es'));
+    expect(es.markOptionCorrect(2), 'Marcar la opción 2 como correcta');
+  });
+
   group('QuestionBankScreen', () {
     testWidgets('renders question list with mock data', (tester) async {
       await tester.pumpWidget(_buildWidget(
@@ -2208,6 +2222,7 @@ void main() {
           .widgetList<Checkbox>(find.byType(Checkbox))
           .map((c) => c.value)
           .toList();
+      _expectSelectedKey(tester, 2);
       expect(checkboxes, [false, true, false, true]);
 
       await tapSave(tester);
@@ -2720,6 +2735,7 @@ void main() {
       await tester.tap(radios.at(1));
       await tester.pump();
 
+      _expectSelectedKey(tester, 2);
       await tapSave(tester);
 
       final markscheme = stored.single.markscheme!;
@@ -3086,6 +3102,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(radio);
       await tester.pump();
+      _expectSelectedKey(tester, 1);
       expect(errorText, findsNothing);
 
       await tapSave(tester);
@@ -3121,6 +3138,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(checkbox);
       await tester.pump();
+      _expectSelectedKey(tester, 1);
       expect(errorText, findsNothing);
 
       await tapSave(tester);

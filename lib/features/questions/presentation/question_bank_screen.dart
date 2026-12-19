@@ -899,7 +899,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: Row(
                                   children: [
-                                    Radio<int?>(value: i),
+                                    Semantics(
+                                      label: l10n.markOptionCorrect(i + 1),
+                                      child: Radio<int?>(value: i),
+                                    ),
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
@@ -937,6 +940,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                             child: Row(
                               children: [
                                 Checkbox(
+                                  semanticLabel: l10n.markOptionCorrect(i + 1),
                                   value: selectedCorrectOptions.contains(i),
                                   onChanged: (v) {
                                     setInnerState(() {
@@ -1501,7 +1505,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: Row(
                                   children: [
-                                    Radio<int?>(value: i),
+                                    Semantics(
+                                      label: l10n.markOptionCorrect(i + 1),
+                                      child: Radio<int?>(value: i),
+                                    ),
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
@@ -1539,6 +1546,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                             child: Row(
                               children: [
                                 Checkbox(
+                                  semanticLabel: l10n.markOptionCorrect(i + 1),
                                   value: selectedCorrectOptions.contains(i),
                                   onChanged: (v) {
                                     setInnerState(() {

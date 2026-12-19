@@ -7528,6 +7528,13 @@
   "@answerOptions": {
     "description": "Label for answer options section"
   },
+  "markOptionCorrect": "Marcar la opción {number} como correcta",
+  "@markOptionCorrect": {
+    "description": "Accessible label for an answer key control in the question editor",
+    "placeholders": {
+      "number": { "type": "int" }
+    }
+  },
   "addOption": "Agregar opción",
   "@addOption": {
     "description": "Button to add an option"

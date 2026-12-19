@@ -9409,6 +9409,12 @@ abstract class AppLocalizations {
   /// **'Answer Options'**
   String get answerOptions;
 
+  /// Accessible label for an answer key control in the question editor
+  ///
+  /// In en, this message translates to:
+  /// **'Mark option {number} as correct'**
+  String markOptionCorrect(int number);
+
   /// Button to add an option
   ///
   /// In en, this message translates to:
