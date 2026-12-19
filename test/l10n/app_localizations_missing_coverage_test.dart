@@ -1122,10 +1122,7 @@ void main() {
     test('extraLarge', () => expect(l10n.extraLarge, 'Extra Large'));
     test('extractedText', () => expect(l10n.extractedText, 'Extracted Text'));
     test('extracting', () => expect(l10n.extracting, 'Extracting'));
-    test('fallbackExplainResponse', () => expect(l10n.fallbackExplainResponse, 'Sure! I can help explain concepts. What topic would you like me to explain?'));
     test('fallbackGeneralResponse', () => expect(l10n.fallbackGeneralResponse, 'That\'s an interesting question! Let me help you understand it better.'));
-    test('fallbackMathResponse', () => expect(l10n.fallbackMathResponse, 'I\'d be happy to help with math! What specific problem or topic would you like to work on?'));
-    test('fallbackQuizResponse', () => expect(l10n.fallbackQuizResponse, 'I can help with questions! Ask away and I\'ll do my best.'));
     test('featureLabelGeneral', () => expect(l10n.featureLabelGeneral, 'General'));
     test('featureLabelIngestion', () => expect(l10n.featureLabelIngestion, 'Ingestion'));
     test('feedbackCommentHint', () => expect(l10n.feedbackCommentHint, 'Add a comment (optional)'));
@@ -2889,10 +2886,7 @@ void main() {
     test('extraLarge', () => expect(l10n.extraLarge, 'Extra grande'));
     test('extractedText', () => expect(l10n.extractedText, 'Texto extraído'));
     test('extracting', () => expect(l10n.extracting, 'Extrayendo'));
-    test('fallbackExplainResponse', () => expect(l10n.fallbackExplainResponse, '¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?'));
     test('fallbackGeneralResponse', () => expect(l10n.fallbackGeneralResponse, '¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.'));
-    test('fallbackMathResponse', () => expect(l10n.fallbackMathResponse, '¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?'));
-    test('fallbackQuizResponse', () => expect(l10n.fallbackQuizResponse, '¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.'));
     test('featureLabelGeneral', () => expect(l10n.featureLabelGeneral, 'General'));
     test('featureLabelIngestion', () => expect(l10n.featureLabelIngestion, 'Ingestión'));
     test('feedbackCommentHint', () => expect(l10n.feedbackCommentHint, 'Agregue un comentario (opcional)'));

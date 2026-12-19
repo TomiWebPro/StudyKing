@@ -25,6 +25,19 @@ class _FakeLlmService extends LlmService {
           ),
         );
 
+  String? mediaFormat;
+
+  @override
+  Future<Result<String>> transcribeMedia({
+    required String modelId,
+    required String format,
+    required List<int> bytes,
+  }) async {
+    mediaFormat = format;
+    if (_onChat != null) return _onChat();
+    return Result.success('transcribed text');
+  }
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -165,6 +178,25 @@ void main() {
       pipeline.dispose();
 
       expect(client.closed, isFalse);
+    });
+
+    test('sends video to a native model before speech-only ASR', () async {
+      final dir = Directory.systemTemp.createTempSync('video_test_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/lecture.mp4');
+      await file.writeAsBytes([1, 2, 3]);
+      final llm = _FakeLlmService(onChat: () async => Result.success('visible equation'));
+      final extractor = TranscriptionExtractor(llmService: llm, modelId: 'video', localeName: 'en');
+      addTearDown(extractor.dispose);
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        llmService: llm,
+        asrEngine: _FakeAsrEngine(available: true, onTranscribeFile: (_) => throw StateError('unexpected ASR')),
+      );
+      addTearDown(pipeline.dispose);
+      final result = await pipeline.transcribe(rawContent: 'file://${file.path}');
+      expect(result.text, 'visible equation');
+      expect(llm.mediaFormat, 'mp4');
     });
 
     test('processes YouTube URL through extractor', () async {
@@ -386,7 +418,7 @@ void main() {
       pipeline.dispose();
     });
 
-    test('falls back to LLM for URL when ASR download fails', () async {
+    test('failed download never asks a model to guess from a URL', () async {
       final llm = _FakeLlmService(
         onChat: () async => Result.success('url llm transcript'),
       );
@@ -406,6 +438,7 @@ void main() {
       );
 
       final pipeline = TranscriptionPipeline(
+        hostResolver: _publicAudioHostResolver,
         extractor: extractor,
         llmService: llm,
         httpClient: mockClient,
@@ -415,7 +448,9 @@ void main() {
         rawContent: 'https://example.com/audio.mp3',
       );
 
-      expect(result.text, 'url llm transcript');
+      expect(result.text, isEmpty);
+      expect(result.isError, isTrue);
+      expect(llm.mediaFormat, isNull);
       pipeline.dispose();
     });
 
@@ -1262,14 +1297,14 @@ void main() {
       pipeline.dispose();
     });
 
-    test('falls back to extractor for non-audio URL without ASR', () async {
+    test('sends downloaded bytes to a media model without ASR', () async {
       final llm = _FakeLlmService(
         onChat: () async => Result.success('llm url transcript'),
       );
 
       final mockClient = _StreamableMockHttpClient(
         (request) async => http.StreamedResponse(
-          Stream.value([]),
+          Stream.value([1, 2, 3]),
           200,
           headers: {'content-type': 'audio/mpeg'},
         ),
@@ -1283,6 +1318,7 @@ void main() {
       );
 
       final pipeline = TranscriptionPipeline(
+        hostResolver: _publicAudioHostResolver,
         extractor: extractor,
         llmService: llm,
         httpClient: mockClient,
@@ -1293,6 +1329,7 @@ void main() {
       );
 
       expect(result.text, 'llm url transcript');
+      expect(llm.mediaFormat, 'mp3');
       pipeline.dispose();
     });
 

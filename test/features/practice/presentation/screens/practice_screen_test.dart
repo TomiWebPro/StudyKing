@@ -158,6 +158,31 @@ class _ThrowingQuestionRepository extends QuestionRepository {
       throw StateError('offline');
 }
 
+/// Attempt repository whose read reports a failed result (#3369).
+class _FailingAttemptRepository extends AttemptRepository {
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
+      Result.failure('Attempt box not open');
+}
+
+/// Mastery service whose weak-topic read reports a failed result (#3369).
+class _FailingWeakTopicsMasteryService extends _FakeMasteryGraphService {
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(
+    String studentId, {
+    String? subjectId,
+  }) async => Result.failure('Mastery box not open');
+}
+
+/// Mastery service whose at-risk read reports a failed result (#3369).
+class _FailingAtRiskMasteryService extends _FakeMasteryGraphService {
+  @override
+  Future<Result<List<QuestionMasteryState>>> getAtRiskQuestions(
+    String studentId, {
+    double threshold = 0.5,
+  }) async => Result.failure('Mastery box not open');
+}
+
 /// Question repository whose read fails once, then succeeds (#1809).
 class _FlakyQuestionRepository extends _FakeQuestionRepository {
   _FlakyQuestionRepository(super.questions);
@@ -253,6 +278,12 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 
   @override
   Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<QuestionMasteryState>>> getAllQuestionMastery(
+    String studentId,
+  ) async =>
+      Result.success(const []);
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
@@ -1911,6 +1942,167 @@ void main() {
               .where((route) => route.settings.name == '/practice-session'),
           isEmpty,
         );
+      });
+    });
+
+    // #3369: a failed launcher read must surface an error, not an empty
+    // state that tells the student there is nothing to practise.
+    group('failure-as-empty (#3369)', () {
+      Future<List<String>> tapAndCollectLogs(
+        WidgetTester tester, {
+        required String launcher,
+      }) async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          await tester.ensureVisible(find.textContaining(launcher));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining(launcher));
+          await tester.pump();
+          await tester.pumpAndSettle();
+        } finally {
+          debugPrint = original;
+        }
+        return logs;
+      }
+
+      testWidgets('at-risk read failure shows error, not no-weak-areas',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FailingAtRiskMasteryService(),
+        ));
+        await tester.pumpAndSettle();
+
+        final logs = await tapAndCollectLogs(tester, launcher: 'At-Risk');
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') &&
+              l.contains('Failed to load at-risk questions')),
+          isNotEmpty,
+        );
+      });
+
+      testWidgets('attempts read failure shows error, not insufficient',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          attemptRepo: _FailingAttemptRepository(),
+        ));
+        await tester.pumpAndSettle();
+
+        final logs = await tapAndCollectLogs(tester, launcher: 'Weak Areas');
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(find.textContaining('Need at least'), findsNothing);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') &&
+              l.contains('Failed to load attempts for weak-areas practice')),
+          isNotEmpty,
+        );
+      });
+
+      testWidgets('weak-topics read failure shows error, not empty state',
+          (tester) async {
+        final now = DateTime.now();
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FailingWeakTopicsMasteryService(),
+          attemptRepo: _FakeAttemptRepository([
+            for (var i = 0; i < 3; i++)
+              StudentAttempt(
+                id: 'a$i',
+                studentId: 'test-student-id',
+                questionId: 'q1',
+                subjectId: '1',
+                isCorrect: false,
+                timestamp: now,
+              ),
+          ]),
+        ));
+        await tester.pumpAndSettle();
+
+        final logs = await tapAndCollectLogs(tester, launcher: 'Weak Areas');
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(find.textContaining('Need at least'), findsNothing);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') &&
+              l.contains('Failed to load weak topics')),
+          isNotEmpty,
+        );
+      });
+
+      testWidgets('successful empty at-risk read keeps the empty message',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FakeMasteryGraphService(),
+        ));
+        await tester.pumpAndSettle();
+
+        await tapAndCollectLogs(tester, launcher: 'At-Risk');
+
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsOneWidget,
+        );
+        expect(find.text('An error occurred. Please try again.'), findsNothing);
+      });
+
+      testWidgets('successful weak-topics read keeps the insufficient message',
+          (tester) async {
+        final now = DateTime.now();
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          masteryService: _FakeMasteryGraphService(),
+          attemptRepo: _FakeAttemptRepository([
+            for (var i = 0; i < 3; i++)
+              StudentAttempt(
+                id: 'a$i',
+                studentId: 'test-student-id',
+                questionId: 'q1',
+                subjectId: '1',
+                isCorrect: false,
+                timestamp: now,
+              ),
+          ]),
+        ));
+        await tester.pumpAndSettle();
+
+        await tapAndCollectLogs(tester, launcher: 'Weak Areas');
+
+        expect(find.textContaining('Need at least'), findsOneWidget);
+        expect(find.text('An error occurred. Please try again.'), findsNothing);
       });
     });
 

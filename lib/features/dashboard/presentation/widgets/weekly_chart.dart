@@ -74,7 +74,7 @@ class WeeklyChart extends ConsumerWidget {
               Icon(Icons.show_chart, color: theme.colorScheme.primary),
               const SizedBox(width: 8),
               Semantics(
-                headingLevel: 3,
+                headingLevel: 2,
                 child: Text(
                   l10n.weeklyActivity,
                   style: theme.textTheme.titleMedium,

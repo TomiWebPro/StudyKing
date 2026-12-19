@@ -70,7 +70,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   final _perTopicTotal = <String, int>{};
   int _selectedConfidence = 3;
   final _answerRecords = <PracticeAnswerRecord>[];
-  late AnswerValidationService _validationService;
+  bool _isSubmitting = false;
   late final MasteryRecorder _masteryRecorder;
 
   @override
@@ -131,22 +131,23 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     }
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _validationService = AnswerValidationService(
-      messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
-    );
-  }
-
-  void _submitAnswer() {
-    if (_currentAnswer == null || _currentAnswer!.isEmpty) return;
-
+  Future<void> _submitAnswer() async {
+    if (_isSubmitting || _isSubmitted || _currentAnswer == null || _currentAnswer!.trim().isEmpty) return;
+    setState(() => _isSubmitting = true);
     final question = _questions[_currentIndex];
-    final result = _validationService.validateAnswerForQuestion(question, _currentAnswer!);
-    final isCorrect = result.isCorrect;
-
+    final userAnswer = _currentAnswer!;
+    final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
+    if (!mounted) return;
+    if (isCorrect == null) {
+      setState(() => _isSubmitting = false);
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${l10n.somethingWentWrong} ${l10n.tryAgain}')),
+      );
+      return;
+    }
     setState(() {
+      _isSubmitting = false;
       _isSubmitted = true;
       _isCorrect = isCorrect;
     });
@@ -160,7 +161,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     _answerRecords.add(PracticeAnswerRecord(
       questionId: question.id,
       questionType: question.type,
-      userAnswer: _currentAnswer!,
+      userAnswer: answerForHistory(question, userAnswer),
       isCorrect: isCorrect,
       timeSpent: Duration.zero,
     ));
@@ -186,7 +187,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         isCorrect: _isCorrect,
         timeSpentMs: 0,
         confidence: _selectedConfidence,
-        userAnswer: _currentAnswer ?? '',
+        userAnswer: answerForHistory(question, _currentAnswer ?? ''),
       );
     } catch (e) {
       _logger.w('Failed to record attempt in inline practice', e);
@@ -313,10 +314,11 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         PracticeSessionQuestionCard(
           question: question,
           currentAnswer: _currentAnswer,
-          isSubmitted: _isSubmitted,
+          isSubmitted: _isSubmitted || _isSubmitting,
+          isCorrect: _isSubmitted ? _isCorrect : null,
           isFeedbackVisible: _isSubmitted,
           onAnswerSelected: (answer) {
-            if (!_isSubmitted) {
+            if (!_isSubmitted && !_isSubmitting) {
               setState(() => _currentAnswer = answer);
             }
           },
@@ -346,7 +348,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: _currentAnswer != null ? _submitAnswer : null,
+              onPressed: !_isSubmitting && _currentAnswer != null ? _submitAnswer : null,
               icon: const Icon(Icons.check),
               label: Text(l10n.submitAnswer),
             ),
