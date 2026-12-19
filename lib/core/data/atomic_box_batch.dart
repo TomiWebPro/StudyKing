@@ -58,7 +58,8 @@ final Logger _logger = const Logger('AtomicBoxBatch');
 /// others untouched silently.
 ///
 /// Returns null on success, otherwise an [AtomicBoxBatchFailure] naming the
-/// box whose step failed and the boxes whose rollback itself failed.
+/// box whose snapshot could not be read or whose step failed, and the boxes
+/// whose rollback itself failed.
 Future<AtomicBoxBatchFailure?> runAtomicBoxBatch(
   List<AtomicBoxStep> steps,
 ) async {
@@ -66,7 +67,25 @@ Future<AtomicBoxBatchFailure?> runAtomicBoxBatch(
   final order = <({String boxName, AtomicBoxTarget target})>[];
   for (final step in steps) {
     if (snapshots.containsKey(step.target)) continue;
-    snapshots[step.target] = Map<dynamic, dynamic>.from(step.target.readAll());
+    // A snapshot failure happens before any step runs, so there is nothing
+    // to roll back: report it as a structured failure instead of letting the
+    // exception escape a caller whose contract is a Result (#3549).
+    try {
+      snapshots[step.target] = Map<dynamic, dynamic>.from(
+        step.target.readAll(),
+      );
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not snapshot box ${step.boxName} before atomic batch',
+        e,
+        stackTrace,
+      );
+      return AtomicBoxBatchFailure(
+        error: e,
+        failedBox: step.boxName,
+        unrecoveredBoxes: const [],
+      );
+    }
     order.add((boxName: step.boxName, target: step.target));
   }
   AtomicBoxStep? failing;
