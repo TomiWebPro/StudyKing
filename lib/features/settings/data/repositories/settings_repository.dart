@@ -49,6 +49,20 @@ class SettingsRepository {
     return Result.success(box);
   }
 
+  /// Reads a stored value as [T], keeping absent and corrupt apart.
+  ///
+  /// An absent value (`null`) returns [fallback]. A value of another type is
+  /// logged under [key] and returned as a failure instead of being coerced: a
+  /// corrupt provider or secret must be surfaced, never silently replaced by
+  /// a default (#1162).
+  Result<T> _readSetting<T>(String key, Object? raw, {required T fallback}) {
+    if (raw == null) return Result.success(fallback);
+    if (raw is T) return Result.success(raw as T);
+    final message = 'Corrupt setting "$key": expected $T, got ${raw.runtimeType}';
+    _logger.w(message);
+    return Result.failure(message);
+  }
+
   Future<Result<void>> init() async {
     try {
       _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
@@ -62,20 +76,39 @@ class SettingsRepository {
 
   Future<Result<void>> _migrateCredentials(Box<dynamic> box) async {
     final stored=box.get(_settingsKey);
-    final map=stored is Map ? Map<String,dynamic>.from(stored) : <String,dynamic>{};
+    var map=<String,dynamic>{};
+    if(stored is Map){
+      try {
+        map=Map<String,dynamic>.from(stored);
+      } catch (e) {
+        _logger.w('Settings record has non-String keys; treating it as empty', e);
+        map=<String,dynamic>{};
+      }
+    }
     bool secret(dynamic key)=>key is String && (key=='apiKey'||key=='backupApiKey'||key.startsWith('apiKey_'));
     final names=box.keys.where(secret).toList();
     if(names.isEmpty && !map.keys.any(secret) && stored is! SettingsBox) return Result.success(null);
     final values={for(final key in names)key:box.get(key),...map,
       if(stored is SettingsBox)...{'apiKey':stored.apiKey,'backupApiKey':stored.backupApiKey}};
-    String read(String name) => values[name] is String && (values[name] as String).isNotEmpty
-      ? values[name] as String : box.get(name) as String? ?? '';
+    // Merge precedence stays settings map / SettingsBox over top-level keys. A
+    // corrupt value is logged and read as empty (skipped), never coerced.
+    final reads=<String,Result<String>>{
+      for(final name in values.keys.whereType<String>())
+        name:_readSetting<String>(name,values[name],fallback:''),
+    };
+    String read(String name)=>reads[name]?.data ?? '';
     final result=await _keys.migrateFromHive(read('apiKey'),read('backupApiKey'),
-      services:{for(final name in values.keys.whereType<String>()) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
+      services:{for(final name in reads.keys) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
     if(result.isFailure) return result;
     if(stored is SettingsBox) await box.put(_settingsKey,stored.toJson());
-    if(map.keys.any(secret)) await box.put(_settingsKey,map..removeWhere((k,v)=>secret(k)));
-    await box.deleteAll(names);
+    if(map.keys.any(secret)) {
+      // Corrupt secret entries stay in the record: deleting them would be
+      // silent data loss, and a human can clean them up (#1162).
+      map=map..removeWhere((k,v)=>secret(k)&&reads[k]?.isSuccess==true);
+      await box.put(_settingsKey,map);
+    }
+    // Only migrated (valid) top-level secrets are removed; corrupt ones stay.
+    await box.deleteAll(names.where((name)=>reads[name]?.isSuccess==true).toList());
     await box.compact();
     return Result.success(null);
   }
@@ -108,9 +141,11 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
-      final stored = box.get('llmProvider', defaultValue: 'openRouter') as String;
+      final storedResult = _readSetting<String>(
+        'llmProvider', box.get('llmProvider'), fallback: 'openRouter');
+      if (storedResult.isFailure) return Result.failure(storedResult.error);
       final provider = LlmProvider.values.firstWhere(
-        (p) => p.name == stored,
+        (p) => p.name == storedResult.data,
         orElse: () => LlmProvider.openRouter,
       );
       return Result.success(provider);

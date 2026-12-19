@@ -88,6 +88,54 @@ void main() {
       });
     });
 
+    group('credential migration with corrupt values', () {
+      test('non-String legacy secret is skipped with a log and init still succeeds', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 12345);
+        await box.put('apiKey_openai', 'sk-openai-valid');
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.getApiKey(service: 'openai')).data, 'sk-openai-valid');
+        expect(box.get('apiKey'), 12345);
+        expect(box.get('apiKey_openai'), isNull);
+      });
+
+      test('non-String backup secret is skipped while the primary still migrates', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('apiKey', 'sk-primary-valid');
+        await box.put('backupApiKey', 7);
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        expect((await repository.getApiKey(service: 'default')).data, 'sk-primary-valid');
+        expect(box.get('apiKey'), isNull);
+        expect(box.get('backupApiKey'), 7);
+      });
+
+      test('non-String secret inside the settings record is preserved and init succeeds', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', <String, dynamic>{'apiKey': 42});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+        final stored = box.get('settings') as Map;
+        expect(stored['apiKey'], 42);
+      });
+
+      test('settings record with non-String keys does not fail init', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', <dynamic, dynamic>{1: 'opaque', 'themeMode': 1});
+
+        final result = await repository.init();
+
+        expect(result.isSuccess, isTrue);
+      });
+    });
+
     group('uninitialized operations return failure', () {
       test('getSettings before init', () async {
         final result = await repository.getSettings();
@@ -260,6 +308,14 @@ void main() {
         await box.put('llmProvider', 'non_existent_provider');
         final result = await repository.getProvider();
         expect(result.data, LlmProvider.openRouter);
+      });
+
+      test('fails instead of defaulting when stored provider is not a String', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('llmProvider', 42);
+        final result = await repository.getProvider();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
       });
     });
 
