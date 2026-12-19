@@ -383,6 +383,43 @@ void main() {
       expect(find.byType(CustomPaint), findsAtLeastNWidgets(1));
     });
 
+    testWidgets('accuracy trend chart exposes a readable summary and excludes the painter from semantics',
+        (tester) async {
+      final semanticsHandle = tester.ensureSemantics();
+      final service = _FakeMasteryGraphService(allMastery: [
+        _state(
+          topicId: 'topic-1',
+          recentAccuracy: [1.0, 0.0, 1.0, 1.0],
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        const TopicDetailScreen(topicId: 'topic-1', studentId: 'student-1'),
+        masteryService: service,
+      ));
+      await tester.pumpAndSettle();
+
+      const summary =
+          'Accuracy trend over the last 4 attempts: 3 correct (75% accuracy), latest 100%.';
+      expect(find.bySemanticsLabel(summary), findsOneWidget);
+
+      final chartSemantics = find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == summary,
+      );
+      expect(chartSemantics, findsOneWidget);
+      expect(
+        find.descendant(of: chartSemantics, matching: find.byType(ExcludeSemantics)),
+        findsOneWidget,
+        reason: 'the sparkline painter must not contribute its own semantics node',
+      );
+      expect(
+        find.descendant(of: chartSemantics, matching: find.byType(CustomPaint)),
+        findsWidgets,
+      );
+
+      semanticsHandle.dispose();
+    });
+
 
 
     testWidgets('hides trend chart when recentAccuracy has fewer than 2 entries', (tester) async {

@@ -4300,6 +4300,17 @@ abstract class AppLocalizations {
   /// **'Accuracy Trend'**
   String get accuracyTrend;
 
+  /// Screen-reader summary of the accuracy trend sparkline
+  ///
+  /// In en, this message translates to:
+  /// **'Accuracy trend over the last {count} attempts: {correct} correct ({percent} accuracy), latest {last}.'**
+  String accuracyTrendSummary(
+    int count,
+    int correct,
+    String percent,
+    String last,
+  );
+
   /// Loading text shown while syllabus progress is being fetched
   ///
   /// In en, this message translates to:

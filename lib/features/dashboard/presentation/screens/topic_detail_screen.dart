@@ -337,14 +337,23 @@ class _TopicDetailBody extends StatelessWidget {
 
   Widget _buildTrendChart(BuildContext context) {
     final data = state.recentAccuracy;
+    final l10n = AppLocalizations.of(context)!;
+    final correct = data.where((value) => value >= 0.5).length;
+    final percent = formatPercentWhole(correct / data.length * 100, l10n.localeName);
+    final last = formatPercentWhole(data.last * 100, l10n.localeName);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: SizedBox(
-          height: 120,
-          child: CustomPaint(
-            size: Size.infinite,
-            painter: _DetailSparklinePainter(data: data, color: AppTheme.progressColor(state.accuracy, context)),
+        child: Semantics(
+          label: l10n.accuracyTrendSummary(data.length, correct, percent, last),
+          child: ExcludeSemantics(
+            child: SizedBox(
+              height: 120,
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _DetailSparklinePainter(data: data, color: AppTheme.progressColor(state.accuracy, context)),
+              ),
+            ),
           ),
         ),
       ),
