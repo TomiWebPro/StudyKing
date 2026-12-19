@@ -9,6 +9,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_prompts.dart';
@@ -364,11 +365,7 @@ class QuestionVariantService {
     var effectiveCorrectAnswer = correctAnswer;
     if (_requiresOptions(source.type)) {
       final pieces = source.type == QuestionType.multiChoice
-          ? correctAnswer
-              .split(RegExp(r'\|\||,'))
-              .map((piece) => piece.trim())
-              .where((piece) => piece.isNotEmpty)
-              .toList()
+          ? MultiAnswerCodec.decode(correctAnswer)
           : [correctAnswer];
       final canonical = <String>[];
       var matchesExactlyOneEach = pieces.isNotEmpty;
@@ -386,7 +383,7 @@ class QuestionVariantService {
             'Skipping ${source.type.name} variant whose correctAnswer matches no option exactly once for ${source.id}');
         return null;
       }
-      effectiveCorrectAnswer = canonical.join(',');
+      effectiveCorrectAnswer = MultiAnswerCodec.encode(canonical);
     }
 
     final acceptableAnswers = _stringListField(raw, 'acceptableAnswers');

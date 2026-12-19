@@ -21,6 +21,7 @@ import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -216,9 +217,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   /// dialog stores the first correct option in `correctAnswer` with the
   /// rest in `acceptableAnswers`. Matching the whole stored text first
   /// keeps an option whose own text contains a comma intact; only a key
-  /// that matches no option whole falls back to splitting on `','`/`'||'`
-  /// (the variant-service separator), unioned with every
-  /// `acceptableAnswers` entry resolved the same way.
+  /// that matches no option whole falls back to [MultiAnswerCodec.decode]
+  /// (legacy `','`/`'||'` separators and the JSON array form), unioned with
+  /// every `acceptableAnswers` entry resolved the same way.
   Set<int> _multiChoiceCorrectIndices(
     List<String> options,
     Markscheme markscheme,
@@ -233,10 +234,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         indices.add(whole);
         continue;
       }
-      for (final piece in text
-          .split(RegExp(r'\|\||,'))
-          .map((p) => p.trim())
-          .where((p) => p.isNotEmpty)) {
+      for (final piece in MultiAnswerCodec.decode(text)) {
         final idx = _indexOfOption(options, piece);
         if (idx >= 0) indices.add(idx);
       }
