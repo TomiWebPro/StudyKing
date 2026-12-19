@@ -1,3 +1,4 @@
+import 'package:studyking/core/data/atomic_box_batch.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -148,18 +149,35 @@ class SettingsRepository {
     final result=await _keys.migrateFromHive(read('apiKey'),read('backupApiKey'),
       services:{for(final name in reads.keys) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
     if(result.isFailure) return result;
-    if(stored is SettingsBox) await box.put(_settingsKey,stored.toJson());
-    if(map.keys.any(_isSecretKey)) {
-      // Corrupt secret entries stay in the record: deleting them would be
-      // silent data loss, and a human can clean them up (#1162).
-      map=map..removeWhere((k,v)=>_isSecretKey(k)&&reads[k]?.isSuccess==true);
-      await box.put(_settingsKey,map);
+    // Secure storage now holds every secret, so the plaintext Hive copies are
+    // removed as one atomic batch (#331): a failing write must not leave the
+    // settings record half-rewritten. Master's #1162 filtering is preserved:
+    // corrupt secret entries stay in the record, and only a top-level secret
+    // whose own value was the migrated one is removed.
+    final sanitizedMap=map.keys.any(_isSecretKey)
+      ? (Map<String,dynamic>.from(map)..removeWhere((key,_)=>_isSecretKey(key)&&reads[key]?.isSuccess==true)) : null;
+    final removableNames=names.where((name)=>reads[name]?.isSuccess==true && values[name]==box.get(name)).toList();
+    final target=BoxAtomicTarget(box);
+    final failure=await runAtomicBoxBatch([
+      if(stored is SettingsBox)
+        AtomicBoxStep(HiveBoxNames.settings,target,()=>box.put(_settingsKey,stored.toJson())),
+      if(sanitizedMap!=null)
+        AtomicBoxStep(HiveBoxNames.settings,target,()=>box.put(_settingsKey,sanitizedMap)),
+      if(removableNames.isNotEmpty)
+        AtomicBoxStep(HiveBoxNames.settings,target,()=>box.deleteAll(removableNames)),
+    ]);
+    if(failure!=null){
+      // The rollback restored the pre-state, which may still hold plaintext
+      // secrets. The secure write succeeded, so retry the removal; a second
+      // failure is logged without masking the original one.
+      try {
+        if(removableNames.isNotEmpty) await box.deleteAll(removableNames);
+      } catch (e, stackTrace) {
+        _logger.w('Could not remove plaintext credentials after a failed migration batch', e, stackTrace);
+      }
+      _logger.w('Failed to migrate credentials atomically', failure.error);
+      return Result.failure(failure.message);
     }
-    // Only a top-level secret whose own value was the migrated one is removed.
-    // When the record shadows it (even with an empty String) nothing of it was
-    // migrated, and deleting it would lose a valid legacy credential (#1162).
-    // Corrupt values are failures and stay too.
-    await box.deleteAll(names.where((name)=>reads[name]?.isSuccess==true && values[name]==box.get(name)).toList());
     await box.compact();
     return Result.success(null);
   }
@@ -240,6 +258,11 @@ class SettingsRepository {
       _logger.w('Failed to persist migrated raw settings keys', e);
     }
   }
+  /// Runs the plaintext-credential migration against [box] so a test can
+  /// inject a box that fails mid-write (#331); [init] runs it on the real one.
+  @visibleForTesting
+  Future<Result<void>> migrateCredentials(Box<dynamic> box) =>
+      _migrateCredentials(box);
 
   // API keys live in secure storage, never in the settings box: these must
   // keep working when the settings box failed to open (#2082).

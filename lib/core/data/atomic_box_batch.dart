@@ -1,3 +1,5 @@
+import 'package:hive/hive.dart';
+
 import '../utils/logger.dart';
 
 /// Minimal writable box surface for [runAtomicBoxBatch].
@@ -8,6 +10,24 @@ abstract interface class AtomicBoxTarget {
   Map<dynamic, dynamic> readAll();
   Future<void> writeAll(Map<dynamic, dynamic> records);
   Future<void> deleteKeys(Iterable<dynamic> keys);
+}
+
+/// [AtomicBoxTarget] over a plain Hive [Box], for repository batches that
+/// need all-or-nothing writes/deletes on one box (#331).
+class BoxAtomicTarget implements AtomicBoxTarget {
+  const BoxAtomicTarget(this._box);
+
+  final Box<dynamic> _box;
+
+  @override
+  Map<dynamic, dynamic> readAll() => Map<dynamic, dynamic>.from(_box.toMap());
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) => _box.putAll(records);
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) =>
+      _box.deleteAll(keys.toList());
 }
 
 /// One step of an atomic multi-box batch.
