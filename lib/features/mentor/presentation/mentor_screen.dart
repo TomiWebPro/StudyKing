@@ -1354,7 +1354,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       padding: ResponsiveUtils.screenPadding(context),
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: ResponsiveUtils.cardPadding(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
