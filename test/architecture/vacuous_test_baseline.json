@@ -32,7 +32,7 @@
     "test/features/practice/services/practice_session_service_test.dart": 4,
     "test/features/questions/data/repositories/question_repository_failure_paths_test.dart": 2,
     "test/features/questions/services/question_variant_service_test.dart": 11,
-    "test/features/quickguide/presentation/quick_guide_screen_test.dart": 2,
+    "test/features/quickguide/presentation/quick_guide_screen_test.dart": 0,
     "test/features/sessions/services/study_timer_service_test.dart": 1,
     "test/features/settings/presentation/profile_screen_test.dart": 1,
     "test/features/subjects/data/repositories/subject_repository_test.dart": 2,

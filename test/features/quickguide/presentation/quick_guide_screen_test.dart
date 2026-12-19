@@ -717,7 +717,7 @@ void main() {
       expect(find.textContaining('needs an API key'), findsOneWidget);
       expect(
         find.textContaining('That\'s an interesting question'),
-        findsOneWidget,
+        findsNothing,
       );
     });
 
@@ -1397,6 +1397,7 @@ void main() {
 
       await tester.pumpWidget(Container());
       await tester.pump();
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('can be created without localization context then removed',
@@ -1409,6 +1410,7 @@ void main() {
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -2079,7 +2081,7 @@ void main() {
   });
 
   group('QuickGuideScreen - fallback response is locale-independent', () {
-    Future<void> expectGeneralFallback(
+    Future<String> expectGeneralFallback(
         WidgetTester tester, String prompt) async {
       final llm = FakeLlmService()..shouldThrow = true;
       await tester.pumpWidget(buildTestApp(
@@ -2107,28 +2109,46 @@ void main() {
           findsNothing);
       expect(find.textContaining('I can help with questions'), findsNothing);
       expect(find.textContaining('happy to help with math'), findsNothing);
+      return tester
+          .widget<Text>(find.textContaining('That\'s an interesting question'))
+          .data!;
     }
 
     testWidgets('explicit intent gets the general fallback', (tester) async {
-      await expectGeneralFallback(tester, 'Explain photosynthesis');
+      expect(
+        await expectGeneralFallback(tester, 'Explain photosynthesis'),
+        "That's an interesting question! Let me help you understand it better.",
+      );
     });
 
     testWidgets('mention-only gets the general fallback', (tester) async {
-      await expectGeneralFallback(tester, 'The quiz in chapter 3 was hard');
+      expect(
+        await expectGeneralFallback(tester, 'The quiz in chapter 3 was hard'),
+        "That's an interesting question! Let me help you understand it better.",
+      );
     });
 
     testWidgets('negation gets the general fallback', (tester) async {
-      await expectGeneralFallback(
-          tester, "I don't need math help, just a summary");
+      expect(
+        await expectGeneralFallback(
+            tester, "I don't need math help, just a summary"),
+        "That's an interesting question! Let me help you understand it better.",
+      );
     });
 
     testWidgets('ambiguous prompt gets the general fallback', (tester) async {
-      await expectGeneralFallback(tester, 'Explain or quiz me?');
+      expect(
+        await expectGeneralFallback(tester, 'Explain or quiz me?'),
+        "That's an interesting question! Let me help you understand it better.",
+      );
     });
 
     testWidgets('Spanish prompt gets the same general fallback',
         (tester) async {
-      await expectGeneralFallback(tester, 'Explica la fotosíntesis');
+      expect(
+        await expectGeneralFallback(tester, 'Explica la fotosíntesis'),
+        "That's an interesting question! Let me help you understand it better.",
+      );
     });
   });
 

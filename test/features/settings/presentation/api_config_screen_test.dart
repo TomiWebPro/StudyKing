@@ -2411,7 +2411,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenAI').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
+      if (tester.any(find.text('OK'))) {
         await tester.tap(find.text('OK'));
         await tester.pumpAndSettle();
       }
@@ -2452,7 +2452,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenAI').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
+      if (tester.any(find.text('OK'))) {
         await tester.tap(find.text('OK'));
         await tester.pumpAndSettle();
       }
@@ -2465,7 +2465,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('OpenRouter').last);
       await tester.pumpAndSettle();
-      if (find.text('OK').evaluate().isNotEmpty) {
+      if (tester.any(find.text('OK'))) {
         await tester.tap(find.text('OK'));
         await tester.pumpAndSettle();
       }

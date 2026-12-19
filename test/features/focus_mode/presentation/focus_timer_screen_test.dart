@@ -2094,10 +2094,18 @@ void main() {
       expect(find.byType(Slider), findsOneWidget);
     });
 
-    testWidgets('hides slider on mobile width', (tester) async {
+    testWidgets('shows slider on mobile width and dragging changes duration',
+        (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
 
-      expect(find.byType(Slider), findsNothing);
+      final sliderFinder = find.byType(Slider);
+      expect(sliderFinder, findsOneWidget);
+
+      final before = tester.widget<Slider>(sliderFinder).value;
+      await tester.drag(sliderFinder, const Offset(80, 0));
+      await tester.pump();
+      final after = tester.widget<Slider>(sliderFinder).value;
+      expect(after, isNot(before));
     });
 
     testWidgets('displays stats from service with data', (tester) async {
