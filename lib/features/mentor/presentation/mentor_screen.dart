@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/features/mentor/presentation/widgets/lesson_duration_control.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -632,55 +633,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             children: [
               Text(l10n.scheduleTimeLabel(dateStr)),
               const SizedBox(height: 8),
-              MergeSemantics(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.scheduleDurationLabel(
-                        l10n.minutesValue(editableDuration),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.remove_circle_outline),
-                          tooltip: l10n.decreaseDuration,
-                          onPressed: editableDuration > 5
-                              ? () => setDialogState(
-                                    () => editableDuration = snapDuration(
-                                      editableDuration - 5,
-                                    ),
-                                  )
-                              : null,
-                        ),
-                        Expanded(
-                          child: Slider(
-                            value: editableDuration.toDouble(),
-                            min: 5,
-                            max: 180,
-                            divisions: 35,
-                            label: l10n.minutesValue(editableDuration),
-                            onChanged: (v) => setDialogState(
-                              () => editableDuration = snapDuration(v.round()),
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.add_circle_outline),
-                          tooltip: l10n.increaseDuration,
-                          onPressed: editableDuration < 180
-                              ? () => setDialogState(
-                                    () => editableDuration = snapDuration(
-                                      editableDuration + 5,
-                                    ),
-                                  )
-                              : null,
-                        ),
-                      ],
-                    ),
-                  ],
+              LessonDurationControl(
+                minutes: editableDuration,
+                onChanged: (value) => setDialogState(
+                  () => editableDuration = snapDuration(value),
                 ),
               ),
               const SizedBox(height: 8),
