@@ -208,6 +208,9 @@ class LlmResponseCache with InitGate {
     'teaching_image_analysis': CacheConfig.tutorCacheTtl,
     'teaching_explanation': CacheConfig.tutorCacheTtl,
     'tutor_quick_guide': CacheConfig.tutorCacheTtl,
+    // Structured intent decision for a tutor turn (#2792); context-dependent
+    // like the tutor replies it drives.
+    'conversation_intent': CacheConfig.tutorCacheTtl,
     // Answer evaluation is stable per question and answer.
     'evaluation': CacheConfig.evaluationCacheTtl,
     'teaching_evaluation': CacheConfig.evaluationCacheTtl,
