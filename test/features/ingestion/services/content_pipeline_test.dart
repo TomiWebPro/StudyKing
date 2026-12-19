@@ -1713,6 +1713,59 @@ void main() {
       expect(stored.processingStatus, isNot(ProcessingStatus.completed.name));
     });
 
+    test('keep-old links new and existing questions once (#3572)',
+        () async {
+      final questionRepo = RecordingQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.reprocessSource(
+        Source(
+          id: 'existing',
+          title: 'T',
+          type: SourceType.pdf,
+          studentId: 's1',
+          subjectId: 'sub1',
+          extractedText: 'some content',
+          generatedQuestionIds: ['q-old-1', 'q-old-1'],
+          createdAt: DateTime(2024),
+        ),
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+        keepOldQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(questionRepo.deletedKeys, isEmpty);
+      final ids = sourceRepo.getStored('existing')!.generatedQuestionIds;
+      expect(ids, hasLength(3));
+      expect(ids.toSet(), hasLength(3));
+      expect(ids.last, 'q-old-1');
+      expect(result.data!.generatedQuestionIds, ids);
+    });
+
     test('deletes stale questions only after successful regeneration',
         () async {
       final questionRepo = RecordingQuestionRepository();
