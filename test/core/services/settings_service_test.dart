@@ -259,6 +259,46 @@ void main() {
       });
     });
 
+    group('lesson reminder gate (#314)', () {
+      test('reads the persisted settings record', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', {
+          'studyRemindersEnabled': true,
+          'lessonNotificationsEnabled': false,
+        });
+        expect(SettingsService.getLessonRemindersEnabled(), isFalse);
+
+        await box.put('settings', {
+          'studyRemindersEnabled': false,
+          'lessonNotificationsEnabled': true,
+        });
+        expect(SettingsService.getLessonRemindersEnabled(), isFalse,
+            reason: 'the master switch also gates the lesson channel');
+
+        await box.put('settings', {
+          'studyRemindersEnabled': true,
+          'lessonNotificationsEnabled': true,
+        });
+        expect(SettingsService.getLessonRemindersEnabled(), isTrue);
+        await box.deleteFromDisk();
+      });
+
+      test('legacy top-level keys are honoured before migration', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', <String, dynamic>{});
+        await box.put('lessonNotificationsEnabled', false);
+        expect(SettingsService.getLessonRemindersEnabled(), isFalse);
+        await box.deleteFromDisk();
+      });
+
+      test('unreadable values default to enabled', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', {'lessonNotificationsEnabled': 'nope'});
+        expect(SettingsService.getLessonRemindersEnabled(), isTrue);
+        await box.deleteFromDisk();
+      });
+    });
+
     group('dailyCapMinutes parsing (#1758)', () {
       test('double 60.0 parses to 60 instead of disabling the cap', () async {
         final box = await Hive.openBox(HiveBoxNames.settings);

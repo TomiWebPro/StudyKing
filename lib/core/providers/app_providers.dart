@@ -69,6 +69,10 @@ final engagementPlannerServiceProvider = Provider<PlannerService>((ref) {
     masteryService: ref.watch(masteryGraphServiceProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
+    // The startup/resume lesson-reminder reconcile is a no-op without a
+    // NotificationService, which silently left stale lesson alarms armed
+    // (#314).
+    notificationService: ref.watch(notificationServiceProvider),
   );
 });
 

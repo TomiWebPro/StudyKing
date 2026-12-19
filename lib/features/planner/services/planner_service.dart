@@ -92,6 +92,12 @@ class PlannerService {
   /// exercise cap enforcement without opening the settings Hive box; in
   /// production it reads the student's configured cap via [SettingsService].
   final int Function() _dailyCapMinutesProvider;
+
+  /// Effective lesson-reminder switch: the master notification toggle AND
+  /// the lesson channel toggle (#314). Injectable so tests can exercise the
+  /// notifications-off path without a Hive settings box; in production it
+  /// reads the persisted settings record via [SettingsService].
+  final bool Function() _lessonRemindersEnabledProvider;
   ActionExecutor? _actionExecutor;
 
   /// Action ids with an accept call currently in flight on this
@@ -127,9 +133,12 @@ class PlannerService {
     Clock? clock,
     NotificationService? notificationService,
     int Function()? dailyCapMinutesProvider,
+    bool Function()? lessonRemindersEnabledProvider,
   })  : _localeName = localeName,
         _dailyCapMinutesProvider =
             dailyCapMinutesProvider ?? SettingsService.getDailyCapMinutes,
+        _lessonRemindersEnabledProvider = lessonRemindersEnabledProvider ??
+            SettingsService.getLessonRemindersEnabled,
         _notificationService = notificationService,
         planRepo = planRepo ?? PlanRepository(),
         masteryService = masteryService ?? MasteryGraphService(),
@@ -163,6 +172,21 @@ class PlannerService {
     } catch (e) {
       _logger.w('Failed to resolve daily cap minutes; treating cap as disabled', e);
       return 0;
+    }
+  }
+
+  /// Whether lesson reminders may be armed (#314). Fail-open: a broken
+  /// settings source is treated as enabled, which the NotificationService
+  /// delivery gate may still suppress.
+  bool _lessonRemindersEnabled() {
+    try {
+      return _lessonRemindersEnabledProvider();
+    } catch (e) {
+      _logger.w(
+        'Failed to resolve the lesson reminder setting; treating it as enabled',
+        e,
+      );
+      return true;
     }
   }
 
@@ -1291,6 +1315,12 @@ class PlannerService {
   Future<Result<bool>> _armLessonReminder(Session session) async {
     final ns = _notificationService;
     if (ns == null) return Result.success(false);
+    if (!_lessonRemindersEnabled()) {
+      // #314: the lesson channel (or the master switch) is off. Never arm an
+      // OS alarm the user disabled; reconcileLessonReminders cancels any
+      // stale one instead.
+      return Result.success(false);
+    }
     if (!session.startTime.isAfter(DateTime.now())) return Result.success(false);
     final result = await ns.scheduleLessonReminder(
       sessionId: session.id,
@@ -1364,30 +1394,86 @@ class PlannerService {
     return Result.success(true);
   }
 
-  /// Reconciles persisted `reminderScheduled` flags with the alarms the OS
-  /// actually still holds (#476).
+  /// Persists [reminderScheduled] on the stored row for [lessonId],
+  /// re-reading it first so a concurrent lesson-prep link
+  /// (`lessonIds`/`lessonReady`) is not clobbered by a stale snapshot
+  /// (#1578). Returns false (logged) when the row cannot be read or saved.
+  Future<bool> _persistReminderFlag(
+    String lessonId,
+    bool reminderScheduled,
+  ) async {
+    final currentResult = await sessionRepo.get(lessonId);
+    if (currentResult.isFailure) {
+      _logger.w(
+        'Failed to re-read session $lessonId before persisting its reminder '
+        'flag',
+        currentResult.error,
+      );
+      return false;
+    }
+    final current = currentResult.data;
+    if (current == null) {
+      _logger.w(
+        'Session $lessonId disappeared before its reminder flag could be '
+        'persisted',
+      );
+      return false;
+    }
+    if (current.reminderScheduled == reminderScheduled) return true;
+    final updated = current.copyWith(reminderScheduled: reminderScheduled);
+    final saveResult = await sessionRepo.save(updated.id, updated);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to persist reminderScheduled=$reminderScheduled for '
+        '$lessonId',
+        saveResult.error,
+      );
+      return false;
+    }
+    return true;
+  }
+
+  /// Reconciles lesson OS alarms and their persisted `reminderScheduled`
+  /// flags with the OS pending set and the effective notification setting
+  /// (#314, #476).
   ///
-  /// The flag is written on a successful arm and otherwise only cleared by a
-  /// reschedule or a completed/cancelled lesson, so an OS-side loss
-  /// (force-stop, reboot, revoked permission, iOS's 64-pending cap) leaves it
-  /// true forever and the foreground engagement timer skips the lesson. Any
-  /// flag whose OS alarm is gone is cleared here so the foreground fallback
-  /// can remind again; a lesson that was re-armed keeps its flag.
+  /// - Notifications off: every lesson still carrying an armed alarm is
+  ///   cancelled and its flag cleared, so switching the toggle off takes
+  ///   effect immediately instead of leaving OS alarms that still fire.
+  /// - Notifications on: a flag whose OS alarm is gone is cleared so the
+  ///   foreground fallback can remind again (#476); an OS alarm whose flag is
+  ///   missing gets the flag persisted so the foreground timer does not
+  ///   double-fire; an upcoming lesson with neither is armed again, so
+  ///   switching the toggle back on restores reminders for lessons booked
+  ///   while it was off.
   ///
-  /// Returns the number of cleared flags.
+  /// Returns the number of lesson reminders changed (armed, cancelled or
+  /// flag repaired).
   Future<Result<int>> reconcileLessonReminders() async {
     final ns = _notificationService;
     if (ns == null) return Result.success(0);
     try {
+      final enabled = _lessonRemindersEnabled();
+      Set<int> pending = const {};
       final pendingResult = await ns.pendingNotificationIds();
       if (pendingResult.isFailure) {
+        if (enabled) {
+          _logger.w(
+            'Failed to read pending notifications for lesson reminder reconciliation',
+            pendingResult.error,
+          );
+          return Result.failure(pendingResult.error);
+        }
+        // Cancelling by flag is still safe with an unreadable pending set:
+        // never leave disabled alarms armed because of a read failure.
         _logger.w(
-          'Failed to read pending notifications for lesson reminder reconciliation',
+          'Failed to read pending notifications while cancelling lesson '
+          'reminders; cancelling flagged lessons only',
           pendingResult.error,
         );
-        return Result.failure(pendingResult.error);
+      } else {
+        pending = pendingResult.data!;
       }
-      final pending = pendingResult.data!;
       final lessonsResult = await getScheduledLessons();
       if (lessonsResult.isFailure) {
         _logger.w(
@@ -1396,24 +1482,53 @@ class PlannerService {
         );
         return Result.failure(lessonsResult.error);
       }
-      var cleared = 0;
+      var changed = 0;
       for (final lesson in lessonsResult.data ?? const <Session>[]) {
-        if (!lesson.reminderScheduled) continue;
-        if (pending.contains(NotificationService.lessonNotificationId(lesson.id))) {
+        final notificationId =
+            NotificationService.lessonNotificationId(lesson.id);
+        final osArmed = pending.contains(notificationId);
+        if (!enabled) {
+          if (!lesson.reminderScheduled && !osArmed) continue;
+          final cancelResult = await ns.cancelLessonReminder(lesson.id);
+          if (cancelResult.isFailure) {
+            _logger.w(
+              'Failed to cancel lesson reminder for ${lesson.id} while '
+              'notifications are off',
+              cancelResult.error,
+            );
+            continue;
+          }
+          if (lesson.reminderScheduled) {
+            if (!await _persistReminderFlag(lesson.id, false)) continue;
+          }
+          changed++;
           continue;
         }
-        final updated = lesson.copyWith(reminderScheduled: false);
-        final saveResult = await sessionRepo.save(updated.id, updated);
-        if (saveResult.isFailure) {
+        if (lesson.reminderScheduled) {
+          if (osArmed) continue;
+          if (!await _persistReminderFlag(lesson.id, false)) continue;
+          changed++;
+          continue;
+        }
+        if (osArmed) {
+          // The OS alarm exists but its flag was lost (e.g. a failed flag
+          // write): persist it so the foreground timer does not double-fire.
+          if (!await _persistReminderFlag(lesson.id, true)) continue;
+          changed++;
+          continue;
+        }
+        final armResult = await _armLessonReminder(lesson);
+        if (armResult.isFailure) {
           _logger.w(
-            'Failed to clear stale reminderScheduled for ${lesson.id}',
-            saveResult.error,
+            'Failed to arm lesson reminder for ${lesson.id} during '
+            'reconciliation',
+            armResult.error,
           );
           continue;
         }
-        cleared++;
+        if (armResult.data == true) changed++;
       }
-      return Result.success(cleared);
+      return Result.success(changed);
     } catch (e) {
       _logger.w('Failed to reconcile lesson reminders', e);
       return Result.failure(e.toString());
