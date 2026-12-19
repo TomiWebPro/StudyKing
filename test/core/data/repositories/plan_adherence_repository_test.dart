@@ -271,23 +271,6 @@ void main() {
       test('returns 0.0 when no records', () async {
         expect((await repository.getAverageAdherence('none')).data, 0.0);
       });
-
-      test('weights each calendar day once, not each session', () async {
-        final dayA = DateTime(2024, 6, 1);
-        final dayB = DateTime(2024, 6, 2);
-        await repository.create(createTestAdherence(
-            id: 'a1', studentId: 's1', date: dayA, adherenceScore: 0.9));
-        await repository.create(createTestAdherence(
-            id: 'b1', studentId: 's1', date: dayB, adherenceScore: 0.2));
-        await repository.create(createTestAdherence(
-            id: 'b2', studentId: 's1', date: dayB, adherenceScore: 0.2));
-        await repository.create(createTestAdherence(
-            id: 'b3', studentId: 's1', date: dayB, adherenceScore: 0.2));
-
-        // Raw-row mean would be 0.375; the canonical day mean is 0.55.
-        expect((await repository.getAverageAdherence('s1')).data,
-            closeTo(0.55, 0.001));
-      });
     });
 
     group('getConsecutiveLowAdherenceDays', () {
@@ -670,6 +653,24 @@ void main() {
       await repository.create(createTestAdherence(id: 'avg2', studentId: 's1', adherenceScore: 0.6));
       final avg = await repository.getAverageAdherence('s1');
       expect(avg.data, closeTo(0.7, 0.001));
+    });
+
+    test('getAverageAdherence weights each calendar day once, not each '
+        'session', () async {
+      // Regression for #521: a day with three sessions must not outweigh a
+      // day with one. Raw-row mean would be 0.375; the canonical day mean is
+      // (0.9 + 0.2) / 2 = 0.55. This runs against the real Hive-backed
+      // repository so it fails on the pre-fix aggregation.
+      final dayA = DateTime(2024, 6, 1);
+      final dayB = DateTime(2024, 6, 2);
+      await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', date: dayA, adherenceScore: 0.9));
+      for (final id in ['b1', 'b2', 'b3']) {
+        await repository.create(createTestAdherence(
+            id: id, studentId: 's1', date: dayB, adherenceScore: 0.2));
+      }
+      final avg = await repository.getAverageAdherence('s1');
+      expect(avg.data, closeTo(0.55, 0.001));
     });
 
     test('getConsecutiveLowAdherenceDays counts correctly', () async {
