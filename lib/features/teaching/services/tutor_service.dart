@@ -60,6 +60,11 @@ class TutorService {
   final MasteryGraphService _masteryService;
   final SpacedRepetitionService _spacedRepetitionService;
   final String _modelId;
+
+  /// Model for the per-turn conversation-intent call (#3471). Cheap
+  /// structured judgement, so it runs on the classification model instead of
+  /// the tutor model; null keeps the tutor model (tests/offline).
+  final String? _intentModelId;
   final PlanAdherenceOrchestrator _planOrchestrator;
   final ExerciseEvaluator _exerciseEvaluator;
   final Clock _clock;
@@ -113,6 +118,7 @@ class TutorService {
     required MasteryGraphService masteryService,
     required SpacedRepetitionService spacedRepetitionService,
     required String modelId,
+    String? intentModelId,
     required ExerciseEvaluator exerciseEvaluator,
     required ConversationRepository conversationRepository,
     LessonRepository? lessonRepository,
@@ -138,6 +144,7 @@ class TutorService {
         _masteryService = masteryService,
         _spacedRepetitionService = spacedRepetitionService,
         _modelId = modelId,
+        _intentModelId = intentModelId,
         _exerciseEvaluator = exerciseEvaluator,
         _conversationRepository = conversationRepository,
         _lessonRepository = lessonRepository ?? LessonRepository(),
@@ -342,6 +349,7 @@ class TutorService {
     final manager = ConversationManager(
       llmService: _llmService,
       modelId: _modelId,
+      intentModelId: _intentModelId,
       sessionId: sessionId,
       studentId: studentId,
       topicTitle: topicTitle,

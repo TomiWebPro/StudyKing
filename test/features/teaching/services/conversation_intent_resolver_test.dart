@@ -12,6 +12,7 @@ class ScriptedLlmService extends LlmService {
   String? capturedMessage;
   String? capturedSystemPrompt;
   String? capturedFeature;
+  String? capturedModelId;
 
   ScriptedLlmService(
     this._responses, {
@@ -36,6 +37,7 @@ class ScriptedLlmService extends LlmService {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
     capturedFeature = feature;
+    capturedModelId = modelId;
     if (callCount >= _responses.length) {
       return Result.failure('No scripted response left');
     }
@@ -112,12 +114,15 @@ void main() {
       expect(result.data!.intents, hasLength(1));
     });
 
-    test('an intent for the other speaker is rejected', () async {
+    test('poses_exercise is rejected when no tutor reply is in context',
+        () async {
       final llm = ScriptedLlmService([
         Result.success('{"intents":["poses_exercise"]}'),
       ]);
       final result = await classifyStudent(llm, 'is this an exercise?');
       expect(result.data!.intents, isEmpty);
+      expect(llm.capturedMessage,
+          isNot(contains('Previous tutor reply')));
     });
 
     test('fenced JSON is still parsed', () async {
@@ -193,43 +198,37 @@ void main() {
       expect(llm.capturedMessage, contains('Solve: what is 2 + 2?'));
       expect(llm.capturedMessage, contains('es'));
     });
-  });
 
-  group('LlmConversationIntentResolver.classifyTutorReply', () {
-    test('a posed exercise is detected', () async {
+    test('the previous tutor reply is judged in the same call (#3471)',
+        () async {
       final llm = ScriptedLlmService([
         Result.success('{"intents":["poses_exercise"]}'),
       ]);
-      final result = await resolverFor(llm).classifyTutorReply(
-        reply: 'Try this: solve 2x + 3 = 7',
+      final result = await resolverFor(llm).classifyStudentMessage(
+        message: 'the answer is 4',
+        phase: ConversationPhase.teaching,
+        previousTutorReply: 'Try this: solve 2x + 3 = 7',
       );
       expect(result.isSuccess, isTrue);
-      expect(
-        result.data!.has(ConversationIntent.posesExercise),
-        isTrue,
-      );
+      expect(result.data!.has(ConversationIntent.posesExercise), isTrue);
+      expect(llm.capturedMessage, contains('Try this: solve 2x + 3 = 7'));
+      // One call carries both judgements; the feature stays attributable.
+      expect(llm.callCount, equals(1));
       expect(llm.capturedFeature, equals('conversation_intent'));
     });
 
-    test('a rhetorical practice mention is not a posed exercise', () async {
+    test('the configured model id is used for the decision call', () async {
       final llm = ScriptedLlmService([
         Result.success('{"intents":[]}'),
       ]);
-      final result = await resolverFor(llm).classifyTutorReply(
-        reply: 'Practice makes perfect, does that make sense?',
+      await LlmConversationIntentResolver(
+        llmService: llm,
+        modelId: 'classification-model',
+      ).classifyStudentMessage(
+        message: 'hello',
+        phase: ConversationPhase.teaching,
       );
-      expect(result.data!.has(ConversationIntent.posesExercise), isFalse);
-      expect(result.data!.isNoMatch, isTrue);
-    });
-
-    test('a student-only intent in the reply is rejected', () async {
-      final llm = ScriptedLlmService([
-        Result.success('{"intents":["confusion"]}'),
-      ]);
-      final result = await resolverFor(llm).classifyTutorReply(
-        reply: 'Fractions are parts of a whole.',
-      );
-      expect(result.data!.intents, isEmpty);
+      expect(llm.capturedModelId, equals('classification-model'));
     });
   });
 

@@ -220,6 +220,13 @@ class ConversationManager {
   }
 
   bool _pendingExerciseQuestionCapture = false;
+
+  /// The last assistant reply that still needs the "does it pose an
+  /// exercise?" judgement. It is folded into the next student-intent call
+  /// (#3471) so one LLM decision covers both, instead of a second call per
+  /// turn. Cleared when consumed or when the reply was captured directly.
+  String? _previousTutorReply;
+
   String localeName;
   int totalTokensUsed = 0;
 
@@ -254,6 +261,7 @@ class ConversationManager {
     this.learningPreferences,
     AgentLoop? agentLoop,
     ConversationIntentResolver? intentResolver,
+    String? intentModelId,
   })  : _llmService = llmService,
         _modelId = modelId,
         _persistenceRepo = persistenceRepo,
@@ -266,7 +274,10 @@ class ConversationManager {
         _intentResolver = intentResolver ??
             LlmConversationIntentResolver(
               llmService: llmService,
-              modelId: modelId,
+              // Intent classification is cheap structured judgement, not
+              // tutoring: it runs on the classification model (#3471) so a
+              // tutor turn does not spend a full tutor-model call on it.
+              modelId: intentModelId ?? modelId,
             ),
         sessionStartTime = (clock ?? SystemClock()).now(),
         _availableSyllabi = availableSyllabi,
@@ -313,6 +324,9 @@ class ConversationManager {
 
   Future<void> initialize() async {
     phase = ConversationPhase.greeting;
+    // A manager reused for a fresh lesson must not judge the old lesson's
+    // last reply (#3471).
+    _previousTutorReply = null;
     await _loadPersistedMessages();
   }
 
@@ -422,10 +436,6 @@ class ConversationManager {
       return;
     }
 
-    // Captured before any evaluation below mutates [phase] (#862): a turn
-    // that STARTED in the exercise phase is an exercise ANSWER, so keyword
-    // detection must not run on its text afterwards.
-    final beganInExercisePhase = phase == ConversationPhase.exercise;
     // Phase this turn started from. Restored when a stopped/failed exercise
     // REQUEST never captured its question (#1446), so the tutor does not stay
     // in the exercise phase and grade the next chat message as an answer.
@@ -434,11 +444,20 @@ class ConversationManager {
     { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
     // One structured LLM decision for the whole turn: which intents the
-    // student's message expresses. Never substring matching over the text
-    // (AGENTS.md binding rule; architect marker
-    // keyword-intent-conversation-phase). A failed/unavailable decision is
-    // no-match: the message flows on untouched and nothing is guessed.
+    // student's message expresses AND whether the previous tutor reply posed
+    // an exercise (#3471, folded so a turn makes one intent call, not two).
+    // Never substring matching over the text (AGENTS.md binding rule;
+    // architect marker keyword-intent-conversation-phase). A failed or
+    // unavailable decision is no-match: the message flows on untouched and
+    // nothing is guessed.
     final studentIntent = await _classifyStudentMessage(content);
+    // Applied before the phase branches so this message is graded as the
+    // answer when the previous reply posed the exercise.
+    _applyPreviousReplyIntents(studentIntent);
+    // Captured before any evaluation below mutates [phase] (#862): a turn
+    // that STARTED in the exercise phase is an exercise ANSWER, so exercise-
+    // request detection must not run on its text afterwards.
+    final beganInExercisePhase = phase == ConversationPhase.exercise;
     final isUnderstandingSignal =
         studentIntent.has(ConversationIntent.continueConversation);
     final isConfusionSignal =
@@ -640,20 +659,14 @@ class ConversationManager {
     if (_pendingExerciseQuestionCapture) {
       _lastExerciseQuestion = assistantContent;
       _pendingExerciseQuestionCapture = false;
-    } else if (phase != ConversationPhase.closing &&
-        await _assistantReplyPosesExercise(assistantContent)) {
-      // #1007: the tutor posed an exercise inline during a normal lesson
-      // turn (the student never typed an exercise keyword). Enter the
-      // exercise phase and capture the reply as the pending question so
-      // the student's next message is graded against it — otherwise
-      // exerciseCount/mastery never move in the normal lesson flow.
-      _logTransition(
-        phase,
-        ConversationPhase.exercise,
-        'tutor-posed inline exercise detected in assistant reply',
-      );
-      phase = ConversationPhase.exercise;
-      _lastExerciseQuestion = assistantContent;
+    } else if (phase != ConversationPhase.closing) {
+      // #1007: the tutor may have posed an exercise inline during a normal
+      // lesson turn (the student never typed an exercise keyword). The
+      // judgement is made BY THE NEXT TURN's single intent call (#3471)
+      // instead of a second LLM call here; [_applyPreviousReplyIntents] then
+      // enters the exercise phase and captures this reply as the pending
+      // question, so the student's next message is graded against it.
+      _previousTutorReply = assistantContent;
     }
 
     if (enableVoiceOutput) {
@@ -682,6 +695,15 @@ class ConversationManager {
     if (phase == ConversationPhase.greeting) {
       _logTransition(phase, ConversationPhase.teaching, 'image submitted during greeting');
       phase = ConversationPhase.teaching;
+    }
+
+    // A previous text reply may have posed an exercise; judge it with the
+    // same single folded intent call before the image turn, so an image
+    // submitted as the answer still reaches mastery/SM-2 (#2099, #3471).
+    if (_previousTutorReply != null) {
+      _applyPreviousReplyIntents(
+        await _classifyStudentMessage('[Image submitted for analysis]'),
+      );
     }
 
     final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
@@ -1083,6 +1105,7 @@ class ConversationManager {
         phase: phase,
         pendingExerciseQuestion:
             _lastExerciseQuestion.isEmpty ? null : _lastExerciseQuestion,
+        previousTutorReply: _previousTutorReply,
         localeName: localeName,
       );
       if (result.isFailure) {
@@ -1099,26 +1122,28 @@ class ConversationManager {
     }
   }
 
-  /// Classifies the tutor's latest reply through the structured LLM decision
-  /// ([_intentResolver]); a failure means "does not pose an exercise".
-  Future<ConversationIntentDecision> _classifyTutorReply(String reply) async {
-    try {
-      final result = await _intentResolver.classifyTutorReply(
-        reply: reply,
-        localeName: localeName,
-      );
-      if (result.isFailure) {
-        _logger.w(
-          'Tutor reply intent resolution failed; treating reply as not posing '
-          'an exercise: ${result.error}',
-        );
-        return ConversationIntentDecision.none;
-      }
-      return result.data ?? ConversationIntentDecision.none;
-    } catch (e, st) {
-      _logger.w('Tutor reply intent resolution threw', e, st);
-      return ConversationIntentDecision.none;
-    }
+  /// Applies the tutor-reply half of the folded intent decision (#3471).
+  ///
+  /// The single student-intent call also judges whether the previous tutor
+  /// reply posed an exercise. When it did, this turn's message is an answer:
+  /// enter the exercise phase and capture that reply as the pending question
+  /// before the phase branches evaluate the message. The stored reply is
+  /// consumed exactly once, whether or not it posed an exercise.
+  void _applyPreviousReplyIntents(ConversationIntentDecision decision) {
+    final previousReply = _previousTutorReply;
+    _previousTutorReply = null;
+    if (previousReply == null || previousReply.trim().isEmpty) return;
+    if (!decision.has(ConversationIntent.posesExercise)) return;
+    // The phase can enter closing between turns (minute timer); a wrap-up
+    // turn must never be flipped back into an exercise answer.
+    if (phase == ConversationPhase.closing) return;
+    _logTransition(
+      phase,
+      ConversationPhase.exercise,
+      'tutor-posed inline exercise detected in assistant reply',
+    );
+    phase = ConversationPhase.exercise;
+    _lastExerciseQuestion = previousReply;
   }
 
   void _detectExerciseRequest(ConversationIntentDecision decision) {
@@ -1131,19 +1156,6 @@ class ConversationManager {
       phase = ConversationPhase.exercise;
       _pendingExerciseQuestionCapture = true;
     }
-  }
-
-  /// Whether an assistant reply actually poses an exercise to the student
-  /// (#1007), decided by the LLM tool call: a reply that merely mentions
-  /// practice is not a posed exercise. Detected on the assistant message
-  /// because the tutor prompt asks the model to run planned exercises inline
-  /// during teaching, so in a normal lesson the exercise is posed while the
-  /// phase is teaching/feedback and the student's next answer would otherwise
-  /// never be evaluated.
-  Future<bool> _assistantReplyPosesExercise(String assistantContent) async {
-    if (assistantContent.trim().isEmpty) return false;
-    final decision = await _classifyTutorReply(assistantContent);
-    return decision.has(ConversationIntent.posesExercise);
   }
 
   /// Tracks free-text confusion signals expressed during a teaching/feedback
