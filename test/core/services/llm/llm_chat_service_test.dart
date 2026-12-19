@@ -216,6 +216,29 @@ void main() {
     await tasksBox.clear();
   });
 
+  group('LlmProvider capability', () {
+    test('Ollama is keyless and needs no API key', () {
+      expect(LlmConfiguration.isKeylessProvider(LlmProvider.ollama), isTrue);
+      expect(LlmConfiguration.requiresApiKeyFor(LlmProvider.ollama), isFalse);
+      const config = LlmConfiguration(provider: LlmProvider.ollama);
+      expect(config.requiresApiKey, isFalse);
+      expect(config.canUseProvider, isTrue);
+    });
+
+    test('remote providers require an API key', () {
+      for (final provider in [
+        LlmProvider.openRouter,
+        LlmProvider.openAI,
+        LlmProvider.custom,
+      ]) {
+        expect(LlmConfiguration.isKeylessProvider(provider), isFalse,
+            reason: '$provider');
+        expect(LlmConfiguration.requiresApiKeyFor(provider), isTrue,
+            reason: '$provider');
+      }
+    });
+  });
+
   group('LlmConfiguration', () {
     test('creates with required fields', () {
       const config = LlmConfiguration(
@@ -271,6 +294,44 @@ void main() {
   });
 
   group('LlmService', () {
+    test('retrying evaluation requests a fresh verdict', () async {
+      final client = _FakeHttpClient();
+      final cache = LlmResponseCache();
+      await cache.init();
+      final service = LlmService(
+        config: const LlmConfiguration(provider: LlmProvider.openRouter, apiKey: 'test'),
+        httpClient: client,
+        cache: cache,
+      );
+      addTearDown(service.dispose);
+      for (var i = 0; i < 2; i++) {
+        final result = await service.chat(message: 'grade me', feature: 'evaluation', modelId: 'grader');
+        expect(result.isSuccess, isTrue);
+      }
+      expect(client.callCount, 2);
+    });
+
+    test('native media requests carry the actual audio and video bytes', () async {
+      final client = _FakeHttpClient();
+      final service = LlmService(
+        config: const LlmConfiguration(provider: LlmProvider.openRouter, apiKey: 'test'),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+      for (final format in ['wav', 'mp4']) {
+        final result = await service.transcribeMedia(modelId: 'media', format: format, bytes: [1,2,3]);
+        expect(result.isSuccess, isTrue);
+        final body = jsonDecode(client.lastBody!);
+        final parts = body['messages'].last['content'];
+        expect(parts.first['text'], isNot(contains('AQID')));
+        if (format == 'wav') {
+          expect(parts.last['input_audio'], {'format':'wav', 'data':'AQID'});
+        } else {
+          expect(parts.last['video_url']['url'], 'data:video/mp4;base64,AQID');
+        }
+      }
+    });
+
     test('defaultSystemPrompt is defined', () {
       expect(LlmService.defaultSystemPromptForLocale('en'), isNotEmpty);
     });
@@ -2673,6 +2734,15 @@ void main() {
           apiKey: 'key',
         );
         expect(config.hasBackup, isFalse);
+      });
+
+      test('returns true for a keyless local backup provider', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.ollama,
+        );
+        expect(config.hasBackup, isTrue);
       });
 
       test('returns false when backupApiKey is empty', () {
