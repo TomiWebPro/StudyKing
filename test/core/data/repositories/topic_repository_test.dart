@@ -868,13 +868,22 @@ void main() {
       // strict policy — init fails and the existing handle is kept.
       await repository.box.close();
       await Hive.openBox(HiveBoxNames.topics);
-      final result = await repository.init();
+      try {
+        final result = await repository.init();
 
-      expect(result.isSuccess, isFalse);
-      expect(
-        logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.topics)),
-        isNotEmpty,
-      );
+        expect(result.isFailure, isTrue);
+        expect(
+          logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.topics)),
+          isNotEmpty,
+        );
+      } finally {
+        if (Hive.isBoxOpen(HiveBoxNames.topics)) {
+          await Hive.box(HiveBoxNames.topics).close();
+        }
+        await Hive.deleteBoxFromDisk(HiveBoxNames.topics);
+        // Reopen a fresh typed box so the shared tearDown can close it.
+        await repository.init();
+      }
     });
 
     test('getAll returns empty after init', () async {

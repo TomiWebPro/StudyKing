@@ -542,8 +542,9 @@ class _FakeFailingLTM extends LongTermMemory {
   _FakeFailingLTM({this.failInit = false, this.failBuild = false});
 
   @override
-  Future<void> init() async {
-    if (failInit) throw Exception('Simulated LTM init failure');
+  Future<Result<void>> init() async {
+    if (failInit) return Result.failure('Simulated LTM init failure');
+    return Result.success(null);
   }
 
   @override
@@ -570,7 +571,7 @@ class _FakeFailingLTM extends LongTermMemory {
 
 class _FakeThrowingInitLTM extends LongTermMemory {
   @override
-  Future<void> init() async => throw Exception('Simulated LTM init failure');
+  Future<Result<void>> init() async => throw Exception('Simulated LTM init failure');
 
   @override
   Future<String> buildMemoryContext(String studentId) async => throw Exception('should not be reached');
@@ -602,6 +603,7 @@ class _FakeStreamingAgent extends LlmAgent {
   final List<String> capturedSystemPrompts = [];
   final List<List<Map<String, String>>> capturedHistories = [];
   int chatStreamCallCount = 0;
+  int initMemoryCalls = 0;
 
   _FakeStreamingAgent(
     List<String> chunks, {
@@ -621,6 +623,11 @@ class _FakeStreamingAgent extends LlmAgent {
           idleExecutor: IdleExecutor(),
           studentId: 'test-student',
         );
+
+  @override
+  Future<void> initMemory() async {
+    initMemoryCalls++;
+  }
 
   @override
   Stream<String> chatStream({
@@ -1378,6 +1385,28 @@ void main() {
         expect(result.isSuccess, isTrue);
         final history = service.memory.getHistory();
         expect(history, isEmpty);
+      });
+
+      test('initializes the agent memory store (#2436)', () async {
+        final agent = _FakeStreamingAgent(const []);
+        final service = createMentorService(agent: agent);
+
+        final result = await service.initialize();
+
+        expect(result.isSuccess, isTrue);
+        expect(agent.initMemoryCalls, 1,
+            reason: 'initMemory must be awaited in production, not left to tests');
+      });
+
+      test('keeps initializing when LongTermMemory init fails (#1832)',
+          () async {
+        final failingLtm = _FakeFailingLTM(failInit: true);
+        final service = createMentorService(longTermMemory: failingLtm);
+
+        final result = await service.initialize();
+
+        expect(result.isSuccess, isTrue,
+            reason: 'an LTM box-open failure is logged, not fatal to startup');
       });
     });
 
