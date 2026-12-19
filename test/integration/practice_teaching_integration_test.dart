@@ -157,7 +157,9 @@ void main() {
         userAnswer: '10',
       ));
 
-      // q3 has a correct answer followed by incorrect — should NOT appear
+      // q3 has a correct answer followed by incorrect: the newer mistake must
+      // stay pending (#450), only a correct attempt newer than the latest
+      // wrong attempt clears it.
       attemptRepo.addAttempt(StudentAttempt(
         id: 'a3_correct',
         studentId: studentId,
@@ -195,13 +197,14 @@ void main() {
       );
 
       // q1 and q2 should be pending mistakes (last attempt incorrect,
-      // no prior correct attempt). q3 should NOT be pending (had correct).
-      expect(pendingMistakes.data!.length, 2);
+      // no prior correct attempt). q3 should also be pending (#450): its
+      // correct attempt is older than its latest wrong attempt.
+      expect(pendingMistakes.data!.length, 3);
       final mistakeQuestionIds =
           pendingMistakes.data!.map((m) => m.question.id).toSet();
       expect(mistakeQuestionIds, contains('q1'));
       expect(mistakeQuestionIds, contains('q2'));
-      expect(mistakeQuestionIds, isNot(contains('q3')));
+      expect(mistakeQuestionIds, contains('q3'));
 
       // Verify mistake details
       for (final mistake in pendingMistakes.data!) {
@@ -211,9 +214,9 @@ void main() {
 
       // Extract re-teach questions
       final redoQuestions = mistakeService.extractRedoQuestions(pendingMistakes.data!);
-      expect(redoQuestions.length, 2);
+      expect(redoQuestions.length, 3);
       expect(redoQuestions.map((q) => q.id).toSet(),
-          equals({'q1', 'q2'}));
+          equals({'q1', 'q2', 'q3'}));
 
       container.dispose();
     });

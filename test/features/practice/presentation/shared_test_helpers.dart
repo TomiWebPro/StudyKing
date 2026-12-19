@@ -1,3 +1,4 @@
+import '../../../helpers/model_grader.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,6 +32,7 @@ import 'package:studyking/core/providers/service_providers.dart' show studentIdS
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/features/settings/data/models/settings_box.dart' show SettingsBox;
@@ -193,17 +195,21 @@ class FakeReadinessScorer extends ReadinessScorer {
   FakeReadinessScorer([this.overrideScoreResult]) : super();
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
     scoreCalls.add(List.of(questions));
-    if (overrideScoreResult != null) return overrideScoreResult!;
+    if (overrideScoreResult != null) return Result.success(overrideScoreResult!);
     // Return in reverse order with distinct scores so ordering is observable.
     final reversed = List<Question>.of(questions.reversed);
-    return reversed
-        .asMap()
-        .entries
-        .map((e) => ScoredQuestion(
-            question: e.value, score: (e.key + 1).toDouble()))
-        .toList();
+    return Result.success(
+      reversed
+          .asMap()
+          .entries
+          .map((e) => ScoredQuestion(
+              question: e.value, score: (e.key + 1).toDouble()))
+          .toList(),
+    );
   }
 }
 
@@ -291,6 +297,7 @@ Widget sessionApp({
   VoiceService? voiceService,
   PlanAdherenceOrchestrator? planOrchestrator,
   Clock? clock,
+  LlmAnswerEvaluator? llmEvaluator,
 }) {
   return ProviderScope(
     overrides: [
@@ -302,6 +309,7 @@ Widget sessionApp({
       topicRepositoryProvider.overrideWithValue(FakeTopicRepository()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       masteryRecorderProvider.overrideWithValue(masteryRecorder ?? FakeMasteryRecorder()),
+      llmAnswerEvaluatorProvider.overrideWithValue(llmEvaluator ?? WidgetTestGrader()),
       mistakeReviewServiceProvider.overrideWithValue(mistakeReviewService ?? FakeMistakeReviewService()),
       questionVariantServiceProvider.overrideWithValue(
         variantService ?? FakeQuestionVariantService(),

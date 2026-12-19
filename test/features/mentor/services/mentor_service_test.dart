@@ -129,13 +129,33 @@ class FakeLlmService extends LlmService {
   String? capturedMessage;
   String? capturedSystemPrompt;
 
-  FakeLlmService()
-      : super(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: '',
+  FakeLlmService({
+    LlmProvider provider = LlmProvider.openRouter,
+    String apiKey = '',
+  }) : super(
+          config: LlmConfiguration(
+            provider: provider,
+            apiKey: apiKey,
           ),
         );
+
+  String? searchMessage;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    searchMessage = message;
+    return Result.success('{"queries":["aldol condensation"]}');
+  }
 
   @override
   Stream<String> chatStream({
@@ -148,6 +168,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -532,7 +553,7 @@ class _FakeFailingLTM extends LongTermMemory {
   }
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -543,7 +564,7 @@ class _FakeFailingLTM extends LongTermMemory {
     int correctCount = 0,
     double confidenceRating = 0.0,
   }) async {
-    return '';
+    return Result.success('');
   }
 }
 
@@ -555,7 +576,7 @@ class _FakeThrowingInitLTM extends LongTermMemory {
   Future<String> buildMemoryContext(String studentId) async => throw Exception('should not be reached');
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -566,7 +587,7 @@ class _FakeThrowingInitLTM extends LongTermMemory {
     int correctCount = 0,
     double confidenceRating = 0.0,
   }) async {
-    return '';
+    return Result.success('');
   }
 }
 
@@ -609,6 +630,7 @@ class _FakeStreamingAgent extends LlmAgent {
     List<Map<String, String>>? history,
     Future<void> Function(AgentToolCall call)? onToolCall,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     chatStreamCallCount++;
     capturedMessages.add(message);
@@ -1612,6 +1634,7 @@ void main() {
         await service
             .chat('What did my textbook say about aldol condensation?')
             .toList();
+        expect(llm.searchMessage, contains('my textbook'));
         expect(llm.capturedMessage, contains('Relevant source excerpts'));
         expect(llm.capturedMessage, contains('Aldol condensation is a carbon-carbon'));
         expect(llm.capturedMessage, contains('p.102-105'));
@@ -1803,6 +1826,26 @@ void main() {
       test('hasApiKey returns false when API key is empty', () {
         final service = createMentorService();
         expect(service.hasApiKey, isFalse);
+      });
+
+      test('hasApiKey agrees with LlmConfiguration.canUseProvider for every '
+          'provider × key presence', () {
+        for (final provider in LlmProvider.values) {
+          for (final apiKey in ['', 'test-key']) {
+            final config = LlmConfiguration(
+              provider: provider,
+              apiKey: apiKey,
+            );
+            final service = createMentorService(
+              llmService: FakeLlmService(provider: provider, apiKey: apiKey),
+            );
+            expect(
+              service.hasApiKey,
+              config.canUseProvider,
+              reason: '${provider.name} key="$apiKey"',
+            );
+          }
+        }
       });
 
       test('clearPendingSchedule sets pending schedule to null', () async {

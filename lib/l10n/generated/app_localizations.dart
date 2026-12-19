@@ -1382,6 +1382,18 @@ abstract class AppLocalizations {
   /// **'Please configure your API key first.'**
   String get pleaseConfigureApiKey;
 
+  /// Streamed setup error when the selected LLM provider needs an API key and none is configured
+  ///
+  /// In en, this message translates to:
+  /// **'API key not configured. Please set up an API key in Settings to use AI features.'**
+  String get llmSetupMissingApiKey;
+
+  /// Streamed setup error when a custom LLM provider has no base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL not configured. Please set up your AI provider in Settings to use AI features.'**
+  String get llmSetupMissingCustomBaseUrl;
+
   /// OK button label
   ///
   /// In en, this message translates to:
@@ -1790,6 +1802,20 @@ abstract class AppLocalizations {
   /// **'Are you sure you want to delete this subject? This will also delete all associated lessons and questions.'**
   String get deleteSubjectConfirmation;
 
+  /// Confirmation text for subject deletion when dependent rows exist
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this subject?\n\nContent to delete - topics: {topics}, lessons: {lessons}, questions: {questions}, sources: {sources}, mastery records: {masteryStates}\n\nHistory kept without the subject link - sessions: {sessions}, attempts: {attempts}'**
+  String deleteSubjectDependents(
+    int topics,
+    int lessons,
+    int questions,
+    int sources,
+    int masteryStates,
+    int sessions,
+    int attempts,
+  );
+
   /// Title for session details dialog
   ///
   /// In en, this message translates to:
@@ -2059,6 +2085,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pie Chart'**
   String get pieChart;
+
+  /// Table chart title fallback
+  ///
+  /// In en, this message translates to:
+  /// **'Table'**
+  String get tableChart;
+
+  /// Flowchart diagram title fallback
+  ///
+  /// In en, this message translates to:
+  /// **'Flowchart'**
+  String get flowchart;
+
+  /// Empty state for a chart with no data points
+  ///
+  /// In en, this message translates to:
+  /// **'No data'**
+  String get noData;
 
   /// Section title for LLM validation
   ///
@@ -3596,6 +3640,12 @@ abstract class AppLocalizations {
   /// **'Summary'**
   String get blockTypeSummary;
 
+  /// Label for text block type
+  ///
+  /// In en, this message translates to:
+  /// **'Text'**
+  String get blockTypeText;
+
   /// Label for visual/diagram block type
   ///
   /// In en, this message translates to:
@@ -3889,24 +3939,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Message input for Quick Guide'**
   String get semanticsMessageInput;
-
-  /// Fallback AI response when user asks for explanation
-  ///
-  /// In en, this message translates to:
-  /// **'Sure! I can help explain concepts. What topic would you like me to explain?'**
-  String get fallbackExplainResponse;
-
-  /// Fallback AI response when user asks for quiz
-  ///
-  /// In en, this message translates to:
-  /// **'I can help with questions! Ask away and I\'ll do my best.'**
-  String get fallbackQuizResponse;
-
-  /// Fallback AI response when user asks for math help
-  ///
-  /// In en, this message translates to:
-  /// **'I\'d be happy to help with math! What specific problem or topic would you like to work on?'**
-  String get fallbackMathResponse;
 
   /// Fallback AI response for general questions
   ///
@@ -6632,6 +6664,12 @@ abstract class AppLocalizations {
   /// **'{hours}h'**
   String hoursAbbreviation(String hours);
 
+  /// Short hours unit suffix, painted smaller than the KPI number
+  ///
+  /// In en, this message translates to:
+  /// **'h'**
+  String get hoursUnit;
+
   /// Token count label with formatted number
   ///
   /// In en, this message translates to:
@@ -6865,6 +6903,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to load subjects'**
   String get failedToLoadSubjects;
+
+  /// Hint shown in the subject selector slot while the subjects list is still loading
+  ///
+  /// In en, this message translates to:
+  /// **'Loading subjects...'**
+  String get loadingSubjects;
 
   /// Message shown when user has too few attempts to determine weak areas
   ///
@@ -7473,13 +7517,13 @@ abstract class AppLocalizations {
   /// System prompt for content classification
   ///
   /// In en, this message translates to:
-  /// **'You are a content classifier. Respond only with the topic name.'**
+  /// **'You are a content classifier. Answer only with the JSON choice object requested by the user.'**
   String get classifySystemPrompt;
 
   /// User prompt for content classification
   ///
   /// In en, this message translates to:
-  /// **'Classify the following content into one of these topics: {topics}.\n\nContent:\n{content}\n\nReturn only the single most relevant topic name from the list. Do not explain. Do not add extra text.'**
+  /// **'Classify the following content into one of these topics:\n{topics}\n\nContent:\n{content}\n\nAnswer with one JSON object: type must be \"choice\", choice must be one of the keys above or \"unsure\", confidence a number from 0 to 1, probabilities an object containing every key mapped to a number from 0 to 1 that sums to 1. Use the keys, never the topic titles. Choose \"unsure\" if no topic clearly matches. Do not explain.'**
   String classifyUserPrompt(String topics, String content);
 
   /// System prompt for content summarization
@@ -7811,6 +7855,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
   String backupPartialWarning(String boxes);
+
+  /// Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys
+  ///
+  /// In en, this message translates to:
+  /// **'These records could not be read and will be missing from this backup: {records}. Export anyway?'**
+  String backupUnreadableRecordsWarning(String records);
 
   /// Error message when backup file format is invalid with details
   ///
@@ -8471,6 +8521,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'All types'**
   String get allTypes;
+
+  /// Filter label showing all question provenance models (AI or manual)
+  ///
+  /// In en, this message translates to:
+  /// **'All models'**
+  String get allModels;
 
   /// Label for the task-type filter dropdown in the LLM task manager
   ///
@@ -9851,10 +9907,10 @@ abstract class AppLocalizations {
   /// **'This topic requires mastery of: {topicNames}. Would you like to practice those first?'**
   String prerequisiteMasteryRequired(String topicNames);
 
-  /// Subtitle for inline practice option in focus mode
+  /// Subtitle for inline practice option in focus mode; practice and the timer are exclusive
   ///
   /// In en, this message translates to:
-  /// **'Practice directly in focus mode — timer keeps running'**
+  /// **'Practice directly in focus mode — no timer during practice'**
   String get inlinePracticeSubtitle;
 
   /// Subtitle for full practice session option in focus mode
@@ -9941,6 +9997,12 @@ abstract class AppLocalizations {
   /// **'Share'**
   String get share;
 
+  /// Snackbar shown when sharing the practice results fails
+  ///
+  /// In en, this message translates to:
+  /// **'Could not share the results.'**
+  String get shareFailed;
+
   /// Share text for backup file
   ///
   /// In en, this message translates to:
@@ -10016,7 +10078,7 @@ abstract class AppLocalizations {
   /// Prompt for generating lesson blocks from LLM
   ///
   /// In en, this message translates to:
-  /// **'Generate a structured lesson plan for the topic: \"{topicTitle}\". Include slides (key concepts), examples, exercises, and a summary. Respond in {localeName}. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields.'**
+  /// **'Generate a structured lesson plan for the topic: \"{topicTitle}\". Include slides (key concepts), examples, exercises, and a summary. Respond in {localeName}. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields. For quiz blocks also include \"answerKey\" (the correct answer, \"||\" between alternatives) and \"options\" (a JSON array of choice labels; omit it or use an empty array for open-ended questions).'**
   String lessonBuildPrompt(String topicTitle, String localeName);
 
   /// Prompt for generating lesson from source material
@@ -10100,6 +10162,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Incorrect answer'**
   String get incorrectAnswer;
+
+  /// Feedback shown when a quiz has no answer key and the answer is kept for manual review instead of being graded
+  ///
+  /// In en, this message translates to:
+  /// **'Answer submitted for review'**
+  String get answerSubmittedForReview;
 
   /// Accessible label for shimmer loading state
   ///
@@ -10401,6 +10469,30 @@ abstract class AppLocalizations {
   /// **'Marks this upload as a syllabus for structured topic generation'**
   String get syllabusUploadToggleHint;
 
+  /// Marker shown next to a suggested curriculum that has seed topics
+  ///
+  /// In en, this message translates to:
+  /// **'Curriculum topics available'**
+  String get curriculumTopicsAvailable;
+
+  /// Shown after creating a subject whose name matches no curriculum seed
+  ///
+  /// In en, this message translates to:
+  /// **'No curriculum topics found for \"{name}\". You can add topics manually.'**
+  String noCurriculumTopicsFor(String name);
+
+  /// Inline error in the source detail topic card when topics cannot be read
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load topics'**
+  String get failedToLoadTopics;
+
+  /// Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten
+  ///
+  /// In en, this message translates to:
+  /// **'Undo skipped: this source already exists again.'**
+  String get undoSkippedSourceExists;
+
   /// Section title for backup AI provider configuration
   ///
   /// In en, this message translates to:
@@ -10418,6 +10510,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Backup API Key'**
   String get backupApiKey;
+
+  /// No description provided for @jevTopicClassification.
+  ///
+  /// In en, this message translates to:
+  /// **'Document preparation with Jev'**
+  String get jevTopicClassification;
+
+  /// No description provided for @jevApiKey.
+  ///
+  /// In en, this message translates to:
+  /// **'TypeSafe API key (optional)'**
+  String get jevApiKey;
+
+  /// No description provided for @jevApiKeyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.'**
+  String get jevApiKeyDescription;
 
   /// Description text for backup API key
   ///
@@ -10860,7 +10970,7 @@ abstract class AppLocalizations {
   /// AlertDialog body when changing AI provider
   ///
   /// In en, this message translates to:
-  /// **'Changing the provider will clear the selected model. You\'ll need to select a new model.'**
+  /// **'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.'**
   String get providerChangedBody;
 
   /// ActionChip label for practice questions
@@ -11000,6 +11110,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Mastery progress'**
   String get masteryProgress;
+
+  /// Estimated lessons remaining as a range from pace uncertainty
+  ///
+  /// In en, this message translates to:
+  /// **'~{min}-{max} lessons'**
+  String lessonsRange(int min, int max);
+
+  /// Label shown when the question pace is an assumption (new learner or sparse data)
+  ///
+  /// In en, this message translates to:
+  /// **'Assuming a typical pace - practice more for a personal estimate'**
+  String get lessonPaceAssumed;
 
   /// Label for the active study plan switcher
   ///
@@ -11319,6 +11441,12 @@ abstract class AppLocalizations {
   /// **'Processing was cancelled.'**
   String get pipelineErrorCancelled;
 
+  /// Content pipeline error: the syllabus topic list could not be parsed and no topics were created
+  ///
+  /// In en, this message translates to:
+  /// **'Topic extraction from the syllabus failed; no topics were created.'**
+  String get pipelineErrorSyllabusTopicExtractionFailed;
+
   /// Button label while a cancelled upload waits for its run to end
   ///
   /// In en, this message translates to:
@@ -11498,6 +11626,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Try now'**
   String get prepTryNow;
+
+  /// Snackbar shown when trying to run a queued prep job now fails unexpectedly
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t start this task — it will retry automatically'**
+  String get prepTryNowFailed;
 
   /// Section title for the prep-vs-live token allocation split
   ///
@@ -11792,6 +11926,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
+
+  /// Error when no ASR or LLM service is configured for transcription
+  ///
+  /// In en, this message translates to:
+  /// **'Transcription is not available. Configure a speech-recognition or AI model in Settings.'**
+  String get transcriptionUnavailable;
+
+  /// Error when the audio file for transcription is missing or unreadable
+  ///
+  /// In en, this message translates to:
+  /// **'The audio file could not be read.'**
+  String get transcriptionFileUnreadable;
+
+  /// Generic transcription failure (ASR/LLM/network error)
+  ///
+  /// In en, this message translates to:
+  /// **'The transcription service failed. Try again later.'**
+  String get transcriptionServiceFailed;
+
+  /// Error when a YouTube video has no captions and cannot be transcribed
+  ///
+  /// In en, this message translates to:
+  /// **'No transcript is available for this video.'**
+  String get transcriptionVideoUnavailable;
+
+  /// Error when speech recognition returned no text for silent audio
+  ///
+  /// In en, this message translates to:
+  /// **'No speech was detected in the recording.'**
+  String get transcriptionNoSpeech;
+
+  /// Error when the audio container cannot be chunked for transcription
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported audio format. Convert the recording to MP3 or WAV, or split it into shorter segments.'**
+  String get transcriptionUnsupportedFormat;
+
+  /// Error when an audio file exceeds the chunked-transcription size limit
+  ///
+  /// In en, this message translates to:
+  /// **'The audio file is too large to transcribe safely (limit {limit} MB). Split the recording into shorter segments or configure an ASR key in Settings.'**
+  String transcriptionFileTooLarge(String limit);
+
+  /// Error when an audio URL exceeds the download ceiling
+  ///
+  /// In en, this message translates to:
+  /// **'The audio URL is larger than the {limit} MB download limit. Download a shorter segment or import the file locally.'**
+  String transcriptionDownloadTooLarge(String limit);
+
+  /// Error when downloading audio from a URL stalls
+  ///
+  /// In en, this message translates to:
+  /// **'Timed out downloading the audio. Try again, or download the file locally and import it.'**
+  String get transcriptionDownloadTimeout;
+
+  /// Settings tile for how often the proactive mentor wellbeing check runs
+  ///
+  /// In en, this message translates to:
+  /// **'Mentor check-in frequency'**
+  String get mentorCheckinFrequency;
+
+  /// Mentor check-in cadence value; 0 disables the check
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=0{Off} =1{Every day} other{Every {count} days}}'**
+  String mentorCheckinFrequencyDaysValue(int count);
+
+  /// Button on the startup error screen that deletes unusable local data after confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Reset local data'**
+  String get resetLocalData;
+
+  /// Title of the destructive confirmation dialog shown when the storage key is permanently unusable
+  ///
+  /// In en, this message translates to:
+  /// **'Reset local data?'**
+  String get resetLocalDataTitle;
+
+  /// Explanation in the destructive reset confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.'**
+  String get resetLocalDataBody;
+
+  /// Instruction above the confirmation text field
+  ///
+  /// In en, this message translates to:
+  /// **'Type {word} to confirm.'**
+  String resetLocalDataTypeToConfirm(String word);
+
+  /// Exact word the user must type to enable the destructive reset action
+  ///
+  /// In en, this message translates to:
+  /// **'RESET'**
+  String get resetLocalDataConfirmWord;
+
+  /// Shown on the startup error screen when the confirmed local-data reset fails or times out
+  ///
+  /// In en, this message translates to:
+  /// **'Could not reset local data. Try again or restart the app.'**
+  String get resetLocalDataFailed;
+
+  /// Snackbar shown after a reset-initiated startup succeeds
+  ///
+  /// In en, this message translates to:
+  /// **'Local data was reset. You can restore a backup if you have one.'**
+  String get localDataResetRestoreHint;
+
+  /// Action label that opens the backup import
+  ///
+  /// In en, this message translates to:
+  /// **'Restore backup'**
+  String get restoreBackup;
 }
 
 class _AppLocalizationsDelegate

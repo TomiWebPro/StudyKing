@@ -120,7 +120,15 @@ class WeakAreasCard extends ConsumerWidget {
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(topicQuestions);
+      final scoredResult = await scorer.scoreQuestions(topicQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score weak-area questions', scoredResult.error);
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.somethingWentWrong)));
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
       final subjectId = topicQuestions.first.subjectId;
       if (!context.mounted) return;
@@ -162,7 +170,15 @@ class WeakAreasCard extends ConsumerWidget {
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(weakQuestions);
+      final scoredResult = await scorer.scoreQuestions(weakQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score weak-area questions', scoredResult.error);
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.somethingWentWrong)));
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
       final subjectId = weakQuestions.first.subjectId;
       if (!context.mounted) return;

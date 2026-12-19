@@ -11,7 +11,10 @@ import '../data/models/question_model.dart';
 import '../../core/errors/result.dart';
 import 'csv_encoding.dart';
 import 'logger.dart';
+import 'secret_redaction.dart';
+import 'share_helper.dart';
 import 'share_origin.dart';
+import 'share_outcome.dart';
 
 /// An encoded question-bank export.
 ///
@@ -146,7 +149,7 @@ class QuestionExportUtils {
       final file = File('${dir.path}/$fileName');
       await file.writeAsBytes(bytes);
       _logger.i(
-        'Exported $questionCount questions to $fileName: ${file.path}',
+        'Exported $questionCount questions to $fileName: ${redactPath(file.path)}',
       );
       return Result.success(QuestionExportFile(
         fileName: fileName,
@@ -160,31 +163,48 @@ class QuestionExportUtils {
     }
   }
 
-  /// Shares a previously encoded export.
+  /// Shares a previously encoded export through the app's single share
+  /// entry point ([ShareHelper.shareWithOutcome]).
   ///
   /// Web shares the bytes with `XFile.fromData` (a filesystem path cannot
   /// be read there); IO platforms share the written file, falling back to
-  /// the bytes when no file was produced.
-  static Future<Result<void>> shareFile(
+  /// the bytes when no file was produced. The written file carries the
+  /// complete question bank - answer key and source ids included - so it
+  /// is deleted as soon as the share interaction ends, however it ends
+  /// (#3397).
+  static Future<Result<ShareOutcome>> shareFile(
     QuestionExportFile export, {
     Rect? sharePositionOrigin,
-  }) async {
+  }) {
+    final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
+    final path = export.path;
+    final shareablePath = path != null && !kIsWeb ? path : null;
+    final file = shareablePath != null
+        ? XFile(shareablePath)
+        : XFile.fromData(
+            export.bytes,
+            name: export.fileName,
+            mimeType: export.mimeType,
+          );
+    return ShareHelper.shareWithOutcome(
+      ShareParams(files: [file], sharePositionOrigin: origin),
+      saveFileName: export.fileName,
+      cleanup: shareablePath != null
+          ? () => _deleteTempFile(shareablePath)
+          : null,
+    );
+  }
+
+  /// Removes a temporary export file, logging instead of throwing so the
+  /// share outcome is never lost to a cleanup failure.
+  static Future<void> _deleteTempFile(String path) async {
     try {
-      final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
-      final file = export.path != null && !kIsWeb
-          ? XFile(export.path!)
-          : XFile.fromData(
-              export.bytes,
-              name: export.fileName,
-              mimeType: export.mimeType,
-            );
-      await SharePlus.instance.share(
-        ShareParams(files: [file], sharePositionOrigin: origin),
-      );
-      return Result.success(null);
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
     } catch (e) {
-      _logger.w('Failed to share ${export.fileName}', e);
-      return Result.failure(e.toString());
+      _logger.w('Failed to delete temporary export file', e);
     }
   }
 }

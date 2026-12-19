@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
@@ -274,7 +275,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     setState(() {
       _messages.add(ChatMessageData(message: welcome, isComplete: true));
     });
-    _scrollToBottom();
+    _scrollToStart();
   }
 
   void _clearConversation() {
@@ -819,21 +820,53 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   void _scrollToBottom() {
+    _scrollToEdge(toStart: false);
+  }
+
+  /// Scrolls to the visual start of the message list.
+  ///
+  /// The list is reversed, so offset 0 is the visual *end*: the welcome
+  /// message would otherwise open scrolled to its last lines at large text
+  /// scales (#239). `maxScrollExtent` is the visual start.
+  void _scrollToStart() {
+    _scrollToEdge(toStart: true);
+    // Content built right after init (cards above the list) can still change
+    // the extent for a frame or two; re-pin while it settles.
+    _keepAtStart();
+  }
+
+  void _scrollToEdge({required bool toStart}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
+        final target = toStart
+            ? _scrollController.position.maxScrollExtent
+            : _scrollController.position.minScrollExtent;
         final reduceMotion =
             ref.read(settingsProvider).reduceMotion ||
             MediaQuery.disableAnimationsOf(context);
         if (reduceMotion) {
-          _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+          _scrollController.jumpTo(target);
         } else {
           _scrollController.animateTo(
-            _scrollController.position.minScrollExtent,
+            target,
             duration: Timeouts.ms100,
             curve: Curves.easeOut,
           );
         }
       }
+    });
+  }
+
+  /// Re-pins to the visual start for a bounded number of frames.
+  void _keepAtStart([int remaining = 2]) {
+    if (remaining <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final target = _scrollController.position.maxScrollExtent;
+      if ((target - _scrollController.position.pixels).abs() > 0.5) {
+        _scrollController.jumpTo(target);
+      }
+      _keepAtStart(remaining - 1);
     });
   }
 
@@ -984,16 +1017,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   Semantics(
                     liveRegion: true,
                     label: l10n.pleaseWait,
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 4,
-                      ),
+                    child: _buildInlineStatusBand(
+                      bandKey: const ValueKey('mentorThrottleBand'),
                       color: Theme.of(context)
                           .colorScheme
                           .surfaceContainerHighest
                           .withValues(alpha: 0.7),
+                      verticalPadding: 4,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1049,7 +1079,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     return ErrorRetryWidget(
       title: l10n.mentorLoadFailed,
       message: l10n.checkApiSettingsHint,
-      retryLabel: _isRetrying ? l10n.retrying : l10n.retry,
       retrying: _isRetrying,
       onRetry: () {
         setState(() => _isRetrying = true);
@@ -1232,8 +1261,57 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     );
   }
 
+  /// Inline status band shared by the retry and throttling notices (#237).
+  ///
+  /// The band follows the screen content gutter instead of a fixed 16 px
+  /// inset, so its fill matches the app bar/form column and its icon/text
+  /// line up with chat bubbles and cards at every width (12 px on phones,
+  /// 32 px at desktop inside the 840 px form column).
+  Widget _buildInlineStatusBand({
+    required Key bandKey,
+    required Color color,
+    required Widget child,
+    double verticalPadding = 8,
+  }) {
+    return Padding(
+      // Horizontal gutter only: the band joins the screen's content column
+      // without adding vertical bulk that would overflow at large text.
+      padding: EdgeInsets.symmetric(
+        horizontal: ResponsiveUtils.screenPadding(context).left,
+      ),
+      child: Container(
+        key: bandKey,
+        width: double.infinity,
+        padding: EdgeInsets.symmetric(vertical: verticalPadding),
+        color: color,
+        child: child,
+      ),
+    );
+  }
+
   Widget _buildRetryBanner(AppLocalizations l10n) {
     final cs = Theme.of(context).colorScheme;
+    final icon = Icon(
+      Icons.error_outline,
+      size: AppIconSize.inline,
+      color: cs.onErrorContainer,
+    );
+    final messageText = Text(
+      l10n.messageFailedRetry,
+      // Bounded so an extreme text scale can never squeeze the band past the
+      // viewport; the full sentence stays in the band's semantics label.
+      maxLines: 4,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: cs.onErrorContainer,
+      ),
+    );
+    final action = TextButton.icon(
+      style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
+      onPressed: _retryLastMessage,
+      icon: const Icon(Icons.refresh, size: AppIconSize.inline),
+      label: Text(l10n.retry),
+    );
     // The localized message already includes the retry instruction. Expose
     // the whole banner as one action so the button label isn't repeated.
     return Semantics(
@@ -1243,32 +1321,15 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       excludeSemantics: true,
       label: l10n.messageFailedRetry,
       onTap: _retryLastMessage,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: _buildInlineStatusBand(
+        bandKey: const ValueKey('mentorRetryBand'),
         color: cs.errorContainer,
         child: Row(
           children: [
-            Icon(
-              Icons.error_outline,
-              size: AppIconSize.inline,
-              color: cs.onErrorContainer,
-            ),
+            icon,
             const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                l10n.messageFailedRetry,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
-              ),
-            ),
-            TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
-              onPressed: _retryLastMessage,
-              icon: const Icon(Icons.refresh, size: AppIconSize.inline),
-              label: Text(l10n.retry),
-            ),
+            Expanded(child: messageText),
+            action,
           ],
         ),
       ),
@@ -1329,7 +1390,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       padding: ResponsiveUtils.screenPadding(context),
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: ResponsiveUtils.cardPadding(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -1535,13 +1596,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Semantics(
-                      headingLevel: 3,
-                      child: _reportSectionHeader(
-                        ctx,
-                        Icons.track_changes,
-                        l10n.mentorAccuracy,
-                      ),
+                    _reportSectionHeader(
+                      ctx,
+                      Icons.track_changes,
+                      l10n.mentorAccuracy,
                     ),
                     if (report.totalAttempts == 0)
                       Padding(
@@ -1640,13 +1698,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ),
                     if (report.weakTopics.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.warning_amber_rounded,
-                          l10n.weakAreas,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.warning_amber_rounded,
+                        l10n.weakAreas,
                       ),
                       ...report.weakTopics
                           .take(3)
@@ -1719,13 +1774,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.badges.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.emoji_events,
-                          l10n.mentorBadges,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.emoji_events,
+                        l10n.mentorBadges,
                       ),
                       Wrap(
                         spacing: 8,
@@ -1752,13 +1804,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.recommendations.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.lightbulb_outline,
-                          l10n.mentorRecommendationsSection,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.lightbulb_outline,
+                        l10n.mentorRecommendationsSection,
                       ),
                       ...report.recommendations
                           .take(3)

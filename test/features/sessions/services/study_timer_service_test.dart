@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
@@ -467,7 +468,7 @@ void main() {
         final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
         final svc = StudyTimerService(repository: repository, clock: clock);
         fakeAsync((async) {
-          svc.startSession(plannedDurationMinutes: 25);
+          unawaited(svc.startSession(plannedDurationMinutes: 25));
           async.flushMicrotasks();
           expect(svc.hasActiveSession, isTrue);
 
@@ -490,7 +491,7 @@ void main() {
           async.elapse(const Duration(seconds: 1));
           expect(svc.elapsedMs, 62000);
 
-          svc.dispose();
+          unawaited(svc.dispose());
         });
       });
     });
@@ -1281,9 +1282,9 @@ void main() {
           failingSaveService.addOnTick(ticks.add);
 
           Result<Session>? result;
-          failingSaveService
+          unawaited(failingSaveService
               .startSession(plannedDurationMinutes: 25)
-              .then((r) => result = r);
+              .then((r) => result = r));
           async.flushMicrotasks();
 
           expect(result!.isFailure, isTrue);
@@ -1515,7 +1516,7 @@ void main() {
         fakeAsync((async) {
           final repo = _SaveFailingRepository();
           final svc = StudyTimerService(repository: repo);
-          svc.startSession(plannedDurationMinutes: 1);
+          unawaited(svc.startSession(plannedDurationMinutes: 1));
           async.flushMicrotasks();
           expect(svc.hasActiveSession, isTrue);
           repo.failOnSave = true;

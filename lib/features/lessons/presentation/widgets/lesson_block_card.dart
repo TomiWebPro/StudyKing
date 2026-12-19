@@ -1,3 +1,4 @@
+import 'package:studyking/core/utils/logger.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
@@ -5,7 +6,9 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import '../../../../core/data/enums.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import '../../../../core/widgets/rich_content_renderer.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 
@@ -35,18 +38,29 @@ class LessonBlockCard extends StatefulWidget {
   State<LessonBlockCard> createState() => _LessonBlockCardState();
 }
 
-class _LessonBlockCardState extends State<LessonBlockCard> {
-  static final RegExp _declaredAnswerPattern =
-      RegExp(r'answer\s*:\s*(.+)', caseSensitive: false);
+/// Outcome of submitting a quiz answer.
+enum _QuizVerdict { correct, incorrect, manualReview }
+
+class _LessonBlockCardState extends State<LessonBlockCard>
+    with AutomaticKeepAliveClientMixin<LessonBlockCard> {
+  /// Quiz and exercise state lives in this [State], which a
+  /// `ListView.builder` disposes once the card scrolls out of the cache
+  /// extent. Keeping those cards alive preserves a submitted verdict (and a
+  /// half-typed answer) across scrolling (#2348).
+  @override
+  bool get wantKeepAlive =>
+      widget.block.type == LessonBlockType.quiz ||
+      widget.block.type == LessonBlockType.exercise;
 
   String _quizAnswer = '';
   bool _quizSubmitted = false;
-  bool _quizCorrect = false;
+  _QuizVerdict _quizVerdict = _QuizVerdict.manualReview;
   String _exerciseAnswer = '';
   bool _exerciseSubmitted = false;
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     switch (widget.block.type) {
       case LessonBlockType.slide:
         return _buildSlideCard(context);
@@ -184,55 +198,75 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
     );
   }
 
-  List<String> _quizOptions() {
-    final options = <String>[];
-    for (final line in widget.block.content.split('\n')) {
-      final trimmed = line.trim();
-      if (!trimmed.startsWith('-')) continue;
-      final clean = trimmed.substring(1).trim();
-      if (clean.isNotEmpty) options.add(clean);
-    }
-    return options;
-  }
+  /// Minimum number of consecutive `- ` lines before a legacy block (one
+  /// persisted before [LessonBlock.options] existed) is treated as a
+  /// multiple-choice options section.
+  static const int _minOptionLines = 2;
 
-  /// Question text shown to the student before submission.
+  /// A dash line is only an option candidate when it looks like a markdown
+  /// list item (`- ` followed by content). A math line such as
+  /// `-2x + 6 = 0` is therefore never mistaken for an option.
+  static bool _isOptionLine(String trimmed) =>
+      trimmed.startsWith('- ') && trimmed.substring(2).trim().isNotEmpty;
+
+  /// Splits quiz content into the question to display and its options.
   ///
-  /// Strips option lines (`- ...`), the legacy `?` marker line, and any
-  /// declared-answer segment (`answer: ...`, on its own line or inline
-  /// after the question) — that segment is exactly what [_submitQuiz]
-  /// grades against, so rendering it would spoil the answer. Grading
-  /// still reads [LessonBlock.content] directly, so the declared answer
-  /// is only hidden from display, and is revealed after submission via
-  /// [_expectedQuizAnswer].
-  String _quizQuestionContent() {
+  /// [LessonBlock.options] is the contract: when the producer provided it
+  /// (even as an empty list) it is authoritative, and dash lines in the
+  /// content are ordinary question text. The dash heuristic below only runs
+  /// for legacy blocks persisted without the field, where option mode still
+  /// requires a run of at least [_minOptionLines] option lines; a lone dash
+  /// line stays in the question. Previously any dash line flipped the quiz
+  /// into option mode and was stripped from the question, eating math like
+  /// `-2x + 6 = 0` (#2240).
+  ///
+  /// The legacy `?` marker line is always dropped. Legacy `answer:` prose is
+  /// left untouched: it is content, never a grading key (#2347).
+  ({String question, List<String> options}) _parseQuizContent() {
+    final structuredOptions = widget.block.options;
+    final lines = widget.block.content.split('\n');
     final questionLines = <String>[];
-    for (final line in widget.block.content.split('\n')) {
-      final trimmed = line.trim();
-      if (trimmed == '?') continue;
-      if (trimmed.startsWith('-') && trimmed.substring(1).trim().isNotEmpty) {
+    final legacyOptions = <String>[];
+
+    var i = 0;
+    while (i < lines.length) {
+      final trimmed = lines[i].trim();
+      if (trimmed == '?') {
+        // Legacy multiple-choice marker line; never rendered.
+        i++;
         continue;
       }
-      final answerMatch = _declaredAnswerPattern.firstMatch(line);
-      if (answerMatch != null) {
-        final visible = line.substring(0, answerMatch.start).trim();
-        if (visible.isNotEmpty) questionLines.add(visible);
+      if (structuredOptions == null && _isOptionLine(trimmed)) {
+        var end = i;
+        while (end < lines.length && _isOptionLine(lines[end].trim())) {
+          end++;
+        }
+        if (end - i >= _minOptionLines) {
+          for (var j = i; j < end; j++) {
+            legacyOptions.add(lines[j].trim().substring(2).trim());
+          }
+        } else {
+          questionLines.addAll(lines.sublist(i, end));
+        }
+        i = end;
         continue;
       }
-      questionLines.add(line);
+      questionLines.add(lines[i]);
+      i++;
     }
-    return questionLines.join('\n').trim();
+    return (
+      question: questionLines.join('\n').trim(),
+      options: structuredOptions ?? legacyOptions,
+    );
   }
 
-  /// First expected answer (from `answerKey`, else the declared
-  /// `answer:` segment), for the post-submit reveal only.
+  /// First expected answer from the structured [LessonBlock.answerKey], for
+  /// the post-submit reveal only.
+  ///
+  /// Legacy `answer:` prose is deliberately not consulted: it is display
+  /// content and must never act as a key (#2347).
   String _expectedQuizAnswer() {
-    final keyed = widget.block.answerKey.trim();
-    final source = keyed.isNotEmpty
-        ? keyed
-        : (_declaredAnswerPattern.firstMatch(widget.block.content)
-                ?.group(1) ??
-            '');
-    for (final alternative in source.split('||')) {
+    for (final alternative in widget.block.answerKey.split('||')) {
       final trimmed = alternative.trim();
       if (trimmed.isNotEmpty) return trimmed;
     }
@@ -243,7 +277,8 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final cs = theme.colorScheme;
-    final options = _quizOptions();
+    final parsed = _parseQuizContent();
+    final options = parsed.options;
     final isShortAnswer = options.isEmpty;
 
     return Card(
@@ -264,7 +299,7 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
             ),
             const SizedBox(height: 12),
             RichContentRenderer(
-              content: _quizQuestionContent(),
+              content: parsed.question,
               textStyle: theme.textTheme.bodyLarge,
             ),
             const SizedBox(height: 16),
@@ -276,35 +311,18 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
+                  enabled: !_grading,
                   onChanged: (v) => setState(() => _quizAnswer = v),
                 )
               else
                 ..._buildQuizOptions(context, options),
               const SizedBox(height: 12),
               FilledButton(
-                onPressed: _quizAnswer.trim().isEmpty ? null : _submitQuiz,
+                onPressed: _grading || _quizAnswer.trim().isEmpty ? null : () => _submit(_quizAnswer),
                 child: Text(l10n.submitAnswer),
               ),
             ] else ...[
-              Icon(
-                _quizCorrect ? Icons.check_circle : Icons.cancel,
-                color: _quizCorrect ? cs.primary : cs.error,
-                size: AppIconSize.large,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _quizCorrect ? l10n.correct : l10n.incorrectAnswer,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: _quizCorrect ? cs.primary : cs.error,
-                ),
-              ),
-              if (_expectedQuizAnswer().isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  l10n.correctAnswerIs(_expectedQuizAnswer()),
-                  style: theme.textTheme.bodyMedium,
-                ),
-              ],
+              _buildQuizVerdict(context, l10n),
               const SizedBox(height: 8),
               if (widget.onStartTutor != null)
                 OutlinedButton.icon(
@@ -316,6 +334,49 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
           ],
         ),
       ),
+    );
+  }
+
+  /// Post-submit verdict.
+  ///
+  /// [_QuizVerdict.manualReview] is the fail-closed outcome when the block
+  /// has no structured answer key: the answer is neither correct nor
+  /// incorrect, it is kept for a tutor to review (#2345, #2347).
+  Widget _buildQuizVerdict(BuildContext context, AppLocalizations l10n) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final (IconData icon, Color color, String label) = switch (_quizVerdict) {
+      _QuizVerdict.correct => (Icons.check_circle, cs.primary, l10n.correct),
+      _QuizVerdict.incorrect => (Icons.cancel, cs.error, l10n.incorrectAnswer),
+      _QuizVerdict.manualReview => (
+          Icons.rate_review_outlined,
+          cs.tertiary,
+          l10n.answerSubmittedForReview,
+        ),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, color: color, size: AppIconSize.large),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                style: theme.textTheme.titleMedium?.copyWith(color: color),
+              ),
+            ),
+          ],
+        ),
+        if (_expectedQuizAnswer().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            l10n.correctAnswerIs(_expectedQuizAnswer()),
+            style: theme.textTheme.bodyMedium,
+          ),
+        ],
+      ],
     );
   }
 
@@ -331,35 +392,55 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
           return ChoiceChip(
             label: Text(clean),
             selected: selected,
-            onSelected: (v) => setState(() => _quizAnswer = v ? clean : ''),
+            onSelected: _grading ? null : (v) => setState(() => _quizAnswer = v ? clean : ''),
           );
         }).toList(),
       ),
     ];
   }
 
-  void _submitQuiz() {
-    final answer = _quizAnswer.trim();
-    final answerKey = widget.block.answerKey;
-    bool correct;
-    if (answer.normalized.isEmpty) {
-      // A blank answer can never be correct; every string contains ''.
-      correct = false;
-    } else if (answerKey.isNotEmpty) {
-      final keys = answerKey.split('||').map((k) => k.normalized);
-      correct = keys.any((k) => k.isNotEmpty && answer.normalized == k);
-    } else {
-      final declared =
-          _declaredAnswerPattern.firstMatch(widget.block.content)?.group(1) ??
-              '';
-      final keys = declared.split('||').map((k) => k.normalized);
-      correct = keys.any((k) => k.isNotEmpty && answer.normalized == k);
+  bool _grading = false;
+
+  Future<void> _submit(String answer) async {
+    if (_grading || _quizSubmitted || _exerciseSubmitted) return;
+    final block = widget.block;
+    final keys = block.answerKey.split('||').where((key) => key.trim().isNotEmpty).toList();
+    bool? correct;
+    if (keys.isNotEmpty && answer.trim().isNotEmpty) {
+      setState(() => _grading = true);
+      try {
+        final evaluator = ProviderScope.containerOf(context, listen: false).read(llmAnswerEvaluatorProvider);
+        final result = await evaluator.evaluateTextAnswer(
+          question: block.content,
+          options: block.options ?? const [],
+          answer: answer,
+          markscheme: Markscheme(correctAnswer: keys.first, acceptableAnswers: keys.skip(1).toList()),
+        );
+        final grade = result.data;
+        if (grade != null && !grade.needsManualReview) correct = grade.isCorrect;
+      } catch (error, stack) {
+        const Logger('LessonBlockCard').w('Lesson grading failed', error, stack);
+      }
+      if (!mounted) return;
+      if (widget.block.id != block.id) {
+        setState(() => _grading = false);
+        return;
+      }
     }
     setState(() {
-      _quizSubmitted = true;
-      _quizCorrect = correct;
+      _grading = false;
+      if (block.type == LessonBlockType.quiz) {
+        _quizSubmitted = true;
+        _quizVerdict = switch (correct) {
+          true => _QuizVerdict.correct,
+          false => _QuizVerdict.incorrect,
+          null => _QuizVerdict.manualReview,
+        };
+      } else {
+        _exerciseSubmitted = true;
+      }
     });
-    widget.onAnswered?.call(widget.block, correct);
+    widget.onAnswered?.call(block, correct);
   }
 
   Widget _buildExerciseCard(BuildContext context) {
@@ -397,13 +478,14 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
                   border: const OutlineInputBorder(),
                   alignLabelWithHint: true,
                 ),
+                enabled: !_grading,
                 onChanged: (v) => setState(() => _exerciseAnswer = v),
               ),
               const SizedBox(height: 12),
               Row(
                 children: [
                   FilledButton(
-                    onPressed: _exerciseAnswer.isEmpty ? null : _submitExercise,
+                    onPressed: _grading || _exerciseAnswer.trim().isEmpty ? null : () => _submit(_exerciseAnswer),
                     child: Text(l10n.submitAnswer),
                   ),
                   const SizedBox(width: 12),
@@ -436,29 +518,6 @@ class _LessonBlockCardState extends State<LessonBlockCard> {
         ),
       ),
     );
-  }
-
-  void _submitExercise() {
-    // Exercises are graded against the same answer sources as quizzes
-    // (`answerKey`, else a declared `answer:` segment). Without either the
-    // answer is ungraded: it is still reported as an attempt, with a null
-    // correctness, so it never counts as wrong.
-    final keyed = widget.block.answerKey.trim();
-    final source = keyed.isNotEmpty
-        ? keyed
-        : (_declaredAnswerPattern.firstMatch(widget.block.content)?.group(1) ??
-            '');
-    final keys = source
-        .split('||')
-        .map((k) => k.normalized)
-        .where((k) => k.isNotEmpty);
-    final answer = _exerciseAnswer.normalized;
-    bool? correct;
-    if (keys.isNotEmpty) {
-      correct = answer.isNotEmpty && keys.any((k) => k == answer);
-    }
-    setState(() => _exerciseSubmitted = true);
-    widget.onAnswered?.call(widget.block, correct);
   }
 
   Widget _buildExampleCard(BuildContext context) {

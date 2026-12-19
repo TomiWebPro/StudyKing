@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -25,6 +26,7 @@ import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/practice/services/practice_session_service.dart';
 import 'package:studyking/features/practice/services/practice_session_sizer.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider, settingsProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -82,7 +84,6 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   late QuestionRepository _questionRepo;
   late SpacedRepetitionService _srService;
   late PracticeSessionService _sessionService;
-  late AnswerValidationService _validationService;
   late final QuestionVariantService _variantService;
   late final StudentIdService _studentIdService;
   late final MasteryRecorder _masteryRecorder;
@@ -150,18 +151,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       subjectId: widget.args.subjectId,
       clock: _clock,
     );
-    _loadQuestions();
+    unawaited(_loadQuestions());
     _loadTopicsAndSources();
     _sessionService.startTimer();
     _sessionService.elapsedNotifier.addListener(_onElapsedChanged);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _validationService = AnswerValidationService(
-      messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
-    );
   }
 
   void _onElapsedChanged() {
@@ -221,7 +214,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       // the pattern used by topic / weak-area / at-risk practice modes in
       // PracticeScreen. Falls back to shuffle only if scoring yields nothing.
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(filteredQuestions);
+      final scoredResult = await scorer.scoreQuestions(filteredQuestions);
+      if (scoredResult.isFailure) {
+        // A failed readiness read must not block the session: log it and
+        // fall through to the shuffled fallback below.
+        _logger.w('Failed to score session questions', scoredResult.error);
+      }
+      final scored = scoredResult.data ?? const <ScoredQuestion>[];
       final orderedQuestions = scored.map((s) => s.question).toList();
       if (orderedQuestions.isEmpty) {
         final fallback = List<Question>.from(filteredQuestions)..shuffle();
@@ -411,24 +410,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   }
 
   void _onAnswerSelected(String? answer) {
+    if (_isSubmitting || _isSubmitted) return;
     setState(() => _currentAnswer = answer);
-  }
-
-  bool _validateAnswer(Question question, String answer) {
-    final markscheme = question.markscheme;
-    if (markscheme == null || markscheme.correctAnswer.isEmpty) {
-      setState(() => _isCorrect = false);
-      return false;
-    }
-    final result = _isRecognizedTextAnswer(question, answer)
-        ? _validationService.validateRecognizedAnswer(question, answer)
-        : _validationService.validateAnswerForQuestion(question, answer);
-    setState(() => _isCorrect = result.isCorrect);
-    return result.isCorrect;
-  }
-
-  bool _isRecognizedTextAnswer(Question question, String answer) {
-    return question.type == QuestionType.canvas && !_validationService.isImageData(answer);
   }
 
   Future<void> _submitAnswer() async {
@@ -456,7 +439,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     // The submit button stays disabled until the awaited mastery write
     // completes, so guard the async window: a fast second tap must not
     // append the answer and record the attempt a second time.
-    _isSubmitting = true;
+    setState(() => _isSubmitting = true);
     final question = _questions[_currentIndex];
     // An already-answered question (reached again via Back) can never be
     // counted twice: restore its own submitted UI and stop.
@@ -493,12 +476,29 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
       return;
     }
-    final isCorrect = _validateAnswer(question, _currentAnswer!);
     final timeSpentMs = _questionStartTime != null
         ? _clock.now().difference(_questionStartTime!).inMilliseconds
         : 0;
-    final userAnswer = _currentAnswer!;
 
+    final userAnswer = _currentAnswer!;
+    final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
+    if (!mounted) return;
+    if (isCorrect == null) {
+      setState(() => _isSubmitting = false);
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${l10n.somethingWentWrong} ${l10n.tryAgain}'),
+          action: SnackBarAction(label: l10n.skip, onPressed: () {
+            if (mounted && !_isSubmitting && !_isSubmitted && _questions[_currentIndex] == question) {
+              _nextQuestion();
+            }
+          }),
+        ),
+      );
+      return;
+    }
+    setState(() => _isCorrect = isCorrect);
     final recordResult = await _masteryRecorder.recordAttempt(
       studentId: _studentIdService.getStudentId().data ?? '',
       questionId: question.id,
@@ -507,7 +507,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
       confidence: _currentConfidence,
-      userAnswer: userAnswer,
+      userAnswer: answerForHistory(question, userAnswer),
     );
 
     // The mastery write performs several sequential repository
@@ -537,14 +537,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       questionType: question.type,
       isCorrect: isCorrect,
       timeSpent: Duration(milliseconds: timeSpentMs),
-      userAnswer: userAnswer,
+      userAnswer: answerForHistory(question, userAnswer),
     ));
     if (!isCorrect) {
       _mistakeQuestionIds.add(question.id);
-      _maybeQueueRetryVariant(question);
+      unawaited(_maybeQueueRetryVariant(question));
     }
     _submittedByQuestionId[question.id] = _SubmittedAnswer(
-      answer: userAnswer,
+      answer: answerForHistory(question, userAnswer),
       isCorrect: isCorrect,
       confidence: _currentConfidence,
     );
@@ -985,7 +985,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isSavingSession = false;
       _hasRecordedAdherence = false;
     });
-    _loadQuestions();
+    unawaited(_loadQuestions());
     _sessionService.startTimer();
   }
 
@@ -1119,6 +1119,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         child: PracticeResultsScreen(
           totalQuestions: _questions.length,
           correctAnswers: _correctAnswers,
+          answeredQuestions: _answerRecords.length,
           onPracticeAgain: _restartSession,
           topicBreakdown: _computeTopicBreakdown(),
           reviewQuestions: _buildReviewData(),
@@ -1195,7 +1196,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                                 child: PracticeSessionQuestionCard(
                                   question: question,
                                   currentAnswer: _currentAnswer,
-                                  isSubmitted: _isSubmitted,
+                                  isSubmitted: _isSubmitted || _isSubmitting,
+                                  isCorrect: _isSubmitted ? _isCorrect : null,
                                   isFeedbackVisible: _isFeedbackVisible,
                                   onAnswerSelected: _onAnswerSelected,
                                 ),
@@ -1232,7 +1234,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                                                     : vs.isAvailable ? null : Theme.of(context).colorScheme.onSurfaceVariant,
                                               ),
                                               tooltip: vs.isAvailable ? l10n.voiceInput : l10n.voiceInputNotAvailable,
-                                              onPressed: vs.isAvailable ? _useVoiceInput : null,
+                                              onPressed: vs.isAvailable && !_isSubmitting ? _useVoiceInput : null,
                                             ),
                                           );
                                         },
@@ -1323,13 +1325,18 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   /// stuck on. (issues/open/practice-ask-tutor-help-missing.md)
   void _askTutorForHelp() {
     if (_questions.isEmpty || _currentIndex >= _questions.length) return;
+    // The practice route stays mounted underneath the pushed tutor route, so
+    // an in-flight voice capture (and its 15s timeout) would survive the push
+    // and later overwrite the current answer. Every other navigation action
+    // cancels capture; this one must too (#2514).
+    _cancelVoiceCapture();
     final question = _questions[_currentIndex];
     final topicTitle =
         (question.topic != null && question.topic!.isNotEmpty)
             ? question.topic!
             : question.topicId;
     final attemptContext = _currentAnswer != null
-        ? 'I have attempted: "${_answerPreview(_currentAnswer!)}".'
+        ? 'I have attempted: "${_answerPreview(answerForHistory(question, _currentAnswer!))}".'
         : 'I have not attempted an answer yet.';
     final initialPrompt =
         'I am stuck on this practice question and need help understanding '

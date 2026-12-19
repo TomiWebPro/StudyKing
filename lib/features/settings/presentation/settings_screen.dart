@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -27,7 +28,7 @@ import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/utils/share_outcome.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -88,7 +89,12 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key});
+  /// Opens the Backup & Restore import picker once after the first frame.
+  /// Used by the post-reset restore entry (#3403) so it reuses this
+  /// screen's existing import flow instead of reimplementing it.
+  final bool openBackupImport;
+
+  const SettingsScreen({super.key, this.openBackupImport = false});
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -103,6 +109,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.openBackupImport) {
+      // Route argument from the post-reset restore entry (#3403): the
+      // picker needs a mounted context and an inherited navigator, so
+      // start it after the first frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_importBackup());
+      });
+    }
+  }
 
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
@@ -132,6 +151,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return false;
       }
+      if (snapshot.data!.hasUnreadableRecords) {
+        // A corrupt record can never heal by retrying, and retention keeps
+        // the previous generations: back up everything readable instead of
+        // aborting every future backup (#3326).
+        _logger.w(
+          'Auto-backup continues without unreadable records '
+          '${snapshot.data!.unreadableRecords}',
+        );
+      }
       final boxData = snapshot.data!.boxData;
       // Exclude sensitive data from auto-backup
       boxData.remove(HiveBoxNames.settings);
@@ -159,12 +187,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             action: SnackBarAction(
               label: l10n.share,
               onPressed: () async {
-                await SharePlus.instance.share(
+                final shareResult = await ShareHelper.shareWithOutcome(
                   ShareParams(
                     files: [XFile(filePath)],
                     text: l10n.backupShareText(DateTime.now().toIso8601String().substring(0, 10)),
                   ),
                 );
+                if (!mounted || shareResult.isFailure) return;
+                final message = ShareHelper.outcomeMessage(l10n, shareResult.data!);
+                if (message != null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(message)),
+                  );
+                }
               },
             ),
           ),
@@ -419,6 +454,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     await _persistSettings(SettingsUpdate(weeklyDigestEnabled: value), l10n);
                   },
                 ),
+                _tile(
+                  l10n.mentorCheckinFrequency,
+                  _getMentorCheckinFrequencyLabel(l10n),
+                  Icons.psychology,
+                  () => _showMentorCheckinFrequencyDialog(),
+                ),
                 // Proactive batches run from in-app timers; only the daily
                 // reminder and lesson alarms are OS-scheduled, so the
                 // foreground-only limitation must be visible here (#1723).
@@ -626,9 +667,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   String _getAiModelLabel(String model) {
     final l10n = AppLocalizations.of(context)!;
     if (model.isEmpty) return '⚠ ${l10n.selectModelFromApi}';
-    final parts = model.split('/');
-    if (parts.length < 2) return model;
-    final name = parts.last.replaceAll('-', ' ').replaceAll('_', ' ').trim();
+    // Render the canonical identity fields instead of re-splitting the id.
+    final parsed = AiModel.fromId(model);
+    if (parsed.vendor.isEmpty) return model;
+    final name = parsed.name;
     if (name.isEmpty) return model;
     return name[0].toUpperCase() + name.substring(1);
   }
@@ -749,7 +791,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   Future<void> _showAiModelSelection(String currentModel, String apiKey, LlmProvider llmProvider, String apiBaseUrl) async {
     final l10n = AppLocalizations.of(context)!;
-    if (apiKey.isEmpty && llmProvider != LlmProvider.ollama) {
+    // The one capability decision from the configuration: keyless local
+    // providers (Ollama) can list models without an API key.
+    final providerConfig = LlmConfiguration(
+      provider: llmProvider,
+      apiKey: apiKey,
+      baseUrl: apiBaseUrl,
+    );
+    if (!providerConfig.canUseProvider) {
       showDialog(
         context: context,
         builder: (_) => AlertDialog(
@@ -827,6 +876,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ),
       ),
     );
+  }
+
+  String _getMentorCheckinFrequencyLabel(AppLocalizations l10n) {
+    try {
+      return l10n.mentorCheckinFrequencyDaysValue(
+        SettingsService.getMentorCheckinFrequency(),
+      );
+    } catch (e) {
+      _logger.w('Failed to get mentor check-in frequency label', e);
+      return l10n.mentorCheckinFrequencyDaysValue(1);
+    }
+  }
+
+  Future<void> _showMentorCheckinFrequencyDialog() async {
+    try {
+      final current = SettingsService.getMentorCheckinFrequency();
+      final options = [0, 1, 3, 7, 14, 30];
+      final l10n = AppLocalizations.of(context)!;
+      await showModalBottomSheet(
+        context: context,
+        builder: (_) => ListView(
+          children: options
+              .map((days) => ListTile(
+                    title: Text(l10n.mentorCheckinFrequencyDaysValue(days)),
+                    trailing: days == current
+                        ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
+                        : null,
+                    onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final failureText = l10n.somethingWentWrong;
+                      final saved = await SettingsService.setMentorCheckinFrequency(days);
+                      if (!saved) {
+                        _logger.w('Failed to set mentor check-in frequency');
+                        if (mounted) {
+                          messenger.showSnackBar(SnackBar(content: Text(failureText)));
+                        }
+                        return;
+                      }
+                      if (mounted) {
+                        setState(() {});
+                        Navigator.pop(context);
+                      }
+                    },
+                  ))
+              .toList(),
+        ),
+      );
+    } catch (e) {
+      _logger.w('Failed to show mentor check-in frequency dialog: $e');
+    }
   }
 
   String _getDailyCapLabel(AppLocalizations l10n) {
@@ -939,12 +1038,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       // XFile has no exists(); length() throws when the
                       // file is missing so the share is not attempted.
                       await lastBackupFile.length();
-                      await SharePlus.instance.share(
+                      final shareResult = await ShareHelper.shareWithOutcome(
                         ShareParams(
                           files: [lastBackupFile],
                           text: l10n.backupShareText(dateLabel),
                         ),
                       );
+                      final message = shareResult.when(
+                        success: (outcome) => ShareHelper.outcomeMessage(
+                          l10n,
+                          outcome,
+                          sharedMessage: l10n.backupExported,
+                        ),
+                        failure: (_) => failureText,
+                      );
+                      if (message != null) {
+                        messenger.showSnackBar(
+                          SnackBar(content: Text(message)),
+                        );
+                      }
                     } catch (e) {
                       _logger.w('Failed to share last backup', e);
                       messenger.showSnackBar(
@@ -1336,6 +1448,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         if (proceed != true || !mounted) return;
       }
 
+      // Unreadable individual records are contained, but the user must know
+      // before sharing a backup that silently misses them (#3326).
+      final unreadableRecords = snapshot.data!.unreadableRecords;
+      if (unreadableRecords.isNotEmpty) {
+        final records = unreadableRecords.entries
+            .map((entry) => '${entry.key}: ${entry.value.join(', ')}')
+            .join('; ');
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupUnreadableRecordsWarning(records)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+      }
+
       final backupService = ref.read(dataBackupServiceProvider);
       int totalRecords = 0;
       for (final records in boxData.values) {
@@ -1528,7 +1667,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // failed share keeps the file so the user can retry (#921).
         final shareResult = await backupService.shareBackupFileAndCleanup(
           filePath: filePath,
-          share: () => SharePlus.instance.share(
+          share: () => ShareHelper.shareWithOutcome(
             ShareParams(
               files: [XFile(filePath)],
               text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
@@ -1549,14 +1688,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           }
         } else if (mounted) {
           // A dismissed share sheet is not a completed backup (#1334).
-          final message = switch (shareResult.data!) {
-            ShareOutcome.shared => l10n.backupExported,
-            ShareOutcome.dismissed => l10n.exportCancelled,
-            ShareOutcome.unavailable => l10n.shareResultUnavailable,
-          };
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(message)),
+          final message = ShareHelper.outcomeMessage(
+            l10n,
+            shareResult.data!,
+            sharedMessage: l10n.backupExported,
           );
+          if (message != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(message)),
+            );
+          }
         }
       } else {
         if (mounted) {
@@ -2101,10 +2242,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(tokenUsageFeatureLabel(e.key, l10n)),
-                      Text(
-                        l10n.tokensLabel(
-                          formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                      Expanded(child: Text(tokenUsageFeatureLabel(e.key, l10n))),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          l10n.tokensLabel(
+                            formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                          ),
+                          textAlign: TextAlign.end,
                         ),
                       ),
                     ],
@@ -3013,10 +3158,13 @@ class _PrepCategoryRow extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: AppWeight.medium,
-                      )),
+              Expanded(
+                child: Text(label,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: AppWeight.medium,
+                        )),
+              ),
+              const SizedBox(width: 8),
               Text(l10n.prepCapPercent(percent),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontWeight: AppWeight.emphasis,

@@ -217,6 +217,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     lastSystemPrompt = systemPrompt;
     if (shouldThrow) throw Exception('Simulated LLM error');
@@ -409,7 +410,7 @@ class FakeLongTermMemory extends LongTermMemory {
   Future<String> buildMemoryContext(String studentId) async => '';
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -419,7 +420,7 @@ class FakeLongTermMemory extends LongTermMemory {
     int exerciseCount = 0,
     int correctCount = 0,
     double confidenceRating = 0.0,
-  }) async => '';
+  }) async => Result.success('');
 }
 
 class FakeProgressTracker extends StudyProgressTracker {
@@ -469,6 +470,7 @@ Widget buildMentorTestApp({
   TopicRepository? topicRepository,
   PlannerService? plannerService,
   MentorService? mentorService,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -509,7 +511,7 @@ Widget buildMentorTestApp({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: const MentorScreen(),
     ),
@@ -569,6 +571,12 @@ class FakeControllableVoiceService extends VoiceService {
 
   @override
   Stream<String> get transcribedText => _transcriptionStream.stream;
+
+  @override
+  void dispose() {
+    unawaited(_transcriptionStream.close());
+    super.dispose();
+  }
 }
 
 class NudgeThrowingRepo extends EngagementNudgeRepository {

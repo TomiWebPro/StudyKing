@@ -27,6 +27,11 @@ class BulkUploadFile {
   final bool generateFlashcards;
   final bool fullPipeline;
 
+  /// Whether the upload was marked as a syllabus. Carried separately from
+  /// [sourceType] so media files keep their real type (OCR/ASR) while the
+  /// extracted text is still treated as a syllabus (#2605).
+  final bool syllabusMode;
+
   const BulkUploadFile({
     required this.filePath,
     required this.fileName,
@@ -38,6 +43,7 @@ class BulkUploadFile {
     this.generateSlideDecks = false,
     this.generateFlashcards = false,
     this.fullPipeline = true,
+    this.syllabusMode = false,
   });
 }
 
@@ -80,6 +86,9 @@ class BulkIngestionJob {
   final bool generateSlideDecks;
   final bool generateFlashcards;
   final bool fullPipeline;
+
+  /// Syllabus intent independent of [sourceType] (#2605).
+  final bool syllabusMode;
   final String studentId;
   final String classificationModelId;
   final String summarizationModelId;
@@ -124,6 +133,7 @@ class BulkIngestionJob {
     this.generateSlideDecks = false,
     this.generateFlashcards = false,
     this.fullPipeline = true,
+    this.syllabusMode = false,
     this.possibleTopics = const [],
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
@@ -145,6 +155,7 @@ class BulkIngestionJob {
         'generateSlideDecks': generateSlideDecks,
         'generateFlashcards': generateFlashcards,
         'fullPipeline': fullPipeline,
+        'syllabusMode': syllabusMode,
         'studentId': studentId,
         'classificationModelId': classificationModelId,
         'summarizationModelId': summarizationModelId,
@@ -179,6 +190,8 @@ class BulkIngestionJob {
       generateSlideDecks: json['generateSlideDecks'] as bool? ?? false,
       generateFlashcards: json['generateFlashcards'] as bool? ?? false,
       fullPipeline: json['fullPipeline'] as bool? ?? true,
+      // Jobs persisted before #2605 have no syllabus flag; default off.
+      syllabusMode: json['syllabusMode'] as bool? ?? false,
       possibleTopics: (json['possibleTopics'] as List<dynamic>?)
               ?.map((e) => e as String)
               .toList() ??
@@ -313,6 +326,7 @@ class BulkIngestionService extends ChangeNotifier {
     // reach disk instead of living only in memory (issue #1899).
     _persistJobs();
     _registerTaskReconstructor();
+    _registerTaskCancellationHandler();
   }
 
   void _loadJobsFromBox() {
@@ -417,6 +431,29 @@ class BulkIngestionService extends ChangeNotifier {
     });
   }
 
+  /// Registers a cancellation handler that mirrors a portal cancel of a
+  /// queued ingestion task onto its durable [BulkIngestionJob] (issue #577).
+  ///
+  /// [IdleExecutor.cancelQueuedTask] only removes the task from the queue, so
+  /// without this bridge the job stayed `pending` forever: the upload screen
+  /// kept showing it as queued while nothing would ever run it again.
+  /// [cancelJob] is idempotent (it early-returns for cancelled/completed
+  /// jobs), so a future path that also removes the task cannot double-cancel.
+  void _registerTaskCancellationHandler() {
+    _idleExecutor.addTaskCancellationHandler((task) {
+      if (task.feature != PrepCategory.pdfIngestion.taskTypeKey) return;
+      final jobId = task.jobId;
+      if (jobId == null || _disposed) return;
+      final result = cancelJob(jobId);
+      if (result.isFailure) {
+        _logger.w(
+          'Could not cancel ingestion job $jobId after its queued task '
+          'was cancelled: ${result.error}',
+        );
+      }
+    });
+  }
+
   /// Enqueues a list of files for background processing.
   ///
   /// Each file is added as a [BulkIngestionJob] and then enqueued onto the
@@ -447,6 +484,7 @@ class BulkIngestionService extends ChangeNotifier {
         generateSlideDecks: file.generateSlideDecks,
         generateFlashcards: file.generateFlashcards,
         fullPipeline: file.fullPipeline,
+        syllabusMode: file.syllabusMode,
         studentId: studentId,
         classificationModelId: classificationModelId,
         summarizationModelId: summarizationModelId,
@@ -518,6 +556,7 @@ class BulkIngestionService extends ChangeNotifier {
           generateLessons: job.generateLessons,
           generateSlideDecks: job.generateSlideDecks,
           generateFlashcards: job.generateFlashcards,
+          syllabusMode: job.syllabusMode,
           onProgress: (status, description) {
             if (job.isCancelled) return;
             job.processingStage = status;

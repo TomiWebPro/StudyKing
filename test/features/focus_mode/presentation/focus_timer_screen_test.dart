@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
@@ -753,7 +755,7 @@ Widget _stackedNavigator(Widget top) {
   );
 }
 
-Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver}) {
+Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, String studentIdValue = 'test-student'}) {
   return ProviderScope(
     overrides: [
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
@@ -771,7 +773,7 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
       // when the synchronous value is empty (#765); the fake service
       // resolves immediately so timer flows never touch real Hive.
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
-      studentIdValueProvider.overrideWithValue('test-student'),
+      studentIdValueProvider.overrideWithValue(studentIdValue),
     ],
     child: MediaQuery(
       data: const MediaQueryData(size: Size(800, 2000)),
@@ -830,6 +832,7 @@ Widget _buildTestApp(
   SettingsRepository? settingsRepo,
   MediaQueryData? mediaQueryData,
   Locale? locale,
+  ThemeData? theme,
 }) {
   return ProviderScope(
     overrides: [
@@ -847,6 +850,7 @@ Widget _buildTestApp(
     child: MediaQuery(
       data: mediaQueryData ?? const MediaQueryData(size: Size(800, 2000)),
       child: MaterialApp(
+        theme: theme,
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
@@ -1209,6 +1213,52 @@ void main() {
       expect(after, isNot(equals(before)));
     });
 
+    testWidgets('break countdown is not a live region; break time announces once (#3349)', (tester) async {
+      final handle = tester.ensureSemantics();
+
+      List<String> liveLabels() {
+        final labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.flagsCollection.isLiveRegion) labels.add(node.label);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+        visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+        return labels;
+      }
+
+      await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+
+      expect(find.text('Break Time!'), findsOneWidget);
+      final initialLive = liveLabels().where((l) => l.isNotEmpty).toList();
+      expect(initialLive, ['Break Time!'], reason: 'exactly the static break announcement');
+
+      final countdownFinder = find.bySemanticsLabel(RegExp('Break remaining'));
+      expect(countdownFinder, findsOneWidget);
+      expect(tester.getSemantics(countdownFinder).flagsCollection.isLiveRegion, isFalse);
+      final before = tester.getSemantics(countdownFinder).label;
+
+      await tester.pump(const Duration(seconds: 2));
+
+      final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Break remaining')));
+      expect(after.label, isNot(before), reason: 'the readable countdown still updates');
+      expect(after.label, contains('04 58'), reason: 'two fake ticks decrement the readable value');
+      expect(after.flagsCollection.isLiveRegion, isFalse);
+      expect(liveLabels().where((l) => l.isNotEmpty), initialLive,
+          reason: 'the live label stays constant while the countdown ticks');
+
+      handle.dispose();
+    });
+
     testWidgets('break ends and returns to setup after timer expires', (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
 
@@ -1467,6 +1517,52 @@ void main() {
 
       expect(service.startCallCount, 1);
       expect(find.text('Daily Cap Warning'), findsNothing);
+    });
+
+    // #1548: per-student stats and exports key off Session.studentId; a
+    // focus session persisted with '' is silently excluded from them.
+    testWidgets('start persists the resolved student id (#1548)', (tester) async {
+      final service = FakeStudyTimerService();
+      await tester.pumpWidget(
+          _wrapApp(const FocusTimerScreen(), serviceOverride: service));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.currentSession, isNotNull);
+      expect(service.currentSession!.studentId, 'test-student');
+    });
+
+    testWidgets(
+        'start awaits the async student id when the sync value is empty (#1548)',
+        (tester) async {
+      // Fresh launch: studentIdValueProvider is '' until the future
+      // resolves, so a single sync read must not become the persisted id.
+      final service = FakeStudyTimerService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+        studentIdValue: '',
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.currentSession, isNotNull);
+      expect(service.currentSession!.studentId, 'test-student');
     });
 
     testWidgets('back during an in-flight start is blocked (#2377)',
@@ -2241,6 +2337,86 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('FocusTimerScreen - chip theme colors', () {
+    testWidgets(
+      'study hub Type and Questions choice chips use readable themed label and icon colors',
+      (tester) async {
+        final theme = AppTheme.lightTheme();
+        await tester.pumpWidget(
+          _buildTestApp(
+            const FocusTimerScreen(),
+            theme: theme,
+            subjectRepo: _FakeSubjectRepo(
+              subjects: [Subject(id: 's1', name: 'Math')],
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final selectedTypeChip =
+            find.widgetWithText(ChoiceChip, 'Spaced Repetition');
+        final unselectedTypeChip =
+            find.widgetWithText(ChoiceChip, 'Quick Practice');
+
+        // Selected session type defaults to Spaced Repetition; unselected includes Quick Practice.
+        final selectedTypeStyle = DefaultTextStyle.of(
+          tester.element(
+            find.descendant(
+              of: selectedTypeChip,
+              matching: find.text('Spaced Repetition'),
+            ),
+          ),
+        ).style;
+        final unselectedTypeStyle = DefaultTextStyle.of(
+          tester.element(
+            find.descendant(
+              of: unselectedTypeChip,
+              matching: find.text('Quick Practice'),
+            ),
+          ),
+        ).style;
+        expect(selectedTypeStyle.color, theme.colorScheme.onSecondaryContainer);
+        expect(unselectedTypeStyle.color, theme.colorScheme.onSurfaceVariant);
+
+        final selectedIcon = tester.widget<Icon>(
+          find.descendant(
+            of: selectedTypeChip,
+            matching: find.byIcon(Icons.replay),
+          ),
+        );
+        final unselectedIcon = tester.widget<Icon>(
+          find.descendant(
+            of: unselectedTypeChip,
+            matching: find.byIcon(Icons.quickreply),
+          ),
+        );
+        expect(selectedIcon.color, theme.colorScheme.onSecondaryContainer);
+        expect(unselectedIcon.color, theme.colorScheme.onSurfaceVariant);
+
+        // Selected question count defaults to 10; unselected includes 5.
+        final selectedCountStyle = DefaultTextStyle.of(
+          tester.element(
+            find.descendant(
+              of: find.widgetWithText(ChoiceChip, '10'),
+              matching: find.text('10'),
+            ),
+          ),
+        ).style;
+        final unselectedCountStyle = DefaultTextStyle.of(
+          tester.element(
+            find.descendant(
+              of: find.widgetWithText(ChoiceChip, '5'),
+              matching: find.text('5'),
+            ),
+          ),
+        ).style;
+        expect(selectedCountStyle.color, theme.colorScheme.onSecondaryContainer);
+        expect(unselectedCountStyle.color, theme.colorScheme.onSurfaceVariant);
       },
     );
   });
