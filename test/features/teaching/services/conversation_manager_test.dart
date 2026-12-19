@@ -10,6 +10,7 @@ import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
+import 'package:studyking/features/teaching/data/models/evaluated_exercise_model.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
 import 'package:studyking/features/teaching/services/conversation_intent_resolver.dart';
@@ -1211,6 +1212,76 @@ void main() {
 
         // 500 + 300 = 800, NOT response.length ~/ 4
         expect(manager.totalTokensUsed, equals(800));
+      });
+
+      test('an in-progress snapshot has no end time and keeps the status',
+          () async {
+        await manager.initialize();
+
+        final checkpoint =
+            manager.toSession(status: SessionStatus.inProgress);
+
+        expect(checkpoint.status, SessionStatus.inProgress);
+        expect(checkpoint.endTime, isNull);
+        // The completed default is unchanged for endLesson.
+        expect(manager.toSession().status, SessionStatus.completed);
+        expect(manager.toSession().endTime, isNotNull);
+      });
+
+      test('encodes answered exercises for the checkpoint (#3495)', () async {
+        await manager.initialize();
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        expect(manager.evaluatedExercises, hasLength(1));
+
+        final encoded =
+            jsonDecode(manager.toSession().evaluatedExercisesJson) as List;
+
+        expect(encoded, hasLength(1));
+        expect(encoded.single['studentAnswer'], '2x = 4');
+      });
+
+      test('checkpoint keeps the lesson planned duration (#3495)', () async {
+        final timedManager = ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'test-session-duration',
+          studentId: 'student-123',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          plannedDurationMinutes: 20,
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+          intentResolver: intentResolver,
+        );
+        await timedManager.initialize();
+        await timedManager.sendMessage('Hello').toList();
+
+        final checkpoint =
+            timedManager.toSession(status: SessionStatus.inProgress);
+
+        expect(checkpoint.plannedDurationMinutes, 20);
+      });
+
+      test('restoreEvaluatedExercises replaces the in-memory list', () async {
+        await manager.initialize();
+        final restored = manager.evaluatedExercises.length;
+        manager.restoreEvaluatedExercises([
+          EvaluatedExercise(
+            questionText: 'Restored question',
+            studentAnswer: 'Restored answer',
+            result: const EvaluationResult(score: 0.9, explanation: 'ok'),
+            evaluatedAt: DateTime(2026, 12, 19, 8),
+          ),
+        ]);
+
+        expect(restored, 0);
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.single.questionText,
+            'Restored question');
+        expect(manager.toSession().evaluatedExercisesJson, contains('Restored question'));
       });
     });
 

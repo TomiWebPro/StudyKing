@@ -64,5 +64,51 @@ void main() {
       expect(exercise.evaluable, isFalse);
       expect(exercise.result.score, 0.5);
     });
+
+    test('toJson/fromJson round-trips a checkpointed exercise (#3495)', () {
+      final exercise = build(0.8);
+
+      final restored = EvaluatedExercise.fromJson(exercise.toJson());
+
+      expect(restored.questionText, exercise.questionText);
+      expect(restored.studentAnswer, exercise.studentAnswer);
+      expect(restored.result.score, exercise.result.score);
+      expect(restored.result.explanation, exercise.result.explanation);
+      expect(restored.result.correctAnswer, exercise.result.correctAnswer);
+      expect(restored.result.options, exercise.result.options);
+      expect(restored.result.exerciseType, exercise.result.exerciseType);
+      expect(restored.evaluatedAt, exercise.evaluatedAt);
+      expect(restored.evaluable, isTrue);
+      expect(restored.isCorrect, exercise.isCorrect);
+    });
+
+    test('fromJson preserves the unevaluable marker', () {
+      final exercise = EvaluatedExercise(
+        questionText: 'q',
+        studentAnswer: 'a',
+        result: const EvaluationResult(score: 0.5, explanation: 'failure'),
+        evaluatedAt: DateTime(2026, 11, 21, 10, 30),
+        evaluable: false,
+      );
+
+      expect(EvaluatedExercise.fromJson(exercise.toJson()).evaluable, isFalse);
+    });
+
+    test('fromJson rejects malformed entries instead of fabricating a grade',
+        () {
+      // A resumed lesson must skip anything it cannot trust: a missing
+      // result and an out-of-range score both throw, so the caller can
+      // drop the entry and keep the rest.
+      expect(
+        () => EvaluatedExercise.fromJson({'studentAnswer': 'x'}),
+        throwsFormatException,
+      );
+      expect(
+        () => EvaluatedExercise.fromJson({
+          'result': {'score': 85.0, 'explanation': 'percent scale'},
+        }),
+        throwsFormatException,
+      );
+    });
   });
 }
