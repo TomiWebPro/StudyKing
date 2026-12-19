@@ -12,6 +12,7 @@ import '../utils/clock.dart';
 import '../utils/prelesson_nudge_id.dart';
 import '../utils/string_extensions.dart';
 import '../utils/time_utils.dart';
+import '../utils/study_time.dart';
 import '../errors/result.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../services/study_progress_tracker.dart';
@@ -1764,12 +1765,21 @@ class EngagementScheduler {
             _logger.w('Reopened stale tutoring session: ${session.id}');
             continue;
           }
+          // Credit the studied time before rewriting the row: a cancelled
+          // session with no recorded duration credits nothing, so the
+          // sweep used to erase a session killed mid-run (#3483). The
+          // canonical rule caps the elapsed time at the planned duration
+          // and keeps an already recorded actualDurationMs.
+          final creditedMs = creditedStudyDurationMs(session, now);
           final finalized = session.copyWith(
             status: SessionStatus.cancelled,
-            endTime: session.startTime.add(
-              Duration(minutes: session.plannedDurationMinutes ?? 30),
-            ),
+            // End exactly where the credit ends: the repository's finished-row
+            // fold never counts more than the stored interval, so a legacy row
+            // (no planned duration) would lose its credit behind a shorter
+            // endTime (#3483).
+            endTime: session.startTime.add(Duration(milliseconds: creditedMs)),
             completed: false,
+            actualDurationMs: creditedMs,
           );
           final saveResult = await _sessionRepository!.save(finalized.id, finalized);
           if (saveResult.isFailure) {
