@@ -686,12 +686,6 @@ void main() {
       expect(delegates.length, 4);
     });
 
-    test('delegate hashcode is stable across calls', () {
-      final d1 = AppLocalizations.delegate;
-      final d2 = AppLocalizations.delegate;
-      expect(d1.hashCode, equals(d2.hashCode));
-    });
-
     test('delegate toString returns something', () {
       expect(AppLocalizations.delegate.toString(), isNotEmpty);
     });

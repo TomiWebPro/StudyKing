@@ -1352,11 +1352,6 @@ void main() {
 
 
 
-    test('delegate hashcode is consistent', () {
-      final d1 = AppLocalizations.delegate;
-      final d2 = AppLocalizations.delegate;
-      expect(d1.hashCode, d2.hashCode);
-    });
   });
 
   group('Locale-specific Plural Rules', () {

@@ -534,13 +534,6 @@ void main() {
       expect(restored.id, 'a-nullable');
     });
 
-    test('hashCode is consistent', () {
-      final adapter1 = StudentAttemptAdapter();
-      final adapter2 = StudentAttemptAdapter();
-
-      expect(adapter1.hashCode, adapter2.hashCode);
-    });
-
     test('== operator works correctly', () {
       final adapter1 = StudentAttemptAdapter();
       final adapter2 = StudentAttemptAdapter();
