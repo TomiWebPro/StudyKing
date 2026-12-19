@@ -49,7 +49,20 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
     if (failOnGetAverage) return Result.failure('adherence avg read failed');
     final metrics = _storage.where((m) => m.studentId == studentId).toList();
     if (metrics.isEmpty) return Result.success(0.0);
-    return Result.success(metrics.fold<double>(0.0, (s, m) => s + m.adherenceScore) / metrics.length);
+    // Mirror of the real implementation: one mean per calendar day, then
+    // the day-weighted average (#521).
+    final dayTotals = <DateTime, double>{};
+    final dayCounts = <DateTime, int>{};
+    for (final metric in metrics) {
+      final day = metric.date.dateOnly;
+      dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
+      dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+    }
+    final dayScores = [
+      for (final day in dayTotals.keys) dayTotals[day]! / dayCounts[day]!,
+    ];
+    return Result.success(
+        dayScores.fold<double>(0.0, (s, v) => s + v) / dayScores.length);
   }
 
   @override
@@ -645,22 +658,39 @@ void main() {
         expect(recordingService.generateCallCount, 0);
       });
 
-      test('aborts when average adherence read fails (#1054)', () async {
+      test('average adherence read failure keeps plan targets unchanged (#521)',
+          () async {
         adherenceRepo.failOnGetAverage = true;
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime.now(),
+          dailyPlans: const [],
+          summary: PlanSummary(
+            totalQuestions: 50, totalMinutes: 300, newTopics: 5,
+            reviewTopics: 3, estimatedCoverage: 0.5, focusAreas: const [],
+          ),
+          recommendations: const [],
+          planDurationDays: 7,
+          targetMinutesPerDay: 60.0,
+          targetQuestionsPerDay: 15,
+        );
         final recordingService = _RecordingPlanService();
-        final failingAdapter = PlanAdherenceOrchestrator(
+        final adapterWithFailingAverage = PlanAdherenceOrchestrator(
           adherenceRepository: adherenceRepo,
           planRepository: planRepo,
           planService: recordingService,
         );
 
-        final result = await failingAdapter.suggestRegeneration(
+        final result = await adapterWithFailingAverage.suggestRegeneration(
           studentId: 'student-1',
         );
 
-        expect(result.isFailure, true);
-        expect(result.error, 'adherence avg read failed');
-        expect(recordingService.generateCallCount, 0);
+        // Unknown adherence is not zero adherence: no adjustment (1.0)
+        // instead of the 0.7 low-adherence floor, so targets do not shrink.
+        expect(result.isSuccess, true);
+        expect(recordingService.generateCallCount, 1);
+        expect(recordingService.minutesAtGenerate, 60.0);
+        expect(recordingService.questionsAtGenerate, 15);
       });
 
       test('restores service config after successful generation (#1054)',
@@ -1288,6 +1318,7 @@ class _RecordingPlanService extends PersonalLearningPlanService {
 
   int generateCallCount = 0;
   double? minutesAtGenerate;
+  int? questionsAtGenerate;
   bool failGenerate = false;
 
   @override
@@ -1297,6 +1328,7 @@ class _RecordingPlanService extends PersonalLearningPlanService {
   }) async {
     generateCallCount++;
     minutesAtGenerate = config.targetMinutesPerDay;
+    questionsAtGenerate = config.targetQuestionsPerDay;
     if (failGenerate) return Result.failure('generation failed');
     return Result.success(PersonalLearningPlan(
       studentId: studentId,

@@ -39,7 +39,6 @@ lib/features/planner/presentation/widgets/missed_lessons_section.dart 1
 lib/features/planner/presentation/widgets/pace_adjustment_card.dart 3
 lib/features/planner/presentation/widgets/roadmaps_tab.dart 1
 lib/features/planner/presentation/widgets/scheduled_lessons_section.dart 2
-lib/features/planner/presentation/widgets/study_plan_tab.dart 1
 lib/features/practice/presentation/screens/exam_session_screen.dart 6
 lib/features/practice/presentation/screens/practice_results_screen.dart 1
 lib/features/practice/presentation/screens/practice_screen.dart 22
@@ -65,7 +64,6 @@ lib/features/teaching/services/conversation_manager.dart 3
 lib/features/teaching/services/tutor_service.dart 3
 lib/main.dart 6
 packages/flutter_to_image/lib/src/golden_matrix.dart 1
-test/core/data/hive_initializer_test.dart 1
 test/core/services/engagement_scheduler_test.dart 3
 test/core/services/llm/llm_chat_service_test.dart 5
 test/core/services/llm_agent/agent_loop_test.dart 4
@@ -85,7 +83,6 @@ test/features/practice/presentation/widgets/weak_areas_sheet_test.dart 1
 test/features/practice/services/additional_practice_service_coverage_test.dart 2
 test/features/sessions/data/adapters/adapters_test.dart 1
 test/features/sessions/providers/session_providers_test.dart 1
-test/features/sessions/services/session_migration_service_test.dart 10
 test/features/sessions/services/study_timer_service_test.dart 2
 test/features/settings/presentation/settings_screen_test_helpers.dart 1
 test/features/teaching/presentation/widgets/voice_bar_test.dart 1

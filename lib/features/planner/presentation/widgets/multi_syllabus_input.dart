@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 
@@ -90,9 +91,11 @@ class _MultiSyllabusInputState extends ConsumerState<MultiSyllabusInput> {
           final index = entry.key;
           final e = entry.value;
           return Card(
-            margin: const EdgeInsets.only(bottom: 8),
+            margin: EdgeInsets.only(
+              bottom: ResponsiveUtils.verticalSpacing(context),
+            ),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: ResponsiveUtils.cardPadding(context),
               child: Column(
                 children: [
                   Row(

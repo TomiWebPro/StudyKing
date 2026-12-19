@@ -150,7 +150,7 @@ class SessionRepository extends Repository<Session> {
     var totalMs = 0;
     for (final s in allResult.data!) {
       if (s.studentId != studentId) continue;
-      totalMs += _durationMsOnDay(s, dayStart, dayEnd, now);
+      totalMs += creditedStudyMsInWindow(s, dayStart, dayEnd, now);
     }
     return Result.success(totalMs);
   }
@@ -163,80 +163,17 @@ class SessionRepository extends Repository<Session> {
   /// This is the canonical "session happened" predicate for the whole app:
   /// study-time folds, late-night/wellbeing checks and mentor prompt context
   /// must all use it instead of re-deriving their own filter, so a booked or
-  /// cancelled lesson is never counted as studied anywhere (#2839).
-  static bool sessionActuallyHappened(Session s) {
-    return s.completed ||
-        s.status == SessionStatus.completed ||
-        s.status == SessionStatus.inProgress ||
-        s.actualDurationMs > 0 ||
-        (s.endTime != null &&
-            s.status != SessionStatus.planned &&
-            s.status != SessionStatus.cancelled);
-  }
-
-  /// Milliseconds of [s] falling inside `[dayStart, dayEnd)`.
-  static int _durationMsOnDay(
-    Session s,
-    DateTime dayStart,
-    DateTime dayEnd,
-    DateTime now,
-  ) {
-    if (!sessionActuallyHappened(s)) return 0;
-    final start = s.startTime;
-    final end = s.endTime;
-    if (end != null) {
-      final intervalMs = end.difference(start).inMilliseconds;
-      if (intervalMs <= 0) {
-        final startInDay =
-            !start.isBefore(dayStart) && start.isBefore(dayEnd);
-        return startInDay ? s.actualDurationMs : 0;
-      }
-      final overlapStart = start.isAfter(dayStart) ? start : dayStart;
-      final overlapEnd = end.isBefore(dayEnd) ? end : dayEnd;
-      if (!overlapEnd.isAfter(overlapStart)) return 0;
-      final overlapMs = overlapEnd.difference(overlapStart).inMilliseconds;
-      final effectiveMs = s.actualDurationMs > 0
-          ? (s.actualDurationMs < intervalMs ? s.actualDurationMs : intervalMs)
-          : intervalMs;
-      return (effectiveMs * overlapMs) ~/ intervalMs;
-    }
-    if (s.status == SessionStatus.inProgress) {
-      // Running session: count [startTime, now] ∩ day. A persisted
-      // actualDurationMs ahead of the wall clock (clock skew only) wins.
-      var effectiveEnd = now;
-      if (s.actualDurationMs > 0) {
-        final actualEnd = start.add(Duration(milliseconds: s.actualDurationMs));
-        if (actualEnd.isAfter(effectiveEnd)) effectiveEnd = actualEnd;
-      }
-      return _overlapMs(start, effectiveEnd, dayStart, dayEnd);
-    }
-    // Legacy record that happened (actualDurationMs > 0) but never stored
-    // an endTime: its interval is [startTime, startTime + actualDurationMs].
-    if (s.actualDurationMs > 0) {
-      final effectiveEnd = start.add(Duration(milliseconds: s.actualDurationMs));
-      return _overlapMs(start, effectiveEnd, dayStart, dayEnd);
-    }
-    return 0;
-  }
-
-  static int _overlapMs(
-    DateTime start,
-    DateTime end,
-    DateTime dayStart,
-    DateTime dayEnd,
-  ) {
-    final overlapStart = start.isAfter(dayStart) ? start : dayStart;
-    final overlapEnd = end.isBefore(dayEnd) ? end : dayEnd;
-    if (!overlapEnd.isAfter(overlapStart)) return 0;
-    return overlapEnd.difference(overlapStart).inMilliseconds;
-  }
+  /// cancelled lesson is never counted as studied anywhere (#2839). The
+  /// definition lives in `study_time.dart` ([sessionWasStudied]) next to the
+  /// window-credit rules so there is exactly one.
+  static bool sessionActuallyHappened(Session s) => sessionWasStudied(s);
 
   /// Returns per-subject study time (in milliseconds) for today, keyed by
   /// `subjectId`. Sessions without a `subjectId` are omitted from the map.
   /// This powers the per-subject study-time breakdown injected into the mentor
   /// context (Vision Next-Term §3.1, `scenario_multisubject_juggling.md`).
   ///
-  /// Uses the same day bounds and [SessionRepository._durationMsOnDay] split as
+  /// Uses the same day bounds and [creditedStudyMsInWindow] split as
   /// [getTodayDurationMs], so the map is a true partition of the day's total:
   /// a running session contributes its elapsed time and a midnight-spanning
   /// session only the share inside today.
@@ -253,7 +190,7 @@ class SessionRepository extends Repository<Session> {
       final subjectId = s.subjectId;
       if (subjectId == null || subjectId.isEmpty) continue;
       bySubject[subjectId] = (bySubject[subjectId] ?? 0) +
-          _durationMsOnDay(s, dayStart, dayEnd, now);
+          creditedStudyMsInWindow(s, dayStart, dayEnd, now);
     }
     return Result.success(bySubject);
   }
