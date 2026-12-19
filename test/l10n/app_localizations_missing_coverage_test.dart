@@ -1187,7 +1187,7 @@ void main() {
     test('incorrectFeedback', () => expect(l10n.incorrectFeedback, 'Incorrect'));
     test('incorrectLabel', () => expect(l10n.incorrectLabel, 'Incorrect'));
     test('increaseDuration', () => expect(l10n.increaseDuration, 'Increase duration'));
-    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practice directly in focus mode — timer keeps running'));
+    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practice directly in focus mode — no timer during practice'));
     test('interactiveConversationalLessons', () => expect(l10n.interactiveConversationalLessons, 'Interactive conversational lessons'));
     test('interpretingImage', () => expect(l10n.interpretingImage, 'Interpreting image…'));
     test('keepPracticing', () => expect(l10n.keepPracticing, 'Keep practicing to improve your score!'));
@@ -1270,7 +1270,7 @@ void main() {
     test('preparingTutorLesson', () => expect(l10n.preparingTutorLesson, 'Preparing your lesson...'));
     test('processing', () => expect(l10n.processing, 'Processing'));
     test('processingFailed', () => expect(l10n.processingFailed, 'Processing failed'));
-    test('providerChangedBody', () => expect(l10n.providerChangedBody, 'Changing the provider will clear the selected model. You\'ll need to select a new model.'));
+    test('providerChangedBody', () => expect(l10n.providerChangedBody, 'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.'));
     test('providerChangedTitle', () => expect(l10n.providerChangedTitle, 'Provider Changed'));
     test('quickPlan', () => expect(l10n.quickPlan, 'Quick Plan'));
     test('quickPractice', () => expect(l10n.quickPractice, 'Quick Practice'));
@@ -2954,7 +2954,7 @@ void main() {
     test('incorrectFeedback', () => expect(l10n.incorrectFeedback, 'Incorrecto'));
     test('incorrectLabel', () => expect(l10n.incorrectLabel, 'Incorrectas'));
     test('increaseDuration', () => expect(l10n.increaseDuration, 'Aumentar duración'));
-    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practique directamente en modo de enfoque — el temporizador sigue corriendo'));
+    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica'));
     test('interactiveConversationalLessons', () => expect(l10n.interactiveConversationalLessons, 'Lecciones conversacionales interactivas'));
     test('interpretingImage', () => expect(l10n.interpretingImage, 'Interpretando imagen…'));
     test('keepPracticing', () => expect(l10n.keepPracticing, '¡Siga practicando para mejorar su puntuación!'));
@@ -3037,7 +3037,7 @@ void main() {
     test('preparingTutorLesson', () => expect(l10n.preparingTutorLesson, 'Preparando tu lección...'));
     test('processing', () => expect(l10n.processing, 'Procesando'));
     test('processingFailed', () => expect(l10n.processingFailed, 'Procesamiento fallido'));
-    test('providerChangedBody', () => expect(l10n.providerChangedBody, 'Cambiar de proveedor borrará el modelo seleccionado. Deberá seleccionar un modelo nuevo.'));
+    test('providerChangedBody', () => expect(l10n.providerChangedBody, 'Cambiar de proveedor borra el modelo seleccionado y usa la clave API guardada para el nuevo proveedor.'));
     test('providerChangedTitle', () => expect(l10n.providerChangedTitle, 'Proveedor cambiado'));
     test('quickPlan', () => expect(l10n.quickPlan, 'Plan rápido'));
     test('quickPractice', () => expect(l10n.quickPractice, 'Práctica rápida'));

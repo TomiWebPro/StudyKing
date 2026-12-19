@@ -1287,6 +1287,19 @@
   "@deleteSubjectConfirmation": {
     "description": "Confirmation text for subject deletion"
   },
+  "deleteSubjectDependents": "¿Eliminar esta materia?\n\nContenido que se eliminará: temas: {topics}, lecciones: {lessons}, preguntas: {questions}, fuentes: {sources}, registros de dominio: {masteryStates}\n\nHistorial que se conservará sin el vínculo a la materia: sesiones: {sessions}, intentos: {attempts}",
+  "@deleteSubjectDependents": {
+    "description": "Confirmation text for subject deletion when dependent rows exist",
+    "placeholders": {
+      "topics": {"type": "int"},
+      "lessons": {"type": "int"},
+      "questions": {"type": "int"},
+      "sources": {"type": "int"},
+      "masteryStates": {"type": "int"},
+      "sessions": {"type": "int"},
+      "attempts": {"type": "int"}
+    }
+  },
   "sessionDetails": "Detalles de la sesión",
   "@sessionDetails": {
     "description": "Title for session details dialog"
@@ -1488,6 +1501,18 @@
   "pieChart": "Gráfico circular",
   "@pieChart": {
     "description": "Pie chart type option"
+  },
+  "tableChart": "Tabla",
+  "@tableChart": {
+    "description": "Table chart title fallback"
+  },
+  "flowchart": "Diagrama de flujo",
+  "@flowchart": {
+    "description": "Flowchart diagram title fallback"
+  },
+  "noData": "Sin datos",
+  "@noData": {
+    "description": "Empty state for a chart with no data points"
   },
   "llmValidation": "Validación con LLM",
   "@llmValidation": {
@@ -2706,6 +2731,10 @@
   "blockTypeSummary": "Resumen",
   "@blockTypeSummary": {
     "description": "Label for summary block type"
+  },
+  "blockTypeText": "Texto",
+  "@blockTypeText": {
+    "description": "Label for text block type"
   },
   "blockTypeVisual": "Visual",
   "@blockTypeVisual": {
@@ -5201,6 +5230,10 @@
         "type": "String"
       }
     }
+  },
+  "hoursUnit": "\u00a0h",
+  "@hoursUnit": {
+    "description": "Short hours unit suffix, painted smaller than the KPI number"
   },
   "tokensLabel": "{count} fichas",
   "@tokensLabel": {
@@ -7916,9 +7949,9 @@
        "topicNames": { "type": "String" }
      }
    },
-   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador sigue corriendo",
+   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador no corre durante la práctica",
    "@inlinePracticeSubtitle": {
-     "description": "Subtitle for inline practice option in focus mode"
+     "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
     "fullPracticeSubtitle": "Navegar a la pantalla de práctica completa",
     "@fullPracticeSubtitle": {
@@ -8708,7 +8741,7 @@
   "@providerChangedTitle": {
     "description": "AlertDialog title when switching AI provider"
   },
-  "providerChangedBody": "Cambiar de proveedor borrará el modelo seleccionado. Deberá seleccionar un modelo nuevo.",
+  "providerChangedBody": "Cambiar de proveedor borra el modelo seleccionado y usa la clave API guardada para el nuevo proveedor.",
   "@providerChangedBody": {
     "description": "AlertDialog body when changing AI provider"
   },
@@ -9193,6 +9226,10 @@
   "@prepTryNow": {
     "description": "Button that asks the prep queue to run a deferred job immediately"
   },
+  "prepTryNowFailed": "No se pudo iniciar esta tarea; se reintentará automáticamente",
+  "@prepTryNowFailed": {
+    "description": "Snackbar shown when trying to run a queued prep job now fails unexpectedly"
+  },
   "tokenAllocation": "Distribución de tokens",
   "@tokenAllocation": {
     "description": "Section title for the prep-vs-live token allocation split"
@@ -9437,5 +9474,7 @@
   "transcriptionUnsupportedFormat": "Formato de audio no compatible. Convierta la grabación a MP3 o WAV, o divídala en segmentos más cortos.",
   "transcriptionFileTooLarge": "El archivo de audio es demasiado grande para transcribirlo de forma segura (límite {limit} MB). Divida la grabación en segmentos más cortos o configure una clave de ASR en Ajustes.",
   "transcriptionDownloadTooLarge": "La URL de audio supera el límite de descarga de {limit} MB. Descargue un segmento más corto o importe el archivo localmente.",
-  "transcriptionDownloadTimeout": "Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo."
+  "transcriptionDownloadTimeout": "Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo.",
+  "mentorCheckinFrequency": "Frecuencia de contacto del mentor",
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Desactivado} =1{Cada día} other{Cada {count} días}}"
 }

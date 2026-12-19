@@ -177,6 +177,7 @@ void main() {
 
     testWidgets('voice button starts listening on tap when available', (tester) async {
       final voiceService = FakeControllableVoiceService(available: true);
+      addTearDown(voiceService.dispose);
 
       await tester.pumpWidget(buildMentorTestApp(voiceService: voiceService));
       await tester.pumpAndSettle();
@@ -192,6 +193,7 @@ void main() {
 
     testWidgets('voice button stops listening on second tap', (tester) async {
       final voiceService = FakeControllableVoiceService(available: true);
+      addTearDown(voiceService.dispose);
 
       await tester.pumpWidget(buildMentorTestApp(voiceService: voiceService));
       await tester.pumpAndSettle();

@@ -43,7 +43,8 @@ void main() {
       expect(result.first.score, greaterThan(0));
     });
 
-    test('prioritizes questions with high review urgency', () async {
+    test('prioritizes topics not reviewed recently over stale persisted urgency',
+        () async {
       final now = DateTime.now();
       final questions = [
         _createQuestion(id: 'q1', topicId: 't1'),
@@ -51,15 +52,19 @@ void main() {
       ];
 
       final topicMasteryMap = <String, MasteryState>{
+        // Reviewed a month ago: the persisted urgency is stale-low because it
+        // was written right after that review.
         't1': MasteryState(
           studentId: 's1',
           topicId: 't1',
           accuracy: 0.9,
-          lastAttempt: now,
-          lastUpdated: now,
+          lastAttempt: now.subtract(const Duration(days: 30)),
+          lastUpdated: now.subtract(const Duration(days: 30)),
           readinessScore: 0.8,
-          reviewUrgency: 0.9,
+          reviewUrgency: 0.1,
         ),
+        // Reviewed today, but carries a stale-high urgency from before the
+        // review: the read-time urgency must not trust it.
         't2': MasteryState(
           studentId: 's1',
           topicId: 't2',
@@ -67,7 +72,7 @@ void main() {
           lastAttempt: now,
           lastUpdated: now,
           readinessScore: 0.2,
-          reviewUrgency: 0.3,
+          reviewUrgency: 0.9,
         ),
       };
 
@@ -75,8 +80,37 @@ void main() {
       final result = await scorer.scoreQuestions(questions);
 
       expect(result, hasLength(2));
-      expect(result.first.question.id, 'q1');
-      expect(result.first.score, greaterThan(result.last.score));
+      expect(result.first.question.id, 'q1',
+          reason: 'the neglected topic must outrank the freshly reviewed one');
+    });
+
+    test('ages a mastery state between reads: same state, higher urgency later',
+        () async {
+      final now = DateTime.now();
+      final mastery = MasteryState(
+        studentId: 's1',
+        topicId: 't1',
+        accuracy: 0.8,
+        lastAttempt: now,
+        lastUpdated: now,
+        readinessScore: 0.5,
+      );
+      final question = _createQuestion(id: 'q1', topicId: 't1');
+
+      final freshScorer = ReadinessScorer(topicMasteryMap: {'t1': mastery});
+      final freshScore = (await freshScorer.scoreQuestions([question])).first.score;
+
+      // The very same persisted state is read 20 days later.
+      final agedScorer = ReadinessScorer(
+        topicMasteryMap: {
+          't1': mastery.copyWith(
+            lastAttempt: now.subtract(const Duration(days: 20)),
+          ),
+        },
+      );
+      final agedScore = (await agedScorer.scoreQuestions([question])).first.score;
+
+      expect(agedScore, greaterThan(freshScore));
     });
 
     test('prioritizes questions with confidence gaps', () async {
