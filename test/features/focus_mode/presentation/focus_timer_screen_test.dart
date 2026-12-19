@@ -152,6 +152,20 @@ class FakeStudyTimerService extends StudyTimerService {
   Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async => Result.success([]);
 
   @override
+  Future<Result<Session?>> getRestorableSession() async => Result.success(null);
+
+  @override
+  Future<Result<Session>> adoptSession(Session session) async {
+    _hasActiveSession = true;
+    _isPaused = false;
+    final planned = (session.plannedDurationMinutes ?? 25) * 60;
+    final elapsed = DateTime.now().difference(session.startTime).inSeconds;
+    _elapsedSeconds = elapsed < 0 ? 0 : (elapsed > planned ? planned : elapsed);
+    _fakeCurrentSession = session;
+    return Result.success(session);
+  }
+
+  @override
   Future<Result<Session>> startSession({
     required int plannedDurationMinutes,
     SessionType type = SessionType.focus,
@@ -226,6 +240,24 @@ class FakeStudyTimerService extends StudyTimerService {
 
   @override
   Future<Result<void>> dispose() async => Result.success(null);
+}
+
+/// Offers one persisted running session for restore and counts the
+/// completion of the dismiss path.
+class _RestorableSessionService extends FakeStudyTimerService {
+  _RestorableSessionService(this.restorable);
+  final Session restorable;
+  int completeCalls = 0;
+
+  @override
+  Future<Result<Session?>> getRestorableSession() async =>
+      Result.success(restorable);
+
+  @override
+  Future<Result<Session>> completeSession() async {
+    completeCalls++;
+    return super.completeSession();
+  }
 }
 
 /// Keeps the cancelSession future pending until the test completes it,
@@ -2372,5 +2404,57 @@ void main() {
         expect(unselectedCountStyle.color, theme.colorScheme.onSurfaceVariant);
       },
     );
+  });
+
+  group('FocusTimerScreen - restore after restart (#3483)', () {
+    Session killedSession() => Session(
+          id: 'killed',
+          studentId: 'test-student',
+          type: SessionType.focus,
+          startTime: DateTime.now().subtract(const Duration(minutes: 5)),
+          plannedDurationMinutes: 25,
+          status: SessionStatus.inProgress,
+        );
+
+    testWidgets('offers Resume and resumes with the reconciled elapsed time',
+        (tester) async {
+      final service = _RestorableSessionService(killedSession());
+      await tester.pumpWidget(
+        _wrapApp(const FocusTimerScreen(), serviceOverride: service),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Resume focus session?'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Resume'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Resume focus session?'), findsNothing);
+      expect(find.byType(FocusTimerWidget), findsOneWidget);
+      // The reconciled ~5 minutes are what the timer displays (the exact
+      // value drifts with real test execution time).
+      expect(service.elapsedSeconds, closeTo(300, 5));
+      expect(
+        tester.widget<FocusTimerWidget>(find.byType(FocusTimerWidget)).elapsedSeconds,
+        service.elapsedSeconds,
+      );
+    });
+
+    testWidgets('Dismiss closes the row once with the credit and no break',
+        (tester) async {
+      final service = _RestorableSessionService(killedSession());
+      await tester.pumpWidget(
+        _wrapApp(const FocusTimerScreen(), serviceOverride: service),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Dismiss and keep time'));
+      await tester.pumpAndSettle();
+
+      expect(service.completeCalls, 1);
+      // A reconciled session did not just finish: no break view.
+      expect(find.text('Break Time!'), findsNothing);
+    });
   });
 }

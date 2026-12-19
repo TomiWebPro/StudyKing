@@ -6122,6 +6122,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'Timer mode is a silent focus timer. Questions and practice are available in the Practice tab.';
 
   @override
+  String get resumeFocusSessionTitle => 'Resume focus session?';
+
+  @override
+  String get resumeFocusSessionBody =>
+      'A focus session from earlier is still running. Resume it to continue, or dismiss it to close it and keep the time you already studied.';
+
+  @override
+  String get dismissSessionKeepTime => 'Dismiss and keep time';
+
+  @override
   String get generateLessonFromContent => 'Generate lesson from this material';
 
   @override

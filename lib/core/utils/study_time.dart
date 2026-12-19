@@ -110,6 +110,16 @@ int creditedStudyMsInWindow(
     // Running session: count [startTime, now] ∩ window. A persisted
     // actualDurationMs ahead of the wall clock (clock skew only) wins.
     var effectiveEnd = now;
+    // The timer stops at the planned duration, so a running row never
+    // honestly claims more than that: counting the extra wall-clock time
+    // made today's total drop when the row was later finalized with its
+    // credited time (#3483). Legacy rows without a planned duration keep
+    // the plain wall-clock count (#879).
+    final planned = session.plannedDuration;
+    if (planned != null) {
+      final capEnd = start.add(planned);
+      if (effectiveEnd.isAfter(capEnd)) effectiveEnd = capEnd;
+    }
     if (session.actualDurationMs > 0) {
       final actualEnd =
           start.add(Duration(milliseconds: session.actualDurationMs));
@@ -202,6 +212,14 @@ int combinedStudyMs({
     }
   } else if (s.status == SessionStatus.inProgress) {
     end = now;
+    // Same cap as [creditedStudyMsInWindow]: a running timer cannot claim
+    // more than its planned duration, so attempt time inside the dead
+    // wall-clock tail is not treated as already covered (#3483).
+    final planned = s.plannedDuration;
+    if (planned != null) {
+      final capEnd = start.add(planned);
+      if (end.isAfter(capEnd)) end = capEnd;
+    }
     if (s.actualDurationMs > 0) {
       final actualEnd = start.add(Duration(milliseconds: s.actualDurationMs));
       if (actualEnd.isAfter(end)) end = actualEnd;
