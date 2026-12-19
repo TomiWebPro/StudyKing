@@ -594,6 +594,34 @@ void main() {
         expect(service.failedCount, 1);
         expect(service.jobs.first.error, contains('Invalid API key'));
       });
+
+      test('does not retry a completed-source DUPLICATE error', () async {
+        // Only a completed source produces DUPLICATE (content_pipeline
+        // reuses failed/pending sources for retry instead): it is a
+        // permanent outcome, never a transient one worth retrying.
+        pipeline.failCount = 100; // always fails
+        pipeline.failureError = 'DUPLICATE:src_old:Old Title';
+
+        await service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/duplicate.pdf',
+              fileName: 'duplicate.pdf',
+              title: 'Duplicate',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(service.jobs.first.isFailed, isTrue);
+        expect(service.jobs.first.retryCount, 0);
+        expect(service.failedCount, 1);
+        expect(service.jobs.first.error, contains('DUPLICATE'));
+      });
     });
 
     group('status counters', () {
