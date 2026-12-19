@@ -868,13 +868,22 @@ void main() {
       // strict policy — init fails and the existing handle is kept.
       await repository.box.close();
       await Hive.openBox(HiveBoxNames.topics);
-      final result = await repository.init();
+      try {
+        final result = await repository.init();
 
-      expect(result.isSuccess, isFalse);
-      expect(
-        logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.topics)),
-        isNotEmpty,
-      );
+        expect(result.isFailure, isTrue);
+        expect(
+          logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.topics)),
+          isNotEmpty,
+        );
+      } finally {
+        if (Hive.isBoxOpen(HiveBoxNames.topics)) {
+          await Hive.box(HiveBoxNames.topics).close();
+        }
+        await Hive.deleteBoxFromDisk(HiveBoxNames.topics);
+        // Reopen a fresh typed box so the shared tearDown can close it.
+        await repository.init();
+      }
     });
 
     test('getAll returns empty after init', () async {
@@ -902,6 +911,27 @@ void main() {
       expect(stored.data!.sortOrder, 7);
       expect(stored.data!.syllabusText, 'Full syllabus');
       expect(stored.data!.childTopicIds, ['c1', 'c2']);
+    });
+
+    test('putAllAtomically writes every topic in one batch', () async {
+      final topics = [
+        createTestTopic(id: 'batch-1', title: 'Batch 1', subjectId: 's1'),
+        createTestTopic(id: 'batch-2', title: 'Batch 2', subjectId: 's1'),
+      ];
+      final result = await repository.putAllAtomically(topics);
+
+      expect(result.isSuccess, isTrue);
+      expect((await repository.getAll()).data, hasLength(2));
+      expect((await repository.get('batch-2')).data!.title, 'Batch 2');
+    });
+
+    test('putAllAtomically returns a failure instead of throwing when the box is closed', () async {
+      await repository.box.close();
+
+      final result = await repository.putAllAtomically([createTestTopic(id: 'x')]);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains(HiveBoxNames.topics));
     });
 
     test('getBySubject works after init', () async {

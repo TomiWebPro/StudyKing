@@ -354,6 +354,42 @@ void main() {
           find.text('Preparation budget is off — prep tasks are paused'),
           findsNothing);
     });
+
+    // Issue #3435: the category header Row is unbounded, so the long es label
+    // overflowed at 1.5x and every label at 2.0x. The label must wrap inside
+    // Expanded while the percentage stays visible and inside the row.
+    for (final (locale, scale, label) in const [
+      (Locale('en'), 2.0, 'Question bank expansion'),
+      (Locale('es'), 2.0, 'Expansión del banco de preguntas'),
+      (Locale('es'), 1.5, 'Expansión del banco de preguntas'),
+    ]) {
+      testWidgets(
+          'category header rows fit a 375dp phone at ${scale}x '
+          '(${locale.languageCode})', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pumpWithSettings(tester, locale: locale);
+        tester.view.physicalSize = const Size(375, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pump();
+
+        await scrollToWidget(tester, find.text(label));
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        final row = find
+            .ancestor(of: find.text(label), matching: find.byType(Row))
+            .first;
+        final percent = find.descendant(of: row, matching: find.text('30%'));
+        expect(percent, findsOneWidget,
+            reason: 'the percentage must stay next to its category');
+        final rowRect = tester.getRect(row);
+        final percentRect = tester.getRect(percent);
+        expect(percentRect.right, lessThanOrEqualTo(rowRect.right),
+            reason: 'the percentage must not be clipped outside the row');
+        expect(percentRect.width, greaterThan(0));
+      });
+    }
   });
 
   group('SettingsScreen - Quiet Hours', () {

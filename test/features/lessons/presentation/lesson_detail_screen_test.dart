@@ -1,3 +1,5 @@
+import '../../../helpers/model_grader.dart';
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -165,6 +167,7 @@ Widget _buildTestApp({
   lessonRepo.shouldThrow = shouldThrow;
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       lessonRepositoryProvider.overrideWithValue(lessonRepo),
       lessonRecapServiceProvider
           .overrideWithValue(recapService ?? _FakeLessonRecapService(recap)),

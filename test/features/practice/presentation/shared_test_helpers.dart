@@ -1,3 +1,4 @@
+import '../../../helpers/model_grader.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -194,17 +195,21 @@ class FakeReadinessScorer extends ReadinessScorer {
   FakeReadinessScorer([this.overrideScoreResult]) : super();
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
     scoreCalls.add(List.of(questions));
-    if (overrideScoreResult != null) return overrideScoreResult!;
+    if (overrideScoreResult != null) return Result.success(overrideScoreResult!);
     // Return in reverse order with distinct scores so ordering is observable.
     final reversed = List<Question>.of(questions.reversed);
-    return reversed
-        .asMap()
-        .entries
-        .map((e) => ScoredQuestion(
-            question: e.value, score: (e.key + 1).toDouble()))
-        .toList();
+    return Result.success(
+      reversed
+          .asMap()
+          .entries
+          .map((e) => ScoredQuestion(
+              question: e.value, score: (e.key + 1).toDouble()))
+          .toList(),
+    );
   }
 }
 
@@ -304,8 +309,7 @@ Widget sessionApp({
       topicRepositoryProvider.overrideWithValue(FakeTopicRepository()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       masteryRecorderProvider.overrideWithValue(masteryRecorder ?? FakeMasteryRecorder()),
-      if (llmEvaluator != null)
-        llmAnswerEvaluatorProvider.overrideWithValue(llmEvaluator),
+      llmAnswerEvaluatorProvider.overrideWithValue(llmEvaluator ?? WidgetTestGrader()),
       mistakeReviewServiceProvider.overrideWithValue(mistakeReviewService ?? FakeMistakeReviewService()),
       questionVariantServiceProvider.overrideWithValue(
         variantService ?? FakeQuestionVariantService(),
