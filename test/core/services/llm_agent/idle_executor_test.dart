@@ -1044,6 +1044,140 @@ void main() {
     });
   });
 
+  group('IdleExecutor failure and deferral attribution (#2211)', () {
+    test('a deferred run attributes its spend exactly once', () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+      );
+
+      await executor.enqueuePrepTool(
+        'deferred prep that spent tokens',
+        () async {
+          final childId = manager.createTask(
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            taskType: 'lesson_agent',
+          );
+          manager.startTask(childId);
+          manager.completeTask(childId, tokensUsed: 800, estimatedCost: 0.002);
+          // Simulate the per-call meter entry the LLM service records for
+          // the child under its own (non-prep) category.
+          meter.recordUsage(
+            id: childId,
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            inputTokens: 500,
+            outputTokens: 300,
+            taskType: 'lesson_agent',
+          );
+          return {'success': false, 'deferrable': true, 'error': 'budget low'};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+
+      // The run's parent is finished with the real spend even though the
+      // idle task itself stays queued for a later poll.
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      expect(parent.status, LlmTaskStatus.done);
+      expect(parent.tokensUsed, 800);
+      expect(parent.estimatedCost, closeTo(0.002, 0.0001));
+      expect(parent.isAggregatedParent, isTrue);
+      expect(executor.queue.first.isCompleted, isFalse,
+          reason: 'a deferrable result keeps the task queued');
+
+      // The meter entry was re-attributed, not duplicated (#1289): the
+      // category holds exactly the 800 tokens spent.
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['lesson_prep'], 800);
+      expect(byType['lesson_agent'], isNull);
+
+      executor.dispose();
+    });
+
+    test('a hard-failed run attributes its spend before failing', () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+      );
+
+      await executor.enqueuePrepTool(
+        'failing prep that spent tokens',
+        () async {
+          final childId = manager.createTask(
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            taskType: 'lesson_agent',
+          );
+          manager.startTask(childId);
+          manager.completeTask(childId, tokensUsed: 600, estimatedCost: 0.001);
+          throw StateError('kaput');
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      expect(parent.status, LlmTaskStatus.failed);
+      expect(parent.tokensUsed, 600,
+          reason: 'the failed parent still carries the run totals');
+      expect(parent.isAggregatedParent, isTrue,
+          reason: 'portal totals must count the children once');
+      expect(meter.getTotalTokensPerTaskType()['lesson_prep'], 600);
+
+      executor.dispose();
+    });
+
+    test('an exception escaping the run body attributes its spend too',
+        () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      var defer = true;
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+        // Hold the fire-and-forget run started by enqueue so the action can
+        // be replaced with one that throws outside Result.capture.
+        shouldDeferForQuietHours: (_) => defer,
+      );
+
+      await executor.enqueue('prep body that throws', () async {});
+      defer = false;
+      // Force the executor's exception path: the action creates a per-call
+      // child and then throws instead of returning a Result.
+      executor.queue.first.taskFn = () async {
+        final childId = manager.createTask(
+          feature: 'lesson_prep',
+          modelId: 'test-model',
+          taskType: 'lesson_agent',
+        );
+        manager.startTask(childId);
+        manager.completeTask(childId, tokensUsed: 300, estimatedCost: 0.001);
+        throw StateError('kaput');
+      };
+
+      await executor.processNext();
+
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      expect(parent.status, LlmTaskStatus.failed);
+      expect(parent.tokensUsed, 300,
+          reason: 'the exception path attributes before failing');
+      expect(parent.isAggregatedParent, isTrue);
+      expect(meter.getTotalTokensPerTaskType()['background'], 300);
+      expect(executor.queue.first.isCompleted, isTrue);
+      expect(executor.queue.first.error, contains('kaput'));
+
+      executor.dispose();
+    });
+  });
+
   group('IdleExecutor prep-budget gate', () {
     // Vision Next-Term §4.2/§4.4: IdleExecutor must consult
     // PrepBudgetService.canSpend BEFORE creating the parent LlmTask.
