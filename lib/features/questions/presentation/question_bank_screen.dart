@@ -1826,6 +1826,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                     margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 0),
                                     child: Semantics(
                                       button: true,
+                                      // In selection mode the row is a toggle: expose its
+                                      // checked state (WCAG 4.1.2). Outside selection mode
+                                      // the row opens the editor and has no selected state.
+                                      selected: _selectionMode ? isSelected : null,
                                       child: InkWell(
                                       onTap: _selectionMode
                                           ? () => setState(() {

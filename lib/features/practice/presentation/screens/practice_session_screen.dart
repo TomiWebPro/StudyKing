@@ -84,7 +84,6 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   late QuestionRepository _questionRepo;
   late SpacedRepetitionService _srService;
   late PracticeSessionService _sessionService;
-  late AnswerValidationService _validationService;
   late final QuestionVariantService _variantService;
   late final StudentIdService _studentIdService;
   late final MasteryRecorder _masteryRecorder;
@@ -156,15 +155,6 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _loadTopicsAndSources();
     _sessionService.startTimer();
     _sessionService.elapsedNotifier.addListener(_onElapsedChanged);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _validationService = AnswerValidationService(
-      messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
-      evaluator: ref.read(llmAnswerEvaluatorProvider),
-    );
   }
 
   void _onElapsedChanged() {
@@ -420,23 +410,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   }
 
   void _onAnswerSelected(String? answer) {
+    if (_isSubmitting || _isSubmitted) return;
     setState(() => _currentAnswer = answer);
-  }
-
-  bool _validateAnswer(Question question, String answer) {
-    if (question.markscheme == null || question.markscheme!.correctAnswer.isEmpty) {
-      setState(() => _isCorrect = false);
-      return false;
-    }
-    final result = _isRecognizedTextAnswer(question, answer)
-        ? _validationService.validateRecognizedAnswer(question, answer)
-        : _validationService.validateAnswerForQuestion(question, answer);
-    setState(() => _isCorrect = result.isCorrect);
-    return result.isCorrect;
-  }
-
-  bool _isRecognizedTextAnswer(Question question, String answer) {
-    return question.type == QuestionType.canvas && !_validationService.isImageData(answer);
   }
 
   Future<void> _submitAnswer() async {
@@ -464,7 +439,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     // The submit button stays disabled until the awaited mastery write
     // completes, so guard the async window: a fast second tap must not
     // append the answer and record the attempt a second time.
-    _isSubmitting = true;
+    setState(() => _isSubmitting = true);
     final question = _questions[_currentIndex];
     // An already-answered question (reached again via Back) can never be
     // counted twice: restore its own submitted UI and stop.
@@ -501,42 +476,29 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
       return;
     }
-    // Rich answers (graph drawing, file upload, audio recording) cannot
-    // be graded by the synchronous validators: a drawing's pixels, an
-    // uploaded file and a recording's audio need the LLM evaluator
-    // (audio is transcribed and judged on the transcript, never on its
-    // file path). Await its verdict instead of the old sync stubs (any
-    // non-empty drawing counted as correct). Evaluator failures and
-    // manual-review outcomes are never correct.
-    final isRichAnswer = question.type == QuestionType.graphDrawing ||
-        question.type == QuestionType.fileUpload ||
-        question.type == QuestionType.audioRecording;
-    bool isCorrect;
-    if (isRichAnswer) {
-      final evalResult = await _validationService.evaluateRichAnswer(
-        question,
-        _currentAnswer!,
-      );
-      if (!mounted) return;
-      if (evalResult.isFailure) {
-        _logger.w('Rich answer evaluation failed', evalResult.error);
-        isCorrect = false;
-      } else {
-        final evaluation = evalResult.data!;
-        if (evaluation.needsManualReview) {
-          _logger.w('Rich answer flagged for manual review: ${question.id}');
-        }
-        isCorrect = evaluation.isCorrect;
-      }
-      setState(() => _isCorrect = isCorrect);
-    } else {
-      isCorrect = _validateAnswer(question, _currentAnswer!);
-    }
     final timeSpentMs = _questionStartTime != null
         ? _clock.now().difference(_questionStartTime!).inMilliseconds
         : 0;
-    final userAnswer = _currentAnswer!;
 
+    final userAnswer = _currentAnswer!;
+    final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
+    if (!mounted) return;
+    if (isCorrect == null) {
+      setState(() => _isSubmitting = false);
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${l10n.somethingWentWrong} ${l10n.tryAgain}'),
+          action: SnackBarAction(label: l10n.skip, onPressed: () {
+            if (mounted && !_isSubmitting && !_isSubmitted && _questions[_currentIndex] == question) {
+              _nextQuestion();
+            }
+          }),
+        ),
+      );
+      return;
+    }
+    setState(() => _isCorrect = isCorrect);
     final recordResult = await _masteryRecorder.recordAttempt(
       studentId: _studentIdService.getStudentId().data ?? '',
       questionId: question.id,
@@ -545,7 +507,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
       confidence: _currentConfidence,
-      userAnswer: userAnswer,
+      userAnswer: answerForHistory(question, userAnswer),
     );
 
     // The mastery write performs several sequential repository
@@ -575,14 +537,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       questionType: question.type,
       isCorrect: isCorrect,
       timeSpent: Duration(milliseconds: timeSpentMs),
-      userAnswer: userAnswer,
+      userAnswer: answerForHistory(question, userAnswer),
     ));
     if (!isCorrect) {
       _mistakeQuestionIds.add(question.id);
       unawaited(_maybeQueueRetryVariant(question));
     }
     _submittedByQuestionId[question.id] = _SubmittedAnswer(
-      answer: userAnswer,
+      answer: answerForHistory(question, userAnswer),
       isCorrect: isCorrect,
       confidence: _currentConfidence,
     );
@@ -1234,7 +1196,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                                 child: PracticeSessionQuestionCard(
                                   question: question,
                                   currentAnswer: _currentAnswer,
-                                  isSubmitted: _isSubmitted,
+                                  isSubmitted: _isSubmitted || _isSubmitting,
+                                  isCorrect: _isSubmitted ? _isCorrect : null,
                                   isFeedbackVisible: _isFeedbackVisible,
                                   onAnswerSelected: _onAnswerSelected,
                                 ),
@@ -1271,7 +1234,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                                                     : vs.isAvailable ? null : Theme.of(context).colorScheme.onSurfaceVariant,
                                               ),
                                               tooltip: vs.isAvailable ? l10n.voiceInput : l10n.voiceInputNotAvailable,
-                                              onPressed: vs.isAvailable ? _useVoiceInput : null,
+                                              onPressed: vs.isAvailable && !_isSubmitting ? _useVoiceInput : null,
                                             ),
                                           );
                                         },
@@ -1373,7 +1336,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
             ? question.topic!
             : question.topicId;
     final attemptContext = _currentAnswer != null
-        ? 'I have attempted: "${_answerPreview(_currentAnswer!)}".'
+        ? 'I have attempted: "${_answerPreview(answerForHistory(question, _currentAnswer!))}".'
         : 'I have not attempted an answer yet.';
     final initialPrompt =
         'I am stuck on this practice question and need help understanding '

@@ -322,7 +322,7 @@ void main() {
       expect(feedback.isCorrect, isFalse);
     });
 
-    testWidgets('an evaluator failure is graded incorrect, never correct',
+    testWidgets('an evaluator failure leaves the answer retryable without a mastery write',
         (tester) async {
       final evaluator = _FakeEvaluator()..failGraph = true;
       final recorder = _CapturingMasteryRecorder();
@@ -341,12 +341,14 @@ void main() {
       await _submit(tester);
 
       expect(evaluator.graphCalls, 1);
+      expect(recorder.callCount, 0);
+      expect(find.byType(PracticeFeedbackWidget), findsNothing);
+      expect(find.text('Submit Answer'), findsOneWidget);
+      expect(find.text('Skip'), findsOneWidget);
+      evaluator.failGraph = false;
+      await _submit(tester);
+      expect(evaluator.graphCalls, 2);
       expect(recorder.callCount, 1);
-      expect(recorder.lastIsCorrect, isFalse);
-      final feedback = tester.widget<PracticeFeedbackWidget>(
-        find.byType(PracticeFeedbackWidget),
-      );
-      expect(feedback.isCorrect, isFalse);
     });
 
     testWidgets('a manual-review verdict is never graded correct',
@@ -374,8 +376,9 @@ void main() {
       await _submit(tester);
 
       expect(evaluator.graphCalls, 1);
-      expect(recorder.callCount, 1);
-      expect(recorder.lastIsCorrect, isFalse);
+      expect(recorder.callCount, 0);
+      expect(find.byType(PracticeFeedbackWidget), findsNothing);
+      expect(find.text('Submit Answer'), findsOneWidget);
     });
 
     testWidgets('a rich answer without a markscheme fails closed',

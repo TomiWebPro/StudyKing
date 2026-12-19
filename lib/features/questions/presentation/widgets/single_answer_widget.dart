@@ -9,6 +9,7 @@ class SingleAnswerWidget extends StatelessWidget {
   final List<String> options;
   final String? correctAnswer;
   final String? selectedAnswer;
+  final bool? isCorrect;
   final bool isFeedbackVisible;
   final ValueChanged<String?> onAnswerSelected;
   final bool isSubmitted;
@@ -19,6 +20,7 @@ class SingleAnswerWidget extends StatelessWidget {
     required this.options,
     this.correctAnswer,
     this.selectedAnswer,
+    this.isCorrect,
     this.isFeedbackVisible = false,
     required this.isSubmitted,
     required this.onAnswerSelected,
@@ -34,7 +36,7 @@ class SingleAnswerWidget extends StatelessWidget {
       children: [
         ...options.map((option) {
           final isIncorrect = isSubmitted &&
-              correctAnswer != null &&
+              isCorrect != null &&
               _isSelectedOption(option) &&
               !_isCorrectOption(option);
           return Padding(
@@ -91,7 +93,7 @@ class SingleAnswerWidget extends StatelessWidget {
           );
         }),
 
-        if (isFeedbackVisible && correctAnswer != null)
+        if (isFeedbackVisible && isCorrect != null)
           Semantics(
             liveRegion: true,
             child: reduceMotion
@@ -111,7 +113,7 @@ class SingleAnswerWidget extends StatelessWidget {
   }
 
   Widget _buildFeedbackContent(BuildContext context, AppLocalizations l10n) {
-    final isSelectionCorrect = _answersMatch(selectedAnswer, correctAnswer);
+    final isSelectionCorrect = isCorrect!;
     return Container(
       key: ValueKey('feedback_${selectedAnswer}_$correctAnswer'),
       margin: EdgeInsets.only(top: ResponsiveUtils.verticalSpacing(context) * 1.5),
@@ -160,16 +162,16 @@ class SingleAnswerWidget extends StatelessWidget {
 
   bool _isSelectedOption(String option) => selectedAnswer == option;
 
-  bool _isCorrectOption(String option) =>
-      correctAnswer != null && _answersMatch(option, correctAnswer);
-
-  /// Normalized answer comparison shared with the grading path
-  /// ([AnswerComparator]) so UI verdicts agree with the markscheme verdict.
-  static bool _answersMatch(String? a, String? b) =>
-      a != null && b != null && AnswerComparator.areEquivalent(a, b);
+  // The model supplies the selected answer's verdict. The rubric can
+  // separately highlight the expected option after a wrong selection.
+  bool _isCorrectOption(String option) {
+    if (_isSelectedOption(option)) return isCorrect == true;
+    return isCorrect == false && correctAnswer != null &&
+        AnswerComparator.areEquivalent(option, correctAnswer!);
+  }
 
   String _optionSemanticsLabel(String option, AppLocalizations l10n) {
-    if (!isSubmitted || correctAnswer == null) return option;
+    if (!isSubmitted || isCorrect == null) return option;
     final buf = StringBuffer(option);
     if (_isCorrectOption(option)) {
       buf.write(', ${l10n.correctFeedback}');
@@ -181,7 +183,7 @@ class SingleAnswerWidget extends StatelessWidget {
   }
 
   Color _getOptionColor(BuildContext context, String option) {
-    if (isSubmitted && correctAnswer != null) {
+    if (isSubmitted && isCorrect != null) {
       if (_isCorrectOption(option)) {
         return Theme.of(context).colorScheme.tertiaryContainer;
       }

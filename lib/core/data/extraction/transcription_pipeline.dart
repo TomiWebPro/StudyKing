@@ -174,6 +174,16 @@ class TranscriptionPipeline {
     }
     final fileSizeBytes = await file.length();
 
+    // Prefer a video-capable model for visual material. Whisper alone
+    // can still recover speech if native video input is unavailable.
+    final video = const {'.mp4', '.webm'}.contains(p.extension(filePath).toLowerCase());
+    final triedVideo = video && fileSizeBytes <= maxFileSizeBytes &&
+        _llmService?.config.provider == LlmProvider.openRouter;
+    if (triedVideo) {
+      final result = await _extractor.transcribeFileWithLlm(filePath);
+      if (result.text.isNotEmpty || _asrEngine?.isAvailable != true) return result;
+    }
+
     if (_asrEngine != null && _asrEngine.isAvailable) {
       if (fileSizeBytes > maxFileSizeBytes) {
         _logger.d(
@@ -214,6 +224,7 @@ class TranscriptionPipeline {
         _logger.d('Pipeline: ASR transcription successful for $filePath');
         return asrResult;
       }
+      if (triedVideo) return asrResult;
       _logger.w(
         'Pipeline: ASR returned empty for $filePath, falling back to LLM',
       );
@@ -485,67 +496,20 @@ class TranscriptionPipeline {
   Future<TranscriptionResult> _transcribeUrl(String url) async {
     _logger.d('Pipeline: processing URL $url');
 
-    if (_asrEngine != null && _asrEngine.isAvailable) {
+    if (_asrEngine?.isAvailable == true || _llmService != null) {
       final download = await _downloadToTempFile(url);
-      if (download.timedOut) {
-        _logger.w('Pipeline: download timed out for URL $url');
-        return _downloadTimeoutFailure();
-      }
+      if (download.timedOut) return _downloadTimeoutFailure();
       if (download.tooLargeSizeBytes != null) {
-        _logger.w(
-          'Pipeline: audio URL $url exceeds the download limit '
-          '(${_mb(download.tooLargeSizeBytes!)})',
-        );
         return _downloadTooLargeFailure(download.tooLargeSizeBytes!);
       }
-      final downloadedPath = download.filePath;
-      if (downloadedPath == null) {
-        _logger.w('Pipeline: failed to download URL $url');
-        return _downloadFailedFailure(download);
-      } else {
-        try {
-          final fileSizeBytes = await File(downloadedPath).length();
-          if (fileSizeBytes > maxFileSizeBytes) {
-            _logger.d(
-              'Pipeline: downloaded file ${_mb(fileSizeBytes)} > limit, '
-              'chunking',
-            );
-            final chunkResult =
-                await _transcribeFileChunked(downloadedPath, fileSizeBytes);
-            if (chunkResult.text.isNotEmpty) return chunkResult;
-            if (chunkResult.extractionMethod == 'asr_unsupported_format' ||
-                chunkResult.isError) {
-              return chunkResult;
-            }
-            return _largeFileFailure(fileSizeBytes);
-          }
-          final asrResult =
-              await _asrEngine.transcribeFile(filePath: downloadedPath);
-          // #1634 (same rule as the local-file path): an ASR error is
-          // returned as-is, not retried and handed to the LLM.
-          if (asrResult.isError) {
-            _logger.w(
-              'Pipeline: ASR failed for downloaded URL file: '
-              '${asrResult.failure?.debugDescription}',
-            );
-            return asrResult;
-          }
-          if (asrResult.text.isNotEmpty) {
-            _logger.d('Pipeline: ASR transcription successful for URL');
-            return asrResult;
-          }
-          _logger.w('Pipeline: ASR returned empty for downloaded URL file');
-        } finally {
-          final tempFile = File(downloadedPath);
-          if (tempFile.existsSync()) {
-            await tempFile.delete();
-          }
-        }
+      final path = download.filePath;
+      if (path == null) return _downloadFailedFailure(download);
+      try {
+        return await _transcribeFile(path);
+      } finally {
+        final file = File(path);
+        if (file.existsSync()) await file.delete();
       }
-    }
-
-    if (_llmService != null) {
-      return _extractor.transcribeAudio(rawContent: url, sourceUrl: null);
     }
 
     return const TranscriptionResult(
@@ -674,6 +638,8 @@ class TranscriptionPipeline {
   }
 
   String _extensionFromContentType(String contentType, String url) {
+    if (contentType.contains('video/mp4')) return '.mp4';
+    if (contentType.contains('video/webm')) return '.webm';
     if (contentType.contains('audio/mpeg') || contentType.contains('audio/mp3')) {
       return '.mp3';
     }
