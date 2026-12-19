@@ -277,8 +277,8 @@ void main() {
       final labels = <String>[];
       for (var i = 0; i < 2; i++) {
         final semantics = sliderSemantics(tester, sliders.at(i));
-        expect(semantics.slider.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
-        labels.add(semantics.outer.label);
+        expect(semantics.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
+        labels.add(semantics.label);
       }
       expect(labels.any((l) => l.startsWith('Math')), isTrue, reason: 'labels: $labels');
       expect(labels.any((l) => l.startsWith('Physics')), isTrue, reason: 'labels: $labels');

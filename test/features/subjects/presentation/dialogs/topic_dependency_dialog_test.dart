@@ -128,12 +128,12 @@ void main() {
       expect(sliders, findsNWidgets(2));
 
       final mastery = sliderSemantics(tester, sliders.at(0));
-      expect(mastery.outer.label, contains('Mastery Threshold'));
-      expect(mastery.slider.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
+      expect(mastery.label, contains('Mastery Threshold'));
+      expect(mastery.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
 
       final weight = sliderSemantics(tester, sliders.at(1));
-      expect(weight.outer.label, contains('Syllabus Weight'));
-      expect(weight.slider.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
+      expect(weight.label, contains('Syllabus Weight'));
+      expect(weight.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
       handle.dispose();
     });
 

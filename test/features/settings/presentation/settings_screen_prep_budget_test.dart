@@ -220,8 +220,8 @@ void main() {
       await tester.pumpAndSettle();
 
       final semantics = sliderSemantics(tester, slider.first);
-      expect(semantics.outer.label, 'Embeddings');
-      expect(semantics.slider.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
+      expect(semantics.label, 'Embeddings');
+      expect(semantics.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
       handle.dispose();
     });
 

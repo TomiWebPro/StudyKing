@@ -755,26 +755,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               children: [
                 Text(formatDecimal(localSize.round().toDouble(), l10n.localeName, minFractionDigits: 0)),
                 const SizedBox(height: 8),
-                Semantics(
-                  label: l10n.fontSize,
-                  slider: true,
-                  value: localSize.round().toString(),
-                  child: Slider(
-                    value: localSize,
-                    min: 10,
-                    max: 30,
-                    divisions: 20,
-                    onChanged: (value) {
-                      final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
-                      setInnerState(() => localSize = validSize);
-                    },
-                    onChangeEnd: (value) async {
-                      final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
-                      final saved = await _persistSettings(SettingsUpdate(fontSize: validSize), l10n);
-                      if (!saved && context.mounted) {
-                        setInnerState(() => localSize = currentSize);
-                      }
-                    },
+                MergeSemantics(
+                  child: Semantics(
+                    label: l10n.fontSize,
+                    slider: true,
+                    value: localSize.round().toString(),
+                    child: Slider(
+                      value: localSize,
+                      min: 10,
+                      max: 30,
+                      divisions: 20,
+                      onChanged: (value) {
+                        final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
+                        setInnerState(() => localSize = validSize);
+                      },
+                      onChangeEnd: (value) async {
+                        final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
+                        final saved = await _persistSettings(SettingsUpdate(fontSize: validSize), l10n);
+                        if (!saved && context.mounted) {
+                          setInnerState(() => localSize = currentSize);
+                        }
+                      },
+                    ),
                   ),
                 ),
               ],
@@ -843,16 +845,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           title: Text(l10n.requestTimeout),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(l10n.secondsValue(selected.round())),
-            Semantics(
-              label: l10n.requestTimeout,
-              slider: true,
-              value: selected.round().toString(),
-              child: Slider(
-                value: selected,
-                min: 30,
-                max: 300,
-                divisions: 27,
-                onChanged: (value) => setInnerState(() => selected = value),
+            MergeSemantics(
+              child: Semantics(
+                label: l10n.requestTimeout,
+                slider: true,
+                value: selected.round().toString(),
+                child: Slider(
+                  value: selected,
+                  min: 30,
+                  max: 300,
+                  divisions: 27,
+                  onChanged: (value) => setInnerState(() => selected = value),
+                ),
               ),
             ),
           ]),
@@ -3148,21 +3152,23 @@ class _PrepCategoryRow extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 4),
-          Semantics(
-            label: label,
-            slider: true,
-            value: l10n.prepCapPercent(percent),
-            child: Slider(
-              value: percent.toDouble(),
-              min: 0,
-              max: 100,
-              divisions: 100,
-              label: l10n.prepCapPercent(percent),
-              activeColor: Theme.of(context).colorScheme.primary,
-              inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-              onChanged: onPercentChanged == null
-                  ? null
-                  : (value) => onPercentChanged!(value.round()),
+          MergeSemantics(
+            child: Semantics(
+              label: label,
+              slider: true,
+              value: l10n.prepCapPercent(percent),
+              child: Slider(
+                value: percent.toDouble(),
+                min: 0,
+                max: 100,
+                divisions: 100,
+                label: l10n.prepCapPercent(percent),
+                activeColor: Theme.of(context).colorScheme.primary,
+                inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
+                onChanged: onPercentChanged == null
+                    ? null
+                    : (value) => onPercentChanged!(value.round()),
+              ),
             ),
           ),
         ],

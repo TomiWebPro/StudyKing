@@ -1255,8 +1255,8 @@ void main() {
             await tester.ensureVisible(slider);
             await tester.pump();
             final semantics = sliderSemantics(tester, slider);
-            expect(semantics.outer.label, contains(labels[i]));
-            expect(semantics.slider.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
+            expect(semantics.label, contains(labels[i]));
+            expect(semantics.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
           }
           handle.dispose();
         });

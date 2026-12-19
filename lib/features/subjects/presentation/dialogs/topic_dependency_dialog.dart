@@ -141,19 +141,21 @@ class _TopicDependencyDialogState extends State<TopicDependencyDialog> {
               const Divider(),
               Text(l10n.masteryThreshold(formatPercent(_masteryThreshold * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)),
                 style: theme.textTheme.bodyMedium),
-              Semantics(
-                label: l10n.masteryThreshold(
-                  formatDecimal(_masteryThreshold * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                ),
-                slider: true,
-                value: formatPercent(_masteryThreshold * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                child: Slider(
-                  value: _masteryThreshold,
-                  min: 0.0,
-                  max: 1.0,
-                  divisions: 20,
-                  label: formatPercent(_masteryThreshold * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                  onChanged: (v) => setState(() => _masteryThreshold = v),
+              MergeSemantics(
+                child: Semantics(
+                  label: l10n.masteryThreshold(
+                    formatDecimal(_masteryThreshold * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                  ),
+                  slider: true,
+                  value: formatPercent(_masteryThreshold * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                  child: Slider(
+                    value: _masteryThreshold,
+                    min: 0.0,
+                    max: 1.0,
+                    divisions: 20,
+                    label: formatPercent(_masteryThreshold * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                    onChanged: (v) => setState(() => _masteryThreshold = v),
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -177,19 +179,21 @@ class _TopicDependencyDialogState extends State<TopicDependencyDialog> {
                   ),
                 ],
               ),
-              Semantics(
-                label: l10n.syllabusWeight(
-                  formatDecimal(_syllabusWeight, localeName, minFractionDigits: 1, maxFractionDigits: 1),
-                ),
-                slider: true,
-                value: formatDecimal(_syllabusWeight, localeName, minFractionDigits: 1, maxFractionDigits: 1),
-                child: Slider(
-                  value: _syllabusWeight,
-                  min: 0.1,
-                  max: 3.0,
-                  divisions: 29,
-                  label: formatDecimal(_syllabusWeight, localeName, minFractionDigits: 1, maxFractionDigits: 1),
-                  onChanged: (v) => setState(() => _syllabusWeight = v),
+              MergeSemantics(
+                child: Semantics(
+                  label: l10n.syllabusWeight(
+                    formatDecimal(_syllabusWeight, localeName, minFractionDigits: 1, maxFractionDigits: 1),
+                  ),
+                  slider: true,
+                  value: formatDecimal(_syllabusWeight, localeName, minFractionDigits: 1, maxFractionDigits: 1),
+                  child: Slider(
+                    value: _syllabusWeight,
+                    min: 0.1,
+                    max: 3.0,
+                    divisions: 29,
+                    label: formatDecimal(_syllabusWeight, localeName, minFractionDigits: 1, maxFractionDigits: 1),
+                    onChanged: (v) => setState(() => _syllabusWeight = v),
+                  ),
                 ),
               ),
             ],

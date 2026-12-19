@@ -2092,10 +2092,14 @@ void main() {
       expect(find.byType(Slider), findsOneWidget);
     });
 
-    testWidgets('hides slider on mobile width', (tester) async {
+    testWidgets('duration slider has an adjustable accessible name', (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
-
-      expect(find.byType(Slider), findsOneWidget);
+      final slider = find.byType(Slider);
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+      final data = tester.getSemantics(slider).getSemanticsData();
+      expect(data.label, contains(AppLocalizations.of(tester.element(slider))!.duration));
+      expect(data.hasAction(SemanticsAction.increase), isTrue);
     });
 
     testWidgets('displays stats from service with data', (tester) async {
