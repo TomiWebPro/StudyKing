@@ -9,6 +9,7 @@ import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/transcription_failure_message.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -674,7 +675,9 @@ class DocumentExtractor {
           if (!_plainTextExtensions.contains(extension) &&
               (isBinaryContainer || !_looksLikeText(bytes))) {
             final label = extension.isEmpty ? 'file' : '$extension file';
-            _logger.w('No readable text in binary $label: $filePath');
+            _logger.w(
+              'No readable text in binary $label: ${redactPath(filePath)}',
+            );
             return ExtractionResult(
               text: '',
               extractionMethod:
