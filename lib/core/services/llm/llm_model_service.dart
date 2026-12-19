@@ -143,6 +143,7 @@ class ModelListingService {
   final String _apiKey;
   final String _baseUrl;
   final http.Client _httpClient;
+  final Duration _requestTimeout;
   final LlmProvider? _provider;
   static final Logger _logger = const Logger('ModelListingService');
 
@@ -150,10 +151,12 @@ class ModelListingService {
     required String apiKey,
     String baseUrl = '',
     http.Client? httpClient,
+    Duration requestTimeout = Timeouts.apiCall,
     LlmProvider? provider,
   })  : _apiKey = apiKey,
         _baseUrl = baseUrl,
         _httpClient = httpClient ?? http.Client(),
+        _requestTimeout = requestTimeout,
         _provider = provider;
 
   /// The single base URL used for both validation and the actual request
@@ -225,7 +228,9 @@ class ModelListingService {
     required AiModel Function(dynamic model) parse,
     Map<String, String>? headers,
   }) async {
-    final response = await _httpClient.get(Uri.parse(url), headers: headers);
+    final response = await _httpClient
+        .get(Uri.parse(url), headers: headers)
+        .timeout(_requestTimeout);
 
     if (response.statusCode != 200) {
       final message =
