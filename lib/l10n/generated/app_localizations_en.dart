@@ -1079,6 +1079,19 @@ class AppLocalizationsEn extends AppLocalizations {
       'Are you sure you want to delete this subject? This will also delete all associated lessons and questions.';
 
   @override
+  String deleteSubjectDependents(
+    int topics,
+    int lessons,
+    int questions,
+    int sources,
+    int masteryStates,
+    int sessions,
+    int attempts,
+  ) {
+    return 'Delete this subject?\n\nContent to delete - topics: $topics, lessons: $lessons, questions: $questions, sources: $sources, mastery records: $masteryStates\n\nHistory kept without the subject link - sessions: $sessions, attempts: $attempts';
+  }
+
+  @override
   String get sessionDetails => 'Session Details';
 
   @override
@@ -7362,4 +7375,19 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get transcriptionDownloadTimeout =>
       'Timed out downloading the audio. Try again, or download the file locally and import it.';
+
+  @override
+  String get mentorCheckinFrequency => 'Mentor check-in frequency';
+
+  @override
+  String mentorCheckinFrequencyDaysValue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Every $count days',
+      one: 'Every day',
+      zero: 'Off',
+    );
+    return '$_temp0';
+  }
 }

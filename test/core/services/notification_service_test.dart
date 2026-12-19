@@ -448,6 +448,53 @@ void main() {
       expect(result.isSuccess, isTrue);
     });
 
+    test('showRevisionNudge shows the display name but keeps the topic id '
+        'in the tap payload', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          calls.add(methodCall);
+          return methodCall.method == 'initialize' ? true : null;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          null,
+        );
+      });
+
+      final service = NotificationService();
+      service.setAppLocalizations(AppLocalizationsEn());
+      final result = await service.showRevisionNudge(
+        id: 1,
+        topicName: 'Algebra',
+        topicId: 'topic-a',
+        daysSinceLastPractice: 3,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final show = calls.singleWhere((c) => c.method == 'show');
+      final args = show.arguments as Map<Object?, Object?>;
+      expect(args['body'] as String, contains('Algebra'));
+      expect(args['payload'], 'topic_topic-a',
+          reason: 'a title is display-only; targeting keeps the id');
+
+      // Backward-compatible default: without an id the old
+      // topic_<name> payload contract is unchanged.
+      calls.clear();
+      await service.showRevisionNudge(
+        id: 2, topicName: 'Algebra', daysSinceLastPractice: 3,
+      );
+      final defaultArgs = calls
+          .singleWhere((c) => c.method == 'show')
+          .arguments as Map<Object?, Object?>;
+      expect(defaultArgs['payload'], 'topic_Algebra');
+    });
+
     test('showOverworkWarning returns success when l10n is set', () async {
       final service = NotificationService();
       service.setAppLocalizations(AppLocalizationsEn());
