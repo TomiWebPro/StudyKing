@@ -407,6 +407,12 @@ class ContentPipeline {
   }) {
     final runToken = cancelToken ?? PipelineCancelToken();
     _latestRunToken = runToken;
+    // #3371: a reprocess queued behind another run must be cancellable by
+    // the source it owns even before it starts. Otherwise deleting the
+    // source cancels nothing and the run re-creates the row when it starts.
+    if (existingSourceId != null) {
+      _runSourceIds[runToken] = existingSourceId;
+    }
     return _serialised(() {
       _activeRunToken = runToken;
       return _processFullPipeline(
@@ -1506,6 +1512,18 @@ class ContentPipeline {
   /// retry for.
   Future<Result<Source>> _cancelledRunResult(Source source) async {
     final message = _l10n.pipelineErrorCancelled;
+    // #3371: the cancel may have been caused by deleting this very source.
+    // Persisting a terminal status for a row that is gone would re-create it,
+    // so only save when the source still exists (an unreadable row keeps the
+    // previous best-effort behaviour).
+    final existing = await _sourceRepository.get(source.id);
+    if (existing.isSuccess && existing.data == null) {
+      _logger.d(
+        'Pipeline cancelled for deleted source ${source.id}; '
+        'not re-creating it',
+      );
+      return Result.failure(message);
+    }
     final cancelled = source.copyWith(
       processingStatus: ProcessingStatus.failed.name,
       errorMessage: source.errorMessage.isEmpty
