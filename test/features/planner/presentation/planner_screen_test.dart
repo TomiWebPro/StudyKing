@@ -16,6 +16,7 @@ import 'package:studyking/features/planner/data/models/plan_adherence_model.dart
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -447,6 +448,9 @@ Widget _buildTestApp({
     overrides: [
       plannerServiceProvider.overrideWith((ref) => svc),
       subjectRepositoryProvider.overrideWith((ref) => subjectRepo),
+      subjectListProvider.overrideWith(
+        (ref) async => (await subjectRepo.getAll()).data ?? const <Subject>[],
+      ),
       topicRepositoryProvider.overrideWith((ref) => topicRepo),
       if (clock != null) clockProvider.overrideWithValue(clock),
     ],
