@@ -6,101 +6,6 @@ import 'package:studyking/features/planner/data/repositories/pending_action_repo
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/core/errors/result.dart';
 
-class _FakePendingActionRepository extends PendingActionRepository {
-  final Map<String, PendingActionModel> _storage = {};
-
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<void>> create(PendingActionModel action) async {
-    _storage[action.id] = action;
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<PendingActionModel?>> get(String id) async {
-    return Result.success(_storage[id]);
-  }
-
-  @override
-  Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
-    return Result.success(_storage.values
-        .where((a) => a.studentId == studentId && a.status == 'pending')
-        .toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
-  }
-
-  @override
-  Future<Result<void>> markCompleted(String id) async {
-    final action = _storage[id];
-    if (action != null) {
-      _storage[id] = action.copyWith(status: 'completed');
-    }
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> markExecuting(String id) async {
-    final action = _storage[id];
-    if (action == null) {
-      return Result.failure('Pending action $id not found');
-    }
-    if (action.status != 'pending') {
-      return Result.failure(
-          'Pending action $id is not pending (status: ${action.status})');
-    }
-    _storage[id] = action.copyWith(status: 'executing');
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> markPending(String id) async {
-    final action = _storage[id];
-    if (action == null) {
-      return Result.failure('Pending action $id not found');
-    }
-    if (action.status != 'executing') {
-      return Result.failure(
-          'Pending action $id is not executing (status: ${action.status})');
-    }
-    _storage[id] = action.copyWith(status: 'pending');
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> markRejected(String id) async {
-    final action = _storage[id];
-    if (action != null) {
-      _storage[id] = action.copyWith(status: 'rejected');
-    }
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> delete(String id) async {
-    _storage.remove(id);
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> clearAll(String studentId) async {
-    final actions = _storage.values
-        .where((a) => a.studentId == studentId)
-        .toList();
-    for (final action in actions) {
-      _storage.remove(action.id);
-    }
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<bool>> hasPending(String studentId) async {
-    return Result.success(_storage.values
-        .any((a) => a.studentId == studentId && a.status == 'pending'));
-  }
-}
-
 PendingActionModel createTestAction({
   String id = 'action-1',
   String studentId = 'student-1',
@@ -124,11 +29,23 @@ PendingActionModel createTestAction({
 }
 
 void main() {
-  group('PendingActionRepository', () {
-    late _FakePendingActionRepository repository;
+  group('PendingActionRepository (real Hive)', () {
+    late PendingActionRepository repository;
 
-    setUp(() {
-      repository = _FakePendingActionRepository();
+    setUpAll(() {
+      Hive.registerAdapter(_TestPendingActionAdapter());
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('pa_repo_test_');
+      Hive.init(dir.path);
+      repository = PendingActionRepository();
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk('pending_actions');
     });
 
     group('save', () {
@@ -443,85 +360,6 @@ void main() {
       final repo = PendingActionRepository();
       final result = await repo.markCompleted('a1');
       expect(result.isFailure, isTrue);
-    });
-  });
-
-  group('PendingActionRepository (init with real Hive)', () {
-    late PendingActionRepository repository;
-    late String hivePath;
-
-    setUpAll(() {
-      Hive.registerAdapter(_TestPendingActionAdapter());
-    });
-
-    setUp(() async {
-      final dir = await Directory.systemTemp.createTemp('pa_repo_test_');
-      hivePath = dir.path;
-      Hive.init(hivePath);
-      repository = PendingActionRepository();
-      await repository.init();
-    });
-
-    tearDown(() async {
-      await repository.box.close();
-      await Hive.deleteBoxFromDisk('pending_actions');
-    });
-
-    test('init opens box and supports CRUD', () async {
-      final action = createTestAction(id: 'hive-1');
-      await repository.create(action);
-      final stored = await repository.get('hive-1');
-      expect(stored.data, isNotNull);
-      expect(stored.data!.actionType, 'schedule');
-    });
-
-    test('getPending works after init', () async {
-      await repository.create(createTestAction(id: 'a1', studentId: 's1'));
-      await repository.create(createTestAction(id: 'a2', studentId: 's1', status: 'completed'));
-      expect((await repository.getPending('s1')).data, hasLength(1));
-    });
-
-    test('markCompleted works after init', () async {
-      await repository.create(createTestAction(id: 'm1', studentId: 's1'));
-      await repository.markCompleted('m1');
-      final stored = await repository.get('m1');
-      expect(stored.data?.status, 'completed');
-    });
-
-    test('markRejected works after init', () async {
-      await repository.create(createTestAction(id: 'rj1', studentId: 's1'));
-      await repository.markRejected('rj1');
-      final stored = await repository.get('rj1');
-      expect(stored.data?.status, 'rejected');
-    });
-
-    test('clearAll removes all actions for a student', () async {
-      await repository.create(createTestAction(id: 'ca1', studentId: 's1'));
-      await repository.create(createTestAction(id: 'ca2', studentId: 's1'));
-      await repository.create(createTestAction(id: 'ca3', studentId: 's2'));
-      await repository.clearAll('s1');
-      expect((await repository.get('ca1')).data, isNull);
-      expect((await repository.get('ca2')).data, isNull);
-      expect((await repository.get('ca3')).data, isNotNull);
-    });
-
-    test('markExecuting claims once and markPending reverts (Hive)', () async {
-      await repository.create(createTestAction(id: 'c1', studentId: 's1'));
-      expect((await repository.markExecuting('c1')).isSuccess, isTrue);
-      expect((await repository.get('c1')).data?.status, 'executing');
-      expect((await repository.markExecuting('c1')).isFailure, isTrue);
-      expect((await repository.markPending('c1')).isSuccess, isTrue);
-      expect((await repository.get('c1')).data?.status, 'pending');
-    });
-
-    test('hasPending returns true when pending actions exist', () async {
-      await repository.create(createTestAction(id: 'hp1', studentId: 's1'));
-      expect((await repository.hasPending('s1')).data, isTrue);
-    });
-
-    test('hasPending returns false when only completed actions exist', () async {
-      await repository.create(createTestAction(id: 'hp2', studentId: 's1', status: 'completed'));
-      expect((await repository.hasPending('s1')).data, isFalse);
     });
   });
 }

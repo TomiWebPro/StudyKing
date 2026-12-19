@@ -2,67 +2,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
-
-class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
-  final List<LessonFeedbackModel> _store = [];
-  bool _open = true;
-
-  void setOpen(bool value) => _open = value;
-
-  @override
-  bool get isOpen => _open;
-
-  @override
-  Future<void> openBox(String boxName) async {
-    _open = true;
-  }
-
-  @override
-  Future<Result<void>> saveFeedback(LessonFeedbackModel feedback) async {
-    if (!_open) return Result.failure('Box unavailable');
-    _store.add(feedback);
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<List<LessonFeedbackModel>>> getByStudent(String studentId) async {
-    if (!_open) return Result.failure('Box unavailable');
-    return Result.success(
-        _store.where((f) => f.studentId == studentId).toList());
-  }
-
-  @override
-  Future<Result<List<LessonFeedbackModel>>> getByLesson(String lessonId) async {
-    if (!_open) return Result.failure('Box unavailable');
-    return Result.success(
-        _store.where((f) => f.lessonId == lessonId).toList());
-  }
-
-  @override
-  Future<Result<List<LessonFeedbackModel>>> getByMessage(String messageId) async {
-    if (!_open) return Result.failure('Box unavailable');
-    return Result.success(
-        _store.where((f) => f.messageId == messageId).toList());
-  }
-
-  @override
-  Future<Result<List<LessonFeedbackModel>>> getReported() async {
-    if (!_open) return Result.failure('Box unavailable');
-    return Result.success(_store.where((f) => f.reportedIncorrect).toList());
-  }
-
-  @override
-  Future<Result<List<LessonFeedbackModel>>> getReportedByStudent(
-      String studentId) async {
-    if (!_open) return Result.failure('Box unavailable');
-    return Result.success(_store
-        .where((f) => f.reportedIncorrect && f.studentId == studentId)
-        .toList());
-  }
-}
 
 LessonFeedbackModel makeFeedback({
   String id = 'f1',
@@ -89,10 +30,24 @@ LessonFeedbackModel makeFeedback({
 }
 
 void main() {
-  group('LessonFeedbackRepository (fake)', () {
-    late FakeLessonFeedbackRepository repo;
+  group('LessonFeedbackRepository (real Hive)', () {
+    late LessonFeedbackRepository repo;
 
-    setUp(() => repo = FakeLessonFeedbackRepository());
+    setUpAll(() {
+      Hive.registerAdapter(_TestLessonFeedbackAdapter());
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('feedback_repo_test_');
+      Hive.init(dir.path);
+      repo = LessonFeedbackRepository();
+      await repo.init();
+    });
+
+    tearDown(() async {
+      await repo.box.close();
+      await Hive.deleteBoxFromDisk('lesson_feedback');
+    });
 
     test('submitFeedback returns generated id and persists', () async {
       final result = await repo.submitFeedback(
@@ -182,78 +137,15 @@ void main() {
       expect(result.data!.first.id, 'a');
     });
 
-    test('gracefully handles closed box: reads and writes fail',
-        () async {
-      repo.setOpen(false);
+    test('closed box: reads fail but writes lazily reopen it', () async {
+      await repo.box.close();
       final getResult = await repo.getByStudent('s1');
       expect(getResult.isFailure, isTrue);
 
       final saveResult = await repo.saveFeedback(makeFeedback());
-      expect(saveResult.isFailure, isTrue);
-    });
-  });
-
-  group('LessonFeedbackRepository (real Hive)', () {
-    late LessonFeedbackRepository repo;
-    late String path;
-
-    setUpAll(() {
-      Hive.registerAdapter(_TestLessonFeedbackAdapter());
-    });
-
-    setUp(() async {
-      final dir = await Directory.systemTemp.createTemp('feedback_repo_test_');
-      path = dir.path;
-      Hive.init(path);
-      repo = LessonFeedbackRepository();
-      await repo.init();
-    });
-
-    tearDown(() async {
-      await repo.box.close();
-      await Hive.deleteBoxFromDisk('lesson_feedback');
-    });
-
-    test('init opens box and saveFeedback persists', () async {
-      final submit = await repo.submitFeedback(
-        studentId: 's1',
-        targetType: 'lesson',
-        sentiment: 'negative',
-        reportedIncorrect: true,
-      );
-      expect(submit.isSuccess, isTrue);
-
-      final byStudent = await repo.getByStudent('s1');
-      expect(byStudent.data, hasLength(1));
-      expect(byStudent.data!.first.reportedIncorrect, isTrue);
-    });
-
-    test('getReported surfaces reported feedback', () async {
-      await repo.saveFeedback(makeFeedback(id: 'r1', reportedIncorrect: true));
-      await repo.saveFeedback(makeFeedback(id: 'r2', reportedIncorrect: false));
-      final reported = await repo.getReported();
-      expect(reported.data, hasLength(1));
-      expect(reported.data!.first.id, 'r1');
-    });
-
-    test('submitFeedback twice for one message stores exactly one row (#1749)',
-        () async {
-      final first = await repo.submitFeedback(
-        studentId: 's1',
-        targetType: 'explanation',
-        messageId: 'msg-1',
-        sentiment: 'positive',
-      );
-      final second = await repo.submitFeedback(
-        studentId: 's1',
-        targetType: 'explanation',
-        messageId: 'msg-1',
-        sentiment: 'negative',
-      );
-      expect(second.data, first.data);
-      final byMessage = await repo.getByMessage('msg-1');
-      expect(byMessage.data, hasLength(1));
-      expect(byMessage.data!.first.sentiment, 'positive');
+      expect(saveResult.isSuccess, isTrue);
+      expect(repo.isOpen, isTrue);
+      expect((await repo.getByStudent('student-1')).data, hasLength(1));
     });
 
     test('deleteFeedback removes an entry', () async {
