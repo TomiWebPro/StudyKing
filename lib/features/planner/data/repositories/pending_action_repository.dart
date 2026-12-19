@@ -9,9 +9,33 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   PendingActionRepository() : super(boxName: HiveBoxNames.pendingActions);
 
   Future<Result<void>> init() async {
-    return Result.capture(() async {
+    final openResult = await Result.capture(() async {
       await openBox(HiveBoxNames.pendingActions);
     }, context: 'PendingActionRepository.init');
+    if (openResult.isFailure) return openResult;
+    return resetStaleExecutingActions();
+  }
+
+  /// Crash recovery: rows left in `executing` by a process that died between
+  /// claim and completion are reset to `pending` so they surface as retryable
+  /// again instead of being stranded outside [getPending] forever.
+  Future<Result<void>> resetStaleExecutingActions() async {
+    try {
+      final stale = filterBy((a) => a.status, 'executing').toList();
+      for (final action in stale) {
+        final pending = action.copyWith(status: 'pending');
+        final result = await super.save(action.id, pending);
+        if (result.isFailure) {
+          _logger.w('Failed to reset stale executing action ${action.id}',
+              result.error);
+          return result;
+        }
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to reset stale executing actions', e);
+      return Result.failure(e.toString());
+    }
   }
 
   Future<Result<void>> create(PendingActionModel action) async {
