@@ -2,13 +2,18 @@ import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -68,6 +73,17 @@ String defaultBaseUrlForProvider(LlmProvider provider) {
   }
 }
 
+/// Shared, long-lived [ConfirmationGate] for all gated agent tools (#1681).
+///
+/// Deliberately watches nothing: the tools registry is rebuilt whenever the
+/// LLM provider/config changes (it watches [llmServiceProvider]), and a
+/// per-tool gate would lose the pending proposal created before the rebuild.
+/// Keeping the gate here lets a proposal made by one registry generation be
+/// confirmed by the next.
+final confirmationGateProvider = Provider<ConfirmationGate>((ref) {
+  return ConfirmationGate();
+});
+
 final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerService = ref.watch(plannerServiceProvider);
   final questionRepo = ref.watch(questionRepositoryProvider);
   final progressTracker = ref.watch(mentorProgressTrackerProvider);
@@ -85,6 +101,9 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
   final subjectRepo = ref.watch(subjectRepositoryProvider);
   final topicRepo = ref.watch(topicRepositoryProvider);
   final sourceRepo = ref.watch(sourceRepositoryProvider);
+  // One shared gate for every gated tool (#1681): a provider/config rebuild
+  // recreates the tools, but a pending confirmation must survive it.
+  final confirmationGate = ref.watch(confirmationGateProvider);
 
   // Vision Next-Term §4.3 LLM prep toolbox dependencies. These are watched so
   // the prep tools can record spend against the correct [PrepCategory.taskTypeKey]
@@ -118,12 +137,33 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         required String subjectId,
         String? topicId,
       }) async {
-        final sid = studentIdService.getStudentId().data ?? '';
-        await masteryService.init();
+        // Surface every failure (#891): substituting empty results turned
+        // mastery/repository errors into a false "no weak areas" success.
+        final sidResult = studentIdService.getStudentId();
+        if (sidResult.isFailure) {
+          return Result.failure(
+            sidResult.error ?? 'Failed to determine student ID',
+          );
+        }
+        final sid = sidResult.data ?? '';
+        if (sid.isEmpty) {
+          return Result.failure('Failed to determine student ID');
+        }
+        final initResult = await masteryService.init();
+        if (initResult.isFailure) {
+          return Result.failure(
+            initResult.error ?? 'Failed to initialise mastery service',
+          );
+        }
         final weakResult = await masteryService.getWeakTopics(
           sid,
           subjectId: subjectId,
         );
+        if (weakResult.isFailure) {
+          return Result.failure(
+            weakResult.error ?? 'Failed to load weak topics',
+          );
+        }
         final weakTopics = weakResult.data ?? [];
 
         if (weakTopics.isEmpty) {
@@ -142,6 +182,11 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             (selected.isNotEmpty ? selected : weakTopics).first;
 
         final questionsResult = await questionRepo.getBySubject(subjectId);
+        if (questionsResult.isFailure) {
+          return Result.failure(
+            questionsResult.error ?? 'Failed to load practice questions',
+          );
+        }
         final topicQuestions = (questionsResult.data ?? [])
             .where((q) => q.topicId == target.topicId)
             .toList();
@@ -160,7 +205,11 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       },
     ),
     ScheduleLessonTool(plannerService: plannerService, localeName: localeName),
-    ScheduleRestDayTool(plannerService: plannerService, localeName: localeName),
+    ScheduleRestDayTool(
+      plannerService: plannerService,
+      localeName: localeName,
+      confirmationGate: confirmationGate,
+    ),
     WellbeingAdjustScheduleTool(
       localeName: localeName,
       onAdjust: ({
@@ -186,8 +235,20 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       studentIdService: studentIdService,
     ),
     GenerateLessonBlocksTool(lessonAgentService: lessonAgentService, localeName: localeName),
-    CreatePlanTool(plannerService: plannerService, localeName: localeName),
-    ModifyPlanTool(plannerService: plannerService, localeName: localeName),
+    // The proposal is persisted as a PendingAction the student confirms in the
+    // Planner UI; sharing the planner's repository keeps it in the same box.
+    CreatePlanTool(
+      plannerService: plannerService,
+      localeName: localeName,
+      pendingActionRepo: plannerService.pendingActionRepo,
+    ),
+    // Shared gate (#1681): the pending proposal survives a provider/config
+    // rebuild of the tool registry instead of living in a throwaway instance.
+    ModifyPlanTool(
+      plannerService: plannerService,
+      localeName: localeName,
+      confirmationGate: confirmationGate,
+    ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 2): add a
     // new subject to the student's existing plan. The callback loads the active
     // plan and delegates to PlannerService.addSubjectToPlan, which merges the
@@ -196,8 +257,17 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // fragments). Failure when no existing plan exists, directing the student to
     // create_plan first.
     AddSubjectToPlanTool(
+      confirmationGate: confirmationGate,
       onAddSubject: ({required SyllabusGoal newGoal}) async {
         final existingResult = await plannerService.loadExistingPlan();
+        // A failed load is NOT an empty planner (#2131): surfacing it as
+        // "no plan" steered the agent into create_plan and would have
+        // replaced the student's active plan instead of merging into it.
+        if (existingResult.isFailure) {
+          return Result.failure(
+            existingResult.error ?? 'Failed to load existing plan',
+          );
+        }
         final existingPlan = existingResult.data;
         if (existingPlan == null) {
           return Result.failure(
@@ -220,6 +290,24 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         String? subjectTitle,
         int? days,
       }) async {
+        // Only focus on a subject that exists in the current plan: a focus
+        // that does not resolve is stale by definition and would make the
+        // mentor (and review_mistakes) claim a syllabus that is not active
+        // (#1260).
+        final planResult = await plannerService.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(
+            planResult.error ?? 'Failed to load existing plan',
+          );
+        }
+        final goals =
+            planResult.data?.syllabusGoals ?? const <SyllabusGoal>[];
+        if (!goals.any((g) => g.subjectId == subjectId)) {
+          return Result.failure(
+            'Subject "$subjectId" is not part of the current study plan. '
+            'Use get_syllabus_structure to list valid subjectIds.',
+          );
+        }
         focusService.setFocus(
           subjectId,
           subjectTitle: subjectTitle,
@@ -229,9 +317,10 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       },
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 3):
-    // the mentor agent can switch AI provider at runtime. The callback updates
-    // the Riverpod StateProviders so the new config takes effect for subsequent
-    // LlmService reads, and persists via SettingsController.
+    // the mentor agent can switch AI provider at runtime. The callback
+    // persists the new provider/endpoint/model and API key (#2125) and then
+    // updates the Riverpod StateProviders so the switch takes effect for
+    // subsequent LlmService reads AND survives the next launch.
     SwitchProviderTool(
       onSwitch: ({
         required LlmProvider provider,
@@ -251,14 +340,49 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
                 ollama: provider == LlmProvider.ollama)) {
           return Result.failure('Insecure provider endpoint');
         }
-        // All validation passed: apply the switch atomically so the new key
+        // Always apply the resolved model: keeping the previous provider's
+        // model would send an incompatible model id to the new provider.
+        final effectiveModel = (model != null && model.isNotEmpty)
+            ? model
+            : defaultModelForProvider(provider);
+        final newApiKey = apiKey ?? '';
+
+        // Persist BEFORE mutating the in-memory providers (#2125):
+        // main.dart seeds apiKey/llmProvider/apiBaseUrl/selectedModel from
+        // the settings box at startup, so a memory-only switch (and its key)
+        // was silently reverted on the next launch. If persistence fails,
+        // report the real failure and leave the live config untouched.
+        final settingsResult =
+            await ref.read(settingsProvider.notifier).updateSettings(
+                  SettingsUpdate(
+                    apiBaseUrl: effectiveBaseUrl,
+                    selectedModel: effectiveModel,
+                    llmProviderName: provider.name,
+                  ),
+                  llmProvider: provider,
+                );
+        if (settingsResult.isFailure) {
+          return Result.failure(
+            settingsResult.error ?? 'Failed to persist provider switch',
+          );
+        }
+        if (newApiKey.isNotEmpty) {
+          final keyResult = await ref
+              .read(secureApiKeyServiceProvider)
+              .saveApiKey(newApiKey);
+          if (keyResult.isFailure) {
+            return Result.failure(
+              keyResult.error ?? 'Failed to persist API key',
+            );
+          }
+        }
+
+        // Persistence succeeded: apply the switch atomically so the new key
         // is only ever paired with the new endpoint.
-        ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey??'');
+        ref.read(apiKeyProvider.notifier).state = ApiCredential(newApiKey);
         ref.read(llmProviderProvider.notifier).state = provider;
         ref.read(apiBaseUrlProvider.notifier).state = effectiveBaseUrl;
-        if (model != null && model.isNotEmpty) {
-          ref.read(selectedModelProvider.notifier).state = model;
-        }
+        ref.read(selectedModelProvider.notifier).state = effectiveModel;
         return Result.success(null);
       },
     ),
@@ -296,6 +420,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // Now the agent can call them and they stamp the correct taskTypeKey that
     // [PrepBudgetService.spendingByCategory] reads live.
     IngestPdfToKbTool(
+      jev: ref.watch(jevDocumentServiceProvider),
       llmService: llmService,
       modelId: modelId,
       taskManager: taskManager,
@@ -366,14 +491,12 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   final systemMonitor = ref.watch(systemMonitorServiceProvider);
   final prepBudget = ref.watch(prepBudgetSettingsProvider);
 
-  // Keyless local providers (Ollama) build an agent without an API key so
-  // offline/local-first students still reach CreatePlanTool and the mentor
-  // loop (dry-run scenario_new_user_learn_chemistry step 3). Cloud providers
+  // The one capability decision from the configuration: keyless local
+  // providers (Ollama) build an agent without an API key so offline/
+  // local-first students still reach CreatePlanTool and the mentor loop
+  // (dry-run scenario_new_user_learn_chemistry step 3); cloud providers
   // still require a key.
-  if (llmService.config.apiKey.isEmpty &&
-      llmService.config.provider != LlmProvider.ollama) {
-    return null;
-  }
+  if (!llmService.config.canUseProvider) return null;
 
   final taskManager = ref.watch(llmTaskManagerProvider);
   final usageMeter = ref.watch(llmUsageMeterProvider);

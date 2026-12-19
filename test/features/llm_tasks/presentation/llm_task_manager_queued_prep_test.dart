@@ -37,6 +37,19 @@ class _FakeTaskManager extends LlmTaskManager {
   @override
   Future<void> init() async {}
 
+  void addCompletedTokenTask() {
+    _tasks.add(LlmTask(
+      id: 'completed_token_task',
+      feature: 'tutor',
+      modelId: 'gpt-4o',
+      status: LlmTaskStatus.done,
+      startTime: DateTime.now(),
+      endTime: DateTime.now(),
+      tokensUsed: 500,
+      estimatedCost: 0.01,
+    ));
+  }
+
   @override
   String createTask({
     required String feature,
@@ -44,6 +57,7 @@ class _FakeTaskManager extends LlmTaskManager {
     String? description,
     String? sessionId,
     String? taskType,
+    String? sourceId,
   }) {
     final id = 'task_${_tasks.length + 1}';
     _tasks.add(LlmTask(
@@ -53,6 +67,7 @@ class _FakeTaskManager extends LlmTaskManager {
       startTime: DateTime.now(),
       description: description,
       taskType: taskType,
+      sourceId: sourceId,
     ));
     return id;
   }
@@ -135,14 +150,60 @@ void main() {
       findsOneWidget,
     );
   });
+
+  // #2002: the queued-prep header stack must be bounded/scrollable on
+  // phone sizes instead of overflowing the fixed-height Expanded.
+  testWidgets(
+      'renders at 360x640 with two queued prep tasks and a token task '
+      'without overflow (#2002)', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+    addTearDown(executor.dispose);
+    await executor.enqueue('nightly chemistry pdf parse', () async {});
+    await executor.enqueue('pre-generate biology lesson', () async {});
+    expect(executor.queuedTasks, hasLength(2));
+
+    final manager = _FakeTaskManager()..addCompletedTokenTask();
+
+    await tester.pumpWidget(_app(executor: executor, taskManager: manager));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Queued preparation'), findsOneWidget);
+
+    // Every queued card stays reachable by scrolling the screen.
+    await tester.scrollUntilVisible(
+      find.text('nightly chemistry pdf parse'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('nightly chemistry pdf parse'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('pre-generate biology lesson'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('pre-generate biology lesson'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
-Widget _app({required IdleExecutor executor, PrepBudgetService? budget}) {
+Widget _app({
+  required IdleExecutor executor,
+  PrepBudgetService? budget,
+  LlmTaskManager? taskManager,
+}) {
   final meter = _FakeMeter();
   return ProviderScope(
     overrides: [
       idleExecutorProvider.overrideWithValue(executor),
-      llmTaskManagerProvider.overrideWithValue(_FakeTaskManager()),
+      llmTaskManagerProvider.overrideWithValue(taskManager ?? _FakeTaskManager()),
       prepBudgetServiceProvider.overrideWithValue(
         budget ?? PrepBudgetService(meter: meter, budget: PrepBudget.defaults),
       ),

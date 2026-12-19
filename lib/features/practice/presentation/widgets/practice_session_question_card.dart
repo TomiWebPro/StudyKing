@@ -40,44 +40,23 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
   });
 
   Widget _buildTypedAnswerWidget(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return Semantics(
-      textField: true,
-      label: l10n.yourAnswer,
-      child: TextField(
-        decoration: InputDecoration(
-          labelText: l10n.yourAnswer,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
-          ),
-          filled: true,
-        ),
-        minLines: 3,
-        maxLines: 5,
-        keyboardType: TextInputType.multiline,
-        onChanged: onAnswerSelected,
-      ),
+    return _FreeTextAnswer(
+      currentAnswer: currentAnswer,
+      onAnswerSelected: onAnswerSelected,
+      isSubmitted: isSubmitted,
+      minLines: 3,
+      maxLines: 5,
     );
   }
 
   Widget _buildEssayWidget(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return Semantics(
-      textField: true,
-      label: '${l10n.yourAnswer}, ${currentAnswer?.length ?? 0}',
-      child: TextField(
-        decoration: InputDecoration(
-          labelText: l10n.yourAnswerCharacters(currentAnswer?.length ?? 0),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
-          ),
-          filled: true,
-        ),
-        minLines: 3,
-        maxLines: 8,
-        keyboardType: TextInputType.multiline,
-        onChanged: onAnswerSelected,
-      ),
+    return _FreeTextAnswer(
+      currentAnswer: currentAnswer,
+      onAnswerSelected: onAnswerSelected,
+      isSubmitted: isSubmitted,
+      minLines: 3,
+      maxLines: 8,
+      isEssay: true,
     );
   }
 
@@ -176,7 +155,8 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
               ),
               // Never let an unreviewed AI-generated question look like a
               // vetted one (agent_must_read.md §9; vision_next_term.md §4.3).
-              if (question.validationStatus == ValidationStatus.pending) ...[
+              if (question.validationStatus == ValidationStatus.pending ||
+                  question.validationStatus == ValidationStatus.needsReview) ...[
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -277,6 +257,104 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       isSubmitted: isSubmitted,
       largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
       onAnswerSelected: onAnswerSelected,
+    );
+  }
+}
+
+/// Free-text answer input for typed / step-by-step / essay questions.
+///
+/// The controller is seeded from [currentAnswer] and kept in sync when the
+/// parent restores a draft (navigating Back/Next recreates this widget, and
+/// the practice session also swaps questions in place). Previously the
+/// fields had no controller at all, so a restored draft lived only in the
+/// parent's `_currentAnswer`: Submit was enabled for text the student could
+/// not see, and the first keystroke replaced the draft entirely.
+class _FreeTextAnswer extends StatefulWidget {
+  final String? currentAnswer;
+  final ValueChanged<String?> onAnswerSelected;
+  final int minLines;
+  final int maxLines;
+  final bool isEssay;
+  final bool isSubmitted;
+
+  const _FreeTextAnswer({
+    required this.currentAnswer,
+    required this.onAnswerSelected,
+    required this.minLines,
+    required this.maxLines,
+    this.isEssay = false,
+    this.isSubmitted = false,
+  });
+
+  @override
+  State<_FreeTextAnswer> createState() => _FreeTextAnswerState();
+}
+
+class _FreeTextAnswerState extends State<_FreeTextAnswer> {
+  late final TextEditingController _controller;
+  bool _applyingExternalAnswer = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.currentAnswer ?? '');
+    _controller.addListener(_emit);
+  }
+
+  @override
+  void didUpdateWidget(covariant _FreeTextAnswer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.currentAnswer != oldWidget.currentAnswer &&
+        widget.currentAnswer != _controller.text) {
+      // Applying the parent-driven answer fires the listener synchronously;
+      // suppress the echo so no setState lands mid-build.
+      _applyingExternalAnswer = true;
+      _controller.text = widget.currentAnswer ?? '';
+      _applyingExternalAnswer = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_emit);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _emit() {
+    if (_applyingExternalAnswer) return;
+    widget.onAnswerSelected(_controller.text);
+    // Refresh the essay character count even before the parent echoes the
+    // new answer back through [widget.currentAnswer].
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final charCount = _controller.text.length;
+    return Semantics(
+      textField: true,
+      label: widget.isEssay ? '${l10n.yourAnswer}, $charCount' : l10n.yourAnswer,
+      child: TextField(
+        controller: _controller,
+        // Freeze the field once the answer is graded: edits would change the
+        // visible answer while the graded/reviewed answer stays the submitted
+        // one (#1362).
+        enabled: !widget.isSubmitted,
+        decoration: InputDecoration(
+          labelText: widget.isEssay
+              ? l10n.yourAnswerCharacters(charCount)
+              : l10n.yourAnswer,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+          ),
+          filled: true,
+        ),
+        minLines: widget.minLines,
+        maxLines: widget.maxLines,
+        keyboardType: TextInputType.multiline,
+      ),
     );
   }
 }

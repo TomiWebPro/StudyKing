@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,9 @@ import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/features/planner/data/adapters/engagement_nudge_adapter.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -32,6 +36,8 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 
 class _FakeAttemptRepo extends AttemptRepository {
   @override
@@ -54,8 +60,12 @@ class _FakeTracker extends StudyProgressTracker {
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
     if (failStats) return Result.failure('simulated stats failure');
     return Result.success({
+      // Lifetime values differ from the week-scoped ones on purpose: the
+      // digest must read the weekly twins (#1148).
       'accuracy': 80,
       'totalStudyTimeHours': 3.5,
+      'weeklyAccuracy': 55,
+      'weeklyStudyTimeHours': 1.5,
       'weeklyActivity': 25,
       'topicsStudied': 10,
       'correctAttempts': 40,
@@ -121,6 +131,14 @@ class _FakeNudgeRepository extends EngagementNudgeRepository {
   List<EngagementNudgeModel> get storedNudges => _nudgesById.values.toList();
 }
 
+/// Adherence repository whose box open always fails, used to verify the
+/// scheduler surfaces (instead of discards) the init Result (#1578).
+class _FailingInitAdherenceRepo extends PlanAdherenceRepository {
+  @override
+  Future<Result<void>> init() async =>
+      Result.failure('simulated adherence box open failure');
+}
+
 class _FakeAdherenceRepo extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records = [];
   bool failConsecutiveLow = false;
@@ -134,15 +152,30 @@ class _FakeAdherenceRepo extends PlanAdherenceRepository {
   }
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async {
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold}) async {
     if (failConsecutiveLow) return Result.failure('simulated adherence failure');
-    int consecutive = 0;
-    for (final m in _records) {
-      if (m.adherenceScore < threshold) {
-        consecutive++;
-      } else {
-        break;
-      }
+    final metrics = _records.where((r) => r.studentId == studentId).toList();
+    if (metrics.isEmpty) return Result.success(0);
+    // Mirror of the real implementation: one mean score per calendar
+    // day, walk back from today over adjacent days only.
+    final dayTotals = <DateTime, double>{};
+    final dayCounts = <DateTime, int>{};
+    for (final m in metrics) {
+      final day = m.date.dateOnly;
+      dayTotals[day] = (dayTotals[day] ?? 0.0) + m.adherenceScore;
+      dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+    }
+    final dayScores = <DateTime, double>{
+      for (final day in dayTotals.keys)
+        day: dayTotals[day]! / dayCounts[day]!,
+    };
+    var consecutive = 0;
+    var expected = DateTime.now().dateOnly;
+    while (true) {
+      final score = dayScores[expected];
+      if (score == null || score >= threshold) break;
+      consecutive++;
+      expected = DateTime(expected.year, expected.month, expected.day - 1);
     }
     return Result.success(consecutive);
   }
@@ -198,14 +231,31 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
 class _FakeSessionRepo extends SessionRepository {
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success([]);
+  Future<Result<List<Session>>> getAll() async => Result.success([]);
+
+  @override
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success([]);
+}
+
+/// Session repo holding fixed sessions and running the REAL
+/// [SessionRepository.getTodayDurationMs] (interval-clipped to the fixed
+/// clock's day) over [getAll], used to regression-test that a still-running
+/// session counts toward the overwork total (#879).
+class _StoredSessionRepo extends SessionRepository {
+  final List<Session> _sessions;
+
+  _StoredSessionRepo(this._sessions, {required DateTime fixedNow})
+      : super(clock: _FixedClock(fixedNow));
+
+  @override
+  Future<Result<List<Session>>> getAll() async => Result.success(_sessions);
 }
 
 /// Session repo stub whose today-duration read always fails, used to
 /// verify the overwork getter propagates the failure.
 class _FailingTodayDurationSessionRepo extends SessionRepository {
   @override
-  Future<Result<int>> getTodayDurationMs() async =>
+  Future<Result<int>> getTodayDurationMs(String studentId) async =>
       Result.failure('simulated today duration failure');
 }
 
@@ -217,7 +267,7 @@ class _TodayDurationSessionRepo extends SessionRepository {
   _TodayDurationSessionRepo(this.todayMs);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(todayMs);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(todayMs);
 }
 
 class _RecordingSessionRepo extends SessionRepository {
@@ -248,6 +298,28 @@ class _FakeNotificationService extends NotificationService {
   final List<int> planAdjustmentLowDays = [];
   final List<({int id, String title, String body})> mentorMessages = [];
   final List<({int id, String body})> weeklyDigests = [];
+  final List<({int id, String lessonTitle, DateTime startTime})>
+      lessonReminders = [];
+  final List<List<String>> lowMasteryWarnings = [];
+
+  @override
+  Future<Result<void>> showLessonReminder({
+    required int id,
+    required String lessonTitle,
+    required DateTime startTime,
+  }) async {
+    lessonReminders.add((id: id, lessonTitle: lessonTitle, startTime: startTime));
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showLowMasteryWarning({
+    required int id,
+    required List<String> weakTopics,
+  }) async {
+    lowMasteryWarnings.add(weakTopics);
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> showOverworkWarning({
@@ -318,9 +390,30 @@ class _FailingWeeklyDigestNotificationService extends NotificationService {
 /// any repository/Hive dependency.
 class _FakePlannerService extends PlannerService {
   final List<Session> lessons = [];
+  bool failLessons = false;
+  int reconcileCalls = 0;
 
   @override
   Future<Result<List<Session>>> getScheduledLessons() async {
+    if (failLessons) return Result.failure('simulated lessons read failure');
+    return Result.success(lessons);
+  }
+
+  @override
+  Future<Result<int>> reconcileLessonReminders() async {
+    reconcileCalls++;
+    return Result.success(0);
+  }
+}
+
+/// Planner service stub whose scheduled-lesson read is delayed, used to
+/// hold a lesson check in flight while the scheduler is disposed (#2270).
+class _DelayedPlannerService extends PlannerService {
+  final List<Session> lessons = [];
+
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async {
+    await Future<void>.delayed(const Duration(milliseconds: 150));
     return Result.success(lessons);
   }
 }
@@ -343,6 +436,7 @@ class _FakeLlmService extends LlmService {
 /// tested without LLM or Hive involvement.
 class _FakeMentorService extends MentorService {
   final List<String> nudges;
+  int checkCount = 0;
 
   _FakeMentorService({
     this.nudges = const ['Wellbeing check: remember to take a break.'],
@@ -370,6 +464,7 @@ class _FakeMentorService extends MentorService {
 
   @override
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+    checkCount++;
     return Result.success(nudges);
   }
 }
@@ -380,6 +475,37 @@ class _FakeMentorService extends MentorService {
 class _LessonReminderRecordingNotificationService extends NotificationService {
   final List<({int id, String lessonTitle, DateTime startTime})>
       lessonReminders = [];
+
+  @override
+  Future<Result<void>> showLessonReminder({
+    required int id,
+    required String lessonTitle,
+    required DateTime startTime,
+  }) async {
+    lessonReminders.add(
+      (id: id, lessonTitle: lessonTitle, startTime: startTime),
+    );
+    return Result.success(null);
+  }
+}
+
+/// Notification service stub recording both startup notification paths
+/// (weekly digest and upcoming-lesson reminder), used to verify that a
+/// saved settings box with the toggles off suppresses them during init
+/// (#1602).
+class _StartupNotificationRecorder extends NotificationService {
+  final List<({int id, String body})> weeklyDigests = [];
+  final List<({int id, String lessonTitle, DateTime startTime})>
+      lessonReminders = [];
+
+  @override
+  Future<Result<void>> showWeeklyDigest({
+    required int id,
+    required String body,
+  }) async {
+    weeklyDigests.add((id: id, body: body));
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> showLessonReminder({
@@ -521,10 +647,23 @@ class _OverworkTracker extends StudyProgressTracker {
 /// schedule/cancel calls instead of touching the platform
 /// channel, used to verify the alarm sync wiring.
 class _RecordingNotificationService extends NotificationService {
-  final List<({int id, int hour, int minute, String? payload})>
+  final List<({int id, int hour, int minute, String? payload, String? zoneId})>
       dailyReminders = [];
   final List<int> cancelledIds = [];
   int initCount = 0;
+
+  /// Zone reported by [resolveLocalLocation]; mutable so a test can
+  /// simulate the device zone changing while the app is running (#1576).
+  String zoneId = 'UTC';
+  bool failZoneResolution = false;
+
+  @override
+  Future<Result<tz.Location>> resolveLocalLocation() async {
+    if (failZoneResolution) {
+      return Result.failure('simulated zone resolution failure');
+    }
+    return Result.success(zoneId == 'UTC' ? tz.UTC : tz.getLocation(zoneId));
+  }
 
   @override
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
@@ -539,10 +678,15 @@ class _RecordingNotificationService extends NotificationService {
     required String body,
     required TimeOfDay remindAt,
     String? payload,
+    tz.Location? location,
   }) async {
-    dailyReminders.add(
-      (id: id, hour: remindAt.hour, minute: remindAt.minute, payload: payload),
-    );
+    dailyReminders.add((
+      id: id,
+      hour: remindAt.hour,
+      minute: remindAt.minute,
+      payload: payload,
+      zoneId: location?.name,
+    ));
     return Result.success(null);
   }
 
@@ -557,7 +701,7 @@ class _RecordingNotificationService extends NotificationService {
 /// released, used to verify a failed sync is retried on the next update
 /// instead of being cached as applied.
 class _FlakyDailyReminderNotificationService extends NotificationService {
-  final List<({int id, int hour, int minute, String? payload})>
+  final List<({int id, int hour, int minute, String? payload, String? zoneId})>
       dailyReminders = [];
   final List<int> cancelledIds = [];
   bool failArms = true;
@@ -575,11 +719,16 @@ class _FlakyDailyReminderNotificationService extends NotificationService {
     required String body,
     required TimeOfDay remindAt,
     String? payload,
+    tz.Location? location,
   }) async {
     if (failArms) return Result.failure('simulated arm failure');
-    dailyReminders.add(
-      (id: id, hour: remindAt.hour, minute: remindAt.minute, payload: payload),
-    );
+    dailyReminders.add((
+      id: id,
+      hour: remindAt.hour,
+      minute: remindAt.minute,
+      payload: payload,
+      zoneId: location?.name,
+    ));
     return Result.success(null);
   }
 
@@ -618,6 +767,17 @@ class _MutableClock implements Clock {
   }
 }
 
+/// Lets fire-and-forget async work (the first lesson check that `init()`
+/// starts without awaiting) settle on the immediate fakes used in tests.
+Future<void> _settleAsync() =>
+    Future<void>.delayed(const Duration(milliseconds: 10));
+
+/// Clock that always throws, driving the catch-up's failure branch.
+class _ThrowingClock implements Clock {
+  @override
+  DateTime now() => throw StateError('clock unavailable');
+}
+
 void main() {
   group('EngagementScheduler', () {
     late _FakeNudgeRepository nudgeRepo;
@@ -647,6 +807,117 @@ void main() {
         ),
         l10n: lookupAppLocalizations(const Locale('en')),
       );
+    });
+
+    group('dispose (#2270)', () {
+      EngagementScheduler buildScheduler({
+        PlannerService? planner,
+        NotificationService? notif,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif ?? NotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('dispose cancels all timers, resets initialized, and is terminal',
+          () async {
+        final s = buildScheduler();
+
+        final initResult = await s.init();
+        expect(initResult.isSuccess, true);
+        expect(s.isInitialized, true);
+        expect(s.hasActiveTimers, true);
+
+        s.dispose();
+
+        expect(s.isDisposed, true);
+        expect(s.isInitialized, false);
+        expect(s.hasActiveTimers, false);
+
+        // Disposal is terminal: re-init fails and arms no new timers.
+        final reinitResult = await s.init();
+        expect(reinitResult.isFailure, true);
+        expect(s.hasActiveTimers, false);
+
+        // Disposing twice is safe.
+        s.dispose();
+        expect(s.hasActiveTimers, false);
+      });
+
+      test('dispose during an in-flight lesson check drops its reminders',
+          () async {
+        final recording = _LessonReminderRecordingNotificationService();
+        final planner = _DelayedPlannerService()
+          ..lessons.add(
+            Session(
+              id: 'lesson-soon',
+              studentId: 'test-student',
+              topicId: 'topic-soon',
+              // Inside the 30-minute reminder window, so the check
+              // would remind if it were allowed to finish.
+              startTime: DateTime.now().add(const Duration(minutes: 10)),
+              status: SessionStatus.planned,
+            ),
+          );
+        final s = buildScheduler(planner: planner, notif: recording);
+
+        // init() starts the lesson check, which is now awaiting the
+        // delayed planner read.
+        await s.init();
+        s.dispose();
+
+        // Let the delayed read (and the check that follows it) settle.
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+
+        expect(recording.lessonReminders, isEmpty);
+      });
+    });
+
+    group('init Result propagation (#1578)', () {
+      EngagementScheduler failingAdherenceScheduler() {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FailingInitAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('a failed adherence box open is reported as an init failure',
+          () async {
+        final s = failingAdherenceScheduler();
+
+        final result = await s.init();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('simulated adherence box open failure'));
+        // A failed init must not leave the scheduler claiming to be ready.
+        expect(s.isInitialized, isFalse);
+        s.dispose();
+      });
     });
 
     group('getOverworkNudge', () {
@@ -705,6 +976,192 @@ void main() {
         // Reports today's 5 hours, not the 87.4h all-time cumulative.
         expect(result.data!.first.hoursStudied, 5.0);
         expect(result.data!.first.hoursStudied, isNot(87.4));
+      });
+
+      test('fires when a still-running session has already passed the threshold today', () async {
+        // Regression (#879): at the 21:00 evening check a session running
+        // since 16:00 is persisted with actualDurationMs == 0, so summing
+        // persisted durations contributed 0h and no nudge ever fired.
+        final runningScheduler = EngagementScheduler(
+          tracker: _OverworkTracker(0),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _StoredSessionRepo(
+            [
+              Session(
+                id: 'running-1',
+                studentId: 'test-student',
+                startTime: DateTime(2024, 6, 15, 16, 0),
+                endTime: null,
+                actualDurationMs: 0,
+                status: SessionStatus.inProgress,
+              ),
+            ],
+            fixedNow: DateTime(2024, 6, 15, 21, 0),
+          ),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await runningScheduler.getOverworkNudge('test-student');
+
+        expect(result.isSuccess, true);
+        expect(result.data, hasLength(1));
+        expect(result.data!.first.nudgeType, 'overwork');
+        expect(result.data!.first.hoursStudied, closeTo(5.0, 0.01));
+      });
+
+      test('does not fire for a planned lesson today that never started', () async {
+        final plannedScheduler = EngagementScheduler(
+          tracker: _OverworkTracker(0),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _StoredSessionRepo(
+            [
+              Session(
+                id: 'planned-1',
+                studentId: 'test-student',
+                startTime: DateTime(2024, 6, 15, 10, 0),
+                endTime: null,
+                actualDurationMs: 0,
+                status: SessionStatus.planned,
+              ),
+            ],
+            fixedNow: DateTime(2024, 6, 15, 21, 0),
+          ),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await plannedScheduler.getOverworkNudge('test-student');
+
+        expect(result.isSuccess, true);
+        expect(result.data, isEmpty);
+      });
+
+      group('daily cap (#1719)', () {
+        EngagementScheduler capScheduler({
+          required int todayMs,
+          required int capMinutes,
+        }) {
+          return EngagementScheduler(
+            tracker: _OverworkTracker(0),
+            masteryService: masteryService,
+            notificationService: NotificationService(),
+            nudgeRepository: nudgeRepo,
+            adherenceRepository: adherenceRepo,
+            planOrchestrator: planOrchestrator,
+            sessionRepository: _TodayDurationSessionRepo(todayMs),
+            dailyCapMinutes: () => capMinutes,
+            config: const EngagementSchedulerConfig(
+              checkHour: 9,
+              checkMinute: 0,
+              studentId: 'test-student',
+            ),
+            l10n: lookupAppLocalizations(const Locale('en')),
+          );
+        }
+
+        test('fires once study time exceeds a 60-minute cap', () async {
+          final capped = capScheduler(todayMs: 90 * 60000, capMinutes: 60);
+
+          final result = await capped.getOverworkNudge('test-student');
+
+          expect(result.isSuccess, true);
+          expect(result.data, hasLength(1));
+          expect(result.data!.first.nudgeType, 'overwork');
+          expect(result.data!.first.hoursStudied, closeTo(1.5, 0.001));
+        });
+
+        test('does not fire under the 4h default when no cap is set', () async {
+          final uncapped = capScheduler(todayMs: 3 * 3600000, capMinutes: 0);
+
+          final result = await uncapped.getOverworkNudge('test-student');
+
+          expect(result.isSuccess, true);
+          expect(result.data, isEmpty);
+        });
+
+        test('keeps the 4h default when no cap is set', () async {
+          final uncapped = capScheduler(todayMs: 5 * 3600000, capMinutes: 0);
+
+          final result = await uncapped.getOverworkNudge('test-student');
+
+          expect(result.isSuccess, true);
+          expect(result.data, hasLength(1));
+          expect(result.data!.first.nudgeType, 'overwork');
+        });
+
+        test('defaults to the persisted SettingsService daily cap', () async {
+          final box = Hive.isBoxOpen(HiveBoxNames.settings)
+              ? Hive.box(HiveBoxNames.settings)
+              : await Hive.openBox(HiveBoxNames.settings);
+          await box.put('dailyCapMinutes', 60);
+          try {
+            final persistedCapScheduler = EngagementScheduler(
+              tracker: _OverworkTracker(0),
+              masteryService: masteryService,
+              notificationService: NotificationService(),
+              nudgeRepository: nudgeRepo,
+              adherenceRepository: adherenceRepo,
+              planOrchestrator: planOrchestrator,
+              sessionRepository: _TodayDurationSessionRepo(90 * 60000),
+              config: const EngagementSchedulerConfig(
+                checkHour: 9,
+                checkMinute: 0,
+                studentId: 'test-student',
+              ),
+              l10n: lookupAppLocalizations(const Locale('en')),
+            );
+
+            final result =
+                await persistedCapScheduler.getOverworkNudge('test-student');
+
+            expect(result.isSuccess, true);
+            expect(result.data, hasLength(1));
+            expect(result.data!.first.hoursStudied, closeTo(1.5, 0.001));
+          } finally {
+            await box.delete('dailyCapMinutes');
+          }
+        });
+
+        test('falls back to the 4h default when the cap reader throws', () async {
+          final throwing = EngagementScheduler(
+            tracker: _OverworkTracker(0),
+            masteryService: masteryService,
+            notificationService: NotificationService(),
+            nudgeRepository: nudgeRepo,
+            adherenceRepository: adherenceRepo,
+            planOrchestrator: planOrchestrator,
+            sessionRepository: _TodayDurationSessionRepo(3 * 3600000),
+            dailyCapMinutes: () => throw StateError('no settings box'),
+            config: const EngagementSchedulerConfig(
+              checkHour: 9,
+              checkMinute: 0,
+              studentId: 'test-student',
+            ),
+            l10n: lookupAppLocalizations(const Locale('en')),
+          );
+
+          final result = await throwing.getOverworkNudge('test-student');
+
+          expect(result.isSuccess, true);
+          expect(result.data, isEmpty);
+        });
       });
     });
 
@@ -1562,6 +2019,57 @@ void main() {
         expect(notif.weeklyDigests, hasLength(1));
         expect(notif.weeklyDigests.single.body, contains('questions answered'));
       });
+
+      test('a failed baseline read leaves the cadence untouched and retries (#1720)',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        // A non-String stored value makes the `as String?` read throw: a read
+        // failure, not "no baseline yet".
+        await box.put('weekly_digest_last_sent', 42);
+
+        await weeklyScheduler.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, isEmpty);
+        expect(box.get('weekly_digest_last_sent'), 42,
+            reason: 'a failed read must not overwrite the stored baseline');
+
+        // With a readable baseline the digest is retried at the next check
+        // instead of being postponed a week.
+        await box.put(
+          'weekly_digest_last_sent',
+          clock.now().subtract(const Duration(days: 7)).toIso8601String(),
+        );
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, hasLength(1));
+      });
+
+      test('a corrupt stored baseline does not silently reset the cadence (#1720)',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.put('weekly_digest_last_sent', 'not-a-timestamp');
+
+        await weeklyScheduler.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, isEmpty);
+        expect(box.get('weekly_digest_last_sent'), 'not-a-timestamp',
+            reason: 'an unparsable baseline is corrupt, not "no baseline"');
+      });
     });
 
     group('auto-regeneration via PlanAdherenceOrchestrator', () {
@@ -1785,6 +2293,230 @@ void main() {
       });
     });
 
+    group('daily check catch-up after 09:00', () {
+      const dailyKey = 'daily_check_last_run';
+
+      Future<void> clearDailyCheckKey() async {
+        if (Hive.isBoxOpen(HiveBoxNames.settings)) {
+          await Hive.box(HiveBoxNames.settings).delete(dailyKey);
+        }
+      }
+
+      setUp(() async {
+        await clearDailyCheckKey();
+      });
+
+      tearDown(() async {
+        await clearDailyCheckKey();
+      });
+
+      EngagementScheduler catchUpScheduler({
+        required NotificationService notificationService,
+        required Clock clock,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          // 5h of study time today trips the overwork signal, making the
+          // daily batch observable without repository/Hive involvement.
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+      }
+
+      test('does not run the batch on launch before the check time',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 8, 30));
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        final result = await catchUp.init();
+        catchUp.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, isEmpty);
+      });
+
+      test('runs the batch exactly once on first launch after the check time',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        final result = await catchUp.init();
+        catchUp.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+      });
+
+      test('does not duplicate the batch on a same-day relaunch', () async {
+        final firstNotif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 10, 15));
+        final first = catchUpScheduler(
+          notificationService: firstNotif,
+          clock: clock,
+        );
+
+        await first.init();
+        first.dispose();
+        expect(firstNotif.overworkHoursStudied, hasLength(1));
+
+        // A fresh instance (new process-equivalent launch) reads the
+        // persisted per-day guard from the settings box and skips.
+        final secondNotif = _FakeNotificationService();
+        final second = catchUpScheduler(
+          notificationService: secondNotif,
+          clock: clock,
+        );
+
+        final result = await second.init();
+        second.dispose();
+
+        expect(result.isSuccess, true);
+        expect(secondNotif.overworkHoursStudied, isEmpty);
+      });
+
+      test('catches up on resume after the check time, then dedupes',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 8, 30));
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        await catchUp.init();
+        expect(notif.overworkHoursStudied, isEmpty);
+
+        clock.advance(const Duration(hours: 2));
+        final resumeResult = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(resumeResult.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+
+        // A second resume the same day must not duplicate the batch.
+        final repeat = catchUpScheduler(
+          notificationService: _FakeNotificationService(),
+          clock: clock,
+        );
+        final repeatResult = await repeat.runDailyCheckCatchUpIfDue();
+        repeat.dispose();
+
+        expect(repeatResult.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+      });
+
+      test('the manual/timer path still runs after a catch-up ran the same day',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        await catchUp.init();
+        expect(notif.overworkHoursStudied, hasLength(1));
+
+        // The per-day guard applies to the catch-up only; an explicit run
+        // (and the 09:00 timer behind it) still executes the batch.
+        final manualResult = await catchUp.runDailyChecksNow();
+        catchUp.dispose();
+
+        expect(manualResult.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(2));
+      });
+
+      test('a throwing clock is contained and reported as a failure',
+          () async {
+        final catchUp = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: _ThrowingClock(),
+        );
+
+        final result = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(result.isFailure, true);
+      });
+
+      test('a corrupt persisted guard does not block the batch and is rewritten',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        // A non-String value makes the guard read throw; the catch-up must
+        // still run once and rewrite the key with a valid ISO timestamp.
+        await box.put(dailyKey, 42);
+
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final result = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+        expect(box.get(dailyKey), isA<String>());
+      });
+
+      test('guard access works when the settings box is not open', () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.close();
+
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final result = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+      });
+    });
+
     group('upcoming lesson reminder dedup', () {
       EngagementScheduler lessonScheduler({
         required PlannerService plannerService,
@@ -1883,6 +2615,66 @@ void main() {
         await scheduler.runDailyChecksNow();
 
         expect(notif.lessonReminders, isEmpty);
+      });
+
+      test('a lesson inside its final minute is reminded, exactly once', () async {
+        // Regression (#1721): diff.inMinutes truncates 30-59 s to 0, so an
+        // imminent lesson used to be dropped as if its window had passed.
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-imminent',
+            studentId: 'test-student',
+            topicId: 'lesson-imminent',
+            startTime: DateTime.now().add(const Duration(seconds: 30)),
+            status: SessionStatus.planned,
+          ));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(notif.lessonReminders, hasLength(1));
+        expect(notif.lessonReminders.single.lessonTitle, 'lesson-imminent');
+      });
+
+      test('a started lesson is skipped and its dedupe key dropped', () async {
+        final startInWindow = DateTime.now().add(const Duration(minutes: 20));
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-started',
+            studentId: 'test-student',
+            topicId: 'lesson-started',
+            startTime: startInWindow,
+            status: SessionStatus.planned,
+          ));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // The lesson starts: a past start time must be skipped, and the
+        // dedupe key is dropped so the tracked set stays bounded.
+        planner.lessons[0] = planner.lessons.single.copyWith(
+          startTime: DateTime.now().subtract(const Duration(minutes: 1)),
+        );
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // Rescheduled back into the window at the original start: the
+        // dropped key means it can be reminded again.
+        planner.lessons[0] = planner.lessons.single.copyWith(
+          startTime: startInWindow,
+        );
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(2));
       });
 
       test('a rescheduled lesson is reminded again when its new window '
@@ -2034,6 +2826,140 @@ void main() {
         await scheduler.runDailyChecksNow();
         expect(notif.lessonReminders, hasLength(1));
       });
+
+      test('a failed scheduled-lesson read is logged, never treated as "no lessons" (#2068)',
+          () async {
+        final planner = _FakePlannerService()
+          ..failLessons = true
+          ..lessons.add(upcomingLesson('lesson-hidden-by-failure'));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+
+        await scheduler.runDailyChecksNow();
+
+        expect(notif.lessonReminders, isEmpty);
+        expect(
+          _capturedLogs.where(
+            (l) => l.contains('Failed to load scheduled lessons for reminders'),
+          ),
+          isNotEmpty,
+          reason: 'a failed read must be logged instead of silently '
+              'masquerading as an empty lesson list',
+        );
+
+        // The failure does not poison later ticks: once the read recovers, a
+        // lesson inside the reminder window is still notified.
+        planner.failLessons = false;
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+      });
+    });
+
+    group('startup applies saved settings before notifying (#1602)', () {
+      EngagementScheduler startupScheduler({
+        required NotificationService notificationService,
+        required PlannerService plannerService,
+        SettingsBox? settingsBox,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: plannerService,
+          settingsBox: settingsBox,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      Session upcomingLesson(String id) {
+        return Session(
+          id: id,
+          studentId: 'test-student',
+          topicId: id,
+          startTime: DateTime.now().add(const Duration(minutes: 10)),
+          status: SessionStatus.planned,
+        );
+      }
+
+      /// Seeds an overdue weekly-digest baseline: with it in place, init()
+      /// composes and sends a digest on this launch unless the saved toggle
+      /// is read first.
+      Future<void> seedOverdueWeeklyDigest() async {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.put(
+          'weekly_digest_last_sent',
+          DateTime.now()
+              .subtract(const Duration(days: 8))
+              .toIso8601String(),
+        );
+        addTearDown(() => box.delete('weekly_digest_last_sent'));
+      }
+
+      test(
+          'init sends neither the weekly digest nor a lesson reminder when both toggles are off',
+          () async {
+        await seedOverdueWeeklyDigest();
+        final notif = _StartupNotificationRecorder();
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-startup'));
+        final scheduler = startupScheduler(
+          notificationService: notif,
+          plannerService: planner,
+          settingsBox: SettingsBox(
+            weeklyDigestEnabled: false,
+            lessonNotificationsEnabled: false,
+          ),
+        );
+        addTearDown(scheduler.dispose);
+
+        final result = await scheduler.init();
+        // init() starts the lesson check without awaiting it; give it a
+        // turn to run before asserting it stayed silent.
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(result.isSuccess, true);
+        expect(notif.weeklyDigests, isEmpty);
+        expect(notif.lessonReminders, isEmpty);
+      });
+
+      test(
+          'control: without a settings box init notifies, so the suppression above is not vacuous',
+          () async {
+        await seedOverdueWeeklyDigest();
+        final notif = _StartupNotificationRecorder();
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-control'));
+        final scheduler = startupScheduler(
+          notificationService: notif,
+          plannerService: planner,
+        );
+        addTearDown(scheduler.dispose);
+
+        await scheduler.init();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(notif.weeklyDigests, hasLength(1));
+        expect(notif.lessonReminders, hasLength(1));
+      });
     });
 
     group('daily reminder schedule sync', () {
@@ -2096,6 +3022,61 @@ void main() {
 
         expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
         expect(notif.dailyReminders, isEmpty);
+      });
+
+      setUpAll(() {
+        tz_data.initializeTimeZones();
+      });
+
+      test('a timezone change re-arms the alarm in the new zone (#1576)',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+        final settings = SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        );
+
+        await scheduler.updateSettings(settings);
+        expect(notif.dailyReminders, hasLength(1));
+        expect(notif.dailyReminders.single.zoneId, 'UTC');
+
+        // Same wall-clock time, new zone: the recurring alarm is bound to
+        // the zone it was armed in, so it must be re-armed.
+        notif.zoneId = 'America/New_York';
+        await scheduler.updateSettings(settings);
+
+        expect(notif.dailyReminders, hasLength(2));
+        expect(notif.dailyReminders.last.zoneId, 'America/New_York');
+        expect(notif.dailyReminders.last.hour, 9);
+        expect(notif.dailyReminders.last.minute, 0);
+
+        // Unrelated settings updates do not re-arm again.
+        await scheduler.updateSettings(settings.copyWith(fontSize: 18));
+        expect(notif.dailyReminders, hasLength(2));
+      });
+
+      test('a failed zone lookup leaves the armed alarm untouched (#1576)',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+        final settings = SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        );
+        await scheduler.updateSettings(settings);
+        expect(notif.dailyReminders, hasLength(1));
+
+        notif.failZoneResolution = true;
+        await scheduler.updateSettings(settings.copyWith(fontSize: 18));
+
+        // The spec stays at the last successfully applied zone, so the next
+        // successful lookup with an unchanged zone does not re-arm.
+        notif.failZoneResolution = false;
+        await scheduler.updateSettings(settings.copyWith(fontSize: 19));
+        expect(notif.dailyReminders, hasLength(1));
       });
 
       test('re-applying the same reminder settings does not re-register the alarm',
@@ -2354,12 +3335,13 @@ void main() {
           eveningCheckHour: 21,
           eveningCheckMinute: 0,
         );
+        final now = DateTime(2026, 6, 1, 10);
 
-        expect(config.nextEveningCheckDelay.inSeconds, greaterThan(0));
-        expect(
-          config.nextEveningCheckDelay,
-          lessThanOrEqualTo(const Duration(days: 1)),
-        );
+        final delay = config.nextEveningCheckDelay(now);
+        expect(delay.inSeconds, greaterThan(0));
+        expect(delay, lessThanOrEqualTo(const Duration(days: 1)));
+        // The target is the configured wall-clock time, not 24h after now.
+        expect(now.add(delay), DateTime(2026, 6, 1, 21));
       });
     });
 
@@ -2467,6 +3449,472 @@ void main() {
 
         expect(notif.mentorMessages, isNotEmpty);
         expect(notif.mentorMessages.first.body, contains('Streak'));
+      });
+
+      EngagementScheduler mentorScheduler({
+        required NotificationService notificationService,
+        MentorService? mentorService,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: _FakePlannerService(),
+          mentorService: mentorService,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('mentor pushed after startup reaches the next check without a restart (#1127)',
+          () async {
+        final notif = _FakeNotificationService();
+        // Simulates launch with no API key: no mentor service at startup.
+        final scheduler = mentorScheduler(notificationService: notif);
+        await scheduler.updateLocalization(
+          lookupAppLocalizations(const Locale('en')),
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.mentorMessages, isEmpty);
+        expect(scheduler.currentMentorService, isNull);
+
+        // The key is saved mid-session; main pushes the live mentor in.
+        final liveMentor = _FakeMentorService(
+          nudges: ['Saved after startup'],
+        );
+        final updateResult =
+            await scheduler.updateMentorService(liveMentor);
+        expect(updateResult.isSuccess, isTrue);
+        expect(scheduler.currentMentorService, same(liveMentor));
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.mentorMessages, hasLength(1));
+        expect(notif.mentorMessages.first.body, contains('Saved after startup'));
+        expect(liveMentor.checkCount, 1);
+      });
+
+      test('rotating the pushed mentor stops use of the previous credential (#1127)',
+          () async {
+        final notif = _FakeNotificationService();
+        final oldMentor = _FakeMentorService(nudges: ['Old key nudge']);
+        final scheduler = mentorScheduler(
+          notificationService: notif,
+          mentorService: oldMentor,
+        );
+        await scheduler.updateLocalization(
+          lookupAppLocalizations(const Locale('en')),
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(oldMentor.checkCount, 1);
+        expect(notif.mentorMessages, hasLength(1));
+
+        // Key rotated: the new mentor replaces the stale snapshot.
+        final rotatedMentor = _FakeMentorService(nudges: ['Rotated key nudge']);
+        await scheduler.updateMentorService(rotatedMentor);
+        await scheduler.runDailyChecksNow();
+
+        expect(rotatedMentor.checkCount, 1);
+        expect(oldMentor.checkCount, 1,
+            reason: 'the old credential must not be called after rotation');
+        expect(notif.mentorMessages, hasLength(2));
+        expect(notif.mentorMessages.last.body, contains('Rotated key'));
+
+        // Key removed: pushing null disables proactive mentor nudges again.
+        await scheduler.updateMentorService(null);
+        await scheduler.runDailyChecksNow();
+        expect(rotatedMentor.checkCount, 1);
+        expect(notif.mentorMessages, hasLength(2));
+      });
+    });
+
+    group('startup respects persisted toggles (#474)', () {
+      EngagementScheduler buildToggleScheduler({
+        required NotificationService notif,
+        required SettingsBox settings,
+        required Clock clock,
+        PlannerService? planner,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          settingsBox: settings,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+      }
+
+      Future<void> seedDueDigestBaseline(DateTime now) async {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.put(
+          'weekly_digest_last_sent',
+          now.subtract(const Duration(days: 8)).toIso8601String(),
+        );
+      }
+
+      test('init with disabled settings produces zero notification calls',
+          () async {
+        final fixed = DateTime(2026, 6, 1, 10);
+        await seedDueDigestBaseline(fixed);
+        final notif = _FakeNotificationService();
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-soon',
+            studentId: 'test-student',
+            topicId: 'topic-soon',
+            startTime: fixed.add(const Duration(minutes: 10)),
+            status: SessionStatus.planned,
+          ));
+        final s = buildToggleScheduler(
+          notif: notif,
+          clock: _FixedClock(fixed),
+          planner: planner,
+          settings: SettingsBox(
+            studyRemindersEnabled: true,
+            weeklyDigestEnabled: false,
+            lessonNotificationsEnabled: false,
+          ),
+        );
+
+        await s.init();
+        await _settleAsync();
+
+        // Both the digest and the first lesson check run inside init(); with
+        // the persisted toggles applied they must stay silent.
+        expect(notif.weeklyDigests, isEmpty);
+        expect(notif.lessonReminders, isEmpty);
+        s.dispose();
+      });
+
+      test('init with enabled settings still delivers the due digest and lesson reminder',
+          () async {
+        final fixed = DateTime(2026, 6, 1, 10);
+        await seedDueDigestBaseline(fixed);
+        final notif = _FakeNotificationService();
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-soon',
+            studentId: 'test-student',
+            topicId: 'topic-soon',
+            startTime: fixed.add(const Duration(minutes: 10)),
+            status: SessionStatus.planned,
+          ));
+        final s = buildToggleScheduler(
+          notif: notif,
+          clock: _FixedClock(fixed),
+          planner: planner,
+          settings: SettingsBox(
+            studyRemindersEnabled: true,
+            weeklyDigestEnabled: true,
+            lessonNotificationsEnabled: true,
+          ),
+        );
+
+        await s.init();
+        await _settleAsync();
+
+        expect(notif.weeklyDigests, hasLength(1));
+        expect(notif.lessonReminders, hasLength(1));
+        s.dispose();
+      });
+    });
+
+    group('injected clock and calendar days (#479)', () {
+      test('daily check delay is derived from the given instant and keeps the wall-clock hour',
+          () {
+        const config = EngagementSchedulerConfig(checkHour: 9, checkMinute: 0);
+        // Day before the EU spring-forward date: the target is still 09:00
+        // wall-clock, in every test-process timezone.
+        final now = DateTime(2026, 3, 28, 10, 30);
+        expect(now.add(config.nextCheckDelay(now)), DateTime(2026, 3, 29, 9));
+      });
+
+      test('the 30-minute lesson window is pinned by the injected clock',
+          () async {
+        final fixed = DateTime(2026, 6, 1, 10);
+        final notif = _FakeNotificationService();
+        final planner = _FakePlannerService()
+          ..lessons.addAll([
+            Session(
+              id: 'soon',
+              studentId: 'test-student',
+              topicId: 'soon-topic',
+              startTime: DateTime(2026, 6, 1, 10, 20),
+              status: SessionStatus.planned,
+            ),
+            Session(
+              id: 'later',
+              studentId: 'test-student',
+              topicId: 'later-topic',
+              startTime: DateTime(2026, 6, 1, 11),
+              status: SessionStatus.planned,
+            ),
+          ]);
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          settingsBox: SettingsBox(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: _FixedClock(fixed),
+        );
+
+        await s.init();
+        await _settleAsync();
+
+        expect(
+          notif.lessonReminders.map((r) => r.lessonTitle).toList(),
+          ['soon-topic'],
+          reason: 'only the lesson inside 30 minutes of the injected now',
+        );
+        s.dispose();
+      });
+
+      test('the stale-session cutoff is pinned by the injected clock',
+          () async {
+        final fixed = DateTime(2026, 6, 1, 10);
+        final repo = _RecordingSessionRepo([
+          Session(
+            id: 'stale',
+            studentId: 'test-student',
+            startTime: fixed.subtract(const Duration(hours: 25)),
+            plannedDurationMinutes: 30,
+            status: SessionStatus.inProgress,
+          ),
+          Session(
+            id: 'recent',
+            studentId: 'test-student',
+            startTime: fixed.subtract(const Duration(hours: 23)),
+            plannedDurationMinutes: 30,
+            status: SessionStatus.inProgress,
+          ),
+        ]);
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: NotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: repo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: _FixedClock(fixed),
+        );
+
+        await s.init();
+
+        expect(repo.savedSessions.map((x) => x.id).toList(), ['stale']);
+        s.dispose();
+      });
+    });
+
+    group('week-scoped digest (#1148)', () {
+      test('digest reads the weekly accuracy and hours, not the lifetime ones',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+
+        // First check writes the baseline; the second is due a week later.
+        await s.runDailyChecksNow();
+        clock.advance(const Duration(days: 7));
+        await s.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, hasLength(1));
+        final body = notif.weeklyDigests.single.body;
+        // _FakeTracker reports weeklyAccuracy 55 / weeklyStudyTimeHours 1.5
+        // while lifetime accuracy 80 / totalStudyTimeHours 3.5 stay distinct.
+        expect(body, contains('55% accuracy'));
+        expect(body, contains('1.5 hours studied'));
+        expect(body, isNot(contains('80% accuracy')));
+        expect(body, isNot(contains('3.5 hours studied')));
+      });
+    });
+
+    group('nudge retention and weak-topic dedupe (#475)', () {
+      late EngagementNudgeRepository realRepo;
+      late Box<EngagementNudgeModel> nudgeBox;
+
+      setUpAll(() {
+        if (!Hive.isAdapterRegistered(32)) {
+          Hive.registerAdapter(EngagementNudgeModelAdapter());
+        }
+      });
+
+      setUp(() async {
+        nudgeBox = Hive.isBoxOpen(HiveBoxNames.engagementNudges)
+            ? Hive.box<EngagementNudgeModel>(HiveBoxNames.engagementNudges)
+            : await Hive.openBox<EngagementNudgeModel>(
+                HiveBoxNames.engagementNudges);
+        await nudgeBox.clear();
+        realRepo = EngagementNudgeRepository();
+        await realRepo.init();
+      });
+
+      EngagementScheduler buildRealScheduler({
+        required NotificationService notif,
+        required Clock clock,
+        MasteryGraphService? mastery,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: mastery ?? _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: realRepo,
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+      }
+
+      test('a still-weak topic is not re-notified within the same day, but is the next day',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 10));
+        final mastery = _FakeMasteryForScheduler()
+          ..weakTopics.add(
+            MasteryState.initial(studentId: 'test-student', topicId: 'weak-1'),
+          );
+        final s = buildRealScheduler(
+          notif: notif,
+          clock: clock,
+          mastery: mastery,
+        );
+
+        await s.runDailyChecksNow();
+        await s.runDailyChecksNow();
+
+        expect(notif.lowMasteryWarnings, hasLength(1),
+            reason: 'same type + topic set + calendar day is deduped');
+        expect(
+          nudgeBox.values
+              .where((n) => n.nudgeType == NudgeType.weakTopics.name),
+          hasLength(1),
+        );
+
+        // Still weak the next calendar day: a fresh day is a fresh nudge.
+        clock.advance(const Duration(days: 1));
+        await s.runDailyChecksNow();
+        expect(notif.lowMasteryWarnings, hasLength(2));
+        s.dispose();
+      });
+
+      test('init prunes nudges older than the retention window', () async {
+        final now = DateTime.now();
+        await nudgeBox.put(
+          'old-nudge',
+          EngagementNudgeModel(
+            id: 'old-nudge',
+            studentId: 'test-student',
+            nudgeType: NudgeType.revision.name,
+            message: 'old',
+            sentAt: now.subtract(const Duration(days: 40)),
+          ),
+        );
+        await nudgeBox.put(
+          'recent-nudge',
+          EngagementNudgeModel(
+            id: 'recent-nudge',
+            studentId: 'test-student',
+            nudgeType: NudgeType.revision.name,
+            message: 'recent',
+            sentAt: now.subtract(const Duration(days: 2)),
+          ),
+        );
+
+        final s = buildRealScheduler(
+          notif: NotificationService(),
+          clock: _FixedClock(now),
+        );
+        await s.init();
+
+        expect(nudgeBox.containsKey('old-nudge'), isFalse,
+            reason: 'deleteOld must run at startup');
+        expect(nudgeBox.containsKey('recent-nudge'), isTrue);
+        s.dispose();
+      });
+    });
+
+    group('lesson reminder reconciliation at startup (#476)', () {
+      test('init reconciles persisted reminder flags before the lesson timer',
+          () async {
+        final planner = _FakePlannerService();
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: NotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        await s.init();
+
+        expect(planner.reconcileCalls, 1);
+        s.dispose();
       });
     });
   });

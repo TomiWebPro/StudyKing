@@ -12,8 +12,6 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
@@ -33,11 +31,15 @@ import 'package:studyking/core/providers/service_providers.dart' show studentIdS
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/features/settings/data/models/settings_box.dart' show SettingsBox;
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart' show SettingsRepository;
+import 'package:studyking/core/utils/clock.dart';
+
+import '../../../helpers/fakes.dart' show InMemoryMasteryGraphService;
 
 class FakeQuestionRepository extends QuestionRepository {
   final Result<List<Question>> result;
@@ -81,7 +83,7 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
   FakeSpacedRepetitionService()
       : super(
           questionRepo: FakeQuestionRepository(Result.success([])),
-          attemptRepo: AttemptRepository(),
+          attemptRepo: FakeAttemptRepository(),
         );
   final updateCalls = <UpdateNextReviewCall>[];
 
@@ -149,7 +151,6 @@ class FakeMasteryRecorder extends MasteryRecorder {
           masteryGraphService: FakeMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: FakeAttemptRepository(),
-          questionMasteryRepo: QuestionMasteryStateRepository(),
           questionRepo: FakeQuestionRepository(Result.success([])),
         );
 
@@ -179,12 +180,11 @@ class FakeAttemptRepository extends AttemptRepository {
   Future<Result<StudentAttempt?>> get(String key) async => Result.success(null);
 }
 
-class FakeMasteryGraphService extends MasteryGraphService {
-  FakeMasteryGraphService() : super();
+class FakeMasteryGraphService extends InMemoryMasteryGraphService {
   @override
   Future<Result<void>> init() async => Result.success(null);
   @override
-  Future<Result<void>> recordAttempt({required String studentId, required String topicId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs, String? subtopicId, String? subjectId}) async => Result.success(null);
+  Future<Result<void>> recordAttempt({required String studentId, required String topicId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs, String? subtopicId, String? subjectId, DateTime? sm2NextReview, DateTime? now}) async => Result.success(null);
 }
 
 class FakeReadinessScorer extends ReadinessScorer {
@@ -256,6 +256,7 @@ Question question({
   required String markschemeText,
   String topicId = 'topic-a',
   List<String> options = const [],
+  List<String> sourceIds = const [],
 }) {
   final now = DateTime.utc(2024, 1, 1);
   return Question(
@@ -266,6 +267,7 @@ Question question({
     topicId: topicId,
     markscheme: Markscheme(questionId: id, correctAnswer: markschemeText),
     options: options,
+    sourceIds: sourceIds,
     createdAt: now,
     updatedAt: now,
   );
@@ -274,6 +276,7 @@ Question question({
 Widget sessionApp({
   required Result<List<Question>> result,
   String? topicId,
+  String? sourceId,
   int? questionCount,
   NavigatorObserver? observer,
   SessionRepository? sessionRepo,
@@ -288,6 +291,8 @@ Widget sessionApp({
   MistakeReviewService? mistakeReviewService,
   VoiceService? voiceService,
   PlanAdherenceOrchestrator? planOrchestrator,
+  Clock? clock,
+  LlmAnswerEvaluator? llmEvaluator,
 }) {
   return ProviderScope(
     overrides: [
@@ -299,6 +304,8 @@ Widget sessionApp({
       topicRepositoryProvider.overrideWithValue(FakeTopicRepository()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       masteryRecorderProvider.overrideWithValue(masteryRecorder ?? FakeMasteryRecorder()),
+      if (llmEvaluator != null)
+        llmAnswerEvaluatorProvider.overrideWithValue(llmEvaluator),
       mistakeReviewServiceProvider.overrideWithValue(mistakeReviewService ?? FakeMistakeReviewService()),
       questionVariantServiceProvider.overrideWithValue(
         variantService ?? FakeQuestionVariantService(),
@@ -308,6 +315,7 @@ Widget sessionApp({
         planOrchestratorProvider.overrideWithValue(planOrchestrator),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
+      if (clock != null) practiceClockProvider.overrideWithValue(clock),
       if (srService != null)
         spacedRepetitionServiceProvider.overrideWithValue(srService)
       else
@@ -333,6 +341,7 @@ Widget sessionApp({
                     args: PracticeSessionArgs(
                       subjectId: 'subject-a',
                       topicId: topicId,
+                      sourceId: sourceId,
                       questionCount: questionCount,
                       isSpacedRepetition: isSpacedRepetition,
                       orderedQuestionIds: orderedQuestionIds,

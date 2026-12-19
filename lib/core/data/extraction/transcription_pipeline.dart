@@ -1,61 +1,126 @@
+import 'dart:async' show TimeoutException;
 import 'dart:io' show Directory, File, InternetAddress;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/ssrf_guard.dart';
 
-/// Resolves a hostname to its addresses. Injectable so SSRF tests can
-/// script public/private DNS answers without touching the network.
-typedef AudioHostResolver = Future<List<InternetAddress>> Function(String host);
+/// Outcome of `TranscriptionPipeline._downloadToTempFile`.
+///
+/// Distinguishes the too-large and timeout cases from a generic failure so
+/// [TranscriptionPipeline._transcribeUrl] can surface an explicit size or
+/// timeout error instead of silently falling through to the text-LLM
+/// extractor (which cannot hear audio) or `pipeline_no_handler`.
+class _DownloadResult {
+  final String? filePath;
+
+  /// Declared/observed download size when the download ceiling was breached.
+  final int? tooLargeSizeBytes;
+
+  /// True when the send or the byte stream exceeded the download timeout.
+  final bool timedOut;
+
+  /// HTTP status when the server answered with a non-200 response.
+  final int? statusCode;
+
+  /// Underlying error for a network/stream failure, for logs only.
+  final String? technicalDetail;
+
+  const _DownloadResult._({
+    this.filePath,
+    this.tooLargeSizeBytes,
+    this.timedOut = false,
+    this.statusCode,
+    this.technicalDetail,
+  });
+
+  const _DownloadResult.success(String path) : this._(filePath: path);
+
+  const _DownloadResult.tooLarge(int sizeBytes)
+      : this._(tooLargeSizeBytes: sizeBytes);
+
+  const _DownloadResult.timeout() : this._(timedOut: true);
+
+  const _DownloadResult.failed({int? statusCode, String? technicalDetail})
+      : this._(statusCode: statusCode, technicalDetail: technicalDetail);
+
+  bool get isSuccess => filePath != null;
+}
 
 class TranscriptionPipeline {
   final TranscriptionExtractor _extractor;
   final AsrEngine? _asrEngine;
   final LlmService? _llmService;
   final http.Client _httpClient;
-  final AudioHostResolver _hostResolver;
-  static final Logger _logger = const Logger('TranscriptionPipeline');
 
-  static const _maxRedirects = 5;
-  static const _dnsTimeout = Duration(seconds: 5);
+  /// Whether [_httpClient] was created internally (and must be closed by
+  /// [dispose]) rather than injected by the caller.
+  final bool _ownsClient;
+  static final Logger _logger = const Logger('TranscriptionPipeline');
 
   static const _chunkDurationSeconds = 30;
   static const _maxAsrFileSizeBytesDefault = 25 * 1024 * 1024;
+
+  /// Default ceiling (bytes) for downloading an audio URL to a temp file.
+  ///
+  /// Deliberately much larger than [maxFileSizeBytes]: files between the two
+  /// ceilings are downloaded and then chunk-transcribed, so the chunked URL
+  /// path is reachable. The ceiling bounds disk use for multi-hour lecture
+  /// recordings (~200 MB at 128 kbps is roughly 3.5 hours of audio).
+  static const _maxDownloadBytesDefault = 200 * 1024 * 1024;
 
   /// File size (bytes) above which ASR is chunk-decoded rather than sent whole.
   /// Configurable so the chunked path can be exercised in tests without
   /// allocating 25+ MB buffers.
   final int maxFileSizeBytes;
 
+  /// Download ceiling (bytes) for audio URLs; see [_maxDownloadBytesDefault].
+  /// Configurable so the too-large and chunked URL paths can be exercised in
+  /// tests without allocating hundreds of MB.
+  final int maxDownloadBytes;
+
+  /// Timeout applied to the download send and to idle gaps in the byte
+  /// stream, mirroring `WebScraper`'s use of [Timeouts.apiCall].
+  final Duration downloadTimeout;
+
+  /// DNS resolver used by [SsrfGuard] before an audio URL request is sent.
+  final PublicHostResolver _hostResolver;
+
   TranscriptionPipeline({
     required TranscriptionExtractor extractor,
     AsrEngine? asrEngine,
     LlmService? llmService,
     http.Client? httpClient,
-    AudioHostResolver? hostResolver,
+    PublicHostResolver? hostResolver,
     int? maxFileSizeBytes,
+    int? maxDownloadBytes,
+    Duration? downloadTimeout,
   })  : _extractor = extractor,
         _asrEngine = asrEngine,
         _llmService = llmService,
         _httpClient = httpClient ?? http.Client(),
-        _hostResolver = hostResolver ?? InternetAddress.lookup,
-        maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault;
+        _ownsClient = httpClient == null,
+        maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault,
+        maxDownloadBytes = maxDownloadBytes ?? _maxDownloadBytesDefault,
+        downloadTimeout = downloadTimeout ?? Timeouts.apiCall,
+        _hostResolver =
+            hostResolver ?? ((host) => InternetAddress.lookup(host));
 
   Future<TranscriptionResult> transcribe({
     required String rawContent,
     String? sourceUrl,
   }) async {
-    // An empty sourceUrl (upload screen submits '' when URL input is off)
-    // must not shadow a file:// rawContent: treat '' as absent, exactly
-    // like null (#1082).
-    final effectiveSourceUrl =
-        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : null;
-    final effectiveUrl = effectiveSourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
 
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYouTubeUrl(effectiveUrl)) {
       return _transcribeYouTube(effectiveUrl);
     }
 
@@ -67,10 +132,7 @@ class TranscriptionPipeline {
       return _transcribeUrl(effectiveUrl);
     }
 
-    return _extractor.transcribeAudio(
-      rawContent: rawContent,
-      sourceUrl: effectiveSourceUrl,
-    );
+    return _extractor.transcribeAudio(rawContent: rawContent, sourceUrl: sourceUrl);
   }
 
   Future<TranscriptionResult> _transcribeYouTube(String url) async {
@@ -120,21 +182,33 @@ class TranscriptionPipeline {
         final chunkResult =
             await _transcribeFileChunked(filePath, fileSizeBytes);
         if (chunkResult.text.isNotEmpty) return chunkResult;
-        // Unsupported format / failed chunks are specific, actionable
-        // errors — preserve them rather than masking as a generic
-        // size-limit failure.
+        // Preserve the chunker/ASR's specific outcome (unsupported format,
+        // all-empty or all-failed ASR): the chunker succeeded, so a generic
+        // size-limit error would be false and unactionable.
         if (chunkResult.extractionMethod == 'asr_unsupported_format' ||
             chunkResult.isError) {
           return chunkResult;
         }
-        // Over-sized and chunking could not recover (all chunks empty): fail
-        // loud instead of re-sending the whole file (which would only hit the
-        // API size limit again) or base64-encoding the entire recording for
-        // an LLM that cannot hear audio.
+        // Over-sized and chunking could not recover: fail loud instead of
+        // re-sending the whole file (which would only hit the API size limit
+        // again) or base64-encoding the entire recording for an LLM that
+        // cannot hear audio. Silent recordings never reach here — the
+        // chunked path now reports them as `chunked_asr_empty` (#1640),
+        // which the `isError` check above returns as-is.
         return _largeFileFailure(fileSizeBytes);
       }
 
       final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
+      // #1634: an ASR error (e.g. HTTP 429) is not an empty transcript —
+      // return it as-is instead of re-running ASR in the extractor and
+      // paying for an LLM pass over the recording.
+      if (asrResult.isError) {
+        _logger.w(
+          'Pipeline: ASR failed for $filePath: '
+          '${asrResult.failure?.debugDescription}',
+        );
+        return asrResult;
+      }
       if (asrResult.text.isNotEmpty) {
         _logger.d('Pipeline: ASR transcription successful for $filePath');
         return asrResult;
@@ -142,7 +216,11 @@ class TranscriptionPipeline {
       _logger.w(
         'Pipeline: ASR returned empty for $filePath, falling back to LLM',
       );
-      // Small file: fall through to the extractor LLM path below.
+      // Go straight to the LLM-only file path: the extractor holds the same
+      // ASR engine instance in production, so routing through
+      // `transcribeAudio('file://...')` would re-run the identical ASR call
+      // a second time (double cost/latency) before reaching the LLM.
+      return _extractor.transcribeFileWithLlm(filePath);
     } else if (fileSizeBytes > maxFileSizeBytes) {
       // No ASR configured and the recording is too large to safely send to an
       // LLM (base64 inflates it ~33%). Fail loud with guidance.
@@ -156,17 +234,56 @@ class TranscriptionPipeline {
   }
 
   TranscriptionResult _largeFileFailure(int fileSizeBytes) {
-    final est = _estimateDurationSeconds(fileSizeBytes);
-    final estStr = est > 0
-        ? ' (estimated ${_formatDuration(est)})'
-        : '';
     return TranscriptionResult(
       text: '',
       extractionMethod: 'asr_file_too_large',
-      errorMessage: 'Audio file exceeds the ${_mb(maxFileSizeBytes)} '
-          'safe chunked-transcription limit.$estStr '
-          'Split the recording into shorter segments (under '
-          '${_mb(maxFileSizeBytes)} each) or configure an ASR key in Settings.',
+      failure: TranscriptionFailure(
+        TranscriptionErrorCode.fileTooLarge,
+        params: {
+          'fileSizeBytes': fileSizeBytes,
+          'maxFileSizeBytes': maxFileSizeBytes,
+          'estimatedDurationSeconds': _estimateDurationSeconds(fileSizeBytes),
+        },
+      ),
+    );
+  }
+
+  /// Explicit failure for an audio URL whose size exceeds the download
+  /// ceiling ([maxDownloadBytes]). Returned directly instead of falling
+  /// through to the text-LLM extractor, which cannot hear audio.
+  TranscriptionResult _downloadTooLargeFailure(int sizeBytes) {
+    return TranscriptionResult(
+      text: '',
+      extractionMethod: 'audio_url_too_large',
+      failure: TranscriptionFailure(
+        TranscriptionErrorCode.downloadTooLarge,
+        params: {'sizeBytes': sizeBytes, 'maxDownloadBytes': maxDownloadBytes},
+      ),
+    );
+  }
+
+  /// Explicit failure for a stalled audio URL download.
+  TranscriptionResult _downloadTimeoutFailure() {
+    return TranscriptionResult(
+      text: '',
+      extractionMethod: 'audio_download_timeout',
+      failure: TranscriptionFailure(TranscriptionErrorCode.downloadTimeout),
+    );
+  }
+
+  /// Explicit failure for an audio URL download that failed after the ASR
+  /// path was selected. Without this the caller would fall through to
+  /// `pipeline_no_handler`, which reads as "unsupported input" and hides a
+  /// network/HTTP cause the user can act on.
+  TranscriptionResult _downloadFailedFailure(_DownloadResult download) {
+    return TranscriptionResult(
+      text: '',
+      extractionMethod: 'audio_download_failed',
+      failure: TranscriptionFailure(
+        TranscriptionErrorCode.downloadFailed,
+        params: {'statusCode': download.statusCode},
+        technicalDetail: download.technicalDetail,
+      ),
     );
   }
 
@@ -174,14 +291,6 @@ class TranscriptionPipeline {
     // Heuristic: assume a 128 kbps MP3 stream (a typical lecture recording).
     const bitsPerSecond = 128000;
     return (bytes * 8) / bitsPerSecond;
-  }
-
-  String _formatDuration(double seconds) {
-    final s = seconds.round();
-    final h = s ~/ 3600;
-    final m = (s % 3600) ~/ 60;
-    if (h > 0) return '${h}h ${m}m';
-    return '${m}m';
   }
 
   String _mb(int bytes) =>
@@ -199,24 +308,12 @@ class TranscriptionPipeline {
       );
     }
 
-    // Frame-aware splitting: each output chunk is a self-contained, decodable
-    // audio file (a run of whole MP3 frames, or a complete WAV), never an
-    // arbitrary byte slice that loses codec framing.
-    final bytes = await file.readAsBytes();
+    // Frame-aware splitting, streamed (#1388): each output chunk is a
+    // self-contained, decodable audio file (a run of whole MP3 frames, or a
+    // complete WAV), never an arbitrary byte slice that loses codec framing.
+    // Chunks are produced, written, transcribed and deleted one at a time —
+    // the whole recording and every chunk are never held in memory at once.
     final chunker = AudioChunker(targetSeconds: _chunkDurationSeconds);
-    final chunkResult = chunker.chunk(bytes);
-
-    if (!chunkResult.isSuccess || chunkResult.chunks.isEmpty) {
-      _logger.w(
-        'Pipeline: chunker could not split audio — ${chunkResult.errorMessage}',
-      );
-      return TranscriptionResult(
-        text: '',
-        extractionMethod: 'asr_unsupported_format',
-        errorMessage: chunkResult.errorMessage ??
-            'Unable to chunk audio for transcription.',
-      );
-    }
 
     final tempDir = Directory.systemTemp;
     final chunkDir = Directory(
@@ -226,47 +323,65 @@ class TranscriptionPipeline {
 
     final baseName = p.basenameWithoutExtension(filePath);
     final ext = p.extension(filePath);
-    final chunkPaths = <String>[];
 
     try {
       final segments = <TranscriptionSegment>[];
       var totalOffset = 0.0;
       var index = 0;
       var failedChunks = 0;
-      final failureMessages = <String>[];
-      for (final chunk in chunkResult.chunks) {
+      final failedChunkCodes = <TranscriptionErrorCode>{};
+
+      final summary = await chunker.forEachChunk(file.openRead(), (
+        chunk,
+      ) async {
         final chunkPath = '${chunkDir.path}/${baseName}_chunk_$index$ext';
         final chunkFile = File(chunkPath);
-        await chunkFile.writeAsBytes(chunk.bytes);
-        chunkPaths.add(chunkPath);
+        try {
+          await chunkFile.writeAsBytes(chunk.bytes);
 
-        final asrResult = await _asrEngine!.transcribeFile(filePath: chunkPath);
-        if (asrResult.isError) {
-          // An error (e.g. Whisper HTTP 429) is not silence: count it so the
-          // final result is flagged instead of reported as clean success,
-          // while keeping other chunks' segments.
-          failedChunks++;
-          failureMessages.add(asrResult.errorMessage ?? 'unknown ASR error');
-          _logger.w(
-            'Pipeline: ASR chunk $index failed: ${asrResult.errorMessage}',
+          final asrResult = await _asrEngine!.transcribeFile(
+            filePath: chunkPath,
           );
-        } else if (asrResult.text.isNotEmpty) {
-          if (asrResult.segments != null) {
-            for (final seg in asrResult.segments!) {
-              segments.add(TranscriptionSegment(
-                text: seg.text,
-                startSeconds: seg.startSeconds + totalOffset,
-                endSeconds: seg.endSeconds + totalOffset,
-                confidence: seg.confidence,
-              ));
+          if (asrResult.isError) {
+            // An error (e.g. Whisper HTTP 429) is not silence: count it so the
+            // final result is flagged instead of reported as clean success,
+            // while keeping other chunks' segments.
+            failedChunks++;
+            failedChunkCodes.add(asrResult.failure!.code);
+            _logger.w(
+              'Pipeline: ASR chunk $index failed: '
+              '${asrResult.failure?.debugDescription}',
+            );
+          } else if (asrResult.text.isNotEmpty) {
+            // #1521: an empty segments list means "no segment detail", not
+            // "no text" — fall back to one segment carrying the chunk text.
+            final segs = asrResult.segments;
+            if (segs != null && segs.isNotEmpty) {
+              for (final seg in segs) {
+                segments.add(
+                  TranscriptionSegment(
+                    text: seg.text,
+                    startSeconds: seg.startSeconds + totalOffset,
+                    endSeconds: seg.endSeconds + totalOffset,
+                    confidence: seg.confidence,
+                  ),
+                );
+              }
+            } else {
+              segments.add(
+                TranscriptionSegment(
+                  text: asrResult.text,
+                  startSeconds: totalOffset,
+                  endSeconds: totalOffset + chunk.durationSeconds,
+                  confidence: asrResult.confidence,
+                ),
+              );
             }
-          } else {
-            segments.add(TranscriptionSegment(
-              text: asrResult.text,
-              startSeconds: totalOffset,
-              endSeconds: totalOffset + chunk.durationSeconds,
-              confidence: asrResult.confidence ?? 0.0,
-            ));
+          }
+        } finally {
+          // Drop each chunk file as soon as it is transcribed (#1388).
+          if (chunkFile.existsSync()) {
+            await chunkFile.delete();
           }
         }
         // Each chunk occupies its own slice of the timeline even when it
@@ -275,6 +390,25 @@ class TranscriptionPipeline {
         // segment shifts earlier.
         totalOffset += chunk.durationSeconds;
         index++;
+      });
+
+      if (index == 0) {
+        // `forEachChunk` returns a success summary only after emitting at
+        // least one chunk, so zero chunks always carries a failure; `!` keeps
+        // a future contract violation loud instead of reporting a wrong cause.
+        final chunkFailure = summary.failure!;
+        _logger.w(
+          'Pipeline: chunker could not split audio — '
+          '${chunkFailure.debugDescription}',
+        );
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'asr_unsupported_format',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.audioChunkFailed,
+            params: {'chunkerCode': chunkFailure.code, ...chunkFailure.params},
+          ),
+        );
       }
 
       if (segments.isEmpty) {
@@ -282,32 +416,50 @@ class TranscriptionPipeline {
           return TranscriptionResult(
             text: '',
             extractionMethod: 'chunked_asr_failed',
-            errorMessage:
-                'ASR failed for all ${chunkResult.chunks.length} chunk(s): '
-                '${failureMessages.join('; ')}',
+            failure: TranscriptionFailure(
+              TranscriptionErrorCode.chunkedAsrFailed,
+              params: {
+                'failedChunks': failedChunks,
+                'totalChunks': index,
+                'chunkFailureCodes': failedChunkCodes.toList(),
+              },
+            ),
           );
         }
+        // #1640: every chunk transcribed successfully but yielded no speech.
+        // Carry an honest typed failure so callers return this as-is instead
+        // of masking it as a file-size-limit failure.
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'chunked_asr_empty',
+          failure: TranscriptionFailure(TranscriptionErrorCode.chunkedAsrEmpty),
         );
       }
 
       final fullText = segments.map((s) => s.text).join(' ');
-      final avgConfidence = segments.fold<double>(
-            0.0,
-            (sum, s) => sum + s.confidence,
-          ) /
-          segments.length;
+      // Segments whose ASR backend reported no confidence (null) must not
+      // dilute the average as if they were 0.0 (or inflate it as 1.0).
+      final confidences =
+          segments.map((s) => s.confidence).whereType<double>().toList();
+      final avgConfidence = confidences.isEmpty
+          ? null
+          : confidences.reduce((a, b) => a + b) / confidences.length;
 
       return TranscriptionResult(
         text: fullText,
         durationSeconds: totalOffset.toInt(),
-        extractionMethod:
-            failedChunks > 0 ? 'chunked_asr_partial' : 'chunked_asr',
-        errorMessage: failedChunks > 0
-            ? '$failedChunks of ${chunkResult.chunks.length} chunk(s) '
-                'failed ASR transcription: ${failureMessages.join('; ')}'
+        extractionMethod: failedChunks > 0
+            ? 'chunked_asr_partial'
+            : 'chunked_asr',
+        failure: failedChunks > 0
+            ? TranscriptionFailure(
+                TranscriptionErrorCode.chunkedAsrPartial,
+                params: {
+                  'failedChunks': failedChunks,
+                  'totalChunks': index,
+                  'chunkFailureCodes': failedChunkCodes.toList(),
+                },
+              )
             : null,
         confidence: avgConfidence,
         segments: segments,
@@ -317,15 +469,12 @@ class TranscriptionPipeline {
       return TranscriptionResult(
         text: '',
         extractionMethod: 'chunked_asr_failed',
-        errorMessage: 'Chunked ASR transcription failed: $e',
+        failure: TranscriptionFailure(
+          TranscriptionErrorCode.chunkedAsrException,
+          technicalDetail: '$e',
+        ),
       );
     } finally {
-      for (final chunkPath in chunkPaths) {
-        final chunkFile = File(chunkPath);
-        if (chunkFile.existsSync()) {
-          await chunkFile.delete();
-        }
-      }
       if (chunkDir.existsSync()) {
         await chunkDir.delete();
       }
@@ -336,9 +485,22 @@ class TranscriptionPipeline {
     _logger.d('Pipeline: processing URL $url');
 
     if (_asrEngine != null && _asrEngine.isAvailable) {
-      final downloadedPath = await _downloadToTempFile(url);
+      final download = await _downloadToTempFile(url);
+      if (download.timedOut) {
+        _logger.w('Pipeline: download timed out for URL $url');
+        return _downloadTimeoutFailure();
+      }
+      if (download.tooLargeSizeBytes != null) {
+        _logger.w(
+          'Pipeline: audio URL $url exceeds the download limit '
+          '(${_mb(download.tooLargeSizeBytes!)})',
+        );
+        return _downloadTooLargeFailure(download.tooLargeSizeBytes!);
+      }
+      final downloadedPath = download.filePath;
       if (downloadedPath == null) {
         _logger.w('Pipeline: failed to download URL $url');
+        return _downloadFailedFailure(download);
       } else {
         try {
           final fileSizeBytes = await File(downloadedPath).length();
@@ -358,6 +520,15 @@ class TranscriptionPipeline {
           }
           final asrResult =
               await _asrEngine.transcribeFile(filePath: downloadedPath);
+          // #1634 (same rule as the local-file path): an ASR error is
+          // returned as-is, not retried and handed to the LLM.
+          if (asrResult.isError) {
+            _logger.w(
+              'Pipeline: ASR failed for downloaded URL file: '
+              '${asrResult.failure?.debugDescription}',
+            );
+            return asrResult;
+          }
           if (asrResult.text.isNotEmpty) {
             _logger.d('Pipeline: ASR transcription successful for URL');
             return asrResult;
@@ -383,246 +554,118 @@ class TranscriptionPipeline {
   }
 
   /// Streams the audio at [url] to a temp file, aborting as soon as the
-  /// accumulated bytes exceed [maxFileSizeBytes]. Returns `null` when the
-  /// download fails or the ceiling is breached, so an oversized payload is
-  /// rejected before/while downloading — never buffered fully in memory and
-  /// only then compared. Mirrors the bounded pattern in
-  /// `WebScraper.fetchPageContent`.
-  Future<String?> _downloadToTempFile(String url) async {
+  /// accumulated bytes exceed [maxDownloadBytes] — a ceiling deliberately
+  /// separate from (and larger than) [maxFileSizeBytes], so oversized audio
+  /// URLs actually reach the chunked-transcription branch in [_transcribeUrl]
+  /// instead of being rejected at the download stage. An oversized payload
+  /// is rejected before/while downloading — never buffered fully in memory
+  /// and only then compared. The send and idle gaps in the byte stream are
+  /// bounded by [downloadTimeout], mirroring `WebScraper.fetchPageContent`.
+  Future<_DownloadResult> _downloadToTempFile(String url) async {
     File? file;
-    var currentUrl = url;
     try {
-      // SSRF guard (#1084): automatic redirects are disabled and every
-      // hop (including the first URL) is re-validated before any request
-      // to it is sent, so a public URL cannot bounce us to a private host.
-      for (var hop = 0; hop <= _maxRedirects; hop++) {
-        final uri = Uri.tryParse(currentUrl);
-        if (uri == null || !await _isAllowedAudioUrl(uri)) {
-          _logger.w('Pipeline: blocked audio URL with disallowed host '
-              '${uri?.host ?? '(unparsable)'}');
-          return null;
-        }
-
-        final request = http.Request('GET', uri)
-          ..followRedirects = false
-          ..maxRedirects = 0;
-        final response = await _httpClient.send(request);
-
-        if (_isRedirectStatus(response.statusCode)) {
-          final location = response.headers['location'];
-          await _discardStream(response);
-          if (location == null || location.isEmpty || hop == _maxRedirects) {
-            _logger.w('Pipeline: rejected audio URL redirect '
-                '(too many hops or missing location) from ${uri.host}');
-            return null;
-          }
-          currentUrl = uri.resolve(location).toString();
-          continue;
-        }
-
-        if (response.statusCode != 200) {
-          await _discardStream(response);
-          _logger.w('Pipeline: failed to download URL, status ${response.statusCode}');
-          return null;
-        }
-        if ((response.contentLength ?? 0) > maxFileSizeBytes) {
-          await _discardStream(response);
-          _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
-              'ceiling (content-length); aborting before buffering $currentUrl');
-          return null;
-        }
-
-        final contentType = response.headers['content-type'] ?? '';
-        if (!_isMediaContentType(contentType, uri)) {
-          await _discardStream(response);
-          _logger.w('Pipeline: rejected non-media content-type '
-              '"${contentType.split(';').first.trim()}" from ${uri.host}');
-          return null;
-        }
-        final ext = _extensionFromContentType(contentType, currentUrl);
-
-        final tempDir = Directory.systemTemp;
-        final fileName =
-            'downloaded_audio_${DateTime.now().millisecondsSinceEpoch}$ext';
-        final filePath = '${tempDir.path}/$fileName';
-        file = File(filePath);
-        final sink = file.openWrite();
-        try {
-          var total = 0;
-          await for (final chunk in response.stream) {
-            total += chunk.length;
-            if (total > maxFileSizeBytes) {
-              _logger.w('Pipeline: download exceeds the ${_mb(maxFileSizeBytes)} '
-                  'ceiling while streaming; aborting $currentUrl');
-              await sink.close();
-              file = null;
-              await File(filePath).delete();
-              return null;
-            }
-            sink.add(chunk);
-          }
-          await sink.close();
-        } catch (e) {
-          await sink.close();
-          rethrow;
-        }
-
-        _logger.d('Pipeline: downloaded URL to $filePath');
-        file = null;
-        return filePath;
+      // SSRF guard (#1084): the shared guard validates the URL and every
+      // redirect hop before a request is sent, so a public URL cannot bounce
+      // the download to a private host. Plaintext http is rejected.
+      final guarded = await SsrfGuard.fetchFollowingRedirects(
+        uri: Uri.parse(url),
+        client: _httpClient,
+        allowedSchemes: const {'https'},
+        hostResolver: _hostResolver,
+        timeout: downloadTimeout,
+      );
+      if (guarded.isFailure) {
+        _logger.w('Pipeline: blocked audio URL: ${guarded.error}');
+        return _DownloadResult.failed(technicalDetail: guarded.error);
       }
-      return null;
+      final response = guarded.data!.response;
+      if (response.statusCode != 200) {
+        await response.stream.listen(null).cancel();
+        _logger.w('Pipeline: failed to download URL, status ${response.statusCode}');
+        return _DownloadResult.failed(statusCode: response.statusCode);
+      }
+      if ((response.contentLength ?? 0) > maxDownloadBytes) {
+        await response.stream.listen(null).cancel();
+        _logger.w('Pipeline: download exceeds the ${_mb(maxDownloadBytes)} '
+            'ceiling (content-length); aborting before buffering $url');
+        return _DownloadResult.tooLarge(response.contentLength!);
+      }
+
+      final contentType = response.headers['content-type'] ?? '';
+      if (!_isMediaContentType(contentType, guarded.data!.uri)) {
+        await response.stream.listen(null).cancel();
+        _logger.w('Pipeline: rejected non-media content-type '
+            '"${contentType.split(';').first.trim()}" from '
+            '${guarded.data!.uri.host}');
+        return _DownloadResult.failed(
+          statusCode: response.statusCode,
+          technicalDetail: 'non-media content-type: $contentType',
+        );
+      }
+      final ext = _extensionFromContentType(contentType, url);
+
+      final tempDir = Directory.systemTemp;
+      final fileName =
+          'downloaded_audio_${DateTime.now().millisecondsSinceEpoch}$ext';
+      final filePath = '${tempDir.path}/$fileName';
+      file = File(filePath);
+      final sink = file.openWrite();
+      try {
+        var total = 0;
+        await for (final chunk in response.stream.timeout(downloadTimeout)) {
+          total += chunk.length;
+          if (total > maxDownloadBytes) {
+            _logger.w('Pipeline: download exceeds the ${_mb(maxDownloadBytes)} '
+                'ceiling while streaming; aborting $url');
+            await sink.close();
+            file = null;
+            await File(filePath).delete();
+            return _DownloadResult.tooLarge(total);
+          }
+          sink.add(chunk);
+        }
+        await sink.close();
+      } catch (e) {
+        await sink.close();
+        rethrow;
+      }
+
+      _logger.d('Pipeline: downloaded URL to $filePath');
+      file = null;
+      return _DownloadResult.success(filePath);
+    } on TimeoutException catch (e) {
+      _logger.w('Pipeline: download timed out', e);
+      if (file != null && file.existsSync()) {
+        await file.delete();
+      }
+      return const _DownloadResult.timeout();
     } catch (e) {
       _logger.w('Pipeline: failed to download URL', e);
       if (file != null && file.existsSync()) {
         await file.delete();
       }
-      return null;
+      return _DownloadResult.failed(technicalDetail: e.toString());
     }
   }
 
-  /// SSRF guard for audio URL downloads (#1084). Only public HTTPS URLs
-  /// are fetched: plaintext, userinfo, loopback/private/link-local/
-  /// reserved hosts (literal or resolved) are rejected before any
-  /// request is sent. Stricter than `isAllowedEndpoint`, which permits
-  /// any HTTPS host (including `https://127.0.0.1`) because LLM
-  /// endpoints are operator-configured, whereas audio URLs are
-  /// user-supplied content whose bytes are uploaded to an ASR provider.
-  Future<bool> _isAllowedAudioUrl(Uri uri) async {
-    if (uri.scheme != 'https' ||
-        !uri.hasAuthority ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
-      return false;
-    }
-    final host = uri.host.toLowerCase();
-    final bareHost =
-        host.endsWith('.') ? host.substring(0, host.length - 1) : host;
-    if (_isBlockedHostLiteral(bareHost)) return false;
-    // IP literals were fully validated above; hostnames still need DNS.
-    if (_parseIpv4(bareHost) != null || bareHost.contains(':')) return true;
-    try {
-      final addresses = await _hostResolver(bareHost).timeout(_dnsTimeout);
-      if (addresses.isEmpty) return false;
-      // Validate every resolved address: one private answer poisons
-      // the whole hostname (DNS rebinding / round-robin guard).
-      return !addresses.any(_isBlockedAddress);
-    } catch (e, st) {
-      _logger.w(
-        'Pipeline: DNS resolution failed for audio URL host $bareHost',
-        e,
-        st,
-      );
-      return false;
-    }
-  }
-
-  bool _isBlockedHostLiteral(String host) {
-    if (host.isEmpty ||
-        host == 'localhost' ||
-        host.endsWith('.localhost') ||
-        host.endsWith('.local') ||
-        host.endsWith('.internal')) {
-      return true;
-    }
-    if (host.contains(':')) {
-      final address = InternetAddress.tryParse(host);
-      return address == null || _isBlockedAddress(address);
-    }
-    final ipv4 = _parseIpv4(host);
-    if (ipv4 != null) return _isBlockedIpv4(ipv4);
-    // Non-canonical numeric IPv4 forms (127.1, 2130706433, 0x7f000001,
-    // 0177.0.0.1) must never reach a resolver that might reinterpret
-    // them as a loopback/private address.
-    if (RegExp(r'^[0-9.]+$').hasMatch(host) ||
-        RegExp(r'^0x[0-9a-f]+$').hasMatch(host) ||
-        host.split('.').any((part) => part.startsWith('0x'))) {
-      return true;
-    }
-    // Single-label names (intranet hosts) are internal by definition.
-    return !host.contains('.');
-  }
-
-  /// Strict canonical dotted-quad parse; leading zeros are rejected so
-  /// octal reinterpretations cannot slip through.
-  List<int>? _parseIpv4(String host) {
-    final parts = host.split('.');
-    if (parts.length != 4) return null;
-    final octets = <int>[];
-    for (final part in parts) {
-      if (!RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(part)) return null;
-      final value = int.parse(part);
-      if (value > 255) return null;
-      octets.add(value);
-    }
-    return octets;
-  }
-
-  bool _isBlockedIpv4(List<int> b) {
-    final a = b[0];
-    final second = b[1];
-    return a == 0 || // 0.0.0.0/8 "this host on this network"
-        a == 10 || // private
-        a == 127 || // loopback
-        (a == 172 && second >= 16 && second <= 31) || // private
-        (a == 192 && second == 168) || // private
-        (a == 192 && second == 0 && b[2] == 0) || // 192.0.0.0/24
-        (a == 192 && second == 0 && b[2] == 2) || // TEST-NET-1
-        (a == 198 && second == 51 && b[2] == 100) || // TEST-NET-2
-        (a == 203 && second == 0 && b[2] == 113) || // TEST-NET-3
-        (a == 198 && (second == 18 || second == 19)) || // benchmarking
-        (a == 169 && second == 254) || // link-local (cloud metadata)
-        (a == 100 && second >= 64 && second <= 127) || // CGNAT shared
-        a >= 224; // multicast + reserved + broadcast
-  }
-
-  bool _isBlockedAddress(InternetAddress address) {
-    if (address.isLoopback || address.isLinkLocal || address.isMulticast) {
-      return true;
-    }
-    final raw = address.rawAddress;
-    if (raw.length == 4) return _isBlockedIpv4(raw);
-    if (raw.length != 16) return true;
-    if (raw.every((byte) => byte == 0)) return true; // :: unspecified
-    final first12Zero = raw.take(12).every((byte) => byte == 0);
-    final mapped = raw.take(10).every((byte) => byte == 0) &&
-        raw[10] == 0xff &&
-        raw[11] == 0xff;
-    // ::ffff:a.b.c.d and ::a.b.c.d embed an IPv4 address to re-check.
-    if (mapped || first12Zero) {
-      return _isBlockedIpv4(raw.sublist(12));
-    }
-    return (raw[0] == 0xfe && (raw[1] & 0xc0) == 0x80) || // fe80::/10
-        (raw[0] & 0xfe) == 0xfc || // fc00::/7 unique-local
-        raw[0] == 0xff || // multicast
-        (raw[0] == 0x20 &&
-            raw[1] == 0x01 &&
-            raw[2] == 0x0d &&
-            raw[3] == 0xb8); // 2001:db8::/32 documentation
-  }
-
-  bool _isRedirectStatus(int statusCode) =>
-      statusCode == 301 ||
-      statusCode == 302 ||
-      statusCode == 303 ||
-      statusCode == 307 ||
-      statusCode == 308;
-
+  /// Whether [contentType] can be audio/video the ASR engine can decode.
+  ///
+  /// An absent content type falls back to the URL extension; generic binary
+  /// types are accepted because plenty of CDNs serve audio as
+  /// `application/octet-stream`.
   bool _isMediaContentType(String contentType, Uri uri) {
     final mediaType = contentType.split(';').first.trim().toLowerCase();
     if (mediaType.isEmpty) {
       final ext = p.extension(uri.path).toLowerCase();
-      return ['.mp3', '.wav', '.ogg', '.m4a', '.webm', '.mp4', '.flac', '.aac', '.opus']
-          .contains(ext);
+      return const [
+        '.mp3', '.wav', '.ogg', '.m4a', '.webm', '.mp4', '.flac', '.aac',
+        '.opus',
+      ].contains(ext);
     }
     return mediaType.startsWith('audio/') ||
         mediaType.startsWith('video/') ||
         mediaType == 'application/octet-stream' ||
         mediaType == 'binary/octet-stream';
-  }
-
-  Future<void> _discardStream(http.StreamedResponse response) async {
-    await response.stream.listen(null).cancel();
   }
 
   String _extensionFromContentType(String contentType, String url) {
@@ -651,7 +694,10 @@ class TranscriptionPipeline {
     return '.mp3';
   }
 
+  /// Closes the internally created HTTP client, if any. An injected client
+  /// remains owned (and closed) by its caller, and the shared extractor/ASR
+  /// engine are owned by their providers.
   void dispose() {
-    _httpClient.close();
+    if (_ownsClient) _httpClient.close();
   }
 }

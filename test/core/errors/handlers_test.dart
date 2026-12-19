@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/exceptions.dart';
 import 'package:studyking/core/errors/handlers.dart';
@@ -151,10 +153,10 @@ void main() {
       expect(result.type, ExceptionType.database);
     });
 
-    test('converts AssertionError to AppException(database)', () {
+    test('converts AssertionError to AppException(unknown), not database', () {
       final error = AssertionError('assertion failed');
       final result = AppErrorHandler.convertToAppException(error, _en);
-      expect(result.type, ExceptionType.database);
+      expect(result.type, ExceptionType.unknown);
     });
 
     test('converts unknown generic error to AppException(unknown)', () {
@@ -169,10 +171,10 @@ void main() {
       expect(result.type, ExceptionType.network);
     });
 
-    test('error with "501" maps to default AppException(unknown)', () {
+    test('error with "501" maps to AppException(apiInternalServer) via 5xx range', () {
       final error = Exception('501 Not Implemented');
       final result = AppErrorHandler.convertToAppException(error, _en);
-      expect(result.type, ExceptionType.unknown);
+      expect(result.type, ExceptionType.apiInternalServer);
     });
 
     test('error with status 400 maps to default AppException(unknown)', () {
@@ -185,6 +187,57 @@ void main() {
       final error = TypeError();
       final result = AppErrorHandler.convertToAppException(error, _en);
       expect(result.type, ExceptionType.unknown);
+    });
+  });
+
+  group('AppErrorHandler.convertToAppException - runtime type beats string match (#1066)', () {
+    test('StateError with "not found" message maps to database, not apiNotFound', () {
+      final result = AppErrorHandler.convertToAppException(StateError('Box not found'), _en);
+      expect(result.type, ExceptionType.database);
+    });
+
+    test('FormatException with "invalid" message maps to validation, not invalidApiKey', () {
+      final result = AppErrorHandler.convertToAppException(const FormatException('invalid json'), _en);
+      expect(result.type, ExceptionType.validation);
+      expect(result.message, equals('invalid json'));
+    });
+
+    test('FormatException with HTTP status in message still maps to validation', () {
+      final result = AppErrorHandler.convertToAppException(const FormatException('401 unauthorized'), _en);
+      expect(result.type, ExceptionType.validation);
+    });
+
+    test('StateError mimicking network/server keywords still maps to database', () {
+      final result = AppErrorHandler.convertToAppException(
+        StateError('SocketException: 500 Internal Server Error: network unreachable'),
+        _en,
+      );
+      expect(result.type, ExceptionType.database);
+    });
+
+    test('AssertionError mimicking database keywords maps to unknown, not database', () {
+      final result = AppErrorHandler.convertToAppException(AssertionError('database box not open'), _en);
+      expect(result.type, ExceptionType.unknown);
+    });
+
+    test('TimeoutException maps to network by type', () {
+      final result = AppErrorHandler.convertToAppException(TimeoutException('connection timed out'), _en);
+      expect(result.type, ExceptionType.network);
+    });
+
+    test('plain Exception with "1500ms" maps to unknown, not apiInternalServer', () {
+      final result = AppErrorHandler.convertToAppException(Exception('timeout after 1500ms'), _en);
+      expect(result.type, ExceptionType.unknown);
+    });
+
+    test('plain Exception with lowercase "network" maps to network', () {
+      final result = AppErrorHandler.convertToAppException(Exception('network unreachable'), _en);
+      expect(result.type, ExceptionType.network);
+    });
+
+    test('plain Exception with word-bounded 503 still maps to apiInternalServer', () {
+      final result = AppErrorHandler.convertToAppException(Exception('HTTP 503 Service Unavailable'), _en);
+      expect(result.type, ExceptionType.apiInternalServer);
     });
   });
 

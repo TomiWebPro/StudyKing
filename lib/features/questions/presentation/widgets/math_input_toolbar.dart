@@ -12,24 +12,26 @@ class MathInputToolbar extends StatelessWidget {
     this.previewExpression,
   });
 
+  // Insert the backslash-prefixed forms understood by MathExpressionWidget so
+  // the live preview renders the symbol shown on the button.
   static const _symbols = [
     ('^', 'xⁿ'),
     ('_', 'xₙ'),
-    ('sqrt(', '√'),
-    ('pi', 'π'),
-    ('theta', 'θ'),
-    ('alpha', 'α'),
-    ('beta', 'β'),
-    ('infty', '∞'),
-    ('sum', 'Σ'),
-    ('int', '∫'),
-    ('frac{}{}', 'a/b'),
-    ('pm', '±'),
-    ('times', '×'),
-    ('rightarrow', '→'),
-    ('geq', '≥'),
-    ('leq', '≤'),
-    ('neq', '≠'),
+    (r'\sqrt{', '√'),
+    (r'\pi', 'π'),
+    (r'\theta', 'θ'),
+    (r'\alpha', 'α'),
+    (r'\beta', 'β'),
+    (r'\infty', '∞'),
+    (r'\sum', 'Σ'),
+    (r'\int', '∫'),
+    (r'\frac{}{}', 'a/b'),
+    (r'\pm', '±'),
+    (r'\times', '×'),
+    (r'\rightarrow', '→'),
+    (r'\ge', '≥'),
+    (r'\le', '≤'),
+    (r'\neq', '≠'),
   ];
 
   @override
@@ -55,13 +57,14 @@ class MathInputToolbar extends StatelessWidget {
                       onTap: () {
                         final text = controller.text;
                         final selection = controller.selection;
-                        final cursorPos = selection.isValid ? selection.start : text.length;
-                        final newText = text.substring(0, cursorPos) +
-                            entry.$1 +
-                            text.substring(cursorPos);
+                        // Replace the selected range when there is one; a
+                        // collapsed cursor (start == end) still inserts.
+                        final start = selection.isValid ? selection.start : text.length;
+                        final end = selection.isValid ? selection.end : text.length;
+                        final newText = text.replaceRange(start, end, entry.$1);
                         controller.text = newText;
                         controller.selection = TextSelection.collapsed(
-                          offset: cursorPos + entry.$1.length,
+                          offset: start + entry.$1.length,
                         );
                       },
                       borderRadius: BorderRadius.circular(6),

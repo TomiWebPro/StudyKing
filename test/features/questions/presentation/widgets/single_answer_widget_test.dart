@@ -645,5 +645,48 @@ void main() {
         expect(find.bySemanticsLabel(RegExp('Incorrect')), findsNothing);
       });
     });
+    group('normalized answer comparison', () {
+      testWidgets('markscheme "Paris" vs option "paris" renders as correct', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          options: const ['paris', 'London'],
+          correctAnswer: 'Paris',
+          selectedAnswer: 'paris',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+        ));
+
+        expect(find.byIcon(Icons.check_circle), findsOneWidget);
+        expect(find.byIcon(Icons.error_outline), findsNothing);
+        expect(find.text('Correct!'), findsOneWidget);
+        expect(find.text('Selected right option'), findsOneWidget);
+        expect(find.text('Incorrect'), findsNothing);
+      });
+
+      testWidgets('normalized-equal option announces correct in semantics', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          options: const ['paris', 'London'],
+          correctAnswer: ' Paris ',
+          selectedAnswer: 'paris',
+          isSubmitted: true,
+        ));
+
+        expect(find.bySemanticsLabel(RegExp('paris.*Correct!')), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp('Incorrect')), findsNothing);
+      });
+
+      testWidgets('non-equal selected answer still renders incorrect', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          options: const ['paris', 'London'],
+          correctAnswer: 'Paris',
+          selectedAnswer: 'London',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+        ));
+
+        expect(find.byIcon(Icons.error_outline), findsOneWidget);
+        expect(find.text('Incorrect'), findsOneWidget);
+        expect(find.text('Try again'), findsOneWidget);
+      });
+    });
   });
 }
