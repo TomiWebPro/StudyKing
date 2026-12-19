@@ -530,6 +530,51 @@ class QuestionAnswerValidator {
     return expr.replaceAll(' ', '').normalized.replaceAll(r'x', '*');
   }
 
+  /// English function words that carry no answer content (#3336). Essay
+  /// grading must never treat an overlap made only of these as a correct
+  /// answer: "I do not know the answer" shares "the" with the markscheme
+  /// "the capital of France is Paris" but says nothing about it.
+  ///
+  /// The app ships only this English list (same policy as the mentor search
+  /// stopwords): other locales keep the language-independent tokenizer and
+  /// simply match content words without filtering rather than growing
+  /// per-locale tables that would break the next locale.
+  static const Set<String> _essayStopwords = {
+    // articles / demonstratives / pronouns
+    'the', 'a', 'an', 'this', 'that', 'these', 'those', 'my', 'your', 'our',
+    'their', 'his', 'her', 'its', 'me', 'you', 'we', 'they', 'us', 'it', 'i',
+    'he', 'she', 'him', 'them', 'who', 'whom', 'whose', 'which', 'what',
+    // prepositions / conjunctions
+    'of', 'to', 'in', 'on', 'at', 'by', 'for', 'with', 'from', 'into', 'onto',
+    'over', 'under', 'about', 'between', 'through', 'during', 'before',
+    'after', 'above', 'below', 'up', 'down', 'out', 'off', 'and', 'or', 'but',
+    'so', 'if', 'then', 'than', 'because', 'while', 'as',
+    // auxiliaries / modals / negation
+    'is', 'are', 'was', 'were', 'be', 'been', 'being', 'am', 'do', 'does',
+    'did', 'have', 'has', 'had', 'can', 'could', 'would', 'should', 'will',
+    'shall', 'may', 'might', 'must', 'not', 'no', 'nor',
+    // quantifiers / generic filler
+    'all', 'any', 'both', 'each', 'few', 'more', 'most', 'other', 'some',
+    'such', 'only', 'own', 'same', 'too', 'very', 'just', 'also', 'there',
+    'here', 'when', 'where', 'why', 'how', 'again', 'once', 'further',
+    'however', 'therefore', 'thus', 'hence',
+  };
+
+  /// Unicode-aware tokenizer: anything that is not a letter or digit
+  /// separates terms, so "Paris," and "Paris" are the same word and
+  /// accented words stay whole.
+  static final RegExp _essayTokenSeparator = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+
+  /// Content words of [text]: normalized, tokenized and stripped of the
+  /// English function words above.
+  static Set<String> _essayContentWords(String text) {
+    return text
+        .normalized
+        .split(_essayTokenSeparator)
+        .where((word) => word.isNotEmpty && !_essayStopwords.contains(word))
+        .toSet();
+  }
+
   static ValidationResult validateEssayAnswer(String userAnswer, Markscheme? markscheme, {required ValidationMessages messages}) {
     final msgs = messages;
     if (userAnswer.trim().isEmpty) {
@@ -541,16 +586,22 @@ class QuestionAnswerValidator {
         explanation: msgs.specialHandlingRequired,
       );
     }
-    // Compare against markscheme correctAnswer using normalized comparison
-    // Essay answers require meaningful overlap with expected content
-    final normalizedUser = userAnswer.normalized;
-    final normalizedExpected = markscheme.correctAnswer.normalized;
-    // Require minimum content overlap: user answer must contain at least one
-    // word from the expected answer (or vice versa) to avoid auto-correcting gibberish
-    final userWords = normalizedUser.split(RegExp(r'\s+')).toSet();
-    final expectedWords = normalizedExpected.split(RegExp(r'\s+')).toSet();
-    final commonWords = userWords.intersection(expectedWords);
-    if (commonWords.isEmpty) {
+    // Compare content words only (#3336): an answer that shares just
+    // function words with the markscheme ("the", "is", "of") is not an answer.
+    final userContentWords = _essayContentWords(userAnswer);
+    final expectedContentWords = _essayContentWords(markscheme.correctAnswer);
+    if (expectedContentWords.isEmpty) {
+      // The markscheme itself has no content words, so nothing can be matched
+      // meaningfully: let the LLM evaluator or a human decide instead of
+      // auto-correcting on function words.
+      return ValidationResult(
+        isCorrect: false,
+        explanation: msgs.specialHandlingRequired,
+        needsManualReview: true,
+      );
+    }
+    final commonContentWords = userContentWords.intersection(expectedContentWords);
+    if (commonContentWords.isEmpty) {
       return ValidationResult(
         isCorrect: false,
         explanation: msgs.incorrect,

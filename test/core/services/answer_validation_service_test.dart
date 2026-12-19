@@ -677,6 +677,32 @@ void main() {
       expect(result.isCorrect, false);
     });
 
+    group('essay stopword-only overlap (#3336)', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'the capital of France is Paris');
+
+      test('answer sharing only function words with the markscheme is incorrect', () {
+        final result = service.validateWithMarkscheme('I do not know the answer', QuestionType.essay, markscheme);
+        expect(result.isCorrect, isFalse);
+      });
+
+      test('answer sharing a content word is still correct', () {
+        final result = service.validateWithMarkscheme('Paris is the capital', QuestionType.essay, markscheme);
+        expect(result.isCorrect, isTrue);
+      });
+
+      test('tokenizes on punctuation, not just whitespace', () {
+        expect(service.validateWithMarkscheme('Paris, the capital!', QuestionType.essay, markscheme).isCorrect, isTrue);
+        expect(service.validateWithMarkscheme('Is it... of?', QuestionType.essay, markscheme).isCorrect, isFalse);
+      });
+
+      test('markscheme with no content words is flagged for manual review, never correct', () {
+        final stopwordMarkscheme = Markscheme(questionId: 'q2', correctAnswer: 'is the of');
+        final result = service.validateWithMarkscheme('the is of', QuestionType.essay, stopwordMarkscheme);
+        expect(result.isCorrect, isFalse);
+        expect(result.needsManualReview, isTrue);
+      });
+    });
+
     test('validateCanvasDrawing with non-empty valid data returns correct', () {
       final canvasData = [{'x': 10.0, 'y': 20.0}];
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
