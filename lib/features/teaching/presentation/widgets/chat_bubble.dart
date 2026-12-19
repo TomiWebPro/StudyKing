@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -93,7 +95,12 @@ class ChatBubble extends StatelessWidget {
             ),
             const SizedBox(height: 8),
           ],
-          _buildContent(context),
+          _StreamCompletionAnnouncer(
+            messageId: message.id,
+            isStreaming: message.isStreaming,
+            completionLabel: l10n.assistantResponseComplete,
+            child: _buildContent(context),
+          ),
           if (!isStudent &&
               !message.isStreaming &&
               (onSpeak != null || onThumbsUp != null || onThumbsDown != null))
@@ -184,6 +191,7 @@ class ChatBubble extends StatelessWidget {
     if (message.isStreaming && content.isEmpty) {
       return _TypingIndicator(
         reduceMotion: reduceMotion || MediaQuery.disableAnimationsOf(context),
+        label: _localizations(context).assistantResponding,
       );
     }
 
@@ -200,9 +208,20 @@ class ChatBubble extends StatelessWidget {
     );
 
     if (message.isStreaming) {
-      return Semantics(
-        liveRegion: message.content.length < 50,
-        child: textWidget,
+      // Stable status node: the label never depends on the reply length, so a
+      // streaming reply stays announced once instead of dropping out after 50
+      // characters (and growing content never re-triggers the live region).
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            container: true,
+            liveRegion: true,
+            label: _localizations(context).assistantResponding,
+            child: const SizedBox.shrink(),
+          ),
+          textWidget,
+        ],
       );
     }
 
@@ -293,10 +312,53 @@ class ChatBubble extends StatelessWidget {
   }
 }
 
+/// Announces the end of a streaming reply exactly once (screen readers), and
+/// otherwise stays invisible. The start of a reply is announced by the stable
+/// live-region status node rendered while [isStreaming] is true.
+class _StreamCompletionAnnouncer extends StatefulWidget {
+  final String messageId;
+  final bool isStreaming;
+  final String completionLabel;
+  final Widget child;
+
+  const _StreamCompletionAnnouncer({
+    required this.messageId,
+    required this.isStreaming,
+    required this.completionLabel,
+    required this.child,
+  });
+
+  @override
+  State<_StreamCompletionAnnouncer> createState() =>
+      _StreamCompletionAnnouncerState();
+}
+
+class _StreamCompletionAnnouncerState extends State<_StreamCompletionAnnouncer> {
+  @override
+  void didUpdateWidget(_StreamCompletionAnnouncer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.messageId == widget.messageId &&
+        oldWidget.isStreaming &&
+        !widget.isStreaming) {
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          widget.completionLabel,
+          Directionality.of(context),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class _TypingIndicator extends StatefulWidget {
   final bool reduceMotion;
+  final String label;
 
-  const _TypingIndicator({this.reduceMotion = false});
+  const _TypingIndicator({this.reduceMotion = false, required this.label});
 
   @override
   State<_TypingIndicator> createState() => _TypingIndicatorState();
@@ -334,18 +396,23 @@ class _TypingIndicatorState extends State<_TypingIndicator>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.reduceMotion) {
-      return _buildStaticDots(context);
-    }
-    return SizedBox(
-      width: 40,
-      child: Row(
-        children: [
-          _animatedDot(context, 0),
-          _animatedDot(context, 0.2),
-          _animatedDot(context, 0.4),
-        ],
-      ),
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: widget.label,
+      excludeSemantics: true,
+      child: widget.reduceMotion
+          ? _buildStaticDots(context)
+          : SizedBox(
+              width: 40,
+              child: Row(
+                children: [
+                  _animatedDot(context, 0),
+                  _animatedDot(context, 0.2),
+                  _animatedDot(context, 0.4),
+                ],
+              ),
+            ),
     );
   }
 
