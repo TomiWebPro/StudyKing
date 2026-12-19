@@ -694,8 +694,15 @@ class _OverworkTracker extends StudyProgressTracker {
 /// schedule/cancel calls instead of touching the platform
 /// channel, used to verify the alarm sync wiring.
 class _RecordingNotificationService extends NotificationService {
-  final List<({int id, int hour, int minute, String? payload, String? zoneId})>
-      dailyReminders = [];
+  final List<({
+    int id,
+    int hour,
+    int minute,
+    String? payload,
+    String? zoneId,
+    String title,
+    String body,
+  })> dailyReminders = [];
   final List<int> cancelledIds = [];
   int initCount = 0;
 
@@ -728,6 +735,8 @@ class _RecordingNotificationService extends NotificationService {
     tz.Location? location,
   }) async {
     dailyReminders.add((
+      title: title,
+      body: body,
       id: id,
       hour: remindAt.hour,
       minute: remindAt.minute,
@@ -3252,6 +3261,35 @@ void main() {
 
       setUpAll(() {
         tz_data.initializeTimeZones();
+      });
+
+      test('changing language refreshes the armed reminder once (#3586)',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+        addTearDown(scheduler.dispose);
+        final english = lookupAppLocalizations(const Locale('en'));
+        final spanish = lookupAppLocalizations(const Locale('es'));
+        final settings = SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        );
+        await scheduler.updateSettings(settings);
+        expect(notif.dailyReminders.single.title,
+            english.dailyReminderNotificationTitle);
+
+        await scheduler.updateLocalization(spanish);
+        expect(notif.dailyReminders, hasLength(2));
+        final updated = notif.dailyReminders.last;
+        expect(updated.title, spanish.dailyReminderNotificationTitle);
+        expect(updated.body, spanish.dailyReminderNotificationBody);
+        expect(updated.hour, 9);
+        expect(updated.minute, 0);
+
+        await scheduler.updateLocalization(lookupAppLocalizations(const Locale('es')));
+        await scheduler.updateSettings(settings);
+        expect(notif.dailyReminders, hasLength(2));
       });
 
       test('a timezone change re-arms the alarm in the new zone (#1576)',

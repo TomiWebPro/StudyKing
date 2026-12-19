@@ -183,14 +183,20 @@ class EngagementScheduler {
   }
   /// The daily-reminder spec last successfully applied to the OS alarm.
   ///
-  /// The identity is the resolved zone id plus the local wall-clock time and
+  /// The alarm captures localized text at scheduling time, so include the
+  /// locale alongside the resolved zone id, local wall-clock time and
   /// the enabled flag: flutter_local_notifications binds the repeating alarm
   /// to the zone it was armed in, so the same time in a new zone is a
   /// different schedule that must be re-armed (#1576). The DST policy is
   /// fixed (repeat at the same wall-clock time via
   /// `DateTimeComponents.time`), so it is not a separate field.
-  ({bool enabled, int hour, int minute, String zoneId})?
-      _lastAppliedDailyReminder;
+  ({
+    bool enabled,
+    int hour,
+    int minute,
+    String zoneId,
+    String locale,
+  })? _lastAppliedDailyReminder;
 
   /// Settings-box key holding the ISO timestamp of the last delivered weekly
   /// digest. Persisting it (rather than keeping a process-local field) means a
@@ -322,15 +328,17 @@ class EngagementScheduler {
       location = resolved;
       zoneId = resolved.name;
     }
+    final localization = _l10n;
     final spec = (
       enabled: enabled,
       hour: settings.dailyReminderHour,
       minute: settings.dailyReminderMinute,
       zoneId: zoneId,
+      locale: enabled ? localization.localeName : '',
     );
     if (spec == _lastAppliedDailyReminder) return;
     try {
-      _notificationService.setAppLocalizations(_l10n);
+      _notificationService.setAppLocalizations(localization);
       final initResult = await _notificationService.init();
       if (initResult.isFailure) {
         _logger.w('NotificationService init failed: ${initResult.error}');
@@ -339,8 +347,8 @@ class EngagementScheduler {
       if (spec.enabled) {
         final scheduleResult = await _notificationService.showDailyReminder(
           id: NotificationIds.dailyReminder,
-          title: _l10n.dailyReminderNotificationTitle,
-          body: _l10n.dailyReminderNotificationBody,
+          title: localization.dailyReminderNotificationTitle,
+          body: localization.dailyReminderNotificationBody,
           remindAt: TimeOfDay(hour: spec.hour, minute: spec.minute),
           payload: 'daily_reminder',
           location: location,
@@ -369,9 +377,11 @@ class EngagementScheduler {
   }
 
   Future<Result<void>> updateLocalization(AppLocalizations l10n) async {
+    final localeChanged = _l10n.localeName != l10n.localeName;
     _l10n = l10n;
     _notificationService.setAppLocalizations(l10n);
     _planOrchestrator?.updateLocalization(l10n);
+    if (localeChanged) await _syncDailyReminderSchedule();
     return Result.success(null);
   }
 
