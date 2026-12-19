@@ -34,6 +34,100 @@ void main() {
       // Without Hive init, it will return null
       expect(store.recallFact('student-1', 'preferred_style'), isNull);
     });
+
+    test('writes before init fail loudly instead of vanishing', () async {
+      // Reproduces issue #384: writes used to be silent `_box?.put` no-ops.
+      final store = AgentMemoryStore();
+      expect(store.isInitialized, isFalse);
+
+      final factResult =
+          await store.rememberFact('student-1', 'key', 'value');
+      expect(factResult.isFailure, isTrue);
+
+      final summaryResult = await store.storeSessionSummary(
+          'student-1', 'session-1', 'summary');
+      expect(summaryResult.isFailure, isTrue);
+
+      final profileResult =
+          await store.storeStudentProfile('student-1', {'a': 1});
+      expect(profileResult.isFailure, isTrue);
+
+      final clearResult = await store.clearStudentMemory('student-1');
+      expect(clearResult.isFailure, isTrue);
+
+      // Nothing was persisted behind the caller's back.
+      expect(store.recallFact('student-1', 'key'), isNull);
+      expect(store.getSessionSummary('student-1', 'session-1'), isNull);
+    });
+  });
+
+  group('AgentMemoryKeySchema', () {
+    test('colliding segment pairs build distinct keys', () {
+      expect(
+        AgentMemoryKeySchema.fact('a', 'b_c'),
+        isNot(equals(AgentMemoryKeySchema.fact('a_b', 'c'))),
+      );
+      expect(
+        AgentMemoryKeySchema.sessionSummary('a', 'b_c'),
+        isNot(equals(AgentMemoryKeySchema.sessionSummary('a_b', 'c'))),
+      );
+    });
+
+    test('studentIdOf roundtrips ids containing separators', () {
+      const ids = ['s1', 's10', 'a_b', r'a\b', '_leading', 'trailing_'];
+      for (final id in ids) {
+        expect(AgentMemoryKeySchema.studentIdOf(AgentMemoryKeySchema.fact(id, 'k')), id);
+        expect(
+          AgentMemoryKeySchema.studentIdOf(AgentMemoryKeySchema.sessionSummary(id, 's')),
+          id,
+        );
+        expect(AgentMemoryKeySchema.studentIdOf(AgentMemoryKeySchema.sessionIndex(id)), id);
+        expect(AgentMemoryKeySchema.studentIdOf(AgentMemoryKeySchema.profile(id)), id);
+      }
+    });
+
+    test('belongsToStudent is exact, never substring', () {
+      final s10Fact = AgentMemoryKeySchema.fact('s10', 'theme');
+      expect(AgentMemoryKeySchema.belongsToStudent(s10Fact, 's1'), isFalse);
+      expect(AgentMemoryKeySchema.belongsToStudent(s10Fact, 's10'), isTrue);
+      expect(AgentMemoryKeySchema.belongsToStudent(s10Fact, ''), isFalse);
+      expect(
+        AgentMemoryKeySchema.belongsToStudent('unrelated_key', 's1'),
+        isFalse,
+      );
+    });
+
+    test('remapStudentId rewrites only the id segment', () {
+      expect(
+        AgentMemoryKeySchema.remapStudentId(
+          AgentMemoryKeySchema.fact('old', 'theme'),
+          previousId: 'old',
+          currentId: 'new',
+        ),
+        AgentMemoryKeySchema.fact('new', 'theme'),
+      );
+      expect(
+        AgentMemoryKeySchema.remapStudentId(
+          AgentMemoryKeySchema.sessionSummary('old', 'session_1'),
+          previousId: 'old',
+          currentId: 'new',
+        ),
+        AgentMemoryKeySchema.sessionSummary('new', 'session_1'),
+      );
+      expect(
+        AgentMemoryKeySchema.remapStudentId(
+          AgentMemoryKeySchema.sessionIndex('old'),
+          previousId: 'old',
+          currentId: 'new',
+        ),
+        AgentMemoryKeySchema.sessionIndex('new'),
+      );
+      // Unknown shapes stay untouched.
+      expect(
+        AgentMemoryKeySchema.remapStudentId('other_key', previousId: 'old', currentId: 'new'),
+        'other_key',
+      );
+    });
   });
 
   group('AgentMemoryStore session list encoding (Hive-backed)', () {
@@ -41,7 +135,10 @@ void main() {
     late AgentMemoryStore store;
 
     setUpAll(() {
-      hivePath = Directory.systemTemp.createTempSync('agent_memory_').path;
+      // Keep Hive's scratch files inside the package instead of /tmp.
+      final scratch = Directory('${Directory.current.path}/.dart_tool/agent_memory_test_$pid')
+        ..createSync(recursive: true);
+      hivePath = scratch.path;
       Hive.init(hivePath);
     });
 
@@ -108,53 +205,125 @@ void main() {
       expect(ids.last, equals('sess-104'));
     });
 
-    test('evicted session summaries are deleted from the box', () async {
-      for (var i = 0; i < 105; i++) {
+    test('concurrent summary stores keep both session ids', () async {
+      // Reproduces #1927/#2139: the index is a read-modify-write across an
+      // await, so overlapping stores used to clobber each other's id.
+      final first = store.storeSessionSummary('student-1', 'sess-a', 'summary a');
+      final second = store.storeSessionSummary('student-1', 'sess-b', 'summary b');
+      final results = await Future.wait([first, second]);
+
+      expect(results.every((result) => result.isSuccess), isTrue);
+      expect(store.getSessionIds('student-1'), equals(['sess-a', 'sess-b']));
+      expect(store.getSessionSummary('student-1', 'sess-a'), 'summary a');
+      expect(store.getSessionSummary('student-1', 'sess-b'), 'summary b');
+    });
+
+    test('evicted session summary is deleted from the box', () async {
+      // Reproduces #2403: the index dropped the id but the summary blob
+      // stayed in the box forever, unreachable.
+      for (var i = 0; i < 101; i++) {
         await store.storeSessionSummary('student-1', 'sess-$i', 'sum $i');
       }
 
+      final box = await Hive.openBox(HiveBoxNames.agentMemory);
+      expect(store.getSessionIds('student-1'), hasLength(100));
+      expect(store.getSessionIds('student-1').first, 'sess-1');
+      expect(box.get('agent_session_student-1_sess-0'), isNull);
       expect(store.getSessionSummary('student-1', 'sess-0'), isNull);
-      expect(store.getSessionSummary('student-1', 'sess-4'), isNull);
-      expect(store.getSessionSummary('student-1', 'sess-5'), equals('sum 5'));
-      final box = Hive.box(HiveBoxNames.agentMemory);
-      final blobKeys = box.keys
-          .where((k) =>
-              k.toString().startsWith('agent_session_student-1_'))
-          .toList();
-      expect(blobKeys, hasLength(100));
+      expect(store.getSessionSummary('student-1', 'sess-1'), 'sum 1');
     });
 
-    test('clearStudentMemory leaves a student with a prefixed id untouched',
-        () async {
-      await store.rememberFact('s1', 'style', 'visual');
-      await store.rememberFact('s10', 'style', 'auditory');
-      await store.storeSessionSummary('s1', 'a', 's1 summary');
-      await store.storeSessionSummary('s10', 'b', 's10 summary');
-      await store.storeStudentProfile('s1', {'k': 'v1'});
-      await store.storeStudentProfile('s10', {'k': 'v10'});
+    test('clearStudentMemory leaves other students intact', () async {
+      // Reproduces #2431/#402: clearing s1 used to delete s10 by substring.
+      await store.rememberFact('s1', 'theme', 'dark');
+      await store.rememberFact('s10', 'theme', 'light');
+      await store.storeStudentProfile('s1', {'grade': 'A'});
+      await store.storeStudentProfile('s10', {'grade': 'B'});
+      await store.storeSessionSummary('s1', 'sess-1', 'one');
+      await store.storeSessionSummary('s10', 'sess-10', 'ten');
 
-      await store.clearStudentMemory('s1');
+      final result = await store.clearStudentMemory('s1');
 
-      expect(store.recallFact('s1', 'style'), isNull);
-      expect(store.getSessionSummary('s1', 'a'), isNull);
+      expect(result.isSuccess, isTrue);
+      expect(store.recallFact('s1', 'theme'), isNull);
+      expect(store.recallFact('s10', 'theme'), 'light');
       expect(store.getStudentProfile('s1'), isNull);
+      expect(store.getStudentProfile('s10'), {'grade': 'B'});
       expect(store.getSessionIds('s1'), isEmpty);
-      expect(store.recallFact('s10', 'style'), equals('auditory'));
-      expect(store.getSessionSummary('s10', 'b'), equals('s10 summary'));
-      expect(store.getStudentProfile('s10'), equals({'k': 'v10'}));
-      expect(store.getSessionIds('s10'), equals(['b']));
+      expect(store.getSessionIds('s10'), ['sess-10']);
+      expect(store.getSessionSummary('s1', 'sess-1'), isNull);
+      expect(store.getSessionSummary('s10', 'sess-10'), 'ten');
     });
 
-    test('clearStudentMemory with an empty id clears nothing', () async {
-      await store.rememberFact('s1', 'style', 'visual');
-      await store.storeSessionSummary('s1', 'a', 's1 summary');
-      await store.storeStudentProfile('s1', {'k': 'v1'});
+    test('empty student id clears nothing', () async {
+      // Reproduces #2431/#402: an empty id matched every key and wiped the box.
+      await store.rememberFact('s1', 'theme', 'dark');
+      await store.storeSessionSummary('s1', 'sess-1', 'one');
 
-      await store.clearStudentMemory('');
+      final result = await store.clearStudentMemory('');
 
-      expect(store.recallFact('s1', 'style'), equals('visual'));
-      expect(store.getSessionSummary('s1', 'a'), equals('s1 summary'));
-      expect(store.getStudentProfile('s1'), equals({'k': 'v1'}));
+      expect(result.isSuccess, isTrue);
+      expect(store.recallFact('s1', 'theme'), 'dark');
+      expect(store.getSessionIds('s1'), ['sess-1']);
+      expect(store.getSessionSummary('s1', 'sess-1'), 'one');
+    });
+
+    test('colliding student/key segments are stored as distinct facts',
+        () async {
+      await store.rememberFact('a', 'b_c', 'first');
+      await store.rememberFact('a_b', 'c', 'second');
+
+      expect(store.recallFact('a', 'b_c'), 'first');
+      expect(store.recallFact('a_b', 'c'), 'second');
+      final box = await Hive.openBox(HiveBoxNames.agentMemory);
+      final factKeys = box.keys
+          .where((key) => key.toString().startsWith('agent_fact_'))
+          .toList();
+      expect(factKeys, hasLength(2));
+    });
+
+    group('profile-box migration (#1422)', () {
+      test('skipped migration is retried on the next init', () async {
+        final profileBox = await Hive.openBox(HiveBoxNames.profile);
+        await profileBox.clear();
+        await profileBox.put('agent_fact_retry-student_theme', 'dark');
+        // The migration cannot run while the profile box is closed.
+        await profileBox.close();
+
+        final retryStore = AgentMemoryStore();
+        await retryStore.init();
+
+        final agentBox = await Hive.openBox(HiveBoxNames.agentMemory);
+        expect(agentBox.get('agent_fact_retry-student_theme'), isNull,
+            reason: 'nothing may migrate while the profile box is closed');
+
+        // Next init with the profile box open must migrate the leftovers.
+        final reopenedProfile = await Hive.openBox(HiveBoxNames.profile);
+        await retryStore.init();
+
+        expect(agentBox.get('agent_fact_retry-student_theme'), 'dark');
+        expect(reopenedProfile.get('agent_fact_retry-student_theme'), isNull,
+            reason: 'migrated keys are removed from the profile box');
+      });
+
+      test('migration never overwrites newer agent-box values', () async {
+        final profileBox = await Hive.openBox(HiveBoxNames.profile);
+        await profileBox.clear();
+        final agentBox = await Hive.openBox(HiveBoxNames.agentMemory);
+        await agentBox.put('agent_fact_s1_theme', 'newer');
+        await profileBox.put('agent_fact_s1_theme', 'stale');
+        await profileBox.put('agent_fact_s1_grade', 'A');
+
+        final migrationStore = AgentMemoryStore();
+        await migrationStore.init();
+
+        expect(agentBox.get('agent_fact_s1_theme'), 'newer',
+            reason: 'a stale profile-box value must not clobber the agent box');
+        expect(agentBox.get('agent_fact_s1_grade'), 'A',
+            reason: 'missing keys are still migrated');
+        expect(profileBox.get('agent_fact_s1_theme'), isNull);
+        expect(profileBox.get('agent_fact_s1_grade'), isNull);
+      });
     });
   });
 }

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 
 class _TestTool extends AgentTool {
@@ -77,6 +78,103 @@ void main() {
     test('returns null when the argument is unparseable', () {
       expect(AgentTool.intArg({'days': 'abc'}, 'days'), isNull);
       expect(AgentTool.intArg({'days': ''}, 'days'), isNull);
+    });
+  });
+
+  group('AgentTool.boundedIntArg', () {
+    int bounded(Map<String, dynamic> args) => AgentTool.boundedIntArg(
+          args,
+          'limit',
+          fallback: 10,
+          min: 1,
+          max: 50,
+        );
+
+    test('clamps negative and zero values to min without throwing', () {
+      expect(bounded({'limit': -5}), equals(1));
+      expect(bounded({'limit': 0}), equals(1));
+    });
+
+    test('clamps oversized values to max', () {
+      expect(bounded({'limit': 1000000}), equals(50));
+    });
+
+    test('returns fallback when absent or unparseable', () {
+      expect(bounded({}), equals(10));
+      expect(bounded({'limit': 'not-a-number'}), equals(10));
+    });
+
+    test('passes in-range values through unchanged', () {
+      expect(bounded({'limit': 25}), equals(25));
+      expect(bounded({'limit': '7'}), equals(7));
+    });
+  });
+
+  group('AgentTool.readResult', () {
+    test('returns the value of a successful Result', () {
+      final (:value, :error) = AgentTool.readResult(
+        Result.success([1, 2, 3]),
+        tool: 'test_tool',
+        context: 'loading numbers',
+      );
+      expect(value, equals([1, 2, 3]));
+      expect(error, isNull);
+    });
+
+    test('returns a structured tool error for a failed Result', () {
+      final (:value, :error) = AgentTool.readResult(
+        Result<int>.failure('box is closed'),
+        tool: 'test_tool',
+        context: 'loading numbers',
+      );
+      expect(value, isNull);
+      expect(error, isNotNull);
+      expect(error!['success'], isFalse);
+      expect(error['error'], contains('loading numbers failed'));
+      expect(error['error'], contains('box is closed'));
+    });
+
+    test('never masks an unknown failure reason', () {
+      final (:value, :error) = AgentTool.readResult(
+        Result<int>.failure(null),
+        tool: 'test_tool',
+        context: 'loading numbers',
+      );
+      expect(value, isNull);
+      expect(error!['error'], contains('unknown error'));
+    });
+  });
+
+  group('AgentTool.readStudentId', () {
+    test('returns a non-empty student id', () {
+      final (:studentId, :error) = AgentTool.readStudentId(
+        Result.success('student-1'),
+        tool: 'test_tool',
+      );
+      expect(studentId, equals('student-1'));
+      expect(error, isNull);
+    });
+
+    test('returns a tool error when the id read fails', () {
+      final (:studentId, :error) = AgentTool.readStudentId(
+        Result<String>.failure('id box unreadable'),
+        tool: 'test_tool',
+      );
+      expect(studentId, isNull);
+      expect(error!['success'], isFalse);
+      expect(error['error'], contains('id box unreadable'));
+    });
+
+    test('returns a tool error for an empty or whitespace-only id', () {
+      for (final id in ['', '   ']) {
+        final (:studentId, :error) = AgentTool.readStudentId(
+          Result.success(id),
+          tool: 'test_tool',
+        );
+        expect(studentId, isNull, reason: 'id="$id"');
+        expect(error!['success'], isFalse, reason: 'id="$id"');
+        expect(error['error'], contains('empty'), reason: 'id="$id"');
+      }
     });
   });
 }

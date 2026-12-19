@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,8 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider;
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
+    show topicRepositoryProvider;
 import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -14,6 +17,7 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
 import 'package:studyking/core/providers/service_providers.dart';
 import '../services/engagement_scheduler.dart';
+import '../services/display_name_resolver.dart';
 import '../services/notification_service.dart';
 import '../services/plan_adherence_orchestrator.dart';
 import '../services/badge_service.dart';
@@ -79,6 +83,15 @@ final engagementSchedulerConfigProvider =
   );
 });
 
+/// Resolves entity ids to display names for user-facing nudge and
+/// notification text: ids stay the identity (targeting, payloads), the
+/// resolved title is display-only.
+final displayNameResolverProvider = Provider<DisplayNameResolver>((ref) {
+  return DisplayNameResolver(
+    topicRepository: ref.watch(topicRepositoryProvider),
+  );
+});
+
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
@@ -94,6 +107,7 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     adherenceRepository: ref.watch(engagementAdherenceRepoProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     sessionRepository: ref.watch(databaseProvider).sessionRepository,
+    displayNameResolver: ref.watch(displayNameResolverProvider),
     plannerService: ref.watch(engagementPlannerServiceProvider),
     mentorService: ref.watch(mentorServiceProvider(studentId)),
     // Vision: proactive nudges/backfill/weekly digest belong to the persisted
@@ -113,7 +127,13 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
 });
 
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return NotificationService();
+  return NotificationService(
+    // #1221: the master "Enable Notifications" switch must gate every
+    // delivery path, not only the scheduler's per-channel checks. Read
+    // lazily so toggling the switch takes effect without rebuilding the
+    // service (and so construction touches no Hive box).
+    isDeliveryEnabled: () => ref.read(settingsProvider).studyRemindersEnabled,
+  );
 });
 
 final badgeRepositoryProvider = Provider<BadgeRepository>((ref) {
@@ -124,6 +144,9 @@ final badgeServiceProvider = Provider<BadgeService>((ref) {
   final l10n = ref.watch(l10nProvider);
   final service = BadgeService(
     repository: ref.watch(badgeRepositoryProvider),
+    // Without getStats every definition evaluates against an empty map
+    // and no badge can ever unlock; wire the tracker's real stats.
+    getStats: ref.watch(studyProgressTrackerProvider).getOverallStats,
     notificationService: ref.watch(notificationServiceProvider),
     l10n: l10n ?? lookupAppLocalizations(const Locale('en')),
   );

@@ -18,12 +18,11 @@ class Logger {
     final ts = DateTime.now().toIso8601String();
     final output = '[$ts][$prefix][$tag] $message';
     if (error != null) {
-      final errorOutput = '$output\nError: $error';
-      if (stack != null) {
-        debugPrint('$errorOutput\nStack: $stack');
-      } else {
-        debugPrint(errorOutput);
-      }
+      // Callers commonly log a caught exception as `logger.w('msg', e)`
+      // without forwarding the caught stack. Fall back to the current stack
+      // so the trace is never silently dropped (#1283).
+      final effectiveStack = stack ?? StackTrace.current;
+      debugPrint('$output\nError: $error\nStack: $effectiveStack');
     } else {
       debugPrint(output);
     }
@@ -40,12 +39,27 @@ class Logger {
 
   static bool _verbose = false;
 
+  /// Whether the app runs in a debug build. Defaults to [kDebugMode]; tests
+  /// override it because `kDebugMode` is const `true` under `flutter test`
+  /// (#208).
+  static bool _debugMode = kDebugMode;
+
   static void setVerbose(bool v) => _verbose = v;
 
+  /// Overrides debug-build detection for tests (#208).
+  @visibleForTesting
+  static void setDebugMode(bool v) => _debugMode = v;
+
   static bool shouldLog(LogLevel level) {
+    // warn/error are the expected-error path (AGENTS.md) and must never be
+    // silenced by the build mode.
     if (level == LogLevel.error) return true;
     if (level == LogLevel.warn) return true;
-    if (level == LogLevel.info) return true;
+    // info/debug are diagnostic chatter: only in debug builds or when the
+    // user explicitly enabled verbose logging (#208). debugPrint still
+    // prints outside debug builds, so this gate is what keeps ids and paths
+    // out of production logs.
+    if (level == LogLevel.info) return _debugMode || _verbose;
     return _verbose;
   }
 }

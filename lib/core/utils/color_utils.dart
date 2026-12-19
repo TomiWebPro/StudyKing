@@ -18,7 +18,9 @@ class ColorUtils {
 
   static Color contrastingTextColor(Color backgroundColor) {
     final luminance = _relativeLuminance(backgroundColor);
-    return luminance > 0.5 ? Colors.black : Colors.white;
+    final whiteContrast = 1.05 / (luminance + 0.05);
+    final blackContrast = (luminance + 0.05) / 0.05;
+    return blackContrast >= whiteContrast ? Colors.black : Colors.white;
   }
 
   static const List<String> availableColors = [
@@ -38,7 +40,23 @@ class ColorUtils {
   static Color stringToColor(String hexColor) {
     try {
       final hex = hexColor.replaceAll('#', '');
-      return Color(int.parse(hex, radix: 16) + 0xFF000000);
+      final String argbHex;
+      switch (hex.length) {
+        case 3:
+          final expanded = hex.split('').map((c) => '$c$c').join();
+          argbHex = 'FF$expanded';
+        case 6:
+          argbHex = 'FF$hex';
+        case 8:
+          argbHex = hex;
+        default:
+          _logger.w(
+            'stringToColor: invalid hex color "$hexColor": '
+            'unsupported length ${hex.length}',
+          );
+          return defaultColor;
+      }
+      return Color(int.parse(argbHex, radix: 16));
     } catch (e) {
       _logger.w('stringToColor: invalid hex color "$hexColor": $e');
       return defaultColor;

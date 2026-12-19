@@ -196,6 +196,98 @@ void main() {
   });
 
 
+  group('calendarDaysBetween', () {
+    test('counts whole calendar days', () {
+      expect(calendarDaysBetween(DateTime(2026, 1, 5), DateTime(2026, 1, 1)), 4);
+    });
+
+    test('ignores time of day', () {
+      expect(
+        calendarDaysBetween(
+          DateTime(2026, 6, 2, 0, 1),
+          DateTime(2026, 6, 1, 23, 59),
+        ),
+        1,
+      );
+    });
+
+    test('is unaffected by a 23h/25h DST calendar day', () {
+      // Spring-forward date pair: the elapsed time between the two local
+      // midnights can be 23h in a DST zone, but the calendar difference is
+      // exactly one day in every timezone.
+      expect(calendarDaysBetween(DateTime(2026, 3, 29), DateTime(2026, 3, 28)), 1);
+      expect(calendarDaysBetween(DateTime(2026, 10, 25), DateTime(2026, 10, 24)), 1);
+    });
+
+    test('is negative when the first date is earlier', () {
+      expect(calendarDaysBetween(DateTime(2026, 1, 1), DateTime(2026, 1, 5)), -4);
+    });
+  });
+
+  group('nextDailyOccurrence', () {
+    test('returns today when the time is still ahead', () {
+      expect(
+        nextDailyOccurrence(DateTime(2026, 6, 1, 8), 9, 0),
+        DateTime(2026, 6, 1, 9),
+      );
+    });
+
+    test('rolls to tomorrow when the time has passed', () {
+      expect(
+        nextDailyOccurrence(DateTime(2026, 6, 1, 10), 9, 0),
+        DateTime(2026, 6, 2, 9),
+      );
+    });
+
+    test('rolls to the next month using calendar arithmetic', () {
+      expect(
+        nextDailyOccurrence(DateTime(2026, 1, 31, 10), 9, 0),
+        DateTime(2026, 2, 1, 9),
+      );
+    });
+
+    test('keeps the wall-clock hour on the day after a spring-forward date', () {
+      // 2026-03-29 is the EU spring-forward date. The returned local time is
+      // still 09:00 regardless of the test process timezone: the target is
+      // built from calendar fields, never by adding 24 hours.
+      final next = nextDailyOccurrence(DateTime(2026, 3, 28, 10, 30), 9, 0);
+      expect(next, DateTime(2026, 3, 29, 9, 0));
+      expect(next.hour, 9);
+    });
+  });
+
+  group('calendar week window', () {
+    test('startOfWeek is the Monday midnight of the containing week', () {
+      // 2026-06-03 is a Wednesday.
+      expect(startOfWeek(DateTime(2026, 6, 3, 15, 30)), DateTime(2026, 6, 1));
+    });
+
+    test('Sunday belongs to the week that started the previous Monday', () {
+      expect(startOfWeek(DateTime(2026, 6, 7, 23, 59)), DateTime(2026, 6, 1));
+    });
+
+    test('startOfNextWeek is the following Monday midnight', () {
+      expect(startOfNextWeek(DateTime(2026, 6, 3)), DateTime(2026, 6, 8));
+    });
+
+    test('isInSameWeek is half-open: first Monday in, next Monday out', () {
+      final now = DateTime(2026, 6, 3, 12);
+      expect(isInSameWeek(DateTime(2026, 6, 1), now), isTrue);
+      expect(isInSameWeek(DateTime(2026, 6, 7, 23, 59), now), isTrue);
+      expect(isInSameWeek(DateTime(2026, 6, 8), now), isFalse);
+      expect(isInSameWeek(DateTime(2026, 5, 31, 23, 59), now), isFalse);
+    });
+
+    test('a week spanning a DST transition still spans seven calendar days', () {
+      // 2026-03-29 is the EU spring-forward Sunday: both bounds are calendar
+      // midnights, so the window does not shrink to 167 hours.
+      final now = DateTime(2026, 3, 31);
+      final start = startOfWeek(now);
+      final end = startOfNextWeek(now);
+      expect(calendarDaysBetween(end, start), 7);
+    });
+  });
+
   group('DateTimeX.isSameDay', () {
     test('returns true for same day', () {
       final date1 = DateTime(2026, 1, 15, 10, 30);
@@ -243,6 +335,52 @@ void main() {
       final date1 = DateTime.utc(2026, 12, 25, 0, 0, 0);
       final date2 = DateTime.utc(2026, 12, 25, 23, 59, 59);
       expect(date1.isSameDay(date2), isTrue);
+    });
+  });
+
+  group('isoWeekYearAndNumber', () {
+    // Fixed known ISO 8601 values (verified against a calendar):
+    // the year boundary is where week labels usually go wrong.
+    final cases = <DateTime, (int, int)>{
+      DateTime(2025, 12, 29): (2026, 1), // Monday of 2026-W01
+      DateTime(2025, 12, 28): (2025, 52),
+      DateTime(2026, 1, 1): (2026, 1),
+      DateTime(2026, 1, 5): (2026, 2),
+      DateTime(2021, 1, 1): (2020, 53),
+      DateTime(2021, 1, 4): (2021, 1),
+      DateTime(2020, 12, 31): (2020, 53),
+      DateTime(2016, 1, 1): (2015, 53),
+      DateTime(2017, 1, 1): (2016, 52),
+      DateTime(2024, 12, 30): (2025, 1),
+      DateTime(2026, 10, 5): (2026, 41),
+      DateTime(2026, 12, 31): (2026, 53),
+      DateTime(2027, 1, 1): (2026, 53),
+    };
+
+    cases.forEach((date, expected) {
+      test('${date.toIso8601String()} is '
+          '${expected.$1}-W${expected.$2.toString().padLeft(2, '0')}', () {
+        final iso = isoWeekYearAndNumber(date);
+        expect(iso.year, expected.$1);
+        expect(iso.week, expected.$2);
+      });
+    });
+
+    test('is stable across a spring-forward DST transition', () {
+      // Europe/Berlin springs forward on 2026-03-29: the week
+      // containing it is still W13 and the next Monday starts W14.
+      // The date components are what matter, so a time of day on
+      // the transition day must not shift the label.
+      expect(isoWeekYearAndNumber(DateTime(2026, 3, 29)).week, 13);
+      expect(isoWeekYearAndNumber(DateTime(2026, 3, 30)).week, 14);
+      expect(isoWeekYearAndNumber(DateTime(2026, 10, 25)).week, 43);
+    });
+
+    test('ignores the time of day', () {
+      final midnight = isoWeekYearAndNumber(DateTime(2026, 1, 1));
+      final lateEvening = isoWeekYearAndNumber(DateTime(2026, 1, 1, 23, 59));
+      expect(lateEvening.year, midnight.year);
+      expect(lateEvening.week, midnight.week);
     });
   });
 }

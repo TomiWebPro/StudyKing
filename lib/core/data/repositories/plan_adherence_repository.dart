@@ -1,9 +1,10 @@
-import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_streak.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 
@@ -44,17 +45,23 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       String studentId, DateTime start, DateTime end) async {
     return Result.capture(() async {
       final byStudent = filterBy((m) => m.studentId, studentId);
+      // Half-open [start, end): an inclusive start keeps a record exactly on
+      // the window's first midnight, and an exclusive end keeps consecutive
+      // windows disjoint.
       return byStudent
-          .where((m) => m.date.isAfter(start) && m.date.isBefore(end))
+          .where((m) => !m.date.isBefore(start) && m.date.isBefore(end))
           .toList()
         ..sort((a, b) => b.date.compareTo(a.date));
     }, context: 'getByDateRange');
   }
 
   Future<Result<List<PlanAdherenceModel>>> getWeekly(String studentId) async {
-    final now = DateTime.now();
-    final weekAgo = now.subtract(Timeouts.week);
-    return getByDateRange(studentId, weekAgo, now);
+    // The same calendar-week window as the digest and the tracker: a rolling
+    // 7×24h span shifts by an hour across DST and disagrees with them
+    // (#1148). Half-open [start, next start) so a record exactly at Monday
+    // midnight belongs to exactly one week.
+    final now = _clock.now();
+    return getByDateRange(studentId, startOfWeek(now), startOfNextWeek(now));
   }
 
   Future<Result<double>> getAverageAdherence(String studentId) async {
@@ -69,21 +76,57 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = 0.5}) async {
-    return Result.capture(() async {
+      {double threshold = lowAdherenceThreshold}) async {
+    try {
       final metricsResult = await getByStudent(studentId);
-      if (metricsResult.isFailure) return 0;
-      final metrics = metricsResult.data!;
-      int consecutive = 0;
-      for (final metric in metrics) {
-        if (metric.adherenceScore < threshold) {
-          consecutive++;
-        } else {
-          break;
-        }
+      if (metricsResult.isFailure) {
+        _logger.w(
+          'getConsecutiveLowAdherenceDays failed to read adherence '
+          'records for $studentId',
+          metricsResult.error,
+        );
+        return Result.failure(
+            metricsResult.error ?? 'Failed to read adherence records');
       }
-      return consecutive;
-    }, context: 'getConsecutiveLowAdherenceDays');
+      final metrics = metricsResult.data ?? [];
+      if (metrics.isEmpty) return Result.success(0);
+
+      // Adherence records are written per finished session (several per
+      // day), so collapse to one mean score per calendar day first:
+      // three bad sessions on one day must count as a single low day.
+      final dayTotals = <DateTime, double>{};
+      final dayCounts = <DateTime, int>{};
+      for (final metric in metrics) {
+        final day = metric.date.dateOnly;
+        dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
+        dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+      }
+      final dayScores = <DateTime, double>{
+        for (final day in dayTotals.keys)
+          day: dayTotals[day]! / dayCounts[day]!,
+      };
+
+      // Canonical streak semantics (#351): a low day qualifies when
+      // its mean score is below [threshold]; the today-or-yesterday
+      // anchor and calendar-day stepping come from study_streak.dart.
+      // Every recorded day is an evaluated day, so a good record
+      // today breaks the low streak instead of falling back to
+      // yesterday. A missing day breaks the chain, so stale records
+      // from weeks ago never surface as a current streak.
+      final lowDays = dayScores.entries
+          .where((e) => e.value < threshold)
+          .map((e) => e.key)
+          .toSet();
+      return Result.success(currentStreakLength(
+        lowDays,
+        _clock.now(),
+        evaluatedDays: dayScores.keys.toSet(),
+      ));
+    } catch (e) {
+      _logger.w(
+          'getConsecutiveLowAdherenceDays failed for $studentId', e);
+      return Result.failure(e.toString());
+    }
   }
 
   Future<Result<PlanAdherenceModel?>> getToday(String studentId) async {
@@ -100,17 +143,27 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   Future<Result<void>> deleteByStudent(String studentId) async {
+    List<PlanAdherenceModel> metrics = const [];
     try {
-      final metrics = filterBy((m) => m.studentId, studentId);
-      for (final m in metrics) {
-        final result = await super.delete(m.id);
-        if (result.isFailure) {
-          _logger.w('Failed to delete plan adherence ${m.id}', result.error);
-          return result;
-        }
-      }
+      metrics = filterBy((m) => m.studentId, studentId);
+      if (metrics.isEmpty) return Result.success(null);
+      // One box transaction: Hive commits every frame or none, so a
+      // failure cannot leave half the student's history erased.
+      await box.deleteAll(metrics.map((m) => m.id));
       return Result.success(null);
     } catch (e) {
+      // Defensive rollback for boxes that apply part of a batch before
+      // throwing: put the records we know about back.
+      for (final metric in metrics) {
+        final restore = await put(metric.id, metric);
+        if (restore.isFailure) {
+          _logger.w(
+            'Failed to restore plan adherence ${metric.id} after a '
+            'failed batch delete',
+            restore.error,
+          );
+        }
+      }
       _logger.w(
           'Failed to delete plan adherence records for $studentId', e);
       return Result.failure(e.toString());
