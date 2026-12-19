@@ -446,7 +446,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.runNudgeChecks),
                 trailing: DirectionalChevron(),
                 onTap: () async {
+                  // The provider owns the single scheduler; sync the current
+                  // settings as a side-effect-free snapshot so a manual run
+                  // always honors the notification toggles without
+                  // re-registering the daily-reminder alarm.
                   final scheduler = ref.read(engagementSchedulerProvider);
+                  scheduler.applySettingsSnapshot(ref.read(settingsProvider));
                   try {
                     final result = await scheduler.runDailyChecksNow();
                     if (!context.mounted) return;
