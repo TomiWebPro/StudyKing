@@ -80,15 +80,13 @@ class SettingsRepository {
     return Result.success(null);
   }
 
+  // API keys live in secure storage, never in the settings box: these must
+  // keep working when the settings box failed to open (#2082).
   Future<Result<void>> saveApiKey({required String service,required String key}) async {
-    final ready=_requireSettingsBox();
-    if(ready.isFailure) return Result.failure(ready.error);
     return _keys.saveForService(service,key);
   }
 
   Future<Result<String?>> getApiKey({required String service}) async {
-    final ready=_requireSettingsBox();
-    if(ready.isFailure) return Result.failure(ready.error);
     return _keys.getForService(service);
   }
 

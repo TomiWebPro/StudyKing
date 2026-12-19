@@ -7,6 +7,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -29,6 +30,13 @@ class QuestionVariantService {
   final String _modelId;
   final String _localeName;
   final Random _random;
+
+  /// Authoritative in-flight guard for variant generation, keyed by source
+  /// question id. A screen-held guard is defense-in-depth only: the mentor
+  /// prep-queue tool (and any future caller) reaches this service directly, so
+  /// overlapping generations for one source are deduplicated here (#2770,
+  /// #2892).
+  final InFlightGuard _generationGuard = InFlightGuard();
 
   QuestionVariantService({
     required QuestionRepository questionRepo,
@@ -54,10 +62,26 @@ class QuestionVariantService {
     Question source, {
     int count = 3,
     String? taskType,
-  }) async {
-      if (count <= 0) {
-      return Result.failure('Variant count must be positive');
+  }) {
+    if (count <= 0) {
+      return Future.value(
+        Result<List<Question>>.failure('Variant count must be positive'),
+      );
     }
+    // Concurrent callers for one source share the same future instead of
+    // starting a second LLM generation and splitting the variant family.
+    return _generationGuard.run(
+      source.id,
+      () => _generateVariantsOnce(source, count: count, taskType: taskType),
+    );
+  }
+
+  /// The actual generation work, serialised per source by [generateVariants].
+  Future<Result<List<Question>>> _generateVariantsOnce(
+    Question source, {
+    required int count,
+    String? taskType,
+  }) async {
     try {
       if (_modelId.isEmpty) {
         return Result.failure(
@@ -118,13 +142,60 @@ class QuestionVariantService {
         return Result.failure('Failed to persist any generated variants');
       }
 
-      // Ensure the base question is also tagged with the family group id and
-      // links back to every generated variant.
-      if (source.variantGroupId != groupId ||
-          !_sameIds(source.variantIds, siblingIds)) {
-        final updatedSource = source.copyWith(
-          variantGroupId: groupId,
-          variantIds: siblingIds,
+      // Cross-link each variant to its *later* siblings: variants are
+      // persisted one-by-one above, so an early-generated variant's stored
+      // variantIds can only name siblings that already existed at that
+      // point. Now that the full sibling list is known, rewrite any variant
+      // whose link list is incomplete so every member lists the source and
+      // all of its siblings (letting e.g. selectVariantForRetry pick a
+      // later sibling from an earlier variant).
+      for (var i = 0; i < generated.length; i++) {
+        final variant = generated[i];
+        final desiredIds = <String>{
+          source.id,
+          for (final id in siblingIds)
+            if (id != variant.id) id,
+        }.toList();
+        if (_sameIds(variant.variantIds, desiredIds)) continue;
+        final relinked = variant.copyWith(variantIds: desiredIds);
+        final relinkSave = await _questionRepo.save(variant.id, relinked);
+        if (relinkSave.isFailure) {
+          _logger.w(
+            'Failed to cross-link variant ${variant.id} to final siblings',
+            relinkSave.error,
+          );
+          return Result.failure(
+            relinkSave.error ?? 'Failed to cross-link generated variants',
+          );
+        }
+        generated[i] = relinked;
+      }
+
+      // Ensure the base question is tagged with the family group id and links
+      // back to every generated variant. Re-read it first and merge instead of
+      // overwriting from the pre-LLM snapshot (#2892): another writer may have
+      // linked variants or changed other fields while generation was running.
+      final latestResult = await _questionRepo.get(source.id);
+      final latest = latestResult.data;
+      if (latestResult.isFailure) {
+        _logger.w(
+          'Failed to re-read source ${source.id} before linking variants',
+          latestResult.error,
+        );
+      }
+      final base = latest ?? source;
+      final mergedGroupId =
+          base.variantGroupId.isNotEmpty ? base.variantGroupId : groupId;
+      final mergedIds = _mergedVariantIds(
+        existing: base.variantIds,
+        incoming: siblingIds,
+        sourceId: source.id,
+      );
+      if (base.variantGroupId != mergedGroupId ||
+          !_sameIds(base.variantIds, mergedIds)) {
+        final updatedSource = base.copyWith(
+          variantGroupId: mergedGroupId,
+          variantIds: mergedIds,
         );
         final sourceSave = await _questionRepo.save(source.id, updatedSource);
         if (sourceSave.isFailure) {
@@ -165,6 +236,13 @@ class QuestionVariantService {
 
       final pickId = variantIds[_random.nextInt(variantIds.length)];
       final getResult = await _questionRepo.get(pickId);
+      if (getResult.isFailure) {
+        _logger.w(
+          'Failed to read linked variant $pickId for ${question.id}',
+          getResult.error,
+        );
+        return Result.failure(getResult.error ?? 'Variant read failed');
+      }
       final variant = getResult.data;
       if (variant == null) {
         _logger.w('Linked variant $pickId not found for ${question.id}');
@@ -390,6 +468,21 @@ class QuestionVariantService {
   /// Choice questions cannot be graded without options.
   bool _requiresOptions(QuestionType type) =>
       type == QuestionType.singleChoice || type == QuestionType.multiChoice;
+
+  /// Order-preserving union of [existing] and [incoming] link ids, without
+  /// duplicates and without the source question's own id.
+  List<String> _mergedVariantIds({
+    required List<String> existing,
+    required List<String> incoming,
+    required String sourceId,
+  }) {
+    final merged = <String>[];
+    final seen = <String>{sourceId};
+    for (final id in [...existing, ...incoming]) {
+      if (seen.add(id)) merged.add(id);
+    }
+    return merged;
+  }
 
   /// Content comparison for variant id lists. `List ==` checks identity, so
   /// it always reports a change and forces a redundant source save.

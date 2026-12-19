@@ -25,16 +25,37 @@ class _FakeSubjectRepository extends SubjectRepository {
   bool _shouldThrowOnDelete = false;
   bool _shouldFailOnDelete = false;
   bool _shouldFailOnGet = false;
+  bool _shouldFailOnDependents = false;
+  SubjectDependents _dependents = const SubjectDependents();
 
   void addSubject(Subject subject) => _subjects[subject.id] = subject;
   void setThrowOnDelete(bool value) => _shouldThrowOnDelete = value;
   void setFailOnDelete(bool value) => _shouldFailOnDelete = value;
   void setFailOnGet(bool value) => _shouldFailOnGet = value;
+  void setFailOnDependents(bool value) => _shouldFailOnDependents = value;
+  void setDependents(SubjectDependents value) => _dependents = value;
 
   @override
   Future<Result<Subject?>> get(String key) async {
     if (_shouldFailOnGet) return Result.failure('Hive read failed');
     return Result.success(_subjects[key]);
+  }
+
+  @override
+  Future<Result<SubjectDependents>> getDependents(String subjectId) async {
+    if (_shouldFailOnDependents) return Result.failure('Hive read failed');
+    return Result.success(_dependents);
+  }
+
+  @override
+  Future<Result<SubjectDeletionReport>> deleteSubject(
+    String subjectId, {
+    SubjectDeletePolicy policy = SubjectDeletePolicy.cascadeContent,
+  }) async {
+    if (_shouldThrowOnDelete) throw Exception('Delete failed');
+    if (_shouldFailOnDelete) return Result.failure('Hive write failed');
+    _subjects.remove(subjectId);
+    return Result.success(const SubjectDeletionReport());
   }
 
   @override
@@ -180,6 +201,7 @@ Widget _buildTestApp() {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -193,6 +215,7 @@ Widget _buildTestAppMinimal() {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubjectMinimal,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -207,6 +230,7 @@ Widget _buildTestAppWithObserver(TestNavigatorObserver observer) {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -221,6 +245,7 @@ Widget _buildTestAppWithSessionRepo(SessionRepository sessionRepo) {
       home: SubjectDetailScreen(
         sessionRepository: sessionRepo,
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -235,6 +260,7 @@ Widget _buildTestAppWithSourceRepo(SourceRepository sourceRepo) {
       home: SubjectDetailScreen(
         sourceRepository: sourceRepo,
         subject: _testSubject,
+        fixedStudentId: 'student-1',
       ),
     ),
   );
@@ -251,6 +277,45 @@ Widget _buildTestAppWithSubjectRepo(SubjectRepository subjectRepo) {
       onGenerateRoute: _testRoute,
       home: SubjectDetailScreen(
         subject: _testSubject,
+        fixedStudentId: 'student-1',
+      ),
+    ),
+  );
+}
+
+/// Upload route that adds a source to [sourceRepo] before popping, so tests
+/// can assert what the detail screen shows after returning from upload.
+Widget _buildTestAppWithUploadingSourceRepo(_FakeSourceRepository sourceRepo) {
+  return ProviderScope(
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      onGenerateRoute: (settings) {
+        if (settings.name == AppRoutes.upload) {
+          return MaterialPageRoute(
+            settings: settings,
+            builder: (routeContext) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  sourceRepo.setSources([
+                    Source(
+                      id: 's-uploaded',
+                      title: 'Uploaded Notes',
+                      type: SourceType.textbook,
+                    ),
+                  ]);
+                  Navigator.pop(routeContext);
+                },
+                child: const Text('Finish Upload'),
+              ),
+            ),
+          );
+        }
+        return _testRoute(settings);
+      },
+      home: SubjectDetailScreen(
+        subject: _testSubject,
+        sourceRepository: sourceRepo,
       ),
     ),
   );
@@ -387,6 +452,7 @@ void main() {
               sessionRepository: _FakeSessionRepository([
                 _session(id: 's1', subjectId: 'test-id'),
               ]),
+              fixedStudentId: 'student-1',
             ),
           ),
         ),
@@ -468,7 +534,7 @@ void main() {
     });
 
     testWidgets('delete option in bottom sheet shows confirmation dialog', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(_FakeSubjectRepository()));
       await tester.pump();
 
       final iconButtons = find.byType(IconButton);
@@ -496,7 +562,7 @@ void main() {
     });
 
     testWidgets('delete dialog cancel button dismisses dialog', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(_FakeSubjectRepository()));
       await tester.pump();
 
       final iconButtons = find.byType(IconButton);
@@ -522,6 +588,71 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.text('Are you sure you want to delete this subject? This will also delete all associated lessons and questions.'), findsNothing);
+    });
+
+    testWidgets('delete dialog lists dependent counts', (tester) async {
+      final subjectRepo = _FakeSubjectRepository();
+      subjectRepo.addSubject(Subject(id: 'test-id', name: 'Mathematics', color: '#2196F3'));
+      subjectRepo.setDependents(const SubjectDependents(
+        topics: 2,
+        lessons: 1,
+        questions: 3,
+        sources: 4,
+        masteryStates: 5,
+        sessions: 6,
+        attempts: 7,
+      ));
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(subjectRepo));
+      await tester.pump();
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.text('Delete Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.textContaining('topics: 2'), findsOneWidget);
+      expect(find.textContaining('lessons: 1'), findsOneWidget);
+      expect(find.textContaining('questions: 3'), findsOneWidget);
+      expect(find.textContaining('sources: 4'), findsOneWidget);
+      expect(find.textContaining('mastery records: 5'), findsOneWidget);
+      expect(find.textContaining('sessions: 6'), findsOneWidget);
+      expect(find.textContaining('attempts: 7'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
+    });
+
+    testWidgets('delete dependents read failure shows error and no dialog',
+        (tester) async {
+      final subjectRepo = _FakeSubjectRepository();
+      subjectRepo.addSubject(Subject(id: 'test-id', name: 'Mathematics', color: '#2196F3'));
+      subjectRepo.setFailOnDependents(true);
+      await tester.pumpWidget(_buildTestAppWithSubjectRepo(subjectRepo));
+      await tester.pump();
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.text('Delete Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // A failed count read is shown as an error, never as "nothing to
+      // delete", and the confirmation dialog is not offered.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Delete'), findsNothing);
+      expect((await subjectRepo.get('test-id')).data, isNotNull);
     });
 
     testWidgets('delete dialog delete button pops back', (tester) async {
@@ -1038,6 +1169,60 @@ void main() {
 
       expect(find.text('1 Source'), findsOneWidget);
       expect(find.byIcon(Icons.error_outline), findsNothing);
+    });
+
+    // #513: returning from upload must re-read the sources tab list and the
+    // header count instead of keeping the pre-upload snapshot.
+    testWidgets('sources tab re-reads after returning from upload',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepository();
+      await tester.pumpWidget(
+          _buildTestAppWithUploadingSourceRepo(sourceRepo));
+      await tester.pump();
+
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      expect(find.text('No sources for this subject'), findsOneWidget);
+
+      await tester.tap(find.text('Upload Materials'));
+      await tester.pumpAndSettle();
+      expect(find.text('Finish Upload'), findsOneWidget);
+
+      await tester.tap(find.text('Finish Upload'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Uploaded Notes'), findsOneWidget);
+      expect(find.text('1 source'), findsOneWidget);
+    });
+
+    testWidgets('menu source count refreshes after returning from upload',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepository();
+      await tester.pumpWidget(
+          _buildTestAppWithUploadingSourceRepo(sourceRepo));
+      await tester.pump();
+
+      Future<void> openMenu() async {
+        final moreVert = tester
+            .widgetList<IconButton>(find.byType(IconButton))
+            .firstWhere((btn) =>
+                btn.icon is Icon &&
+                (btn.icon as Icon).icon == Icons.more_vert);
+        moreVert.onPressed!.call();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await openMenu();
+      expect(find.text('1 Source'), findsNothing);
+
+      await tester.tap(find.text('Upload Content'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish Upload'));
+      await tester.pumpAndSettle();
+
+      await openMenu();
+      expect(find.text('1 Source'), findsOneWidget);
     });
 
     testWidgets('dashboard shows error and does not navigate when student id read fails',
