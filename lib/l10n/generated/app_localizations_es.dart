@@ -611,6 +611,27 @@ class AppLocalizationsEs extends AppLocalizations {
   String get colorBlueGrey => 'Gris azulado';
 
   @override
+  String get colorBlack => 'Negro';
+
+  @override
+  String get colorRed => 'Rojo';
+
+  @override
+  String get colorBrown => 'Marrón';
+
+  @override
+  String get colorGrey => 'Gris';
+
+  @override
+  String get strokeWidthThin => 'Trazo fino';
+
+  @override
+  String get strokeWidthMedium => 'Trazo medio';
+
+  @override
+  String get strokeWidthThick => 'Trazo grueso';
+
+  @override
   String get profile => 'Perfil';
 
   @override
