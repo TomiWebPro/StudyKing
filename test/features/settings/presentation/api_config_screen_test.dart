@@ -92,6 +92,8 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> clearProfile() async => Result.success(null);
   @override
+  Future<Result<void>> migrateCredentials(Box<dynamic> box) async => Result.success(null);
+  @override
   Future<Result<void>> clearSettings() async => Result.success(null);
   @override
   Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
