@@ -253,7 +253,6 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
         child: InkWell(
           onTap: () => setState(() => _currentStrokeWidth = width),
           borderRadius: BorderRadius.circular(8),
-          excludeFromSemantics: true,
           child: Center(
             child: Container(
               padding: const EdgeInsets.all(8),
@@ -283,7 +282,6 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
         child: InkWell(
           onTap: () => setState(() => _currentColor = color),
           customBorder: const CircleBorder(),
-          excludeFromSemantics: true,
           child: Center(
             child: Container(
               width: 24,

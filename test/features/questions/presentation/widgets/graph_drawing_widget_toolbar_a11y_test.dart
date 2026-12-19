@@ -55,7 +55,11 @@ void main() {
           );
           expect(
             tester.getSemantics(finder),
-            isSemantics(isButton: true, hasSelectedState: true),
+            isSemantics(
+              isButton: true,
+              hasSelectedState: true,
+              hasTapAction: true,
+            ),
             reason: '"$label" must be a button with a selected state',
           );
         }
@@ -78,9 +82,9 @@ void main() {
           isSemantics(isSelected: false),
         );
 
-        await tester.tap(find.bySemanticsLabel(_l10n.colorRed));
+        tester.semantics.tap(find.semantics.byLabel(_l10n.colorRed));
         await tester.pump();
-        await tester.tap(find.bySemanticsLabel(_l10n.strokeWidthThick));
+        tester.semantics.tap(find.semantics.byLabel(_l10n.strokeWidthThick));
         await tester.pump();
 
         expect(
