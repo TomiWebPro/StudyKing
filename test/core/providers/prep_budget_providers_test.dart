@@ -383,6 +383,140 @@ void main() {
       expect(container.read(prepBudgetSaveErrorProvider), isNull);
     });
 
+    // Issue #608: every setter must revert on a failed save, not only the
+    // master toggle exercised above.
+    test(
+      'a failed save reverts the category cap and exposes the error',
+      () async {
+        final fakeRepo = FakePrepBudgetRepositoryImpl();
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        await _waitForLoad();
+        final previousCap = container
+            .read(prepBudgetSettingsProvider)
+            .caps[PrepCategory.lessonPrep]!;
+
+        fakeRepo.shouldFail = true;
+        await controller.setCategoryCap(
+          PrepCategory.lessonPrep,
+          previousCap + 1000,
+        );
+
+        expect(
+          container
+              .read(prepBudgetSettingsProvider)
+              .caps[PrepCategory.lessonPrep],
+          previousCap,
+          reason: 'a failed save must revert the optimistic cap',
+        );
+        expect(controller.saveError, isNotNull);
+        expect(container.read(prepBudgetSaveErrorProvider), isNotNull);
+
+        // A later successful save clears the error again.
+        fakeRepo.shouldFail = false;
+        await controller.setCategoryCap(
+          PrepCategory.lessonPrep,
+          previousCap + 1000,
+        );
+        expect(
+          container
+              .read(prepBudgetSettingsProvider)
+              .caps[PrepCategory.lessonPrep],
+          previousCap + 1000,
+        );
+        expect(controller.saveError, isNull);
+        expect(container.read(prepBudgetSaveErrorProvider), isNull);
+      },
+    );
+
+    test('a failed save reverts quiet hours and exposes the error', () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl();
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      await _waitForLoad();
+      expect(
+        container.read(prepBudgetSettingsProvider).quietHoursStart,
+        isNull,
+      );
+      expect(container.read(prepBudgetSettingsProvider).quietHoursEnd, isNull);
+
+      fakeRepo.shouldFail = true;
+      await controller.setQuietHours(startHour: 22, endHour: 6);
+
+      final reverted = container.read(prepBudgetSettingsProvider);
+      expect(
+        reverted.quietHoursStart,
+        isNull,
+        reason: 'a failed save must revert the optimistic quiet hours',
+      );
+      expect(reverted.quietHoursEnd, isNull);
+      expect(controller.saveError, isNotNull);
+      expect(container.read(prepBudgetSaveErrorProvider), isNotNull);
+
+      // A later successful save clears the error again.
+      fakeRepo.shouldFail = false;
+      await controller.setQuietHours(startHour: 22, endHour: 6);
+      final saved = container.read(prepBudgetSettingsProvider);
+      expect(saved.quietHoursStart, 22);
+      expect(saved.quietHoursEnd, 6);
+      expect(controller.saveError, isNull);
+      expect(container.read(prepBudgetSaveErrorProvider), isNull);
+    });
+
+    test(
+      'a failed save reverts the subject prep preference and exposes the error',
+      () async {
+        final fakeRepo = FakePrepBudgetRepositoryImpl();
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        await _waitForLoad();
+        expect(
+          container.read(prepBudgetSettingsProvider).disabledSubjects,
+          isEmpty,
+        );
+
+        fakeRepo.shouldFail = true;
+        await controller.setSubjectPrepEnabled('math', false);
+
+        expect(
+          container.read(prepBudgetSettingsProvider).disabledSubjects,
+          isEmpty,
+          reason:
+              'a failed save must revert the optimistic disabled-subject entry',
+        );
+        expect(controller.saveError, isNotNull);
+        expect(container.read(prepBudgetSaveErrorProvider), isNotNull);
+
+        // A later successful save clears the error again.
+        fakeRepo.shouldFail = false;
+        await controller.setSubjectPrepEnabled('math', false);
+        expect(
+          container.read(prepBudgetSettingsProvider).disabledSubjects,
+          contains('math'),
+        );
+        expect(controller.saveError, isNull);
+        expect(container.read(prepBudgetSaveErrorProvider), isNull);
+      },
+    );
+
     // Issue #1557: editing during the initial load was silently reverted by
     // the late load result (and could clobber the persisted budget).
     test('an edit while the initial load is in flight is ignored', () async {
