@@ -177,6 +177,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'Mock response';
   }
@@ -402,7 +403,8 @@ Widget _buildTestApp({
       ),
       mentorModelIdProvider.overrideWithValue('test-model'),
       settingsProvider.overrideWith(
-        (ref) => SettingsController(settingsRepository ?? SettingsRepository()),
+        (ref) =>
+            SettingsController(settingsRepository ?? _FakeSettingsRepository()),
       ),
     ],
     child: MaterialApp(
@@ -1153,6 +1155,79 @@ void main() {
     );
 
     testWidgets(
+      'an unknown stored provider name is reported, not silently switched (#3152)',
+      (tester) async {
+        final mentor = MentorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+          llmService: _FakeLlmService(apiKey: 'test-key'),
+          masteryService: _FakeMasteryGraphService(),
+          progressTracker: _FakeStudyProgressTracker(),
+          modelId: 'test-model',
+          studentId: 'test-student',
+          plannerService: PlannerService(),
+          localeName: 'en',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentIdValueProvider.overrideWithValue('test-student'),
+              mentorServiceProvider('test-student').overrideWithValue(mentor),
+              subjectsRepositoryProvider.overrideWith(
+                () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+              ),
+              spacedRepetitionServiceProvider.overrideWithValue(
+                _FakeSpacedRepetitionService(),
+              ),
+              questionRepositoryProvider
+                  .overrideWithValue(_FakeQuestionRepository()),
+              masteryGraphServiceProvider
+                  .overrideWithValue(_FakeMasteryGraphService()),
+              llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              mentorProgressTrackerProvider
+                  .overrideWithValue(_FakeStudyProgressTracker()),
+              mentorModelIdProvider.overrideWithValue('test-model'),
+              llmProviderProvider.overrideWith((ref) => LlmProvider.ollama),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(
+                  _FakeSettingsRepository(),
+                  initialSettings: SettingsBox(
+                    llmProviderName: 'notAProvider',
+                  ),
+                ),
+              ),
+            ],
+            child: StudyKingApp(
+              startupInitializer: () async => Result<void>.success(null),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await pumpAndSettleSafe(tester);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(MainScreen)),
+          listen: false,
+        );
+        // The corrupt stored name must not silently switch the provider...
+        expect(container.read(llmProviderProvider), LlmProvider.ollama);
+        // ...and it is surfaced for Settings to show instead of being lost.
+        expect(container.read(llmProviderNameErrorProvider), 'notAProvider');
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'Escape closes a dialog in the initialized shell without throwing (#2633)',
       (tester) async {
         final mentor = MentorService(
@@ -1195,7 +1270,7 @@ void main() {
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
             ],
             child: StudyKingApp(

@@ -80,15 +80,13 @@ class SettingsRepository {
     return Result.success(null);
   }
 
+  // API keys live in secure storage, never in the settings box: these must
+  // keep working when the settings box failed to open (#2082).
   Future<Result<void>> saveApiKey({required String service,required String key}) async {
-    final ready=_requireSettingsBox();
-    if(ready.isFailure) return Result.failure(ready.error);
     return _keys.saveForService(service,key);
   }
 
   Future<Result<String?>> getApiKey({required String service}) async {
-    final ready=_requireSettingsBox();
-    if(ready.isFailure) return Result.failure(ready.error);
     return _keys.getForService(service);
   }
 
@@ -129,10 +127,11 @@ class SettingsRepository {
     final box = boxResult.data!;
     try {
       final stored = box.get('llmProvider', defaultValue: 'openRouter') as String;
-      final provider = LlmProvider.values.firstWhere(
-        (p) => p.name == stored,
-        orElse: () => LlmProvider.openRouter,
-      );
+      final provider = llmProviderFromName(stored);
+      if (provider == null) {
+        _logger.w('Unknown LLM provider "$stored" in settings');
+        return Result.failure('Unknown LLM provider: $stored');
+      }
       return Result.success(provider);
     } catch (e) {
       _logger.w('Failed to get provider', e);

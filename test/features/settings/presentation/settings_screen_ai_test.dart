@@ -1,8 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/providers/shared_providers.dart'
+    show llmProviderNameErrorProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'settings_screen_test_helpers.dart';
 
 void main() {
@@ -66,6 +72,28 @@ void main() {
       expect(find.text('Please configure your API key first.'), findsOneWidget);
       expect(find.text('OK'), findsOneWidget);
     });
+
+    testWidgets('tapping AI model with keyless Ollama and empty key opens the sheet',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: '{"data": []}',
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(
+        tester,
+        apiKey: '',
+        selectedModel: '',
+        provider: LlmProvider.ollama,
+      );
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('API Key Required'), findsNothing);
+    });
   });
 
   group('SettingsScreen - Network Error Handling', () {
@@ -88,6 +116,61 @@ void main() {
 
       expect(find.text('Retry'), findsOneWidget);
       expect(find.byType(TextButton), findsWidgets);
+    });
+
+    testWidgets('401 from the models endpoint shows an error with Retry', (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 401,
+        responseBody: 'Unauthorized',
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Unable to load models. Please try again.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('Retry after a failed model load recovers the list', (tester) async {
+      HttpOverrides.global = SequenceSettingsHttpOverride([
+        const MapEntry(401, 'Unauthorized'),
+        MapEntry(
+          200,
+          jsonEncode({
+            'data': [
+              {'id': 'recovered/model', 'name': 'Recovered Model'},
+            ],
+          }),
+        ),
+      ]);
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Recovered Model'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
     });
 
     testWidgets('shows timeout error message after network timeout', (tester) async {
@@ -338,6 +421,84 @@ void main() {
 
       expect(find.text('No models match your search'), findsOneWidget);
       expect(find.widgetWithText(ListTile, 'GPT-4'), findsNothing);
+    });
+  });
+
+  group('SettingsScreen - AI task monitor (#1559)', () {
+    testWidgets('badge and subtitle follow task lifecycle changes',
+        (tester) async {
+      final taskManager = FakeLlmTaskManager();
+      await pumpWithSettings(tester, taskManager: taskManager);
+
+      await scrollToWidget(tester, find.text('AI Task Monitor'));
+      final tile = find.widgetWithText(ListTile, 'AI Task Monitor');
+      expect(find.text('No active AI tasks'), findsOneWidget);
+      expect(
+        find.descendant(of: tile, matching: find.byType(Badge)),
+        findsNothing,
+      );
+
+      // A task starts: the tile must react without reopening Settings.
+      final started = LlmTask(
+        id: 'task_1',
+        feature: 'tutor',
+        modelId: 'test-model',
+        status: LlmTaskStatus.running,
+        startTime: DateTime(2026, 1, 1),
+      );
+      taskManager.setTasks(activeTasks: [started]);
+      await tester.pump();
+
+      expect(
+        find.text('View active AI inference tasks and token usage'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tile, matching: find.text('1')),
+        findsOneWidget,
+      );
+
+      // The task fails: still one problem to surface, no longer active.
+      taskManager.setTasks(
+        tasks: [started.copyWith(status: LlmTaskStatus.failed, error: 'boom')],
+        activeTasks: [],
+      );
+      await tester.pump();
+
+      expect(
+        find.text('View active AI inference tasks and token usage'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tile, matching: find.text('1')),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('SettingsScreen - provider decode warning (#3152)', () {
+    testWidgets('an undecodable stored provider name is visible in Settings',
+        (tester) async {
+      await pumpWithSettings(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SettingsScreen)),
+        listen: false,
+      );
+
+      container.read(llmProviderNameErrorProvider.notifier).state =
+          'notAProvider';
+      await tester.pump();
+
+      await scrollToWidget(
+        tester,
+        find.text('Stored AI provider is not recognized'),
+      );
+      expect(
+        find.text('Stored AI provider is not recognized'),
+        findsOneWidget,
+      );
+      expect(find.text('notAProvider'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }
