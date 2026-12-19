@@ -1508,6 +1508,39 @@ void main() {
         expect(notifier.currentState.successMessage, isNull);
       });
 
+      test('concurrent accepts execute only once and clear the guard', () async {
+        // Master's accept path re-validates the topic before booking.
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Kinematics',
+          description: '',
+          syllabusText: '',
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-6',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+          topicTitle: 'Test Topic',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'subject-1',
+            'scheduledTime': DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+            'durationMinutes': 30,
+          },
+        ));
+
+        await Future.wait([
+          notifier.acceptPendingAction('action-6', l10n),
+          notifier.acceptPendingAction('action-6', l10n),
+        ]);
+
+        expect((await sessionRepo.getAll()).data, hasLength(1));
+        expect((await pendingActionRepo.get('action-6')).data?.status, 'completed');
+        expect(notifier.currentState.acceptingActionIds, isEmpty);
+      });
+
       test('acceptPendingAction surfaces the refusal message', () async {
         // e.g. #2781: the active plan changed since the proposal, so the
         // service refuses with a localized explanation instead of a generic

@@ -66,6 +66,7 @@ class PlannerState {
   final bool missedLessonsFailed;
   final AdherenceDeviation? adherenceDeviation;
   final int activeTab;
+  final Set<String> acceptingActionIds;
 
   const PlannerState({
     this.plan,
@@ -80,6 +81,7 @@ class PlannerState {
     this.missedLessonsFailed = false,
     this.adherenceDeviation,
     this.activeTab = 0,
+    this.acceptingActionIds = const {},
   });
 
   PlannerState copyWith({
@@ -95,6 +97,7 @@ class PlannerState {
     bool? missedLessonsFailed,
     AdherenceDeviation? adherenceDeviation,
     int? activeTab,
+    Set<String>? acceptingActionIds,
   }) {
     return PlannerState(
       plan: plan ?? this.plan,
@@ -109,6 +112,7 @@ class PlannerState {
       missedLessonsFailed: missedLessonsFailed ?? this.missedLessonsFailed,
       adherenceDeviation: adherenceDeviation ?? this.adherenceDeviation,
       activeTab: activeTab ?? this.activeTab,
+      acceptingActionIds: acceptingActionIds ?? this.acceptingActionIds,
     );
   }
 
@@ -516,6 +520,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   }
 
   Future<void> acceptPendingAction(String actionId, AppLocalizations l10n) async {
+    // Drop double-taps while an accept is in flight so one action can never
+    // execute twice; the service adds its own claim for the same reason.
+    if (state.acceptingActionIds.contains(actionId)) return;
+    state = state.copyWith(
+      acceptingActionIds: {...state.acceptingActionIds, actionId},
+    );
     try {
       final successResult = await _service.acceptPendingAction(actionId);
       await loadPendingActions();
@@ -532,6 +542,17 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
       state = state.copyWith(error: l10n.failedToAcceptAction);
+    } finally {
+      // copyWith clears messages when they are not passed; preserve them.
+      final error = state.error;
+      final successMessage = state.successMessage;
+      state = state.copyWith(
+        error: error,
+        successMessage: successMessage,
+        acceptingActionIds: state.acceptingActionIds
+            .where((id) => id != actionId)
+            .toSet(),
+      );
     }
   }
 
