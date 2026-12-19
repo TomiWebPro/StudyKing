@@ -8769,7 +8769,7 @@
   "@providerChangedTitle": {
     "description": "AlertDialog title when switching AI provider"
   },
-  "providerChangedBody": "Changing the provider will clear the selected model. You'll need to select a new model.",
+  "providerChangedBody": "Changing the provider clears the selected model and switches the API key to the one saved for the new provider.",
   "@providerChangedBody": {
     "description": "AlertDialog body when changing AI provider"
   },
