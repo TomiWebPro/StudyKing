@@ -187,28 +187,27 @@ class EnqueueQuestionVariantsTool extends PrepTool {
       };
     }
 
-    final taskId = _taskManager?.createTask(
-          feature: 'question_variants',
-          modelId: 'variant_generation',
-          taskType: prepCategory.taskTypeKey,
-        ) ??
-        '';
-    if (taskId.isNotEmpty) _taskManager?.startTask(taskId);
-
     try {
-      final variantResult = await _generateVariants(question, count);
-
-      if (taskId.isNotEmpty) {
-        _taskManager?.completeTask(
-          taskId,
-          tokensUsed: estimate.total,
-        );
+      // #405: one shared completion contract - the task is failed on a
+      // failed generation and completed with the actual per-call usage on
+      // success, never with the pre-run estimate.
+      final variantResult = await runPrepTask(
+        taskManager: _taskManager,
+        feature: 'question_variants',
+        modelId: 'variant_generation',
+        body: () => _generateVariants(question, count),
+      );
+      if (variantResult.isFailure) {
+        return {
+          'success': false,
+          'error': variantResult.error ?? 'Variant generation failed',
+        };
       }
 
       final variants = variantResult.data ?? [];
 
       return {
-        'success': variantResult.isSuccess,
+        'success': true,
         'count': count,
         'variantCount': variants.length,
         'variantIds': variants.map((v) => v.id).toList(),
@@ -216,7 +215,6 @@ class EnqueueQuestionVariantsTool extends PrepTool {
       };
     } catch (e) {
       _logger.w('Question variant generation failed: $e', e);
-      if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
     } finally {
       budgetReservation?.release();

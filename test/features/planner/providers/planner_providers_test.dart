@@ -20,6 +20,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/providers/plan_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart' show notificationServiceProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
@@ -27,15 +28,18 @@ import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
   bool _throwOnLoadPlan = false;
+  bool _returnFailureOnLoadPlan = false;
   final bool _throwOnSavePlan = false;
 
   void setThrowOnLoadPlan() => _throwOnLoadPlan = true;
+  void setReturnFailureOnLoadPlan() => _returnFailureOnLoadPlan = true;
   void setPlan(PersonalLearningPlan p) => _plan = p;
 
   @override
@@ -46,6 +50,9 @@ class _FakePlanRepository extends PlanRepository {
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
     if (_throwOnLoadPlan) throw Exception('load plan error');
+    if (_returnFailureOnLoadPlan) {
+      return Result.failure('plan storage unavailable');
+    }
     return Result.success(_plan);
   }
 
@@ -274,8 +281,11 @@ class _FakeSessionRepo extends SessionRepository {
   final Map<String, Session> _sessions = {};
   bool _throwOnGetSessions = false;
   bool returnFailureOnGetAll = false;
+  String? failSaveForId;
+  final List<String> savedIds = [];
 
   void setThrowOnGetSessions() => _throwOnGetSessions = true;
+  void setFailSaveForId(String id) => failSaveForId = id;
   void addSession(Session s) => _sessions[s.id] = s;
 
   @override
@@ -283,6 +293,10 @@ class _FakeSessionRepo extends SessionRepository {
 
   @override
   Future<Result<void>> save(String key, Session session) async {
+    savedIds.add(session.id);
+    if (session.id == failSaveForId) {
+      return Result.failure('save failed for ${session.id}');
+    }
     _sessions[session.id] = session;
     return Result.success(null);
   }
@@ -512,6 +526,11 @@ class _FakeErrorPlannerService extends PlannerService {
   final bool throwOnAdjustPace;
   final bool throwOnUpdateSyllabusGoalHours;
   final String? acceptPendingActionFailure;
+  final bool dismissAllMissedFailure;
+  final bool throwOnDismissAllMissed;
+  final bool updateRoadmapFailure;
+  final bool dismissPendingActionFailure;
+  int getMissedLessonsCalls = 0;
 
   _FakeErrorPlannerService({
     required PlanRepository super.planRepo,
@@ -532,7 +551,46 @@ class _FakeErrorPlannerService extends PlannerService {
     this.throwOnAdjustPace = false,
     this.throwOnUpdateSyllabusGoalHours = false,
     this.acceptPendingActionFailure,
+    this.dismissAllMissedFailure = false,
+    this.throwOnDismissAllMissed = false,
+    this.updateRoadmapFailure = false,
+    this.dismissPendingActionFailure = false,
   });
+
+  @override
+  Future<Result<List<Session>>> getMissedLessons() {
+    getMissedLessonsCalls++;
+    return super.getMissedLessons();
+  }
+
+  @override
+  Future<Result<void>> dismissAllMissed() async {
+    if (throwOnDismissAllMissed) throw Exception('dismiss all error');
+    if (dismissAllMissedFailure) {
+      return Result.failure('dismiss all failed');
+    }
+    return super.dismissAllMissed();
+  }
+
+  @override
+  Future<Result<RoadmapModel?>> updateRoadmap({
+    required String roadmapId,
+    required String goal,
+    required int days,
+    required AppLocalizations l10n,
+    String? subjectId,
+  }) {
+    if (updateRoadmapFailure) {
+      return Future.value(Result.failure('update roadmap failed'));
+    }
+    return super.updateRoadmap(
+      roadmapId: roadmapId,
+      goal: goal,
+      days: days,
+      l10n: l10n,
+      subjectId: subjectId,
+    );
+  }
 
   @override
   Future<Result<bool>> scheduleLesson({
@@ -562,6 +620,9 @@ class _FakeErrorPlannerService extends PlannerService {
 
   @override
   Future<Result<bool>> dismissPendingAction(String actionId) async {
+    if (dismissPendingActionFailure) {
+      return Result.failure('dismiss action failed');
+    }
     if (throwOnDismissPendingAction) throw Exception('dismiss error');
     return super.dismissPendingAction(actionId);
   }
@@ -659,6 +720,10 @@ _FakeErrorPlannerService _createErrorService({
   bool throwOnAdjustPace = false,
   bool throwOnUpdateSyllabusGoalHours = false,
   String? acceptPendingActionFailure,
+  bool dismissAllMissedFailure = false,
+  bool throwOnDismissAllMissed = false,
+  bool updateRoadmapFailure = false,
+  bool dismissPendingActionFailure = false,
 }) {
   return _FakeErrorPlannerService(
     planRepo: planRepo ?? _FakePlanRepository(),
@@ -680,6 +745,10 @@ _FakeErrorPlannerService _createErrorService({
     throwOnAdjustPace: throwOnAdjustPace,
     throwOnUpdateSyllabusGoalHours: throwOnUpdateSyllabusGoalHours,
     acceptPendingActionFailure: acceptPendingActionFailure,
+    dismissAllMissedFailure: dismissAllMissedFailure,
+    throwOnDismissAllMissed: throwOnDismissAllMissed,
+    updateRoadmapFailure: updateRoadmapFailure,
+    dismissPendingActionFailure: dismissPendingActionFailure,
   );
 }
 
@@ -1116,6 +1185,44 @@ void main() {
       });
     });
 
+    group('updateRoadmap', () {
+      test('sets error when the service returns a failure Result', () async {
+        // #367: the discarded Result used to be reported as success.
+        final failingService = _createErrorService(updateRoadmapFailure: true);
+        final failingNotifier = PlannerNotifier(failingService);
+
+        await failingNotifier.updateRoadmap(
+          roadmapId: 'roadmap-1',
+          goal: 'Updated goal',
+          days: 7,
+          l10n: l10n,
+        );
+
+        expect(failingNotifier.currentState.error, l10n.failedToCreateRoadmap);
+        expect(failingNotifier.currentState.successMessage, isNull);
+      });
+
+      test('sets the success message when the update succeeds', () async {
+        roadmapRepo.addRoadmap(RoadmapModel(
+          id: 'roadmap-1',
+          studentId: 'test-student',
+          goal: 'Old goal',
+          createdAt: DateTime(2026, 1, 1),
+        ));
+
+        await notifier.updateRoadmap(
+          roadmapId: 'roadmap-1',
+          goal: 'Updated goal',
+          days: 7,
+          l10n: l10n,
+        );
+
+        expect(notifier.currentState.error, isNull);
+        expect(notifier.currentState.successMessage, l10n.roadmapUpdated);
+        expect(notifier.currentState.roadmaps.first.goal, 'Updated goal');
+      });
+    });
+
     group('toggleMilestoneCompletion', () {
       test('toggles milestone and updates roadmaps', () async {
         final l10n = AppLocalizationsEn();
@@ -1389,6 +1496,19 @@ void main() {
         expect(throwingNotifier.currentState.error, 'Failed to accept action');
       });
 
+      test('dismissPendingAction sets error on a failure Result', () async {
+        // #367: a Result.failure (not a throw) must not be swallowed.
+        final failingService = _createErrorService(
+          pendingActionRepo: pendingActionRepo,
+          dismissPendingActionFailure: true,
+        );
+        final failingNotifier = PlannerNotifier(failingService);
+
+        await failingNotifier.dismissPendingAction('action-x', l10n);
+
+        expect(failingNotifier.currentState.error, l10n.failedToDismissAction);
+      });
+
       test('dismissPendingAction sets error when service throws', () async {
         final fakeService = _createErrorService(
           planRepo: planRepo,
@@ -1527,6 +1647,26 @@ void main() {
 
         expect(notifier.currentState.plan, isNull);
       });
+
+      test('surfaces a failed read as an error, not the no-plan state',
+          () async {
+        planRepo.setReturnFailureOnLoadPlan();
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.plan, isNull);
+        expect(notifier.currentState.error, 'failedToLoadPlan');
+      });
+
+      test('plan progress throws on a failed plan read', () async {
+        planRepo.setReturnFailureOnLoadPlan();
+        final container = _createContainer(service: service);
+
+        await expectLater(
+          container.read(planProgressProvider.future),
+          throwsA(isA<PlanProgressException>()),
+        );
+      });
     });
 
     group('loadRoadmaps', () {
@@ -1639,6 +1779,94 @@ void main() {
         await notifier.loadMissedLessons();
 
         expect(notifier.currentState.missedLessonsFailed, isTrue);
+      });
+    });
+
+    group('dismissAllMissed', () {
+      Session missedSession(String id, {required Duration ago}) => Session(
+            id: id,
+            studentId: 'test-student',
+            startTime: DateTime.now().subtract(ago),
+            plannedDurationMinutes: 30,
+          );
+
+      test('success clears the list and reports the success message',
+          () async {
+        sessionRepo.addSession(
+            missedSession('missed-a', ago: const Duration(hours: 2)));
+        sessionRepo.addSession(
+            missedSession('missed-b', ago: const Duration(hours: 3)));
+        await notifier.loadMissedLessons();
+        expect(notifier.currentState.missedLessons, hasLength(2));
+
+        await notifier.dismissAllMissed(l10n);
+
+        expect(notifier.currentState.missedLessons, isEmpty);
+        expect(notifier.currentState.successMessage, l10n.missedDismissed);
+        expect(notifier.currentState.error, isNull);
+      });
+
+      test('a failure Result sets the error, no success, and reloads the list',
+          () async {
+        // #367: the service Result (not only a throw) must be honoured.
+        final failingService = _createErrorService(
+          sessionRepo: sessionRepo,
+          dismissAllMissedFailure: true,
+        );
+        final failingNotifier = PlannerNotifier(failingService);
+        sessionRepo.addSession(
+            missedSession('missed-a', ago: const Duration(hours: 2)));
+        await failingNotifier.loadMissedLessons();
+        expect(failingNotifier.currentState.missedLessons, hasLength(1));
+
+        await failingNotifier.dismissAllMissed(l10n);
+
+        expect(failingNotifier.currentState.error, l10n.failedToDismissMissed);
+        expect(failingNotifier.currentState.successMessage, isNull);
+        // The list was reloaded, not left stale.
+        expect(failingNotifier.currentState.missedLessons, hasLength(1));
+        expect(failingService.getMissedLessonsCalls, 2);
+      });
+
+      test('a thrown failure still reloads the list before the error',
+          () async {
+        final throwingService = _createErrorService(
+          sessionRepo: sessionRepo,
+          throwOnDismissAllMissed: true,
+        );
+        final throwingNotifier = PlannerNotifier(throwingService);
+        sessionRepo.addSession(
+            missedSession('missed-a', ago: const Duration(hours: 2)));
+        await throwingNotifier.loadMissedLessons();
+        expect(throwingNotifier.currentState.missedLessons, hasLength(1));
+
+        await throwingNotifier.dismissAllMissed(l10n);
+
+        expect(throwingNotifier.currentState.error, l10n.failedToDismissMissed);
+        expect(throwingNotifier.currentState.successMessage, isNull);
+        expect(throwingService.getMissedLessonsCalls, 2);
+      });
+
+      test('a partial failure keeps the persisted remainder visible',
+          () async {
+        sessionRepo.addSession(
+            missedSession('missed-a', ago: const Duration(hours: 2)));
+        sessionRepo.addSession(
+            missedSession('missed-b', ago: const Duration(hours: 3)));
+        sessionRepo.setFailSaveForId('missed-b');
+        await notifier.loadMissedLessons();
+        expect(notifier.currentState.missedLessons, hasLength(2));
+
+        await notifier.dismissAllMissed(l10n);
+
+        // Newest first: missed-a was persisted as cancelled, missed-b failed.
+        expect(sessionRepo.savedIds, ['missed-a', 'missed-b']);
+        expect(
+          notifier.currentState.missedLessons.map((s) => s.id),
+          ['missed-b'],
+        );
+        expect(notifier.currentState.error, l10n.failedToDismissMissed);
+        expect(notifier.currentState.successMessage, isNull);
       });
     });
 

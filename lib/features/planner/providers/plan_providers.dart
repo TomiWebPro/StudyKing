@@ -57,6 +57,15 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final planResult = await service.loadExistingPlan();
+  if (planResult.isFailure) {
+    // Same rule as the metrics read below (#1342): a failed plan read must
+    // not render as the healthy "no plan" zero ring (#526).
+    _logger.w(
+      'Failed to load existing plan for plan progress',
+      planResult.error,
+    );
+    throw PlanProgressException(planResult.error ?? 'Unknown error');
+  }
   final plan = planResult.data;
   if (plan == null) return const PlanProgressData();
 

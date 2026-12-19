@@ -134,6 +134,32 @@ List<String> maskedResultSuccessSites(String source) {
   return sites;
 }
 
+/// Returns the `expect(x.hashCode, x.hashCode)` tautologies in [content].
+///
+/// Comparing an expression's hashCode with itself can never fail, so it
+/// proves nothing about the property it names (equal values ⇒ equal
+/// hashCodes). Only same-receiver pairs are returned: `expect(a.hashCode,
+/// b.hashCode)` on distinct instances and matcher forms like
+/// `expect(a.hashCode, isNotNull)` are left alone. (#471)
+List<String> tautologicalHashCodeAsserts(String content) {
+  // A doc comment that quotes the anti-pattern is not a test assertion, so
+  // comments are blanked before matching (strings are kept: a real assertion
+  // can never live inside a string literal).
+  final code = content
+      .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
+      .split('\n')
+      .map((line) => line.replaceFirst(RegExp(r'//.*$'), ''))
+      .join('\n');
+  final pattern = RegExp(
+    r'expect\(\s*([\w.()]+?)\.hashCode\s*,\s*([\w.()]+?)\.hashCode\s*\)',
+  );
+  return pattern
+      .allMatches(code)
+      .where((match) => match.group(1) == match.group(2))
+      .map((match) => match.group(0)!)
+      .toList();
+}
+
 void main() {
   group('Architectural constraints', () {
     final projectRoot = Directory.current.path.replaceAll(r'\', '/');
@@ -528,6 +554,90 @@ void main() {
       });
     });
 
+    group('Planner save Result discards (#517)', () {
+      // Regression gate for the failure-as-success class: a `savePlan` /
+      // `saveRoadmap` Result awaited without being captured can never be
+      // checked, so a failed write is reported as success. Baseline was 4
+      // bare sites when #517 was filed; the fix took it to 0 and this guard
+      // keeps it there.
+      final saveCallPattern =
+          RegExp(r'await\s+[\w.]*\.(savePlan|saveRoadmap)\s*\(');
+
+      /// Returns the bare (uncaptured) save calls in [content], one
+      /// `line N: text` entry per hit. A call counts as captured when the
+      /// same line assigns it (`= await ...`), or when the previous
+      /// non-blank line ends with `=` (multi-line assignment).
+      List<String> uncheckedSaveCalls(String content) {
+        final lines = content.split('\n');
+        final violations = <String>[];
+        var inBlockComment = false;
+        for (var i = 0; i < lines.length; i++) {
+          final line = lines[i];
+          final trimmed = line.trim();
+          if (inBlockComment) {
+            if (trimmed.contains('*/')) inBlockComment = false;
+            continue;
+          }
+          if (trimmed.startsWith('/*')) {
+            if (!trimmed.substring(2).contains('*/')) inBlockComment = true;
+            continue;
+          }
+          if (trimmed.startsWith('//')) continue;
+          for (final match in saveCallPattern.allMatches(line)) {
+            final before = line.substring(0, match.start);
+            if (before.contains('=')) continue; // captured on this line
+            var j = i - 1;
+            while (j >= 0 && lines[j].trim().isEmpty) {
+              j--;
+            }
+            if (j >= 0 && lines[j].trimRight().endsWith('=')) continue;
+            violations.add('line ${i + 1}: $trimmed');
+          }
+        }
+        return violations;
+      }
+
+      test('no bare savePlan/saveRoadmap Result discards in planner services',
+          () {
+        final plannerServiceFiles = Directory('$libDir/features/planner/services')
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+        expect(plannerServiceFiles, isNotEmpty);
+
+        final violations = <String>[
+          for (final file in plannerServiceFiles)
+            ...uncheckedSaveCalls(file.readAsStringSync()).map((v) =>
+                '${file.path.replaceAll(r'\', '/').substring(projectRoot.length + 1)}: $v'),
+        ];
+
+        expect(
+          violations,
+          isEmpty,
+          reason: 'A savePlan/saveRoadmap Result must be captured and checked '
+              '(#517): a failed write must never be reported as success.',
+        );
+      });
+
+      test('seeded bare saves are detected (positive control)', () {
+        const seeded = '''
+Future<void> f() async {
+  await _planRepository.savePlan(plan);
+  final saveResult = await _planRepository.savePlan(plan);
+  final multi =
+      await roadmapRepo.saveRoadmap(roadmap);
+  await roadmapRepo.saveRoadmap(roadmap);
+}
+''';
+        final hits = uncheckedSaveCalls(seeded);
+        expect(hits, hasLength(2));
+        expect(hits[0], contains('savePlan'));
+        expect(hits[1], contains('saveRoadmap'));
+      });
+    });
+
     group('Service/Repository throw statements', () {
       // Baseline allowlist: pre-existing, intentional `throw`/`rethrow`/
       // `Future.error` sites. The value is the exact number of sites (as
@@ -657,6 +767,53 @@ void main() {
       });
     });
 
+    group('Tautological hashCode assertions (#471)', () {
+      test('no test asserts an expression hashCode against itself', () {
+        final testDir = Directory('$projectRoot/test');
+        final scannedFiles = <String>[];
+        final violations = <String>[];
+        for (final entity in testDir.listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('_test.dart')) continue;
+          final relative =
+              entity.path.replaceAll(r'\', '/').substring(projectRoot.length + 1);
+          scannedFiles.add(relative);
+          for (final match
+              in tautologicalHashCodeAsserts(entity.readAsStringSync())) {
+            violations.add('$relative: $match');
+          }
+        }
+        if (scannedFiles.isEmpty) {
+          fail('No *_test.dart files found under ${testDir.path}; '
+              'the hashCode guard would be vacuous');
+        }
+        if (violations.isNotEmpty) {
+          fail('Tautological hashCode assertions (${violations.length}):\n'
+              '${violations.join('\n')}');
+        }
+      });
+
+      test('seeded tautology fixture fails detection', () {
+        // Split literals keep this fixture from tripping the file scan above.
+        final seeded = 'expect(' 'widget.hashCode, ' 'widget.hashCode);';
+        expect(tautologicalHashCodeAsserts(seeded), hasLength(1));
+      });
+
+      test('meaningful hashCode assertions are not flagged', () {
+        expect(
+          tautologicalHashCodeAsserts('expect(a.hashCode, b.hashCode);'),
+          isEmpty,
+        );
+        expect(
+          tautologicalHashCodeAsserts('expect(a.hashCode, isNotNull);'),
+          isEmpty,
+        );
+        expect(
+          tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);'),
+          isEmpty,
+        );
+      });
+    });
+
     group('Log identifier/path leaks (#208)', () {
       // debugPrint still prints outside debug builds, so interpolating a
       // student id or a storage path into a log message persists identifiers
@@ -742,8 +899,20 @@ void main() {
       // planner_service.dart (all post-isFailure-guard successes: the daily
       // cap status, the six reads #526 fixed, and the roadmap/pending-action
       // reads owned elsewhere). Lower the number when a file is cleaned up;
-      // never raise it.
-      const libBaseline = 49;
+      // never raise it for an unguarded site.
+      //
+      // Raised to the measured post-merge count (53) on the merge with
+      // master 3f7cb341 for four guarded sites master added since
+      // 58df550c, each sitting directly after an `isFailure` return in the
+      // same function: llm_agent_providers.dart `Result.success(result.data
+      // ?? '')` (getForService is Result<String?>; null means no stored
+      // key), llm_answer_evaluator.dart `_fromLlm(result.data!)`,
+      // conversation_intent_resolver.dart (decoded.data! after a
+      // decoded.isFailure return) and refresh_mastery_tool.dart
+      // (weakResult/atRiskResult.data after both isFailure returns). They
+      // are false positives of the text rule (which cannot see the guard -
+      // a limit documented above), not masked failures.
+      const libBaseline = 53;
 
       test('no new Result.success(... .data) masked failures', () {
         final violations = <String>[];

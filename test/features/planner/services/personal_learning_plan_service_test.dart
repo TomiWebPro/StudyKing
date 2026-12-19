@@ -529,14 +529,20 @@ void main() {
     late PersonalLearningPlanService service;
     late FakeMasteryGraphRepository mockRepo;
     late FakeTopicRepository mockTopicRepo;
+    late _FakePlanRepository genPlanRepo;
 
     setUp(() {
       mockRepo = FakeMasteryGraphRepository();
       mockTopicRepo = FakeTopicRepository();
+      // Generation now propagates a failed plan save (#517), so the
+      // generation tests must not fall through to the real Hive-backed
+      // PlanRepository (its box is not open here).
+      genPlanRepo = _FakePlanRepository();
       service = PersonalLearningPlanService(
         masteryService: FakeMasteryGraphService(mockRepo),
         repository: mockRepo,
         topicRepository: mockTopicRepo,
+        planRepository: genPlanRepo,
         config: PlanGenerationConfig(planDurationDays: 3),
         l10n: AppLocalizationsEn(),
       );
@@ -563,6 +569,7 @@ void main() {
         final serviceWithConfig = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: customConfig,
           l10n: AppLocalizationsEn(),
@@ -590,6 +597,7 @@ void main() {
         final dstService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
@@ -715,6 +723,7 @@ void main() {
         final serviceWithoutL10n = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
         );
@@ -737,6 +746,7 @@ void main() {
         final serviceWithoutL10n = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 1),
         );
@@ -763,6 +773,7 @@ void main() {
         final serviceWithRest = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: configWithRest,
           l10n: AppLocalizationsEn(),
@@ -780,6 +791,7 @@ void main() {
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           l10n: AppLocalizationsEn(),
         );
@@ -795,6 +807,7 @@ void main() {
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
@@ -853,6 +866,7 @@ void main() {
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
@@ -879,6 +893,7 @@ void main() {
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
@@ -917,6 +932,7 @@ void main() {
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 7),
           l10n: AppLocalizationsEn(),
@@ -959,6 +975,7 @@ void main() {
         final serviceWithAdvisor = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
@@ -985,6 +1002,7 @@ void main() {
         final longService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 30),
           l10n: AppLocalizationsEn(),
@@ -1039,6 +1057,7 @@ void main() {
         final largeService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 365),
           l10n: AppLocalizationsEn(),
@@ -1065,6 +1084,7 @@ void main() {
         final scopedService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           subjectRepository: FakeSubjectRepository([
             Subject(id: 'chem-1', name: 'Chemistry', topicIds: ['chem-topic-1']),
@@ -2321,6 +2341,37 @@ void main() {
 
           expect(result.isFailure, isTrue);
           expect(result.error, 'roadmap save failed');
+        });
+      });
+
+      group('plan generation save failures', () {
+        test('generatePlan returns failure when the generated plan save fails',
+            () async {
+          // Issue #517: the save Result was discarded, so a plan that was
+          // never persisted was reported as successfully generated.
+          planRepo.failOnSave = true;
+
+          final result = await svc.generatePlan('student1');
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan save failed');
+          expect(planRepo.storedPlan, isNull);
+        });
+
+        test(
+            'generatePlan returns failure when the empty-mastery plan save '
+            'fails', () async {
+          // Issue #517/#546: the empty-mastery fallback had the same
+          // discard-and-report-success shape.
+          masteryRepo.injectedMasteryStates = [];
+          planRepo.failOnSave = true;
+
+          final result =
+              await svc.generatePlan('student1', courseName: 'IB Physics');
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan save failed');
+          expect(planRepo.storedPlan, isNull);
         });
       });
 

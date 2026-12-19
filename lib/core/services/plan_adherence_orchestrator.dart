@@ -474,10 +474,15 @@ class PlanAdherenceOrchestrator {
       }
       final avgResult = await _adherenceRepository.getAverageAdherence(studentId);
       if (avgResult.isFailure) {
-        _logger.w('_calculateAdjustmentFactor failed to read average '
-            'adherence', avgResult.error);
-        return Result.failure(
-            avgResult.error ?? 'Failed to read average adherence');
+        // Unknown adherence must not move targets: a failed read is not a
+        // zero score (#521). Keep the plan unchanged (factor 1.0) instead
+        // of collapsing to the 0.7 low-adherence floor.
+        _logger.w(
+          '_calculateAdjustmentFactor failed to read average adherence; '
+          'keeping plan targets unchanged',
+          avgResult.error,
+        );
+        return Result.success(1.0);
       }
       final avg = avgResult.data ?? 0.0;
       if (avg <= 0.0) return Result.success(0.7);

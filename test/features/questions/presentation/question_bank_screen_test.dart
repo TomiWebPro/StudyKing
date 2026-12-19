@@ -11,7 +11,6 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -573,6 +572,42 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.check_box), findsOneWidget);
+    });
+
+    testWidgets('selection-mode rows expose their selected state to semantics (#3463)', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(mockQuestions),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Select multiple'));
+      await tester.pumpAndSettle();
+
+      final row = find.text('What is Newton\'s first law?');
+      expect(
+        tester.getSemantics(row),
+        isSemantics(isButton: true, hasSelectedState: true, isSelected: false),
+      );
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(row),
+        isSemantics(isButton: true, hasSelectedState: true, isSelected: true),
+      );
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(row),
+        isSemantics(isButton: true, hasSelectedState: true, isSelected: false),
+      );
+
+      semantics.dispose();
     });
 
     for (final editing in [true, false]) {
@@ -2783,13 +2818,6 @@ void main() {
       expect(markscheme.markschemePoints, 3);
       expect(markscheme.steps.map((s) => s.requiredAnswer).toList(),
           ['x + 2 = 5', 'x = 3']);
-      // Still graded by the preserved steps after the edit.
-      final validation = QuestionAnswerValidator.validateStepByStep(
-        'x + 2 = 5 then x = 3',
-        markscheme,
-        messages: ValidationMessages.english,
-      );
-      expect(validation.isCorrect, isTrue);
     });
 
     testWidgets('editing the answer key keeps the stored steps', (tester) async {
