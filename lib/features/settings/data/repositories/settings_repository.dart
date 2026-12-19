@@ -158,22 +158,23 @@ class SettingsRepository {
       ? (Map<String,dynamic>.from(map)..removeWhere((key,_)=>_isSecretKey(key)&&reads[key]?.isSuccess==true)) : null;
     final removableNames=names.where((name)=>reads[name]?.isSuccess==true && values[name]==box.get(name)).toList();
     final target=BoxAtomicTarget(box);
-    final failure=await runAtomicBoxBatch([
+    final cleanup = <AtomicBoxStep>[
       if(stored is SettingsBox)
         AtomicBoxStep(HiveBoxNames.settings,target,()=>box.put(_settingsKey,stored.toJson())),
       if(sanitizedMap!=null)
         AtomicBoxStep(HiveBoxNames.settings,target,()=>box.put(_settingsKey,sanitizedMap)),
       if(removableNames.isNotEmpty)
         AtomicBoxStep(HiveBoxNames.settings,target,()=>box.deleteAll(removableNames)),
-    ]);
+    ];
+    final failure = await runAtomicBoxBatch(cleanup);
     if(failure!=null){
       // The rollback restored the pre-state, which may still hold plaintext
-      // secrets. The secure write succeeded, so retry the removal; a second
-      // failure is logged without masking the original one.
-      try {
-        if(removableNames.isNotEmpty) await box.deleteAll(removableNames);
-      } catch (e, stackTrace) {
-        _logger.w('Could not remove plaintext credentials after a failed migration batch', e, stackTrace);
+      // secrets (embedded in the record and/or top-level). The secure write
+      // succeeded, so retry the whole cleanup together; a second failure is
+      // logged without masking the original one.
+      final retry = await runAtomicBoxBatch(cleanup);
+      if (retry != null) {
+        _logger.w('Could not remove plaintext credentials after a failed migration batch', retry.error);
       }
       _logger.w('Failed to migrate credentials atomically', failure.error);
       return Result.failure(failure.message);
