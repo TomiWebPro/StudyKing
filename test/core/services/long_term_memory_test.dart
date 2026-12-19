@@ -572,6 +572,27 @@ void main() {
       await Future.wait([first, second]);
       expect(secondDone, isTrue);
     });
+
+    test('a failed pending-action init does not mark the memory initialized',
+        () async {
+      final flakyPending = _FlakyInitPendingActionRepository();
+      final ltm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: flakyPending,
+      );
+
+      await ltm.init();
+      expect(flakyPending.initCalls, 1);
+
+      // The failed attempt must not latch: the retry reaches the repository.
+      await ltm.init();
+      expect(flakyPending.initCalls, 2,
+          reason: 'a failed pending-action init must stay retryable');
+
+      // Once the retry succeeded, later calls are no-ops.
+      await ltm.init();
+      expect(flakyPending.initCalls, 2);
+    });
   });
 
   group('LongTermMemory - generateAndStoreSummary init guard', () {
@@ -735,5 +756,20 @@ class _FailingClearPendingActionRepository extends PendingActionRepository {
   @override
   Future<Result<void>> clearAll(String studentId) async {
     return Result.failure('clear failed');
+  }
+}
+
+class _FlakyInitPendingActionRepository extends PendingActionRepository {
+  int initCalls = 0;
+  bool failNextInit = true;
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    if (failNextInit) {
+      failNextInit = false;
+      return Result.failure('pending action box failed to open');
+    }
+    return Result.success(null);
   }
 }
