@@ -6,6 +6,7 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -89,6 +90,7 @@ Widget _buildApp({
   required _FakeMeter meter,
   required _FakeTaskManager manager,
   PrepBudget? budget,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   return ProviderScope(
     overrides: [
@@ -105,9 +107,23 @@ Widget _buildApp({
       locale: const Locale('en'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+        child: child!,
+      ),
       home: const LlmTaskManagerScreen(),
     ),
   );
+}
+
+/// Sets a 375dp phone view for the caller and restores it afterwards.
+void _usePhoneView(WidgetTester tester) {
+  tester.view.devicePixelRatio = 1.0;
+  tester.view.physicalSize = const Size(375, 2000);
+  addTearDown(() {
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
 }
 
 void main() {
@@ -180,6 +196,61 @@ void main() {
       expect(find.textContaining('80%'), findsOneWidget);
       expect(find.textContaining('20%'), findsOneWidget);
       expect(find.text('Token allocation'), findsOneWidget);
+    });
+
+    // #3458: the allocation header Row had no flexible child, so the title
+    // plus the dominance badge overflowed at 2.0x text on a 375dp phone.
+    testWidgets('allocation header stays inside the card at 2.0x on 375dp',
+        (tester) async {
+      _usePhoneView(tester);
+      final manager = _FakeTaskManager();
+      manager.addCompleted(feature: 'tutor', tokensUsed: 2500);
+      final meter = _FakeMeter(
+        const {'pdf_ingestion': 7500, 'teaching': 2500},
+      );
+
+      await tester.pumpWidget(_buildApp(
+        meter: meter,
+        manager: manager,
+        textScaler: const TextScaler.linear(2.0),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Prep dominates'), findsOneWidget);
+
+      final context = tester.element(find.text('Token allocation'));
+      final padding = ResponsiveUtils.cardPadding(context);
+      final card = tester.getRect(find
+          .ancestor(
+            of: find.text('Token allocation'),
+            matching: find.byType(Container),
+          )
+          .first);
+      final badge = tester.getRect(find.text('Prep dominates'));
+      expect(badge.right, lessThanOrEqualTo(card.right - padding.right + 0.5));
+      expect(badge.left, greaterThanOrEqualTo(card.left + padding.left - 0.5));
+    });
+
+    // #3458: same header pattern in the prep-budget bar header with the
+    // disabled (pause icon) variant.
+    testWidgets('prep-budget header with pause icon fits at 2.0x on 375dp',
+        (tester) async {
+      _usePhoneView(tester);
+      final manager = _FakeTaskManager();
+      manager.addCompleted(feature: 'tutor', tokensUsed: 2500);
+      final meter = _FakeMeter(const {'pdf_ingestion': 7500});
+
+      await tester.pumpWidget(_buildApp(
+        meter: meter,
+        manager: manager,
+        budget: PrepBudget.defaults.copyWith(enabled: false),
+        textScaler: const TextScaler.linear(2.0),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byIcon(Icons.pause), findsOneWidget);
     });
   });
 }
