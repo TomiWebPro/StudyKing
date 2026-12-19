@@ -66,6 +66,12 @@ void main() {
   });
 
   group('app providers', () {
+    test('shellTabProvider defaults to home', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      expect(container.read(shellTabProvider), equals(ShellTab.home));
+    });
+
     test('themeModeProvider defaults to light', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());

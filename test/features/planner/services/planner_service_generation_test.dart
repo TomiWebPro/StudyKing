@@ -218,6 +218,21 @@ void main() {
   });
 
   group('createRoadmap', () {
+    test('returns failure when the roadmap save fails', () async {
+      // Issue #517: a failed write was reported as a created roadmap.
+      roadmapRepo.failOnSave = true;
+
+      final result = await service.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 14,
+        l10n: l10n,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'save roadmap failure');
+      expect(result.data, isNull);
+    });
+
     test('creates roadmap with milestones', () async {
       final roadmap = await service.createRoadmap(
         goal: 'Learn IB Physics',
@@ -410,6 +425,28 @@ void main() {
       );
 
       expect(reverted.data!.milestones.firstWhere((m) => m.id == firstId).isCompleted, false);
+    });
+
+    test('returns failure when the milestone save fails', () async {
+      // Issue #517: a failed write was reported as a completed toggle.
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn Physics',
+        days: 7,
+        l10n: l10n,
+      );
+      expect(roadmap.data, isNotNull);
+      final milestoneId = roadmap.data!.milestones.first.id;
+      roadmapRepo.failOnSave = true;
+
+      final result = await service.toggleMilestoneCompletion(
+        roadmapId: roadmap.data!.id,
+        milestoneId: milestoneId,
+        isCompleted: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'save roadmap failure');
+      expect(result.data, isNull);
     });
 
     test('returns null when roadmap does not exist', () async {
