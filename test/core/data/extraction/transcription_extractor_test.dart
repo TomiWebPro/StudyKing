@@ -1140,6 +1140,46 @@ void main() {
     });
 
     group('transcribeAudio with ASR engine', () {
+      test('empty sourceUrl does not shadow file:// content (#1082)', () async {
+        final dir = Directory.systemTemp.createTempSync('asr_empty_url_test_');
+        try {
+          final file = File('${dir.path}/test.mp3');
+          await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+          var asrCalls = 0;
+          final extractor = TranscriptionExtractor(
+            modelId: 'test-model',
+            localeName: 'en',
+            asrEngine: _FakeAsrEngine(
+              isAvailable: true,
+              onTranscribeFile: (_) async {
+                asrCalls++;
+                return const TranscriptionResult(
+                  text: 'asr transcribed text',
+                  extractionMethod: 'whisper_api',
+                );
+              },
+            ),
+          );
+          addTearDown(extractor.dispose);
+
+          final emptyResult = await extractor.transcribeAudio(
+            rawContent: 'file://${file.path}',
+            sourceUrl: '',
+          );
+          final nullResult = await extractor.transcribeAudio(
+            rawContent: 'file://${file.path}',
+            sourceUrl: null,
+          );
+
+          expect(emptyResult.text, 'asr transcribed text');
+          expect(nullResult.text, 'asr transcribed text');
+          expect(asrCalls, 2);
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+
       test('uses ASR engine when available for file transcription', () async {
         final dir = Directory.systemTemp.createTempSync('asr_audio_test_');
         try {

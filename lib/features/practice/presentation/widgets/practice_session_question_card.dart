@@ -43,6 +43,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
     return _FreeTextAnswer(
       currentAnswer: currentAnswer,
       onAnswerSelected: onAnswerSelected,
+      isSubmitted: isSubmitted,
       minLines: 3,
       maxLines: 5,
     );
@@ -52,6 +53,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
     return _FreeTextAnswer(
       currentAnswer: currentAnswer,
       onAnswerSelected: onAnswerSelected,
+      isSubmitted: isSubmitted,
       minLines: 3,
       maxLines: 8,
       isEssay: true,
@@ -273,6 +275,7 @@ class _FreeTextAnswer extends StatefulWidget {
   final int minLines;
   final int maxLines;
   final bool isEssay;
+  final bool isSubmitted;
 
   const _FreeTextAnswer({
     required this.currentAnswer,
@@ -280,6 +283,7 @@ class _FreeTextAnswer extends StatefulWidget {
     required this.minLines,
     required this.maxLines,
     this.isEssay = false,
+    this.isSubmitted = false,
   });
 
   @override
@@ -334,6 +338,10 @@ class _FreeTextAnswerState extends State<_FreeTextAnswer> {
       label: widget.isEssay ? '${l10n.yourAnswer}, $charCount' : l10n.yourAnswer,
       child: TextField(
         controller: _controller,
+        // Freeze the field once the answer is graded: edits would change the
+        // visible answer while the graded/reviewed answer stays the submitted
+        // one (#1362).
+        enabled: !widget.isSubmitted,
         decoration: InputDecoration(
           labelText: widget.isEssay
               ? l10n.yourAnswerCharacters(charCount)

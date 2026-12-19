@@ -1428,6 +1428,8 @@ class PlannerService {
       // Persist as cancelled, not completed (#2288): completed sessions
       // are credited in today's stats/history, so a cancelled lesson
       // must record completed:false with SessionStatus.cancelled.
+      // The canonical streak rule (#351) excludes cancelled sessions
+      // by status, so it does not rely on the legacy `completed` flag.
       final cancelled = result.data!.copyWith(
         completed: false,
         status: SessionStatus.cancelled,
@@ -1650,7 +1652,8 @@ class PlannerService {
           continue;
         }
         // Dismissed lessons did not happen (#2288): persist cancelled
-        // with completed:false, never completed:true.
+        // with completed:false, never completed:true. The canonical
+        // streak rule (#351) excludes cancelled sessions by status.
         final dismissed = session.copyWith(
           completed: false,
           status: SessionStatus.cancelled,

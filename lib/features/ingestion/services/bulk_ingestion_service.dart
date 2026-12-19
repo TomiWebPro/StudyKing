@@ -326,6 +326,7 @@ class BulkIngestionService extends ChangeNotifier {
     // reach disk instead of living only in memory (issue #1899).
     _persistJobs();
     _registerTaskReconstructor();
+    _registerTaskCancellationHandler();
   }
 
   void _loadJobsFromBox() {
@@ -427,6 +428,29 @@ class BulkIngestionService extends ChangeNotifier {
       if (!job.isPending) return null;
       final jobToProcess = job;
       return () => IdleTask.runPrep(() => _processJob(jobToProcess));
+    });
+  }
+
+  /// Registers a cancellation handler that mirrors a portal cancel of a
+  /// queued ingestion task onto its durable [BulkIngestionJob] (issue #577).
+  ///
+  /// [IdleExecutor.cancelQueuedTask] only removes the task from the queue, so
+  /// without this bridge the job stayed `pending` forever: the upload screen
+  /// kept showing it as queued while nothing would ever run it again.
+  /// [cancelJob] is idempotent (it early-returns for cancelled/completed
+  /// jobs), so a future path that also removes the task cannot double-cancel.
+  void _registerTaskCancellationHandler() {
+    _idleExecutor.addTaskCancellationHandler((task) {
+      if (task.feature != PrepCategory.pdfIngestion.taskTypeKey) return;
+      final jobId = task.jobId;
+      if (jobId == null || _disposed) return;
+      final result = cancelJob(jobId);
+      if (result.isFailure) {
+        _logger.w(
+          'Could not cancel ingestion job $jobId after its queued task '
+          'was cancelled: ${result.error}',
+        );
+      }
     });
   }
 

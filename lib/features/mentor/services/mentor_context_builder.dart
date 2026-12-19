@@ -177,9 +177,6 @@ class MentorContextBuilder {
         statsResult.error,
       );
     }
-    final stats = statsResult.data ?? const <String, dynamic>{};
-    final accuracy = _numStat(stats, 'accuracy');
-    final totalStudyTimeHours = _numStat(stats, 'totalStudyTimeHours');
     final weakTopics = (await _loadWeakTopics()).data ?? [];
     final planResult = await _loadPlan();
     if (planResult.isFailure) {
@@ -193,7 +190,10 @@ class MentorContextBuilder {
     final adherenceDeviation = (await _loadAdherence()).data;
     final todayMinutes = await _getTodayStudyMinutes();
     final dailyCap = SettingsService.getDailyCapMinutes();
-    final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
+    // Null means the streak read failed: skip the streak lines rather
+    // than telling the LLM the student has a 0-day streak
+    // (architect-marker: failure-as-empty).
+    final consecutiveDays = (await _getConsecutiveStudyDays()).data;
     final daysSinceLastActivity = _studentIdService.getDaysSinceLastActivity();
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final bullet = l10n.mentorBulletPoint;
@@ -210,15 +210,36 @@ class MentorContextBuilder {
 
     final buffer = StringBuffer();
     buffer.writeln(l10n.mentorContextHeader);
-    buffer.writeln('$bullet${l10n.mentorContextTotalAttempts(_intStat(stats, 'totalAttempts') ?? 0)}');
-    buffer.writeln('$bullet${l10n.mentorContextCorrectAttempts(_intStat(stats, 'correctAttempts') ?? 0)}');
-    if (accuracy != null) {
-      buffer.writeln('$bullet${l10n.mentorContextAccuracy(formatDecimal(accuracy.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
-    }
-    buffer.writeln('$bullet${l10n.mentorContextTopicsStudied(_intStat(stats, 'topicsStudied') ?? 0)}');
-    buffer.writeln('$bullet${l10n.mentorContextWeeklyActivity(_intStat(stats, 'weeklyActivity') ?? 0)}');
-    if (totalStudyTimeHours != null) {
-      buffer.writeln('$bullet${l10n.mentorContextTotalStudyTime(formatDecimal(totalStudyTimeHours.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+    // Render stats lines only when the read succeeded: a failed read means
+    // "unknown", and zero defaults would reach the mentor LLM as facts
+    // ("0 attempts", "0% accuracy"). Within a successful read each line is
+    // still omitted when its key is missing or unparseable (#370).
+    if (statsResult.isSuccess) {
+      final stats = statsResult.data ?? const <String, dynamic>{};
+      final totalAttempts = _intStat(stats, 'totalAttempts');
+      if (totalAttempts != null) {
+        buffer.writeln('$bullet${l10n.mentorContextTotalAttempts(totalAttempts)}');
+      }
+      final correctAttempts = _intStat(stats, 'correctAttempts');
+      if (correctAttempts != null) {
+        buffer.writeln('$bullet${l10n.mentorContextCorrectAttempts(correctAttempts)}');
+      }
+      final accuracy = _numStat(stats, 'accuracy');
+      if (accuracy != null) {
+        buffer.writeln('$bullet${l10n.mentorContextAccuracy(formatDecimal(accuracy.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+      }
+      final topicsStudied = _intStat(stats, 'topicsStudied');
+      if (topicsStudied != null) {
+        buffer.writeln('$bullet${l10n.mentorContextTopicsStudied(topicsStudied)}');
+      }
+      final weeklyActivity = _intStat(stats, 'weeklyActivity');
+      if (weeklyActivity != null) {
+        buffer.writeln('$bullet${l10n.mentorContextWeeklyActivity(weeklyActivity)}');
+      }
+      final totalStudyTimeHours = _numStat(stats, 'totalStudyTimeHours');
+      if (totalStudyTimeHours != null) {
+        buffer.writeln('$bullet${l10n.mentorContextTotalStudyTime(formatDecimal(totalStudyTimeHours.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+      }
     }
 
     if (sources != null) {
@@ -485,15 +506,17 @@ class MentorContextBuilder {
       buffer.writeln('$bullet${_buildProviderStatusLine()}');
     }
 
-    if (consecutiveDays >= 1 && todayMinutes == 0) {
-      // Streak at risk: student has a streak but hasn't studied today.
-      // Inject the at-risk directive so the LLM can proactively nudge
-      // (Vision Next-Term §3.1 scenario audit: streak-risk context injection).
-      buffer.writeln('$bullet${l10n.mentorContextStreakAtRisk(consecutiveDays)}');
-    } else if (consecutiveDays >= 7) {
-      buffer.writeln('$bullet${l10n.mentorContextStreak(consecutiveDays)}');
-    } else if (consecutiveDays >= 3) {
-      buffer.writeln('$bullet${l10n.mentorContextStreakGood(consecutiveDays)}');
+    if (consecutiveDays != null) {
+      if (consecutiveDays >= 1 && todayMinutes == 0) {
+        // Streak at risk: student has a streak but hasn't studied today.
+        // Inject the at-risk directive so the LLM can proactively nudge
+        // (Vision Next-Term §3.1 scenario audit: streak-risk context injection).
+        buffer.writeln('$bullet${l10n.mentorContextStreakAtRisk(consecutiveDays)}');
+      } else if (consecutiveDays >= 7) {
+        buffer.writeln('$bullet${l10n.mentorContextStreak(consecutiveDays)}');
+      } else if (consecutiveDays >= 3) {
+        buffer.writeln('$bullet${l10n.mentorContextStreakGood(consecutiveDays)}');
+      }
     }
 
     // Vision Next-Term §3.1 (scenario_overworked_student.md context audit):

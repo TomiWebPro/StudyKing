@@ -1160,6 +1160,66 @@ void main() {
     );
 
     testWidgets(
+      'a tab Navigator survives a switch away past the fade and back (#2011)',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+
+        // Push a route onto the dashboard tab's own Navigator and keep the
+        // state instance to prove it is the same one after the switch.
+        final dashboardNavigator =
+            Navigator.of(tester.element(find.byType(DashboardScreen)));
+        dashboardNavigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) =>
+                const Scaffold(body: Center(child: Text('rapid-switch-route'))),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+
+        final practiceTab = find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Practice'),
+        );
+        final homeTab = find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Home'),
+        );
+
+        // Switch away, wait out the old 200 ms fade, then switch back.
+        // With the pre-#2635 AnimatedSwitcher the outgoing tab stayed
+        // mounted during the fade and was disposed when it finished, so
+        // switching back after the fade remounted the tab at its root and
+        // lost the Navigator (and the route pushed in it). Switching back
+        // inside the fade still passes on the old mechanism, so the 300 ms
+        // pump is what makes this test discriminate.
+        await tester.tap(practiceTab);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(homeTab);
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+
+        await pumpAndSettleSafe(tester);
+
+        // The tab's Navigator was never unmounted or rebuilt, and the route
+        // pushed in it is still on the stack.
+        expect(dashboardNavigator.mounted, isTrue);
+        expect(dashboardNavigator.canPop(), isTrue);
+        expect(find.text('rapid-switch-route'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'fixedStudentId is used instead of the student id service (#2647)',
       (tester) async {
         final studentIdService = _StubStudentIdService();
