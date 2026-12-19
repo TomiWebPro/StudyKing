@@ -121,6 +121,7 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
     score: 0.0,
     feedback: 'Does not match',
   );
+  bool failGraph = false;
   int graphCalls = 0;
   int audioCalls = 0;
   String? lastAudio;
@@ -131,6 +132,7 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
     Markscheme? markscheme,
   ) async {
     graphCalls++;
+    if (failGraph) return Result.failure('evaluator unavailable');
     return Result.success(nextResult);
   }
 
@@ -177,7 +179,11 @@ class _CapturingMasteryRecorder extends MasteryRecorder {
   }
 }
 
-Question _richQuestion(String id, QuestionType type) {
+Question _richQuestion(
+  String id,
+  QuestionType type, {
+  bool withMarkscheme = true,
+}) {
   final now = DateTime(2024, 1, 1);
   return Question(
     id: id,
@@ -185,7 +191,8 @@ Question _richQuestion(String id, QuestionType type) {
     type: type,
     subjectId: 'sub1',
     topicId: 't1',
-    markscheme: Markscheme(questionId: id, correctAnswer: 'expected'),
+    markscheme:
+        withMarkscheme ? Markscheme(questionId: id, correctAnswer: 'expected') : null,
     options: [],
     createdAt: now,
     updatedAt: now,
@@ -313,6 +320,91 @@ void main() {
         find.byType(PracticeFeedbackWidget),
       );
       expect(feedback.isCorrect, isFalse);
+    });
+
+    testWidgets('an evaluator failure is graded incorrect, never correct',
+        (tester) async {
+      final evaluator = _FakeEvaluator()..failGraph = true;
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildApp(
+        question: _richQuestion('q-graph', QuestionType.graphDrawing),
+        evaluator: evaluator,
+        recorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+
+      tester
+          .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
+          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+      await tester.pump();
+      await _submit(tester);
+
+      expect(evaluator.graphCalls, 1);
+      expect(recorder.callCount, 1);
+      expect(recorder.lastIsCorrect, isFalse);
+      final feedback = tester.widget<PracticeFeedbackWidget>(
+        find.byType(PracticeFeedbackWidget),
+      );
+      expect(feedback.isCorrect, isFalse);
+    });
+
+    testWidgets('a manual-review verdict is never graded correct',
+        (tester) async {
+      final evaluator = _FakeEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: false,
+          score: 0.5,
+          feedback: 'Needs a teacher',
+          needsManualReview: true,
+        );
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildApp(
+        question: _richQuestion('q-graph', QuestionType.graphDrawing),
+        evaluator: evaluator,
+        recorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+
+      tester
+          .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
+          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+      await tester.pump();
+      await _submit(tester);
+
+      expect(evaluator.graphCalls, 1);
+      expect(recorder.callCount, 1);
+      expect(recorder.lastIsCorrect, isFalse);
+    });
+
+    testWidgets('a rich answer without a markscheme fails closed',
+        (tester) async {
+      final evaluator = _FakeEvaluator();
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildApp(
+        question: _richQuestion(
+          'q-graph',
+          QuestionType.graphDrawing,
+          withMarkscheme: false,
+        ),
+        evaluator: evaluator,
+        recorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+
+      tester
+          .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
+          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+      await tester.pump();
+      await _submit(tester);
+
+      // Nothing to grade against: no evaluator call, never auto-correct and
+      // no attempt recorded without an answer key.
+      expect(evaluator.graphCalls, 0);
+      expect(recorder.callCount, 0);
+      expect(recorder.lastIsCorrect, isNull);
     });
 
     testWidgets('audio is judged by the evaluator, not by its file path',

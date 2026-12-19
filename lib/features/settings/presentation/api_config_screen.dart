@@ -17,6 +17,8 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
     show jevApiKeyProvider, backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
+import 'package:studyking/core/providers/llm_agent_providers.dart'
+    show providerSwitchControllerProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -62,12 +64,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   List<AiModel> _availableModels = const [];
   bool _isLoadingModels = false;
   String? _modelLoadError;
-
-  static final _knownDefaultUrls = [
-    ApiConfig.openRouterBaseUrlString,
-    ApiConfig.ollamaDefaultUrl,
-    ApiConfig.openAIDefaultUrl,
-  ];
 
   static String _providerLabel(LlmProvider provider) {
     switch (provider) {
@@ -288,10 +284,34 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
 
-      // The repository's updateSettings already persisted the primary and
-      // backup keys to secure storage; only the Jev classifier key is outside
-      // it, so it is saved here.
+      // updateSettings persisted the primary and backup keys to secure
+      // storage (Hive record + default service), but the per-provider
+      // service-scoped keys are written by the switch controller, and the
+      // Jev classifier key lives outside the repository, so both are saved
+      // here - still before any in-memory provider is mutated.
       final secureService = ref.read(secureApiKeyServiceProvider);
+      final switchController = ref.read(providerSwitchControllerProvider);
+      final apiKeySaved = await switchController.persistKey(
+        provider: _selectedProvider,
+        backup: false,
+        key: apiKey,
+      );
+      if (apiKeySaved.isFailure) {
+        _logger.w('Failed to save API key', apiKeySaved.error);
+        showSaveError();
+        return;
+      }
+      final backupKeySaved = await switchController.persistKey(
+        provider: _selectedBackupProvider,
+        backup: true,
+        key: backupApiKey,
+      );
+      if (backupKeySaved.isFailure) {
+        _logger.w('Failed to save backup API key', backupKeySaved.error);
+        showSaveError();
+        return;
+      }
+
       if (jevApiKey != _initialJevApiKey) {
         final saved = await secureService.saveForService(
             JevClassifierDescriptor.credentialService, jevApiKey);
@@ -840,10 +860,49 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               ),
             );
           }).toList(),
-          onChanged: (value) {
-            if (value == null) return;
+          onChanged: (value) async {
+            if (value == null || value == _selectedProvider) return;
 
-            if (value != _selectedProvider && _selectedModel.isNotEmpty) {
+            // One controller owns the provider-scoped state (#417): the
+            // outgoing provider's key is remembered, the incoming provider's
+            // key is restored, and the model/endpoint reset with the switch.
+            final previousProvider = _selectedProvider;
+            final hadModelOrKey =
+                _selectedModel.isNotEmpty || _apiKeyController.text.trim().isNotEmpty;
+            final switched = await ref
+                .read(providerSwitchControllerProvider)
+                .switchProvider(
+                  from: previousProvider,
+                  to: value,
+                  backup: false,
+                  currentKey: _apiKeyController.text,
+                  currentBaseUrl: _baseUrlController.text,
+                  currentModel: _selectedModel,
+                );
+            if (!mounted) return;
+            if (switched.isFailure) {
+              _logger.w('Failed to rotate the provider key', switched.error);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(AppLocalizations.of(context)!
+                      .unableToSaveApiConfig),
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                ),
+              );
+              return;
+            }
+            final resolved = switched.data!;
+
+            setState(() {
+              _selectedProvider = value;
+              _selectedModel = resolved.model;
+              _apiKeyController.text = resolved.apiKey;
+              _baseUrlController.text = resolved.baseUrl;
+              _availableModels = const [];
+            });
+            _updateUnsavedChanges();
+
+            if (hadModelOrKey) {
               showDialog(
                 context: context,
                 builder: (ctx) => AlertDialog(
@@ -858,18 +917,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 ),
               );
             }
-
-            setState(() {
-              _selectedProvider = value;
-              _selectedModel = '';
-
-              final currentUrl = _baseUrlController.text;
-              if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
-                _baseUrlController.text = _defaultUrlFor(value);
-              }
-              _availableModels = const [];
-            });
-            _updateUnsavedChanges();
           },
         ),
         const SizedBox(height: 8),
@@ -1033,14 +1080,40 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               child: Text(label),
             );
           }).toList(),
-          onChanged: (value) {
-            if (value == null) return;
+          onChanged: (value) async {
+            if (value == null || value == _selectedBackupProvider) return;
+            final switched = await ref
+                .read(providerSwitchControllerProvider)
+                .switchProvider(
+                  from: _selectedBackupProvider,
+                  to: value,
+                  backup: true,
+                  currentKey: _backupApiKeyController.text,
+                  currentBaseUrl: _backupBaseUrlController.text,
+                  currentModel: _backupModelController.text,
+                );
+            if (!mounted) return;
+            if (switched.isFailure) {
+              _logger.w('Failed to rotate the backup provider key',
+                  switched.error);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(AppLocalizations.of(context)!
+                      .unableToSaveApiConfig),
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                ),
+              );
+              return;
+            }
+            final resolved = switched.data!;
             setState(() {
               _selectedBackupProvider = value;
-              final currentUrl = _backupBaseUrlController.text;
-              if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
-                _backupBaseUrlController.text = _defaultUrlFor(value);
-              }
+              // Backup provider switch owns the whole backup slot (#439,
+              // #417): the previous provider's key is remembered and the
+              // model resets with the key instead of reusing incompatible ids.
+              _backupModelController.text = resolved.model;
+              _backupApiKeyController.text = resolved.apiKey;
+              _backupBaseUrlController.text = resolved.baseUrl;
             });
             _updateUnsavedChanges();
           },
