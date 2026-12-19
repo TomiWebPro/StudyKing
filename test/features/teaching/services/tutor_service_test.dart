@@ -2819,6 +2819,232 @@ void main() {
       });
 
       test(
+          'attributes each answer to the syllabus active when it was answered '
+          '(#3307)', () async {
+        final plan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime(2024, 1, 1),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(subjectId: 'math', subjectTitle: 'Math').toJson(),
+              SyllabusGoal(subjectId: 'phys', subjectTitle: 'Physics').toJson(),
+            ],
+          },
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: FakePlannerService(plan),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        await manager.sendMessage('/syllabus Physics').toList();
+        expect(manager.currentSyllabusId, equals('phys'));
+        manager.transitionToExercise();
+        await manager.sendMessage('F = ma').toList();
+        expect(manager.evaluatedExercises, hasLength(2));
+
+        await service.endLesson();
+
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts, hasLength(2));
+        // The Math answer keeps the scope it was answered in...
+        expect(attempts[0].subjectId, equals('math'));
+        expect(attempts[0].topicId, equals('topic-1'));
+        // ...and only the Physics answer gets the switched syllabus.
+        expect(attempts[1].subjectId, equals('phys'));
+        expect(attempts[1].topicId, equals('phys'));
+
+        final questions = fakeQuestionRepo.createdQuestions;
+        expect(questions, hasLength(2));
+        expect(questions[0].subjectId, equals('math'));
+        expect(questions[0].topicId, equals('topic-1'));
+        expect(questions[1].subjectId, equals('phys'));
+        expect(questions[1].topicId, equals('phys'));
+      });
+
+      test(
+          'switching syllabus without answering another question never moves '
+          'prior answers (#3307)', () async {
+        final plan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime(2024, 1, 1),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(subjectId: 'math', subjectTitle: 'Math').toJson(),
+              SyllabusGoal(subjectId: 'phys', subjectTitle: 'Physics').toJson(),
+            ],
+          },
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: FakePlannerService(plan),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        await manager.sendMessage('/syllabus Physics').toList();
+        expect(manager.currentSyllabusId, equals('phys'));
+        // No exercise is answered after the switch.
+        await service.endLesson();
+
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts, hasLength(1));
+        expect(attempts.single.subjectId, equals('math'));
+        expect(attempts.single.topicId, equals('topic-1'));
+        expect(fakeQuestionRepo.createdQuestions.single.subjectId,
+            equals('math'));
+        expect(fakeQuestionRepo.createdQuestions.single.topicId,
+            equals('topic-1'));
+      });
+
+      test(
+          'priority review promotes a missed exercise from the topic the '
+          'lesson left via a syllabus switch (#3307)', () async {
+        final plan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime(2024, 1, 1),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(subjectId: 'math', subjectTitle: 'Math').toJson(),
+              SyllabusGoal(subjectId: 'phys', subjectTitle: 'Physics').toJson(),
+            ],
+          },
+        );
+        final questionStore = InMemoryPriorityQuestionRepository();
+        final recorder = Sm2LikeMasteryRecorder(questionStore.store);
+        final service = TutorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: questionStore,
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: fakeSessionRepo,
+            subjectRepository: SubjectRepository(),
+            conversationRepository: conversationRepo,
+            tutorSessionRepository: tutorSessionRepo,
+          ),
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService:
+              StoreBackedSpacedRepetitionService(questionStore.store),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: recorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: FakePlannerService(plan),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        exerciseEvaluator.score = 0.2;
+        manager.transitionToExercise();
+        await manager.sendMessage('wrong answer').toList();
+
+        await manager.sendMessage('/syllabus Physics').toList();
+        exerciseEvaluator.score = 0.9;
+        manager.transitionToExercise();
+        await manager.sendMessage('right answer').toList();
+
+        await service.endLesson();
+
+        final attempts = recorder.recordedAttempts;
+        expect(attempts, hasLength(2));
+        final missed = attempts.firstWhere((a) => !a.isCorrect);
+        final correct = attempts.firstWhere((a) => a.isCorrect);
+        // The missed Math answer is filed under its own topic...
+        expect(missed.topicId, equals('topic-1'));
+        // ...and that topic is still scanned for priority review even though
+        // the lesson ended on Physics, so the missed question is pulled back.
+        expect(
+          questionStore.store[missed.questionId]!.nextReview!
+              .isBefore(DateTime.now()),
+          isTrue,
+        );
+        // The correctly answered Physics exercise keeps its fresh schedule.
+        expect(
+          questionStore.store[correct.questionId]!.nextReview!
+              .isAfter(DateTime.now()),
+          isTrue,
+        );
+      });
+
+      test(
           'completing a booked lesson clears reminderScheduled and cancels its '
           'OS reminder (#2175)', () async {
         final planner = RecordingPlannerService();
