@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -198,6 +199,20 @@ void main() {
 
       await scrollToWidget(tester, find.text('Background tasks'));
       expect(find.byType(Slider), findsNWidgets(5));
+      for (final slider in tester.widgetList<Slider>(find.byType(Slider))) {
+        expect(slider.inactiveColor, isNull);
+      }
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        final track = theme.sliderTheme.inactiveTrackColor!.computeLuminance();
+        final surface = theme.colorScheme.surface.computeLuminance();
+        final ratio = (track + 0.05) / (surface + 0.05);
+        expect(ratio < 1 ? 1 / ratio : ratio, greaterThanOrEqualTo(3));
+      }
     });
 
     testWidgets('slider interaction updates category percent', (tester) async {
