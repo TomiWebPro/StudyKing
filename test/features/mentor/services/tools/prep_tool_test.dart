@@ -1,13 +1,28 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 class _PrepTool extends PrepTool {
-  _PrepTool(this.cpuClass);
+  _PrepTool(this.cpuClass, {this.taskManager});
 
   @override
   final PrepCpuClass cpuClass;
+
+  final LlmTaskManager? taskManager;
+
+  /// Exposes the shared completion contract (#405) to the tests.
+  Future<Result<T>> run<T>(Future<Result<T>> Function() body) => runPrepTask(
+    taskManager: taskManager,
+    feature: 'test_prep',
+    modelId: 'test_model',
+    body: body,
+  );
+
   @override
   TokenEstimate estimateTokens(
     Map<String, dynamic> args, {
@@ -34,5 +49,134 @@ void main() {
     expect(_PrepTool(PrepCpuClass.light).needsNetwork, isFalse);
     expect(_PrepTool(PrepCpuClass.medium).needsNetwork, isTrue);
     expect(_PrepTool(PrepCpuClass.heavy).needsNetwork, isTrue);
+  });
+
+  group('runPrepTask (#405 completion contract)', () {
+    LlmTask parentOf(LlmTaskManager tm) =>
+        tm.tasks.singleWhere((t) => t.feature == 'test_prep');
+
+    test('keeps the task running until the body settles', () async {
+      final tm = LlmTaskManager();
+      final tool = _PrepTool(PrepCpuClass.heavy, taskManager: tm);
+      final completer = Completer<Result<void>>();
+
+      final run = tool.run(() => completer.future);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        parentOf(tm).status,
+        LlmTaskStatus.running,
+        reason: 'completion-before-check must not be expressible',
+      );
+
+      completer.complete(Result.success(null));
+      expect((await run).isSuccess, isTrue);
+      expect(parentOf(tm).status, LlmTaskStatus.done);
+    });
+
+    test('completes with the actual child usage, not the estimate', () async {
+      final tm = LlmTaskManager();
+      final tool = _PrepTool(PrepCpuClass.heavy, taskManager: tm);
+
+      final result = await tool.run(() async {
+        final child = tm.createTask(feature: 'llm_call', modelId: 'gpt-4o');
+        tm.startTask(child);
+        tm.completeTaskWithTokenSplit(
+          child,
+          tokensUsed: 42,
+          inputTokens: 30,
+          outputTokens: 12,
+          estimatedCost: 0.5,
+        );
+        return Result.success('ok');
+      });
+
+      expect(result.data, 'ok');
+      final parent = parentOf(tm);
+      expect(parent.status, LlmTaskStatus.done);
+      expect(
+        parent.tokensUsed,
+        42,
+        reason: 'estimate is 200; the task must book the real usage',
+      );
+      expect(parent.inputTokens, 30);
+      expect(parent.outputTokens, 12);
+      expect(parent.estimatedCost, 0.5);
+    });
+
+    test('fails the task with the body error and never completes it', () async {
+      final tm = LlmTaskManager();
+      final tool = _PrepTool(PrepCpuClass.heavy, taskManager: tm);
+
+      final result = await tool.run<String>(
+        () async => Result.failure('generation exploded'),
+      );
+
+      expect(result.isFailure, isTrue);
+      final parent = parentOf(tm);
+      expect(parent.status, LlmTaskStatus.failed);
+      expect(parent.tokensUsed, 0);
+      expect(parent.error, contains('generation exploded'));
+    });
+
+    test('ignores tasks that predate the run', () async {
+      final tm = LlmTaskManager();
+      final before = tm.createTask(feature: 'old_work', modelId: 'gpt-4o');
+      tm.completeTaskWithTokenSplit(before, tokensUsed: 99);
+      final tool = _PrepTool(PrepCpuClass.heavy, taskManager: tm);
+
+      await tool.run(() async => Result.success(null));
+
+      expect(parentOf(tm).tokensUsed, 0);
+    });
+
+    test(
+      'counts only its own attribution session when one was stamped',
+      () async {
+        final tm = LlmTaskManager();
+        final tool = _PrepTool(PrepCpuClass.heavy, taskManager: tm);
+        late int parentTokens;
+
+        await runZoned(() async {
+          await tool.run(() async {
+            final mine = tm.createTask(feature: 'llm_call', modelId: 'gpt-4o');
+            tm.completeTaskWithTokenSplit(mine, tokensUsed: 10);
+            final foreground = tm.createTask(
+              feature: 'tutor',
+              modelId: 'gpt-4o',
+              sessionId: 'lesson-9',
+            );
+            tm.completeTaskWithTokenSplit(foreground, tokensUsed: 90);
+            return Result.success(null);
+          });
+          parentTokens = parentOf(tm).tokensUsed;
+        }, zoneValues: {prepAttributionKey: 'prep-run-1'});
+
+        expect(
+          parentTokens,
+          10,
+          reason: 'concurrent foreground work is never charged to the run',
+        );
+      },
+    );
+
+    test('fails the task and rethrows when the body throws', () async {
+      final tm = LlmTaskManager();
+      final tool = _PrepTool(PrepCpuClass.heavy, taskManager: tm);
+
+      await expectLater(
+        tool.run<String>(() async => throw StateError('boom')),
+        throwsStateError,
+      );
+
+      final parent = parentOf(tm);
+      expect(parent.status, LlmTaskStatus.failed);
+      expect(parent.error, contains('boom'));
+    });
+
+    test('runs the body without a task manager', () async {
+      final tool = _PrepTool(PrepCpuClass.light);
+      final result = await tool.run(() async => Result.success(7));
+      expect(result.data, 7);
+    });
   });
 }

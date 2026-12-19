@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:meta/meta.dart' show protected;
+
 import '../../errors/result.dart';
 import '../../utils/logger.dart';
 import '../../utils/token_estimator.dart';
+import '../llm_task_manager.dart';
 import '../prep_budget.dart';
 
 abstract class AgentTool {
@@ -174,4 +177,99 @@ abstract class PrepTool extends AgentTool {
 
   /// The [PrepCategory] this tool belongs to, for budget tracking.
   PrepCategory get prepCategory;
+
+  /// Runs one prep-tool body under a single [LlmTask] lifecycle.
+  ///
+  /// The shared contract (#405) every prep tool follows:
+  /// 1. snapshot the pre-run task ids;
+  /// 2. run [body] and settle the task from its outcome: a failure marks the
+  ///    task failed with the body's error and is never reported as done; a
+  ///    success completes it with the *actual* tokens (and input/output
+  ///    split) of the LLM tasks created during the run, not the pre-run
+  ///    estimate;
+  /// 3. a thrown exception fails the task and is rethrown for the tool to
+  ///    translate.
+  ///
+  /// Children are matched by the run's attribution session id when the
+  /// idle executor stamped one ([prepAttributionKey], #575), so concurrent
+  /// foreground work is never charged to this task. The estimate remains
+  /// the scheduler stamp and the pre-run budget reservation only.
+  @protected
+  Future<Result<T>> runPrepTask<T>({
+    required LlmTaskManager? taskManager,
+    required String feature,
+    required String modelId,
+    required Future<Result<T>> Function() body,
+  }) async {
+    final preRunIds = taskManager != null
+        ? Set<String>.from(taskManager.tasks.map((t) => t.id))
+        : const <String>{};
+    final taskId =
+        taskManager?.createTask(
+          feature: feature,
+          modelId: modelId,
+          taskType: prepCategory.taskTypeKey,
+        ) ??
+        '';
+    if (taskId.isNotEmpty) taskManager?.startTask(taskId);
+
+    try {
+      final result = await body();
+      if (taskId.isNotEmpty) {
+        if (result.isFailure) {
+          taskManager?.failTask(taskId, result.error ?? 'Prep task failed');
+        } else {
+          final settlement = _settleActualUsage(
+            taskManager!,
+            taskId,
+            preRunIds,
+          );
+          taskManager.completeTaskWithTokenSplit(
+            taskId,
+            tokensUsed: settlement.tokens,
+            inputTokens: settlement.input,
+            outputTokens: settlement.output,
+            estimatedCost: settlement.cost,
+          );
+        }
+      }
+      return result;
+    } catch (e) {
+      if (taskId.isNotEmpty) taskManager?.failTask(taskId, e.toString());
+      rethrow;
+    }
+  }
+
+  /// Sums the tokens, input/output split and cost of the tasks created during
+  /// this run, excluding the run's own task and everything that pre-dates it.
+  ({int tokens, int input, int output, double cost}) _settleActualUsage(
+    LlmTaskManager taskManager,
+    String taskId,
+    Set<String> preRunIds,
+  ) {
+    String? sessionId;
+    for (final task in taskManager.tasks) {
+      if (task.id == taskId) {
+        sessionId = task.sessionId;
+        break;
+      }
+    }
+
+    var tokens = 0;
+    var input = 0;
+    var output = 0;
+    var cost = 0.0;
+    for (final task in taskManager.tasks) {
+      if (task.id == taskId || preRunIds.contains(task.id)) continue;
+      // Only this run's own children when the executor stamped an
+      // attribution id; direct invocations have no session and keep the
+      // window-based sum (documented tradeoff in #405).
+      if (sessionId != null && task.sessionId != sessionId) continue;
+      tokens += task.tokensUsed;
+      input += task.inputTokens;
+      output += task.outputTokens;
+      cost += task.estimatedCost;
+    }
+    return (tokens: tokens, input: input, output: output, cost: cost);
+  }
 }
