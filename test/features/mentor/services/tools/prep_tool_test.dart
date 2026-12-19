@@ -5,6 +5,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/token_estimator.dart';
+import 'package:studyking/features/llm_tasks/services/llm_task_service.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 class _PrepTool extends PrepTool {
@@ -156,6 +157,59 @@ void main() {
           10,
           reason: 'concurrent foreground work is never charged to the run',
         );
+      },
+    );
+
+    test(
+      'portal totals count the settled run once when foreground work overlaps',
+      () async {
+        final tm = LlmTaskManager();
+        final tool = _PrepTool(PrepCpuClass.heavy, taskManager: tm);
+        final service = LlmTaskService(manager: tm);
+
+        await runZoned(() async {
+          await tool.run(() async {
+            final mine = tm.createTask(feature: 'llm_call', modelId: 'gpt-4o');
+            tm.startTask(mine);
+            tm.completeTaskWithTokenSplit(
+              mine,
+              tokensUsed: 42,
+              inputTokens: 30,
+              outputTokens: 12,
+              estimatedCost: 0.5,
+            );
+            // Concurrent foreground work overlapping the run window: it is
+            // not charged to the parent (different session) but it is real
+            // spend that totals must keep.
+            final foreground = tm.createTask(
+              feature: 'tutor',
+              modelId: 'gpt-4o',
+              sessionId: 'lesson-9',
+            );
+            tm.startTask(foreground);
+            tm.completeTaskWithTokenSplit(
+              foreground,
+              tokensUsed: 90,
+              estimatedCost: 0.9,
+            );
+            return Result.success(null);
+          });
+        }, zoneValues: {prepAttributionKey: 'prep-run-1'});
+
+        final parent = parentOf(tm);
+        expect(
+          parent.isAggregatedParent,
+          isTrue,
+          reason: 'the parent carries the children sum (#889)',
+        );
+        expect(
+          service.totalTokenUsage,
+          132,
+          reason:
+              'child 42 + foreground 90; the parent sum must not be added '
+              'again (was 174: parent 42 + child 42 + foreground 90)',
+        );
+        expect(service.totalEstimatedCost, closeTo(1.4, 1e-9));
       },
     );
 

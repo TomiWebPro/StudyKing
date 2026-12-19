@@ -229,6 +229,11 @@ abstract class PrepTool extends AgentTool {
             outputTokens: settlement.output,
             estimatedCost: settlement.cost,
           );
+          // The parent's totals are the sum of the per-call children that
+          // remain on the manager, so flag it aggregated (#889) exactly like
+          // the idle executor and agent loop do: portal totals then count
+          // the children once instead of parent + children (double spend).
+          manager.markAggregatedParent(taskId);
         }
       }
       return result;
