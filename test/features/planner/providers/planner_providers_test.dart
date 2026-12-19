@@ -1493,6 +1493,63 @@ void main() {
         expect(notifier.currentState.plan, isNull);
       });
 
+      test('completes a day from its mean adherence, not one record (#522)',
+          () async {
+        DailyPlan day(int d) => DailyPlan(
+              date: DateTime(2026, 3, d, 10),
+              dayNumber: d,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 30,
+            );
+        final dayPlanRepo = _FakePlanRepository()
+          ..setPlan(PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: DateTime(2026, 3, 1),
+            dailyPlans: [day(1), day(2)],
+            summary: PlanSummary(
+              totalQuestions: 20,
+              totalMinutes: 60,
+              newTopics: 0,
+              reviewTopics: 0,
+              estimatedCoverage: 0.0,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+          ));
+        PlanAdherenceModel record(String id, int d, double score) =>
+            PlanAdherenceModel(
+              id: id,
+              studentId: 'test-student',
+              date: DateTime(2026, 3, d, 9),
+              plannedMinutes: 30,
+              actualMinutes: 10,
+              adherenceScore: score,
+            );
+        final adherence = _FakeAdherenceRepo()
+          // Mar 1: one good record listed first, mean 0.3 -> not completed.
+          ..addRecord(record('a1', 1, 0.9))
+          ..addRecord(record('a2', 1, 0.0))
+          ..addRecord(record('a3', 1, 0.0))
+          // Mar 2: one weak record listed first, mean 0.6 -> completed.
+          ..addRecord(record('b1', 2, 0.3))
+          ..addRecord(record('b2', 2, 0.9));
+        final dayNotifier = PlannerNotifier(_createService(
+          planRepo: dayPlanRepo,
+          adherenceRepo: adherence,
+          fixedStudentId: 'test-student',
+        ));
+        addTearDown(dayNotifier.dispose);
+
+        await dayNotifier.loadExistingPlan();
+
+        final days = dayNotifier.currentState.plan!.dailyPlans;
+        expect(days[0].isCompleted, isFalse);
+        expect(days[1].isCompleted, isTrue);
+      });
+
       test('handles exception gracefully', () async {
         planRepo.setThrowOnLoadPlan();
 

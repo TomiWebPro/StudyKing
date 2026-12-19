@@ -148,7 +148,7 @@ class ProgressExportService {
       for (final ms in masteryStates) {
         final level = _masteryLevelLabelEn(ms.masteryLevel);
         buffer.writeln(
-            '${ms.topicId},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toUtc().toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
+            '${csvCell(ms.topicId)},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toUtc().toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
       }
 
       buffer.writeln();
@@ -157,7 +157,7 @@ class ProgressExportService {
           'Question ID,Subject ID,Correct,Time (s),Timestamp');
       for (final a in attempts) {
         buffer.writeln(
-            '${a.questionId},${a.subjectId},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toUtc().toIso8601String()}');
+            '${csvCell(a.questionId)},${csvCell(a.subjectId)},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toUtc().toIso8601String()}');
       }
 
       buffer.writeln();
@@ -179,7 +179,7 @@ class ProgressExportService {
           'Badge Name,Description,Date Unlocked');
       for (final b in badges) {
         buffer.writeln(
-            '"${b['name']}","${b['description']}","${_utcIsoString(b['unlockedAt'])}"');
+            '${csvQuote(b['name'])},${csvQuote(b['description'])},${csvQuote(_utcIsoString(b['unlockedAt']))}');
       }
 
       return buffer.toString();

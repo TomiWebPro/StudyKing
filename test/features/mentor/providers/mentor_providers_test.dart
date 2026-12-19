@@ -13,6 +13,14 @@ import 'package:studyking/core/providers/study_progress_provider.dart' show stud
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show attemptRepositoryProvider;
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
 import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -208,6 +216,30 @@ void main() {
 
       final repo = container.read(mentorLessonRecapRepositoryProvider);
       expect(repo, same(fakeRepo));
+    });
+
+    test('mentorConversationRepositoryProvider uses the database conversation repository (#665)',
+        () {
+      final conversationRepo = ConversationRepository();
+      final db = DatabaseService(
+        topicRepository: TopicRepository(),
+        questionRepository: QuestionRepository(),
+        attemptRepository: AttemptRepository(),
+        lessonRepository: LessonRepository(),
+        sessionRepository: SessionRepository(),
+        subjectRepository: SubjectRepository(),
+        conversationRepository: conversationRepo,
+        tutorSessionRepository: TutorSessionRepository(),
+      );
+      final container = ProviderContainer(
+        overrides: [databaseProvider.overrideWithValue(db)],
+      );
+      addTearDown(container.dispose);
+
+      expect(
+        container.read(mentorConversationRepositoryProvider),
+        same(conversationRepo),
+      );
     });
 
     test('mentorModelIdProvider uses saved model when selectedModel is non-empty', () async {

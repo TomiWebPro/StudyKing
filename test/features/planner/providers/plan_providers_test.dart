@@ -398,6 +398,57 @@ void main() {
       expect(progress.cumulativeProgress, closeTo(2 / 3, 0.001));
     });
 
+    test('future rest days do not count as completed (#670)', () async {
+      // offset 0 = Mar 28; the fixed clock below sits on Mar 29 (offset 1).
+      DailyPlan day(int offset, {bool rest = false}) => DailyPlan(
+            date: DateTime(2026, 3, 28 + offset, 10, 0),
+            dayNumber: offset + 1,
+            priorityTopics: const [],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 15,
+            targetMinutes: 60,
+            isRestDay: rest,
+          );
+      final service = _FakePlannerService();
+      service.setPlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: DateTime(2026, 3, 28, 12, 0),
+        dailyPlans: [
+          day(0, rest: true), // past rest day -> counts
+          day(1), // today, nothing studied yet
+          day(2, rest: true), // future rest day -> must not count
+          day(3),
+          day(4, rest: true), // future rest day -> must not count
+        ],
+        summary: PlanSummary(
+          totalQuestions: 30,
+          totalMinutes: 120,
+          newTopics: 2,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+      ));
+      service.setAdherenceRecords(const []);
+      service.setMetrics({'actualMinutesToday': 0, 'actualQuestionsToday': 0});
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+          clockProvider.overrideWithValue(
+              _FixedClock(DateTime(2026, 3, 29, 12, 0))),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final progress = await container.read(planProgressProvider.future);
+      expect(progress.totalPlanDays, 5);
+      expect(progress.completedDays, 1);
+      expect(progress.cumulativeProgress, closeTo(1 / 5, 0.001));
+    });
+
     test('a failed metrics read surfaces an error state, not zero progress (#1342)',
         () async {
       // Architect REDIRECT (fabricated-metrics-default): defaulting the

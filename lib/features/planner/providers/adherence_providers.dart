@@ -3,7 +3,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
+import 'package:studyking/features/planner/services/plan_adherence_aggregation.dart';
 import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
 
 final _logger = const Logger('AdherenceProviders');
@@ -68,21 +68,11 @@ final adherenceSummaryProvider =
     // can have several records and inactive days none. Aggregate to
     // one mean adherence value per calendar day before computing
     // any day-based stat (matches the weeklyTrend aggregation below).
-    final recordsByDay = <DateTime, List<PlanAdherenceModel>>{};
-    for (final record in records) {
-      final day = record.date.dateOnly;
-      // A rest day is not an adherence day, whatever was recorded on it.
-      if (restDays.contains(day)) continue;
-      recordsByDay.putIfAbsent(day, () => []).add(record);
-    }
-    if (recordsByDay.isEmpty) {
+    final dayScores = meanAdherenceByDay(
+      records.where((record) => !restDays.contains(record.date.dateOnly)),
+    );
+    if (dayScores.isEmpty) {
       return const AdherenceSummaryData();
-    }
-    final dayScores = <DateTime, double>{};
-    for (final entry in recordsByDay.entries) {
-      final sum = entry.value
-          .fold<double>(0, (sum, r) => sum + r.adherenceScore);
-      dayScores[entry.key] = sum / entry.value.length;
     }
 
     final totalDays = dayScores.length;
@@ -107,6 +97,7 @@ final adherenceSummaryProvider =
       threshold: lowAdherenceThreshold,
     );
 
+    final trendByDay = meanAdherenceByDay(records);
     final trend = <double>[];
     for (var i = 6; i >= 0; i--) {
       // Calendar-day step: `Duration(days: i)` is an absolute 24h×i
@@ -114,18 +105,7 @@ final adherenceSummaryProvider =
       // can never equal the calendar midnights adherence records are
       // keyed by.
       final day = DateTime(now.year, now.month, now.day - i);
-      final dayRecords = records.where(
-        (r) => r.date.dateOnly == day,
-      );
-      if (dayRecords.isNotEmpty) {
-        final sum = dayRecords.fold<double>(
-          0,
-          (sum, r) => sum + r.adherenceScore,
-        );
-        trend.add(sum / dayRecords.length);
-      } else {
-        trend.add(0.0);
-      }
+      trend.add(trendByDay[day] ?? 0.0);
     }
 
     return AdherenceSummaryData(

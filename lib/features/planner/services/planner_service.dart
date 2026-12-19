@@ -918,7 +918,10 @@ class PlannerService {
         milestones: updatedMilestones,
         completionPercentage: newPercentage,
         status: newPercentage >= 100 ? 'completed' : roadmap.status,
-        plannedVsActual: plannedVsActual.isNotEmpty ? plannedVsActual : null,
+        // Always pass the map, even when empty: copyWith treats null as
+        // "keep", so un-completing the last milestone would otherwise save
+        // the stale completion timestamps back (#555).
+        plannedVsActual: plannedVsActual,
       );
 
       await roadmapRepo.saveRoadmap(updated);

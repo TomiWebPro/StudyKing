@@ -412,6 +412,35 @@ void main() {
       expect(reverted.data!.milestones.firstWhere((m) => m.id == firstId).isCompleted, false);
     });
 
+    test('uncompleting the last completed milestone clears plannedVsActual (#555)',
+        () async {
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn Physics',
+        days: 14,
+        l10n: l10n,
+      );
+      final id = roadmap.data!.id;
+      final firstId = roadmap.data!.milestones.first.id;
+
+      final completed = await service.toggleMilestoneCompletion(
+        roadmapId: id,
+        milestoneId: firstId,
+        isCompleted: true,
+      );
+      expect(completed.data!.plannedVsActual, contains(firstId));
+
+      final reverted = await service.toggleMilestoneCompletion(
+        roadmapId: id,
+        milestoneId: firstId,
+        isCompleted: false,
+      );
+      expect(reverted.data!.plannedVsActual, isEmpty);
+
+      // The persisted record must not carry the stale timestamp either.
+      final reloaded = await service.roadmapRepo.loadRoadmap(id);
+      expect(reloaded.data!.plannedVsActual ?? const {}, isEmpty);
+    });
+
     test('returns null when roadmap does not exist', () async {
       final result = await service.toggleMilestoneCompletion(
         roadmapId: 'nonexistent',

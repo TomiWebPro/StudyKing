@@ -156,23 +156,18 @@ class MathExpressionWidget extends StatelessWidget {
             style: const TextStyle(fontSize: 18, fontWeight: AppWeight.title),
           ));
         } else if (command == 'frac') {
-          i = _skipWhitespace(expr, i);
-          if (i < expr.length && expr[i] == '{') {
-            i++;
-            i = _findClosingBrace(expr, i) + 1;
-          } else {
-            spans.add(TextSpan(text: '/'));
-          }
-          i = _skipWhitespace(expr, i);
-          if (i < expr.length && expr[i] == '{') {
-            i++;
-            final denEnd = _findClosingBrace(expr, i);
-            i = denEnd + 1;
-          }
+          // Render \frac{num}{den} inline as num/den, parsing both parts so
+          // nested commands (\pi, x^2, ...) still render. Compound parts are
+          // parenthesised so \frac{x+1}{2} reads (x+1)/2, not x+1/2 (#641).
+          final numerator = _readFracArgument(expr, i);
+          final denominator = _readFracArgument(expr, numerator.end);
+          i = denominator.end;
+          _addFracPart(spans, numerator.content, cs, textScaler);
           spans.add(const TextSpan(
             text: '/',
             style: TextStyle(fontSize: 16, fontWeight: AppWeight.title),
           ));
+          _addFracPart(spans, denominator.content, cs, textScaler);
         } else if (_greekLetters.containsKey(command)) {
           spans.add(TextSpan(text: _greekLetters[command]));
         } else if (command == 'times') {
@@ -356,6 +351,45 @@ class MathExpressionWidget extends StatelessWidget {
   int _skipWhitespace(String expr, int i) {
     while (i < expr.length && expr[i] == ' ') { i++; }
     return i;
+  }
+
+  /// Reads one `\frac` argument starting at [start]: a `{...}` group, a
+  /// single `\command`, or a single character (LaTeX's `\frac12`).
+  ({String content, int end}) _readFracArgument(String expr, int start) {
+    var i = _skipWhitespace(expr, start);
+    if (i >= expr.length) return (content: '', end: i);
+    if (expr[i] == '{') {
+      final contentStart = i + 1;
+      final close = _findClosingBrace(expr, contentStart);
+      final end = close < expr.length ? close + 1 : close;
+      return (content: expr.substring(contentStart, close), end: end);
+    }
+    if (expr[i] == '\\') {
+      final commandStart = i;
+      i++;
+      while (i < expr.length && RegExp(r'^[a-zA-Z]$').hasMatch(expr[i])) {
+        i++;
+      }
+      return (content: expr.substring(commandStart, i), end: i);
+    }
+    return (content: expr[i], end: i + 1);
+  }
+
+  static final _atomicFracPart = RegExp(r'^(\d+(\.\d+)?|[a-zA-Z]|\\[a-zA-Z]+)$');
+
+  void _addFracPart(
+      List<InlineSpan> spans, String part, ColorScheme cs, TextScaler textScaler) {
+    final trimmed = part.trim();
+    if (trimmed.isEmpty) return;
+    final wrap = !_atomicFracPart.hasMatch(trimmed);
+    final parenStyle = TextStyle(
+      color: cs.onSurfaceVariant,
+      fontSize: 16,
+      fontWeight: AppWeight.medium,
+    );
+    if (wrap) spans.add(TextSpan(text: '(', style: parenStyle));
+    spans.addAll(_parseExpression(trimmed, cs, textScaler));
+    if (wrap) spans.add(TextSpan(text: ')', style: parenStyle));
   }
 
   int _findClosingBrace(String expr, int start) {
