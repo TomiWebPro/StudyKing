@@ -9136,6 +9136,10 @@
   "@pipelineErrorCancelled": {
     "description": "Content pipeline error: the student cancelled the run"
   },
+  "pipelineErrorSyllabusTopicExtractionFailed": "Topic extraction from the syllabus failed; no topics were created.",
+  "@pipelineErrorSyllabusTopicExtractionFailed": {
+    "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
+  },
   "cancelling": "Cancelling...",
   "@cancelling": {
     "description": "Button label while a cancelled upload waits for its run to end"

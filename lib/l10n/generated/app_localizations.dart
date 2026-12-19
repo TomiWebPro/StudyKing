@@ -11435,6 +11435,12 @@ abstract class AppLocalizations {
   /// **'Processing was cancelled.'**
   String get pipelineErrorCancelled;
 
+  /// Content pipeline error: the syllabus topic list could not be parsed and no topics were created
+  ///
+  /// In en, this message translates to:
+  /// **'Topic extraction from the syllabus failed; no topics were created.'**
+  String get pipelineErrorSyllabusTopicExtractionFailed;
+
   /// Button label while a cancelled upload waits for its run to end
   ///
   /// In en, this message translates to:

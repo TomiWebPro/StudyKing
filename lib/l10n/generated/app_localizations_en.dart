@@ -7044,6 +7044,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pipelineErrorCancelled => 'Processing was cancelled.';
 
   @override
+  String get pipelineErrorSyllabusTopicExtractionFailed =>
+      'Topic extraction from the syllabus failed; no topics were created.';
+
+  @override
   String get cancelling => 'Cancelling...';
 
   @override
