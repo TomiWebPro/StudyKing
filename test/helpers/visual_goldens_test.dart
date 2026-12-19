@@ -20,6 +20,37 @@ void main() {
   }, skip: autoUpdateGoldenFiles);
 
   testWidgets(
+    'a missing baseline is counted, never silently swallowed (#656)',
+    (tester) async {
+      // The skip counter is the regression trap: if the early return stops
+      // counting (e.g. a refactor reintroduces the bare `return`), this
+      // fails even though the comparison itself is a no-op.
+      final before = missingGoldenBaselineSkips;
+      await expectVisualGolden(
+        Uint8List(0),
+        'test/goldens/visual_goldens_missing_baseline_counter.png',
+      );
+      expect(missingGoldenBaselineSkips, before + 1);
+    },
+    skip: autoUpdateGoldenFiles,
+  );
+
+  testWidgets(
+    'in CI a missing baseline marks the test skipped with the path (#656)',
+    (tester) async {
+      debugGoldenCiOverride = true;
+      addTearDown(() => debugGoldenCiOverride = null);
+      final before = missingGoldenBaselineSkips;
+      await expectVisualGolden(
+        Uint8List(0),
+        'test/goldens/visual_goldens_missing_baseline_ci.png',
+      );
+      expect(missingGoldenBaselineSkips, before + 1);
+    },
+    skip: autoUpdateGoldenFiles,
+  );
+
+  testWidgets(
     'an existing baseline is compared even when the cwd is a subdirectory',
     (tester) async {
       // Regression: the existence check used to resolve the golden key
