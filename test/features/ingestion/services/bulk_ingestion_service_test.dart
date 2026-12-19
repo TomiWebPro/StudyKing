@@ -92,6 +92,7 @@ class FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const [
       'singleChoice', 'multiChoice', 'typedAnswer',
@@ -1239,6 +1240,52 @@ void main() {
       expect(restored.sourceId, equals('src_1'));
     });
 
+    test('portal cancel of a queued ingestion task cancels its job (#577)',
+        () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      final service = BulkIngestionService(
+        pipeline: FakeContentPipeline(),
+        idleExecutor: executor,
+      );
+      await executor.init();
+      await service.init();
+
+      await service.enqueueBulk(
+        files: const [
+          BulkUploadFile(
+            filePath: '/test/portal_cancel.pdf',
+            fileName: 'portal_cancel.pdf',
+            title: 'Portal Cancel',
+            sourceType: SourceType.pdf,
+          ),
+        ],
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+
+      final job = service.jobs.single;
+      expect(job.isPending, isTrue,
+          reason: 'quiet hours keep the ingestion task queued');
+      final task = executor.queuedTasks.single;
+      expect(task.jobId, job.id);
+
+      // The student presses cancel in the task portal.
+      expect(executor.cancelQueuedTask(task.id), isTrue);
+
+      expect(job.isCancelled, isTrue,
+          reason: 'the durable job must not be orphaned by the portal cancel');
+      expect(executor.queuedTasks, isEmpty);
+
+      await service.persistenceComplete;
+      await executor.persistenceComplete;
+      final persisted =
+          Hive.box(HiveBoxNames.bulkIngestionJobs).get(job.id) as Map?;
+      expect(persisted?['status'], 'cancelled',
+          reason: 'the cancelled status must survive a restart');
+    });
+
     test('generateSlideDecks forwards from BulkUploadFile to the '
         'pipeline (#2741)', () async {
       final pipeline = FakeContentPipeline();
@@ -1598,6 +1645,61 @@ void main() {
       expect(after['error'], equals('mutated-before-dispose'));
       expect(after['status'], equals(BulkJobStatus.pending.name));
 
+      await executor.persistenceComplete;
+    });
+
+    test(
+        'enqueuing while a save is in flight persists every job '
+        'without ConcurrentModificationError (#1771)', () async {
+      final pipeline = FakeContentPipeline();
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: executor,
+      );
+      await service.init();
+
+      BulkUploadFile file(int i) => BulkUploadFile(
+            filePath: '/test/race_$i.pdf',
+            fileName: 'race_$i.pdf',
+            title: 'Race $i',
+            sourceType: SourceType.pdf,
+            subjectId: 'math',
+          );
+
+      // First batch schedules a box save; enqueue a second batch while
+      // that save may still be in flight (do not await persistence
+      // between the two).
+      final first = await service.enqueueBulk(
+        files: List.generate(30, file),
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+      final second = await service.enqueueBulk(
+        files: List.generate(30, (i) => file(100 + i)),
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+      await service.persistenceComplete;
+      await executor.persistenceComplete;
+
+      final box = Hive.box(HiveBoxNames.bulkIngestionJobs);
+      expect(box.length, equals(first.length + second.length));
+      for (final job in [...first, ...second]) {
+        expect(box.containsKey(job.id), isTrue,
+            reason: 'job ${job.id} missing from box');
+      }
+
+      service.dispose();
+      await service.persistenceComplete;
       await executor.persistenceComplete;
     });
   });

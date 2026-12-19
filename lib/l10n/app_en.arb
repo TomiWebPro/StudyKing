@@ -970,6 +970,14 @@
   "@pleaseConfigureApiKey": {
     "description": "Dialog content when API key is missing"
   },
+  "llmSetupMissingApiKey": "API key not configured. Please set up an API key in Settings to use AI features.",
+  "@llmSetupMissingApiKey": {
+    "description": "Streamed setup error when the selected LLM provider needs an API key and none is configured"
+  },
+  "llmSetupMissingCustomBaseUrl": "Base URL not configured. Please set up your AI provider in Settings to use AI features.",
+  "@llmSetupMissingCustomBaseUrl": {
+    "description": "Streamed setup error when a custom LLM provider has no base URL"
+  },
   "ok": "OK",
   "@ok": {
     "description": "OK button label"
@@ -1284,6 +1292,19 @@
   "deleteSubjectConfirmation": "Are you sure you want to delete this subject? This will also delete all associated lessons and questions.",
   "@deleteSubjectConfirmation": {
     "description": "Confirmation text for subject deletion"
+  },
+  "deleteSubjectDependents": "Delete this subject?\n\nContent to delete - topics: {topics}, lessons: {lessons}, questions: {questions}, sources: {sources}, mastery records: {masteryStates}\n\nHistory kept without the subject link - sessions: {sessions}, attempts: {attempts}",
+  "@deleteSubjectDependents": {
+    "description": "Confirmation text for subject deletion when dependent rows exist",
+    "placeholders": {
+      "topics": {"type": "int"},
+      "lessons": {"type": "int"},
+      "questions": {"type": "int"},
+      "sources": {"type": "int"},
+      "masteryStates": {"type": "int"},
+      "sessions": {"type": "int"},
+      "attempts": {"type": "int"}
+    }
   },
   "sessionDetails": "Session Details",
   "@sessionDetails": {
@@ -5213,6 +5234,10 @@
       }
     }
   },
+  "hoursUnit": "h",
+  "@hoursUnit": {
+    "description": "Short hours unit suffix, painted smaller than the KPI number"
+  },
   "tokensLabel": "{count} tokens",
   "@tokensLabel": {
     "description": "Token count label with formatted number",
@@ -5946,11 +5971,11 @@
   "@evaluatorSystemPrompt": {
     "description": "System prompt for exercise evaluator"
   },
-  "classifySystemPrompt": "You are a content classifier. Respond only with the topic name.",
+  "classifySystemPrompt": "You are a content classifier. Answer only with the JSON choice object requested by the user.",
   "@classifySystemPrompt": {
     "description": "System prompt for content classification"
   },
-  "classifyUserPrompt": "Classify the following content into one of these topics: {topics}.\n\nContent:\n{content}\n\nReturn only the single most relevant topic name from the list. Do not explain. Do not add extra text.",
+  "classifyUserPrompt": "Classify the following content into one of these topics:\n{topics}\n\nContent:\n{content}\n\nAnswer with one JSON object: type must be \"choice\", choice must be one of the keys above or \"unsure\", confidence a number from 0 to 1, probabilities an object containing every key mapped to a number from 0 to 1 that sums to 1. Use the keys, never the topic titles. Choose \"unsure\" if no topic clearly matches. Do not explain.",
   "@classifyUserPrompt": {
     "description": "User prompt for content classification",
     "placeholders": {
@@ -6740,6 +6765,10 @@
   "allTypes": "All types",
   "@allTypes": {
     "description": "Filter label showing all question types"
+  },
+  "allModels": "All models",
+  "@allModels": {
+    "description": "Filter label showing all question provenance models (AI or manual)"
   },
   "taskTypeFilterLabel": "Filter",
   "@taskTypeFilterLabel": {
@@ -8010,6 +8039,10 @@
     "@share": {
       "description": "SnackBarAction label for sharing backup"
     },
+    "shareFailed": "Could not share the results.",
+    "@shareFailed": {
+      "description": "Snackbar shown when sharing the practice results fails"
+    },
     "backupShareText": "StudyKing Backup — {date}",
     "@backupShareText": {
       "description": "Share text for backup file",
@@ -8064,7 +8097,7 @@
         "localeName": { "type": "String" }
       }
     },
-    "lessonBuildPrompt": "Generate a structured lesson plan for the topic: \"{topicTitle}\". Include slides (key concepts), examples, exercises, and a summary. Respond in {localeName}. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields.",
+    "lessonBuildPrompt": "Generate a structured lesson plan for the topic: \"{topicTitle}\". Include slides (key concepts), examples, exercises, and a summary. Respond in {localeName}. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields. For quiz blocks also include \"answerKey\" (the correct answer, \"||\" between alternatives) and \"options\" (a JSON array of choice labels; omit it or use an empty array for open-ended questions).",
     "@lessonBuildPrompt": {
       "description": "Prompt for generating lesson blocks from LLM",
       "placeholders": {
@@ -8143,6 +8176,10 @@
     "incorrectAnswer": "Incorrect answer",
     "@incorrectAnswer": {
       "description": "Feedback shown when quiz answer is incorrect"
+    },
+    "answerSubmittedForReview": "Answer submitted for review",
+    "@answerSubmittedForReview": {
+      "description": "Feedback shown when a quiz has no answer key and the answer is kept for manual review instead of being graded"
     },
     "loadingWithEllipsis": "Loading...",
     "@loadingWithEllipsis": {
@@ -8374,6 +8411,25 @@
     "@syllabusUploadToggleHint": {
       "description": "Hint text for syllabus upload checkbox"
     },
+    "curriculumTopicsAvailable": "Curriculum topics available",
+    "@curriculumTopicsAvailable": {
+      "description": "Marker shown next to a suggested curriculum that has seed topics"
+    },
+    "noCurriculumTopicsFor": "No curriculum topics found for \"{name}\". You can add topics manually.",
+    "@noCurriculumTopicsFor": {
+      "description": "Shown after creating a subject whose name matches no curriculum seed",
+      "placeholders": {
+        "name": { "type": "String" }
+      }
+    },
+    "failedToLoadTopics": "Failed to load topics",
+    "@failedToLoadTopics": {
+      "description": "Inline error in the source detail topic card when topics cannot be read"
+    },
+    "undoSkippedSourceExists": "Undo skipped: this source already exists again.",
+    "@undoSkippedSourceExists": {
+      "description": "Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten"
+    },
     "backupProvider": "Backup Provider",
     "@backupProvider": {
       "description": "Section title for backup AI provider configuration"
@@ -8386,6 +8442,9 @@
     "@backupApiKey": {
       "description": "Label for backup API key field"
     },
+    "jevTopicClassification": "Document preparation with Jev",
+    "jevApiKey": "TypeSafe API key (optional)",
+    "jevApiKeyDescription": "Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.",
     "backupApiKeyDescription": "API key for the backup provider",
     "@backupApiKeyDescription": {
       "description": "Description text for backup API key"
@@ -9425,6 +9484,61 @@
     "placeholders": {
       "saved": { "type": "int" },
       "failed": { "type": "int" }
+    }
+  },
+  "transcriptionUnavailable": "Transcription is not available. Configure a speech-recognition or AI model in Settings.",
+  "@transcriptionUnavailable": {
+    "description": "Error when no ASR or LLM service is configured for transcription"
+  },
+  "transcriptionFileUnreadable": "The audio file could not be read.",
+  "@transcriptionFileUnreadable": {
+    "description": "Error when the audio file for transcription is missing or unreadable"
+  },
+  "transcriptionServiceFailed": "The transcription service failed. Try again later.",
+  "@transcriptionServiceFailed": {
+    "description": "Generic transcription failure (ASR/LLM/network error)"
+  },
+  "transcriptionVideoUnavailable": "No transcript is available for this video.",
+  "@transcriptionVideoUnavailable": {
+    "description": "Error when a YouTube video has no captions and cannot be transcribed"
+  },
+  "transcriptionNoSpeech": "No speech was detected in the recording.",
+  "@transcriptionNoSpeech": {
+    "description": "Error when speech recognition returned no text for silent audio"
+  },
+  "transcriptionUnsupportedFormat": "Unsupported audio format. Convert the recording to MP3 or WAV, or split it into shorter segments.",
+  "@transcriptionUnsupportedFormat": {
+    "description": "Error when the audio container cannot be chunked for transcription"
+  },
+  "transcriptionFileTooLarge": "The audio file is too large to transcribe safely (limit {limit} MB). Split the recording into shorter segments or configure an ASR key in Settings.",
+  "@transcriptionFileTooLarge": {
+    "description": "Error when an audio file exceeds the chunked-transcription size limit",
+    "placeholders": {
+      "limit": { "type": "String" }
+    }
+  },
+  "transcriptionDownloadTooLarge": "The audio URL is larger than the {limit} MB download limit. Download a shorter segment or import the file locally.",
+  "@transcriptionDownloadTooLarge": {
+    "description": "Error when an audio URL exceeds the download ceiling",
+    "placeholders": {
+      "limit": { "type": "String" }
+    }
+  },
+  "transcriptionDownloadTimeout": "Timed out downloading the audio. Try again, or download the file locally and import it.",
+  "@transcriptionDownloadTimeout": {
+    "description": "Error when downloading audio from a URL stalls"
+  },
+  "mentorCheckinFrequency": "Mentor check-in frequency",
+  "@mentorCheckinFrequency": {
+    "description": "Settings tile for how often the proactive mentor wellbeing check runs"
+  },
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Off} =1{Every day} other{Every {count} days}}",
+  "@mentorCheckinFrequencyDaysValue": {
+    "description": "Mentor check-in cadence value; 0 disables the check",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
     }
   }
 }

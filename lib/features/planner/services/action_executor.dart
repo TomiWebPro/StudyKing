@@ -52,6 +52,46 @@ class ActionExecutor {
 
     final durationMinutes = (action.payload['durationMinutes'] as num?)?.toInt() ?? 30;
 
+    // A pending proposal can be accepted long after it was recorded: never
+    // book a lesson in the past. The agent tool rejects past times at
+    // proposal time, but the student may confirm the action hours later.
+    if (!scheduledTime.isAfter(DateTime.now())) {
+      _logger.w('Schedule action ${action.id} scheduledTime is not in the future: $scheduledTimeStr');
+      return Result.failure('scheduledTime must be in the future: $scheduledTimeStr');
+    }
+
+    // The proposal can be accepted long after it was recorded: the topic may
+    // have been deleted (or moved to another subject) meanwhile. Re-validate
+    // it here, before booking, so accepting a stale action can never book a
+    // lesson for a ghost topic (the tool checked this at proposal time only).
+    final topicResult = await _plannerService.topicRepository.get(topicId);
+    if (topicResult.isFailure) {
+      _logger.w(
+        'Schedule action ${action.id} could not verify topicId=$topicId',
+        topicResult.error,
+      );
+      return Result.failure(
+        'Could not verify topic $topicId: '
+        '${topicResult.error ?? 'topic read failed'}',
+      );
+    }
+    final topic = topicResult.data;
+    if (topic == null) {
+      _logger.w(
+        'Schedule action ${action.id} references unknown topicId=$topicId',
+      );
+      return Result.failure('Unknown topicId: $topicId');
+    }
+    if (topic.subjectId != subjectId) {
+      _logger.w(
+        'Schedule action ${action.id} subject mismatch: topicId=$topicId '
+        'belongs to ${topic.subjectId}, payload says $subjectId',
+      );
+      return Result.failure(
+        'subjectId $subjectId does not match topic $topicId',
+      );
+    }
+
     try {
       final result = await _plannerService.scheduleLesson(
         topicId: topicId,

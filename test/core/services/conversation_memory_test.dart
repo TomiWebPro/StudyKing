@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -7,6 +9,7 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 
 class _FakeConversationRepository extends ConversationRepository {
   final List<ConversationMessage> _saved = [];
+  final List<String> deletedIds = [];
   List<ConversationMessage>? getSessionMessagesResult;
 
   @override
@@ -18,6 +21,12 @@ class _FakeConversationRepository extends ConversationRepository {
   @override
   Future<Result<List<ConversationMessage>>> getSessionMessages(String sessionId) async {
     return Result.success(getSessionMessagesResult ?? []);
+  }
+
+  @override
+  Future<Result<void>> deleteMessage(String id) async {
+    deletedIds.add(id);
+    return Result.success(null);
   }
 }
 
@@ -41,6 +50,10 @@ class _FailingConversationRepository extends ConversationRepository {
 /// colliding ids silently lose the earlier message.
 class _HiveConversationRepository extends ConversationRepository {
   final Map<String, ConversationMessage> _store = {};
+  final List<String> deleteAttempts = [];
+  final Set<String> failingDeleteIds = {};
+  bool failAllDeletes = false;
+  Duration deleteDelay = Duration.zero;
 
   @override
   Future<Result<void>> saveMessage(ConversationMessage msg) async {
@@ -59,11 +72,34 @@ class _HiveConversationRepository extends ConversationRepository {
 
   @override
   Future<Result<void>> deleteMessage(String id) async {
+    deleteAttempts.add(id);
+    if (deleteDelay > Duration.zero) {
+      await Future<void>.delayed(deleteDelay);
+    }
+    if (failAllDeletes || failingDeleteIds.contains(id)) {
+      return Result.failure('delete failed for $id');
+    }
     _store.remove(id);
     return Result.success(null);
   }
 
   int get storedMessageCount => _store.length;
+}
+
+ConversationMessage _storedMessage(
+  String id, {
+  String sessionId = 'sess1',
+  DateTime? timestamp,
+  String? content,
+}) {
+  return ConversationMessage(
+    id: id,
+    sessionId: sessionId,
+    role: MessageRole.student,
+    type: MessageType.text,
+    content: content ?? 'content $id',
+    timestamp: timestamp ?? DateTime(2026, 1, 1),
+  );
 }
 
 void main() {
@@ -679,6 +715,288 @@ void main() {
         final secondPass = summarised.skip(firstPassCount).toSet();
         expect(secondPass, isNotEmpty);
         expect(secondPass.intersection(firstPass), isEmpty);
+      });
+    });
+
+    group('repository trimming (#1677)', () {
+      final originalDebugPrint = debugPrint;
+      final logs = <String>[];
+
+      setUp(() {
+        logs.clear();
+        debugPrint = (String? message, {int? wrapWidth}) {
+          logs.add(message ?? '');
+        };
+      });
+
+      tearDown(() {
+        debugPrint = originalDebugPrint;
+      });
+
+      test('logs a warning when a trim delete fails', () async {
+        final repo = _HiveConversationRepository();
+        for (var i = 0; i < 6; i++) {
+          await repo.saveMessage(
+            _storedMessage('old$i', timestamp: DateTime(2026, 1, 1, 0, i)),
+          );
+        }
+        repo.failingDeleteIds.add('old0');
+
+        final memory = ConversationMemory(
+          maxTurns: 2,
+          sessionId: 'sess1',
+          repository: repo,
+        );
+        await memory.addUserMessage('new');
+
+        expect(repo.deleteAttempts, isNotEmpty);
+        expect(
+          logs.join('\n'),
+          contains('Failed to delete conversation message old0'),
+        );
+        // The failure does not abort the remaining deletes.
+        expect(repo.deleteAttempts, contains('old2'));
+      });
+
+      test('trim deletes are awaited before addMessage completes', () async {
+        final repo = _HiveConversationRepository();
+        for (var i = 0; i < 6; i++) {
+          await repo.saveMessage(
+            _storedMessage('old$i', timestamp: DateTime(2026, 1, 1, 0, i)),
+          );
+        }
+        repo.deleteDelay = const Duration(milliseconds: 10);
+
+        final memory = ConversationMemory(
+          maxTurns: 2,
+          sessionId: 'sess1',
+          repository: repo,
+        );
+        await memory.addUserMessage('new');
+
+        // maxTurns * 2 == 4; the trim writes must have completed by the time
+        // addMessage returns.
+        expect(repo.storedMessageCount, lessThanOrEqualTo(4));
+      });
+    });
+
+    group('truncation notice (#1833)', () {
+      test('shows the notice again after clear', () async {
+        final memory = ConversationMemory(maxTurns: 2);
+
+        for (var i = 0; i < 5; i++) {
+          await memory.addUserMessage('m$i');
+        }
+        expect(
+          memory.messages.where((m) => m.content.contains('trimmed')),
+          hasLength(1),
+        );
+
+        memory.clear();
+        for (var i = 0; i < 5; i++) {
+          await memory.addUserMessage('n$i');
+        }
+
+        expect(
+          memory.messages.where((m) => m.content.contains('trimmed')),
+          hasLength(1),
+        );
+      });
+
+      test('shows the notice again after loadFromRepository', () async {
+        final repo = _FakeConversationRepository();
+        final memory = ConversationMemory(
+          maxTurns: 2,
+          sessionId: 'sess1',
+          repository: repo,
+        );
+
+        for (var i = 0; i < 5; i++) {
+          await memory.addUserMessage('m$i');
+        }
+        expect(
+          memory.messages.where((m) => m.content.contains('trimmed')),
+          hasLength(1),
+        );
+
+        repo.getSessionMessagesResult = [];
+        await memory.loadFromRepository();
+        for (var i = 0; i < 5; i++) {
+          await memory.addUserMessage('n$i');
+        }
+
+        expect(
+          memory.messages.where((m) => m.content.contains('trimmed')),
+          hasLength(1),
+        );
+      });
+    });
+
+    group('compression removes persisted originals (#1897)', () {
+      final originalDebugPrint = debugPrint;
+      final logs = <String>[];
+
+      setUp(() {
+        logs.clear();
+        debugPrint = (String? message, {int? wrapWidth}) {
+          logs.add(message ?? '');
+        };
+      });
+
+      tearDown(() {
+        debugPrint = originalDebugPrint;
+      });
+
+      test('compress then reload keeps the summary and not its originals',
+          () async {
+        final repo = _HiveConversationRepository();
+        Future<String?> summarizer(List<ConversationMessage> msgs) async {
+          return 'Summary of ${msgs.length} messages';
+        }
+
+        final memory = ConversationMemory(
+          maxTurns: 5,
+          sessionId: 'sess1',
+          repository: repo,
+          summarizer: summarizer,
+        );
+
+        for (var i = 0; i < 8; i++) {
+          await memory.addUserMessage('msg$i');
+        }
+        await memory.loadFromRepository();
+
+        expect(
+          memory.messages
+              .any((m) => m.content.contains('[Earlier conversation summary]')),
+          isTrue,
+        );
+        for (final i in [0, 1, 2]) {
+          expect(
+            memory.messages.any((m) => m.content == 'msg$i'),
+            isFalse,
+            reason: 'msg$i was summarised and must not be reloaded',
+          );
+        }
+        expect(memory.messages.any((m) => m.content == 'msg3'), isTrue);
+      });
+
+      test('logs failed deletes and keeps the in-memory summary', () async {
+        final repo = _HiveConversationRepository()..failAllDeletes = true;
+        Future<String?> summarizer(List<ConversationMessage> msgs) async {
+          return 'Summary of ${msgs.length} messages';
+        }
+
+        final memory = ConversationMemory(
+          maxTurns: 5,
+          sessionId: 'sess1',
+          repository: repo,
+          summarizer: summarizer,
+        );
+
+        for (var i = 0; i < 8; i++) {
+          await memory.addUserMessage('msg$i');
+        }
+
+        expect(
+          logs.join('\n'),
+          contains('Failed to delete conversation message'),
+        );
+        expect(
+          memory.messages.first.content,
+          contains('[Earlier conversation summary]'),
+        );
+        expect(memory.messages, hasLength(6));
+      });
+    });
+
+    group('concurrent mutations (#2129)', () {
+      test('discards a summary that resolves after clear', () async {
+        final gate = Completer<void>();
+        final memory = ConversationMemory(
+          maxTurns: 2,
+          summarizer: (msgs) async {
+            await gate.future;
+            return 'late summary';
+          },
+        );
+
+        final f1 = memory.addUserMessage('a');
+        final f2 = memory.addUserMessage('b');
+        final f3 = memory.addUserMessage('c');
+        await Future<void>.delayed(Duration.zero);
+
+        memory.clear();
+        gate.complete();
+
+        final results = await Future.wait([f1, f2, f3]);
+        expect(results.every((r) => r.isSuccess), isTrue);
+        expect(memory.messages, isEmpty);
+      });
+
+      test('discards a summary when the list is reloaded during the await',
+          () async {
+        final gate = Completer<void>();
+        final repo = _FakeConversationRepository();
+        final memory = ConversationMemory(
+          maxTurns: 2,
+          sessionId: 'sess1',
+          repository: repo,
+          summarizer: (msgs) async {
+            await gate.future;
+            return 'late summary';
+          },
+        );
+
+        await memory.addUserMessage('a');
+        await memory.addUserMessage('b');
+        final pending = memory.addUserMessage('c');
+        await Future<void>.delayed(Duration.zero);
+
+        repo.getSessionMessagesResult = [_storedMessage('x')];
+        await memory.loadFromRepository();
+        gate.complete();
+
+        final result = await pending;
+        expect(result.isSuccess, isTrue);
+        expect(
+          memory.messages.any((m) => m.content.contains('late summary')),
+          isFalse,
+        );
+        expect(memory.messages.any((m) => m.id == 'x'), isTrue);
+      });
+
+      test('serialises overlapping addMessage calls', () async {
+        final gate = Completer<void>();
+        var activeSummarizers = 0;
+        var maxActiveSummarizers = 0;
+
+        Future<String?> summarizer(List<ConversationMessage> msgs) async {
+          activeSummarizers++;
+          if (activeSummarizers > maxActiveSummarizers) {
+            maxActiveSummarizers = activeSummarizers;
+          }
+          await gate.future;
+          activeSummarizers--;
+          return 'Summary of ${msgs.length}';
+        }
+
+        final memory = ConversationMemory(
+          maxTurns: 5,
+          summarizer: summarizer,
+        );
+        for (var i = 0; i < 7; i++) {
+          await memory.addUserMessage('m$i');
+        }
+
+        final f1 = memory.addUserMessage('m7');
+        final f2 = memory.addUserMessage('m8');
+        await Future<void>.delayed(Duration.zero);
+
+        expect(maxActiveSummarizers, 1);
+        gate.complete();
+        await f1;
+        await f2;
       });
     });
   });

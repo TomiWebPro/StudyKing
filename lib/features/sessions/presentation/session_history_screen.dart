@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -9,13 +10,16 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/badge_service.dart';
-import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/sessions/presentation/utils/session_utils.dart';
@@ -114,6 +118,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   }
 
   Future<void> _loadSessions() async {
+    // A reload can be scheduled from an async continuation (stale-session
+    // dismissal, undo) after the route was popped; setState on a disposed
+    // State throws, so bail out first (#1206).
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _hasError = false;
@@ -323,16 +331,24 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
               return;
             }
             final studentId = studentIdResult.data!;
-            final tracker = StudyProgressTracker(
+            // One shared construction point (#833): the same wiring the
+            // Dashboard and mentor read, so session time and the
+            // session/tutor/focus counts cannot silently disappear from the
+            // comprehensive report.
+            final tracker = createStudyProgressTracker(
               attemptRepo: attemptRepo,
+              sessionRepo: _sessionRepository,
+              masteryService: masteryService,
               questionRepo: questionRepo,
               badgeService: widget.badgeService,
               l10n: l10n,
+              debugName: 'SessionHistoryScreen comprehensive export',
             );
             final exportService = ProgressExportService(
               attemptRepo: attemptRepo,
               masteryService: masteryService,
               tracker: tracker,
+              topicRepository: TopicRepository(),
             );
             final compFilename = 'comprehensive_report_${DateTime.now().millisecondsSinceEpoch}';
             final compResult = switch (format) {
@@ -381,11 +397,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   /// platform cannot report what happened - neither is a success (#1334).
   void _showShareOutcome(AppLocalizations l10n, ShareOutcome outcome) {
     if (!mounted) return;
-    final message = switch (outcome) {
-      ShareOutcome.shared => null,
-      ShareOutcome.dismissed => l10n.exportCancelled,
-      ShareOutcome.unavailable => l10n.shareResultUnavailable,
-    };
+    final message = ShareHelper.outcomeMessage(l10n, outcome);
     if (message == null) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
@@ -771,8 +783,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       // No planned duration recorded (legacy rows): an explicitly running
       // session gets the maximum timer length, plus the recent window,
       // before it can be considered abandoned.
-      const maxTimerDuration = Duration(minutes: 180);
-      return elapsed > maxTimerDuration + Timeouts.recentSessionWindow;
+      return elapsed > maxTimerSessionDuration + Timeouts.recentSessionWindow;
     }
     return elapsed > Timeouts.recentSessionWindow;
   }
@@ -797,25 +808,29 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       ),
     );
     if (confirmed == true && mounted) {
-      // Dismissal must write a proper end state, not just completed:true
-      // with endTime still null and a zero persisted duration: close the
-      // session out with an end time and the elapsed duration. A recorded
-      // duration is kept; otherwise elapsed time is capped at the planned
-      // duration when one was recorded (the timer would have stopped there).
+      // Canonical study-time rule (#2562, architect-marker:
+      // canonical-study-time): [creditedStudyDurationMs] decides how much
+      // time this session actually earned. A started session (inProgress,
+      // or a recorded actualDurationMs) closes as completed with exactly
+      // that credited time. A never-started planned lesson was missed, not
+      // studied: close it as cancelled with zero credited minutes so it
+      // cannot inflate totals, streaks, or the daily cap.
       final now = DateTime.now();
-      final elapsedMs = now.difference(session.startTime).inMilliseconds;
-      final plannedMs = session.plannedDuration?.inMilliseconds;
-      final dismissedDurationMs = session.actualDurationMs > 0
-          ? session.actualDurationMs
-          : (plannedMs != null && elapsedMs > plannedMs)
-              ? plannedMs
-              : elapsedMs;
-      final dismissed = session.copyWith(
-        completed: true,
-        status: SessionStatus.completed,
-        endTime: now,
-        actualDurationMs: dismissedDurationMs,
-      );
+      final creditedMs = creditedStudyDurationMs(session, now);
+      final started = SessionRepository.sessionActuallyHappened(session);
+      final dismissed = started
+          ? session.copyWith(
+              completed: true,
+              status: SessionStatus.completed,
+              endTime: now,
+              actualDurationMs: creditedMs,
+            )
+          : session.copyWith(
+              completed: false,
+              status: SessionStatus.cancelled,
+              endTime: now,
+              actualDurationMs: 0,
+            );
       final saveResult = await _sessionRepository.save(dismissed.id, dismissed);
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);
@@ -826,6 +841,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         }
         return;
       }
+      // The route can be popped while the save is in flight: reloading
+      // then would setState on a disposed State (#1206).
+      if (!mounted) return;
       _loadSessions();
     }
   }
@@ -1030,20 +1048,26 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            // Explicit '' sentinel for Clear (#1755): a bare pop returns
+            // null, indistinguishable from barrier/back dismissal.
+            onPressed: () => Navigator.pop(context, ''),
             child: Text(l10n.clearFilterLabel),
           ),
         ],
       ),
     );
 
-    if (!mounted) return;
+    // #1755: null means dismissed (barrier/back) — leave the active
+    // filter untouched, mirroring the date picker's `picked != null`
+    // guard. The '' sentinel from Clear maps back to null.
+    if (selected == null || !mounted) return;
     setState(() {
       // Keep the id for filtering, but display the resolved subject name:
       // production ids are generated (subject_1729...) and must never be
       // shown as the filter label (#1958).
-      _selectedSubject = selected;
-      _selectedSubjectName = selected != null ? subjectNames[selected] : null;
+      // #1755: the '' sentinel from Clear maps back to null.
+      _selectedSubject = selected.isEmpty ? null : selected;
+      _selectedSubjectName = selected.isEmpty ? null : subjectNames[selected];
     });
     _filterSessions();
   }

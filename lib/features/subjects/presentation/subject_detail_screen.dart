@@ -1,3 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
@@ -20,6 +23,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_lessons_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_practice_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_topics_tab.dart';
@@ -31,11 +35,17 @@ class SubjectDetailScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
   final SourceRepository? sourceRepository;
 
+  /// Test/preview override for the current student id, forwarded to the
+  /// history/stats tabs so their sessions are scoped per student (#1774)
+  /// without touching the StudentIdService singleton in widget tests.
+  final String? fixedStudentId;
+
   const SubjectDetailScreen({
     super.key,
     required this.subject,
     this.sessionRepository,
     this.sourceRepository,
+    this.fixedStudentId,
   });
 
   @override
@@ -61,7 +71,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     super.initState();
     _subject = widget.subject;
     _tabController = TabController(length: 6, vsync: this);
-    _loadSourceCount();
+    unawaited(_loadSourceCount());
   }
 
   Future<void> _loadSourceCount() async {
@@ -268,10 +278,12 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                     subjectId: widget.subject.id,
                     onSessionTap: (session) => _showSessionDetails(session),
                     sessionRepository: widget.sessionRepository,
+                    fixedStudentId: widget.fixedStudentId,
                   ),
                   SubjectStatsTab(
                     subjectId: widget.subject.id,
                     sessionRepository: widget.sessionRepository,
+                    fixedStudentId: widget.fixedStudentId,
                   ),
                 ],
               ),
@@ -469,28 +481,54 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
 
   Future<void> _confirmDelete() async {
     final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.deleteSubject),
-        content: Text(l10n.deleteSubjectConfirmation),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: AppTheme.destructiveButtonStyle(context),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
     try {
       final repo = await ref.read(subjectsRepositoryProvider.future);
-      final deleteResult = await repo.delete(widget.subject.id);
+      // Count first so the dialog can say exactly what a delete destroys and
+      // what history it keeps. A failed read must not be shown as "nothing
+      // to delete" (#2246 pattern).
+      final dependentsResult = await repo.getDependents(_subject.id);
+      if (!mounted) return;
+      if (dependentsResult.isFailure) {
+        _logger.w(
+            'Failed to read dependents of subject ${_subject.id}: ${dependentsResult.error}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+        return;
+      }
+      final dependents = dependentsResult.data!;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(l10n.deleteSubject),
+          content: Text(
+            dependents.isEmpty
+                ? l10n.deleteSubjectConfirmation
+                : l10n.deleteSubjectDependents(
+                    dependents.topics,
+                    dependents.lessons,
+                    dependents.questions,
+                    dependents.sources,
+                    dependents.masteryStates,
+                    dependents.sessions,
+                    dependents.attempts,
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: AppTheme.destructiveButtonStyle(context),
+              child: Text(l10n.delete),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final deleteResult = await repo.deleteSubject(_subject.id);
       if (deleteResult.isFailure) {
         _logger.w('Delete subject failed: ${deleteResult.error}');
         if (!mounted) return;
@@ -499,10 +537,25 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
         );
         return;
       }
+      final report = deleteResult.data!;
+      // The subject row and its provider are gone: drop cached reads so no
+      // surface keeps rendering the deleted subject or its topic titles.
+      ref.invalidate(subjectsRepositoryProvider);
+      ref.invalidate(topicTitlesProvider);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.deleteSubject)),
-      );
+      if (report.hasFailures) {
+        // The subject is deleted but part of its content could not be
+        // cleaned up: surface it instead of a silent success.
+        _logger.w(
+            'Subject ${_subject.id} deleted with cleanup failures: ${report.failures}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.deleteSubject)),
+        );
+      }
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;

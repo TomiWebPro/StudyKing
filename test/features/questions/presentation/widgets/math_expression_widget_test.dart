@@ -7,11 +7,16 @@ Widget buildWidget({
   required String expression,
   bool isSolution = false,
   bool showPrefix = false,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+      child: child!,
+    ),
     home: Scaffold(
       body: MathExpressionWidget(
         expression: expression,
@@ -697,6 +702,25 @@ void main() {
       expect(text, contains('÷'));
       expect(text, contains('√'));
       expect(text, contains('π'));
+    });
+
+    testWidgets('honours the user text-size setting for math and scripts (#2469)',
+        (tester) async {
+      await tester.pumpWidget(buildWidget(
+        expression: 'x^2',
+        textScaler: const TextScaler.linear(2),
+      ));
+
+      final richText = tester.widget<RichText>(find.byType(RichText).first);
+      expect(richText.textScaler.scale(16), 32);
+
+      // Superscript renders at 75% of the base size, relative to the
+      // user's scale: 0.75 × scale(11) = 16.5 at 2×.
+      final superscript = tester.widget<Text>(
+        find.byWidgetPredicate((w) => w is Text && w.data == '2'),
+      );
+      expect(superscript.textScaler, isNotNull);
+      expect(superscript.textScaler!.scale(11), closeTo(16.5, 0.001));
     });
 
     testWidgets('renders decimal point and unsupported characters', (tester) async {

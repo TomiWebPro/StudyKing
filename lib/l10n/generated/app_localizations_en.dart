@@ -822,6 +822,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pleaseConfigureApiKey => 'Please configure your API key first.';
 
   @override
+  String get llmSetupMissingApiKey =>
+      'API key not configured. Please set up an API key in Settings to use AI features.';
+
+  @override
+  String get llmSetupMissingCustomBaseUrl =>
+      'Base URL not configured. Please set up your AI provider in Settings to use AI features.';
+
+  @override
   String get ok => 'OK';
 
   @override
@@ -1069,6 +1077,19 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get deleteSubjectConfirmation =>
       'Are you sure you want to delete this subject? This will also delete all associated lessons and questions.';
+
+  @override
+  String deleteSubjectDependents(
+    int topics,
+    int lessons,
+    int questions,
+    int sources,
+    int masteryStates,
+    int sessions,
+    int attempts,
+  ) {
+    return 'Delete this subject?\n\nContent to delete - topics: $topics, lessons: $lessons, questions: $questions, sources: $sources, mastery records: $masteryStates\n\nHistory kept without the subject link - sessions: $sessions, attempts: $attempts';
+  }
 
   @override
   String get sessionDetails => 'Session Details';
@@ -3975,6 +3996,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get hoursUnit => 'h';
+
+  @override
   String tokensLabel(String count) {
     return '$count tokens';
   }
@@ -4540,11 +4564,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get classifySystemPrompt =>
-      'You are a content classifier. Respond only with the topic name.';
+      'You are a content classifier. Answer only with the JSON choice object requested by the user.';
 
   @override
   String classifyUserPrompt(String topics, String content) {
-    return 'Classify the following content into one of these topics: $topics.\n\nContent:\n$content\n\nReturn only the single most relevant topic name from the list. Do not explain. Do not add extra text.';
+    return 'Classify the following content into one of these topics:\n$topics\n\nContent:\n$content\n\nAnswer with one JSON object: type must be \"choice\", choice must be one of the keys above or \"unsure\", confidence a number from 0 to 1, probabilities an object containing every key mapped to a number from 0 to 1 that sums to 1. Use the keys, never the topic titles. Choose \"unsure\" if no topic clearly matches. Do not explain.';
   }
 
   @override
@@ -5150,6 +5174,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get allTypes => 'All types';
+
+  @override
+  String get allModels => 'All models';
 
   @override
   String get taskTypeFilterLabel => 'Filter';
@@ -6122,6 +6149,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get share => 'Share';
 
   @override
+  String get shareFailed => 'Could not share the results.';
+
+  @override
   String backupShareText(String date) {
     return 'StudyKing Backup — $date';
   }
@@ -6163,7 +6193,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String lessonBuildPrompt(String topicTitle, String localeName) {
-    return 'Generate a structured lesson plan for the topic: \"$topicTitle\". Include slides (key concepts), examples, exercises, and a summary. Respond in $localeName. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields.';
+    return 'Generate a structured lesson plan for the topic: \"$topicTitle\". Include slides (key concepts), examples, exercises, and a summary. Respond in $localeName. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields. For quiz blocks also include \"answerKey\" (the correct answer, \"||\" between alternatives) and \"options\" (a JSON array of choice labels; omit it or use an empty array for open-ended questions).';
   }
 
   @override
@@ -6250,6 +6280,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get incorrectAnswer => 'Incorrect answer';
+
+  @override
+  String get answerSubmittedForReview => 'Answer submitted for review';
 
   @override
   String get loadingWithEllipsis => 'Loading...';
@@ -6421,6 +6454,21 @@ class AppLocalizationsEn extends AppLocalizations {
       'Marks this upload as a syllabus for structured topic generation';
 
   @override
+  String get curriculumTopicsAvailable => 'Curriculum topics available';
+
+  @override
+  String noCurriculumTopicsFor(String name) {
+    return 'No curriculum topics found for \"$name\". You can add topics manually.';
+  }
+
+  @override
+  String get failedToLoadTopics => 'Failed to load topics';
+
+  @override
+  String get undoSkippedSourceExists =>
+      'Undo skipped: this source already exists again.';
+
+  @override
   String get backupProvider => 'Backup Provider';
 
   @override
@@ -6429,6 +6477,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backupApiKey => 'Backup API Key';
+
+  @override
+  String get jevTopicClassification => 'Document preparation with Jev';
+
+  @override
+  String get jevApiKey => 'TypeSafe API key (optional)';
+
+  @override
+  String get jevApiKeyDescription =>
+      'Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.';
 
   @override
   String get backupApiKeyDescription => 'API key for the backup provider';
@@ -7279,5 +7337,57 @@ class AppLocalizationsEn extends AppLocalizations {
       one: '1 failed to save',
     );
     return '$_temp0 — $_temp1';
+  }
+
+  @override
+  String get transcriptionUnavailable =>
+      'Transcription is not available. Configure a speech-recognition or AI model in Settings.';
+
+  @override
+  String get transcriptionFileUnreadable => 'The audio file could not be read.';
+
+  @override
+  String get transcriptionServiceFailed =>
+      'The transcription service failed. Try again later.';
+
+  @override
+  String get transcriptionVideoUnavailable =>
+      'No transcript is available for this video.';
+
+  @override
+  String get transcriptionNoSpeech =>
+      'No speech was detected in the recording.';
+
+  @override
+  String get transcriptionUnsupportedFormat =>
+      'Unsupported audio format. Convert the recording to MP3 or WAV, or split it into shorter segments.';
+
+  @override
+  String transcriptionFileTooLarge(String limit) {
+    return 'The audio file is too large to transcribe safely (limit $limit MB). Split the recording into shorter segments or configure an ASR key in Settings.';
+  }
+
+  @override
+  String transcriptionDownloadTooLarge(String limit) {
+    return 'The audio URL is larger than the $limit MB download limit. Download a shorter segment or import the file locally.';
+  }
+
+  @override
+  String get transcriptionDownloadTimeout =>
+      'Timed out downloading the audio. Try again, or download the file locally and import it.';
+
+  @override
+  String get mentorCheckinFrequency => 'Mentor check-in frequency';
+
+  @override
+  String mentorCheckinFrequencyDaysValue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Every $count days',
+      one: 'Every day',
+      zero: 'Off',
+    );
+    return '$_temp0';
   }
 }

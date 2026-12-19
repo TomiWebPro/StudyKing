@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -21,6 +22,7 @@ import 'package:studyking/core/data/models/learning_preference_model.dart';
 import '../data/models/evaluation_result.dart';
 import '../data/models/evaluated_exercise_model.dart';
 import '../data/models/lesson_plan_model.dart';
+import 'conversation_intent_resolver.dart';
 import 'conversation_phase.dart';
 import 'exercise_evaluator.dart';
 import 'prompts/prompts.dart';
@@ -37,6 +39,11 @@ class ConversationManager {
   final ConversationPromptSet _prompts;
   final Clock _clock;
   final VoiceService? _voiceService;
+
+  /// Decides the meaning of each turn (continue, confusion, exercise request,
+  /// pace, tutor-posed exercise) through a structured LLM tool call. Never
+  /// keyword matching over the text (AGENTS.md binding rule; #2792).
+  final ConversationIntentResolver _intentResolver;
 
   /// Optional OCR/vision service used to read the text out of an image answer
   /// so a hand-drawn or photographed exercise response can be graded like a
@@ -246,6 +253,7 @@ class ConversationManager {
     VisionInterpretationService? visionInterpretationService,
     this.learningPreferences,
     AgentLoop? agentLoop,
+    ConversationIntentResolver? intentResolver,
   })  : _llmService = llmService,
         _modelId = modelId,
         _persistenceRepo = persistenceRepo,
@@ -255,6 +263,11 @@ class ConversationManager {
         _voiceService = voiceService,
         _visionInterpretationService = visionInterpretationService,
         _agentLoop = agentLoop,
+        _intentResolver = intentResolver ??
+            LlmConversationIntentResolver(
+              llmService: llmService,
+              modelId: modelId,
+            ),
         sessionStartTime = (clock ?? SystemClock()).now(),
         _availableSyllabi = availableSyllabi,
         _memory = ConversationMemory(
@@ -413,18 +426,35 @@ class ConversationManager {
     // that STARTED in the exercise phase is an exercise ANSWER, so keyword
     // detection must not run on its text afterwards.
     final beganInExercisePhase = phase == ConversationPhase.exercise;
+    // Phase this turn started from. Restored when a stopped/failed exercise
+    // REQUEST never captured its question (#1446), so the tutor does not stay
+    // in the exercise phase and grade the next chat message as an answer.
+    final phaseAtTurnStart = phase;
 
     { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
+    // One structured LLM decision for the whole turn: which intents the
+    // student's message expresses. Never substring matching over the text
+    // (AGENTS.md binding rule; architect marker
+    // keyword-intent-conversation-phase). A failed/unavailable decision is
+    // no-match: the message flows on untouched and nothing is guessed.
+    final studentIntent = await _classifyStudentMessage(content);
+    final isUnderstandingSignal =
+        studentIntent.has(ConversationIntent.continueConversation);
+    final isConfusionSignal =
+        studentIntent.has(ConversationIntent.confusion);
+    final isExerciseRequest =
+        studentIntent.has(ConversationIntent.exerciseRequest);
+    // Whether this turn's student message was graded as an exercise answer
+    // (in the exercise phase or via a pending-question re-entry). A confusion
+    // phrase inside an answer must not double-count with its score (#1453).
+    var evaluatedAsAnswer = false;
+
     if (phase == ConversationPhase.exercise) {
+      evaluatedAsAnswer = true;
       final result = await _evaluateExerciseResponse(content);
       await _persistEvaluationResult(result);
     } else if (phase == ConversationPhase.feedback) {
-      final lower = content.normalized;
-      final isUnderstandingSignal =
-          _getContinueKeywords().any((k) => lower.contains(k));
-      final isConfusionSignal =
-          _getConfusionKeywords().any((k) => lower.contains(k));
       // While an exercise question is still pending, a further student
       // answer (not a continue/confusion signal, and not a request for a
       // new exercise) is another exercise answer: evaluate it against the
@@ -435,13 +465,14 @@ class ConversationManager {
       if (_lastExerciseQuestion.isNotEmpty &&
           !isUnderstandingSignal &&
           !isConfusionSignal &&
-          !_isExerciseRequest(content)) {
+          !isExerciseRequest) {
         _logTransition(
           phase,
           ConversationPhase.exercise,
           'pending exercise question re-entry',
         );
         phase = ConversationPhase.exercise;
+        evaluatedAsAnswer = true;
         final result = await _evaluateExerciseResponse(content);
         await _persistEvaluationResult(result);
       } else {
@@ -449,6 +480,11 @@ class ConversationManager {
           _lastExerciseQuestion = '';
         }
         if (_consecutiveIncorrect >= 2) {
+          // #1452: a fresh adaptive-review block starts here. Resetting on
+          // entry (not only on the branch's exits) keeps the full exchange
+          // budget even when the previous block was left via an exercise
+          // request / posed-exercise override.
+          _adaptiveReviewExchanges = 0;
           _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
           phase = ConversationPhase.adaptiveReview;
         } else {
@@ -458,19 +494,30 @@ class ConversationManager {
       }
     } else if (phase == ConversationPhase.adaptiveReview) {
       _adaptiveReviewExchanges++;
-      final lower = content.normalized;
-      final continueKeywords = _getContinueKeywords();
-      if (continueKeywords.any((k) => lower.contains(k))) {
-        _logTransition(phase, ConversationPhase.teaching, 'student indicates understanding');
-        phase = ConversationPhase.teaching;
-        _adaptiveReviewExchanges = 0;
-      } else if (_adaptiveReviewExchanges >= 3) {
-        _logTransition(phase, ConversationPhase.teaching, 'max adaptive review exchanges reached');
-        phase = ConversationPhase.teaching;
-        _adaptiveReviewExchanges = 0;
+      // #1451: a pending exercise question answered during adaptive review is
+      // graded exactly like in the feedback branch. Leaving [phase] at
+      // adaptiveReview while evaluating also makes the 'correct in adaptive
+      // review' success branch reachable instead of dead code.
+      if (_lastExerciseQuestion.isNotEmpty &&
+          !isUnderstandingSignal &&
+          !isConfusionSignal &&
+          !isExerciseRequest) {
+        evaluatedAsAnswer = true;
+        final result = await _evaluateExerciseResponse(content);
+        await _persistEvaluationResult(result);
+      } else {
+        if (isUnderstandingSignal) {
+          _logTransition(phase, ConversationPhase.teaching, 'student indicates understanding');
+          phase = ConversationPhase.teaching;
+          _adaptiveReviewExchanges = 0;
+        } else if (_adaptiveReviewExchanges >= 3) {
+          _logTransition(phase, ConversationPhase.teaching, 'max adaptive review exchanges reached');
+          phase = ConversationPhase.teaching;
+          _adaptiveReviewExchanges = 0;
+        }
+        _consecutiveIncorrect = 0;
+        _consecutiveConfusionSignals = 0;
       }
-      _consecutiveIncorrect = 0;
-      _consecutiveConfusionSignals = 0;
     }
 
     // Detect exercise requests BEFORE building the prompt so that:
@@ -487,10 +534,15 @@ class ConversationManager {
     // exercise requests from teaching/adaptiveReview/feedback turns still
     // run detection below as before.
     if (!beganInExercisePhase) {
-      _detectExerciseRequest(content);
+      _detectExerciseRequest(studentIntent);
     }
-    _updateConfusionSignal(content);
-    final paceFeedback = _updatePaceFeedback(content);
+    // #1453: a graded answer already drives the confusion directive through
+    // its score; counting a confusion phrase inside it as well would
+    // double-count the same turn.
+    if (!evaluatedAsAnswer) {
+      _updateConfusionSignal(studentIntent);
+    }
+    final paceFeedback = _updatePaceFeedback(studentIntent);
 
     final buffer = StringBuffer();
     var emittedLength = 0;
@@ -545,6 +597,13 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      // #1446: a failed exercise-request turn never captured its question, so
+      // return to the phase the turn started from instead of leaving the
+      // tutor in exercise phase to grade the next chat message.
+      if (_pendingExerciseQuestionCapture) {
+        _pendingExerciseQuestionCapture = false;
+        phase = phaseAtTurnStart;
+      }
       rethrow;
     } finally {
       _cancelActiveTurn = null;
@@ -566,7 +625,12 @@ class ConversationManager {
       // Do not treat an interrupted exercise-request turn as the generated
       // question, and do not speak the truncated reply. The partial text is
       // already persisted above so the student sees where the tutor stopped.
-      _pendingExerciseQuestionCapture = false;
+      // #1446: restore the pre-request phase as well, otherwise the next
+      // ordinary message is graded against an empty/stale question.
+      if (_pendingExerciseQuestionCapture) {
+        _pendingExerciseQuestionCapture = false;
+        phase = phaseAtTurnStart;
+      }
       _logger.d(
         'Tutor turn stopped by student after ${assistantContent.length} chars',
       );
@@ -577,7 +641,7 @@ class ConversationManager {
       _lastExerciseQuestion = assistantContent;
       _pendingExerciseQuestionCapture = false;
     } else if (phase != ConversationPhase.closing &&
-        _assistantReplyPosesExercise(assistantContent)) {
+        await _assistantReplyPosesExercise(assistantContent)) {
       // #1007: the tutor posed an exercise inline during a normal lesson
       // turn (the student never typed an exercise keyword). Enter the
       // exercise phase and capture the reply as the pending question so
@@ -604,7 +668,14 @@ class ConversationManager {
     }
   }
 
-  Stream<String> processImage(String base64Image) async* {
+  /// Submits a base64-encoded image for tutor analysis.
+  ///
+  /// [mediaType] declares the payload's MIME type when the caller knows it
+  /// (the drawing canvas always encodes PNG); when omitted it is sniffed
+  /// from the payload's magic bytes, so a PNG drawing is no longer declared
+  /// as JPEG and a picked photo keeps its real type. Unknown or undecodable
+  /// payloads keep the historical `image/jpeg` fallback.
+  Stream<String> processImage(String base64Image, {String? mediaType}) async* {
     _stopRequested = false;
     { final memResult = await _memory.addUserMessage('[Image submitted for analysis]'); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
@@ -613,9 +684,13 @@ class ConversationManager {
       phase = ConversationPhase.teaching;
     }
 
-    final imageData = 'data:image/jpeg;base64,$base64Image';
+    final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
+    final imageData = 'data:$mimeType;base64,$base64Image';
     final l10n = lookupAppLocalizations(Locale(localeName));
-    final message = l10n.tutorImageAnalysisUserPrompt(imageData);
+    // The image travels as a real multimodal content part (#2427); the text
+    // prompt must not embed the base64 payload. The localized template keeps
+    // its (now empty) placeholder so no l10n regeneration is needed.
+    final message = l10n.tutorImageAnalysisUserPrompt('').trim();
 
     final buffer = StringBuffer();
     // If the student dynamically switched syllabi mid-lesson, make the image
@@ -644,6 +719,7 @@ class ConversationManager {
         userMessage: message,
         systemPrompt: imageSystemPrompt,
         feature: 'teaching_image_analysis',
+        imageDataUrl: imageData,
       ))) {
         buffer.write(chunk);
         if (buffer.length > 0) {
@@ -800,6 +876,7 @@ class ConversationManager {
     required String userMessage,
     required String systemPrompt,
     required String feature,
+    String? imageDataUrl,
   }) {
     // #861: both downstream paths append [userMessage] to the request
     // themselves (AgentLoop.runStream builds `history + userMessage`, and
@@ -809,7 +886,10 @@ class ConversationManager {
     // history snapshot or the LLM receives it twice on every turn.
     final history = _historyWithoutCurrentUserMessage(userMessage);
     final agentLoop = _agentLoop;
-    if (agentLoop != null) {
+    // The agent loop's tool-calling stream cannot carry image content parts,
+    // so an image turn goes straight to the multimodal LLM stream instead of
+    // silently degrading to text-only (#2427).
+    if (agentLoop != null && imageDataUrl == null) {
       return agentLoop.runStream(
         userMessage: userMessage,
         studentId: studentId,
@@ -827,6 +907,7 @@ class ConversationManager {
       systemPrompt: systemPrompt,
       feature: feature,
       sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
     );
   }
 
@@ -989,199 +1070,115 @@ class ConversationManager {
     }
   }
 
-  static const Map<String, List<String>> _continueKeywordsByLocale = {
-    'en': ['understand', 'got it', 'i see', 'continue', 'next', 'ok', 'yes'],
-    'es': ['entiendo', 'entendido', 'ya veo', 'siguiente', 'continúa', 'ok', 'sí', 'si'],
-  };
-
-  static const Map<String, List<String>> _exerciseKeywordsByLocale = {
-    'en': ['exercise', 'practice', 'quiz'],
-    'es': ['ejercicio', 'práctica', 'práct', 'examen', 'quiz'],
-  };
-
-  /// Free-text confusion signals (e.g. "I don't get it", "I'm confused") that
-  /// a student may express directly during a teaching/feedback turn, rather than
-  /// through a wrong exercise answer. Detected via [.normalized] (lowercase,
-  /// trimmed) so casing/formatting differences do not matter.
-  ///
-  /// agent_must_read.md §36: the tutor must adapt explanations to the student's
-  /// understanding; detecting these signals escalates the same confusion
-  /// directive (prompts.dart:89-92) that consecutive incorrect exercise answers
-  /// trigger, so the confused-student free-text journey is handled, not left
-  /// to the LLM noticing the complaint in history.
-  static const Map<String, List<String>> _confusionKeywordsByLocale = {
-    'en': [
-      "don't get",
-      "dont get",
-      "don't understand",
-      "dont understand",
-      "don't get it",
-      "still don't",
-      "still dont",
-      "i'm confused",
-      'im confused',
-      'i am confused',
-      'confused',
-      'hard to understand',
-      'not making sense',
-      "can't follow",
-    ],
-    'es': [
-      'no entiendo',
-      'no comprendo',
-      'estoy confundido',
-      'estoy confundida',
-      'todavía no entiendo',
-      'todavia no entiendo',
-      'confundido',
-      'no me queda claro',
-    ],
-  };
-
-  /// Explicit pacing requests a student may make mid-lesson. Unlike the
-  /// inferred [adaptivePace] (driven by exercise correctness), these are direct
-  /// instructions the tutor must honour immediately: "this is too fast" must
-  /// slow the lesson down even when the last exercise answer was correct.
-  /// agent_must_read.md §28-45 ("interrupt explanations… adapt to student
-  /// understanding") and §65 ("adjusting study pacing").
-  static const Map<String, Map<String, List<String>>> _paceKeywordsByLocale = {
-    'en': {
-      'slower': [
-        'too fast',
-        'go slower',
-        'speak slower',
-        'slow down',
-        'slow it down',
-        "can't keep up",
-        'cant keep up',
-        'overwhelmed by the pace',
-        'too quickly',
-      ],
-      'faster': [
-        'too slow',
-        'go faster',
-        'speed up',
-        'move faster',
-        'faster please',
-        'too easy',
-      ],
-    },
-    'es': {
-      'slower': [
-        'demasiado rápido',
-        'demasiado rapido',
-        'más despacio',
-        'mas despacio',
-        'más lento',
-        'mas lento',
-        've más lento',
-        've mas lento',
-        'baja el ritmo',
-      ],
-      'faster': [
-        'demasiado lento',
-        'más rápido',
-        'mas rapido',
-        've más rápido',
-        've mas rapido',
-        'acelera',
-        'sube el ritmo',
-      ],
-    },
-  };
-
-  List<String> _getContinueKeywords() {
-    if (!_continueKeywordsByLocale.containsKey(localeName)) {
-      _logger.w('No continue keywords for locale $localeName, falling back to en');
+  /// Classifies the student's message through the structured LLM decision
+  /// ([_intentResolver]). A failure or unavailable model is no-match: the
+  /// message flows on untouched and nothing is guessed (AGENTS.md: no
+  /// keyword matching for user intent; #2792).
+  Future<ConversationIntentDecision> _classifyStudentMessage(
+    String content,
+  ) async {
+    try {
+      final result = await _intentResolver.classifyStudentMessage(
+        message: content,
+        phase: phase,
+        pendingExerciseQuestion:
+            _lastExerciseQuestion.isEmpty ? null : _lastExerciseQuestion,
+        localeName: localeName,
+      );
+      if (result.isFailure) {
+        _logger.w(
+          'Conversation intent resolution failed; treating message as '
+          'no-match: ${result.error}',
+        );
+        return ConversationIntentDecision.none;
+      }
+      return result.data ?? ConversationIntentDecision.none;
+    } catch (e, st) {
+      _logger.w('Conversation intent resolution threw', e, st);
+      return ConversationIntentDecision.none;
     }
-    return _continueKeywordsByLocale[localeName] ?? _continueKeywordsByLocale['en']!;
   }
 
-  bool _isExerciseRequest(String content) {
-    final lower = content.normalized;
-    if (!_exerciseKeywordsByLocale.containsKey(localeName)) {
-      _logger.w('No exercise keywords for locale $localeName, falling back to en');
+  /// Classifies the tutor's latest reply through the structured LLM decision
+  /// ([_intentResolver]); a failure means "does not pose an exercise".
+  Future<ConversationIntentDecision> _classifyTutorReply(String reply) async {
+    try {
+      final result = await _intentResolver.classifyTutorReply(
+        reply: reply,
+        localeName: localeName,
+      );
+      if (result.isFailure) {
+        _logger.w(
+          'Tutor reply intent resolution failed; treating reply as not posing '
+          'an exercise: ${result.error}',
+        );
+        return ConversationIntentDecision.none;
+      }
+      return result.data ?? ConversationIntentDecision.none;
+    } catch (e, st) {
+      _logger.w('Tutor reply intent resolution threw', e, st);
+      return ConversationIntentDecision.none;
     }
-    final exerciseKeywords = _exerciseKeywordsByLocale[localeName] ?? _exerciseKeywordsByLocale['en']!;
-    return exerciseKeywords.any((k) => lower.contains(k));
   }
 
-  void _detectExerciseRequest(String content) {
-    if (_isExerciseRequest(content)) {
-      _logTransition(phase, ConversationPhase.exercise, 'keyword detected in student message');
+  void _detectExerciseRequest(ConversationIntentDecision decision) {
+    if (decision.has(ConversationIntent.exerciseRequest)) {
+      _logTransition(
+        phase,
+        ConversationPhase.exercise,
+        'LLM intent: exercise request',
+      );
       phase = ConversationPhase.exercise;
       _pendingExerciseQuestionCapture = true;
     }
   }
 
-  /// Markers that turn an exercise keyword in the TUTOR's reply into a
-  /// posed exercise (#1007): a direct question (`?`) or an imperative
-  /// framing ("try …", "your turn: solve …"). Keyword alone is not
-  /// enough — teaching prose like "practice helps you learn" must not
-  /// grade the student's next message.
-  static const Map<String, List<String>> _exercisePoseMarkersByLocale = {
-    'en': ['?', 'try ', 'your turn', 'solve', 'calculate', 'compute'],
-    'es': ['?', 'tu turno', 'resuelve', 'calcula', 'intenta'],
-  };
-
   /// Whether an assistant reply actually poses an exercise to the student
-  /// (#1007): it contains an exercise keyword for the lesson locale AND a
-  /// question/imperative pose marker. Detected on the assistant message
-  /// because the tutor prompt asks the model to run planned exercises
-  /// inline during teaching, so in a normal lesson the exercise is posed
-  /// while the phase is teaching/feedback and the student's next answer
-  /// would otherwise never be evaluated.
-  bool _assistantReplyPosesExercise(String assistantContent) {
+  /// (#1007), decided by the LLM tool call: a reply that merely mentions
+  /// practice is not a posed exercise. Detected on the assistant message
+  /// because the tutor prompt asks the model to run planned exercises inline
+  /// during teaching, so in a normal lesson the exercise is posed while the
+  /// phase is teaching/feedback and the student's next answer would otherwise
+  /// never be evaluated.
+  Future<bool> _assistantReplyPosesExercise(String assistantContent) async {
     if (assistantContent.trim().isEmpty) return false;
-    if (!_isExerciseRequest(assistantContent)) return false;
-    final lower = assistantContent.normalized;
-    final markers =
-        _exercisePoseMarkersByLocale[localeName] ??
-            _exercisePoseMarkersByLocale['en']!;
-    return markers.any((m) => lower.contains(m));
-  }
-
-  List<String> _getConfusionKeywords() {
-    if (!_confusionKeywordsByLocale.containsKey(localeName)) {
-      _logger.w('No confusion keywords for locale $localeName, falling back to en');
-    }
-    return _confusionKeywordsByLocale[localeName] ?? _confusionKeywordsByLocale['en']!;
+    final decision = await _classifyTutorReply(assistantContent);
+    return decision.has(ConversationIntent.posesExercise);
   }
 
   /// Tracks free-text confusion signals expressed during a teaching/feedback
   /// turn (agent_must_read.md §36). Increments [_consecutiveConfusionSignals]
-  /// when the student expresses confusion ("I don't get it", "I'm confused",
-  /// …) and resets it when the student indicates understanding, so the
-  /// confusion-adaptation directive (prompts.dart:89) fires for repeated
-  /// free-text confusion as well as for consecutive incorrect exercise answers.
-  void _updateConfusionSignal(String content) {
+  /// when the LLM decides the student is confused and resets it when the
+  /// student indicates understanding, so the confusion-adaptation directive
+  /// (prompts.dart:89) fires for repeated free-text confusion as well as for
+  /// consecutive incorrect exercise answers.
+  void _updateConfusionSignal(ConversationIntentDecision decision) {
     // Exercise-answer correctness governs confusion during the exercise phase;
     // free-text signals are only counted outside it to avoid double-counting.
     if (phase == ConversationPhase.exercise) return;
-    final lower = content.normalized;
-    if (_getConfusionKeywords().any((k) => lower.contains(k))) {
+    if (decision.has(ConversationIntent.confusion)) {
       _consecutiveConfusionSignals++;
-      _logger.i('Free-text confusion signal detected (${_consecutiveConfusionSignals}th)');
-    } else if (_getContinueKeywords().any((k) => lower.contains(k))) {
+      _logger.i(
+        'Free-text confusion signal detected '
+        '(${_consecutiveConfusionSignals}th)',
+      );
+    } else if (decision.has(ConversationIntent.continueConversation)) {
       _consecutiveConfusionSignals = 0;
     }
   }
 
-  /// Detects an explicit pacing request ("this is too fast", "go faster", …)
-  /// in the student's message and nudges [adaptivePace] immediately, returning
+  /// Applies an explicit pacing request decided by the LLM ("this is too
+  /// fast", "go faster", …) and nudges [adaptivePace] immediately, returning
   /// the direction so the prompt can add a one-turn acknowledgement directive.
   ///
   /// The numeric nudge is larger than an exercise-driven step so a single clear
   /// request crosses the prompt's slow/accelerate thresholds. The returned
   /// directive still fires when the pace is already clamped at
   /// [_minPace]/[_maxPace], so a repeated request is never silently ignored.
-  PaceFeedback? _updatePaceFeedback(String content) {
-    final lower = content.normalized;
-    final keywords =
-        _paceKeywordsByLocale[localeName] ?? _paceKeywordsByLocale['en']!;
-    final wantsSlower = keywords['slower']!.any((k) => lower.contains(k));
-    final wantsFaster = keywords['faster']!.any((k) => lower.contains(k));
-    // Ignore ambiguous messages that somehow contain both directions.
+  PaceFeedback? _updatePaceFeedback(ConversationIntentDecision decision) {
+    final wantsSlower = decision.has(ConversationIntent.paceSlower);
+    final wantsFaster = decision.has(ConversationIntent.paceFaster);
+    // Ignore ambiguous messages that somehow carry both directions.
     if (wantsSlower == wantsFaster) return null;
 
     if (wantsSlower) {
@@ -1324,4 +1321,59 @@ class ConversationManager {
     if (result.isFailure) return null;
     return result.data;
   }
+}
+
+/// MIME type declared for a base64 image payload, derived from its magic
+/// bytes.
+///
+/// Only the signature prefix is decoded (a padded 24-character slice is
+/// always a whole number of base64 quanta), so sniffing a multi-MB drawing
+/// costs nothing. Falls back to `image/jpeg` - the type every image used to
+/// be declared as - when the payload is not decodable or not a recognized
+/// image format.
+String _imageMediaTypeFromBase64(String base64Image) {
+  final prefix =
+      base64Image.length >= 24 ? base64Image.substring(0, 24) : base64Image;
+  List<int> bytes;
+  try {
+    bytes = base64.decode(base64.normalize(prefix));
+  } catch (_) {
+    return 'image/jpeg';
+  }
+  bool startsWith(List<int> signature) {
+    if (bytes.length < signature.length) return false;
+    for (var i = 0; i < signature.length; i++) {
+      if (bytes[i] != signature[i]) return false;
+    }
+    return true;
+  }
+
+  if (startsWith(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
+    return 'image/png';
+  }
+  if (startsWith(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+  if (startsWith(const [0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+  if (startsWith(const [0x52, 0x49, 0x46, 0x46]) &&
+      bytes.length >= 12 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return 'image/webp';
+  }
+  if (startsWith(const [0x42, 0x4D])) return 'image/bmp';
+  // HEIF/HEIC photos share the ISO-BMFF `ftyp` box; only the HEIF brands
+  // are images, so a video (e.g. `isom`) keeps the JPEG fallback.
+  if (bytes.length >= 12 &&
+      bytes[4] == 0x66 &&
+      bytes[5] == 0x74 &&
+      bytes[6] == 0x79 &&
+      bytes[7] == 0x70) {
+    final brand = String.fromCharCodes(bytes.sublist(8, 12));
+    if (const {'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'}
+        .contains(brand)) {
+      return 'image/heic';
+    }
+  }
+  return 'image/jpeg';
 }

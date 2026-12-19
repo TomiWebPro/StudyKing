@@ -262,6 +262,11 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
     return Result.success(0);
   }
+
+  @override
+  Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
+    return Result.success([]);
+  }
 }
 
 class _FakeDashboardQuestionRepo extends QuestionRepository {
@@ -1030,7 +1035,7 @@ void main() {
     });
 
     group('data loading failure paths', () {
-      testWidgets('getAllTopicMastery failure leaves _allMastery empty', (tester) async {
+      testWidgets('getAllTopicMastery failure shows mastery card error', (tester) async {
         final mastery = FakeMasteryGraphService(
           failGetAllMastery: true,
           snapshot: {
@@ -1055,11 +1060,12 @@ void main() {
         expect(find.text('Weak Areas (Accuracy < 60%)'), findsNothing);
         expect(
           find.text('No topic data yet. Start studying to see your progress!'),
-          findsOneWidget,
+          findsNothing,
         );
+        expect(find.text('Could not load the dashboard.'), findsWidgets);
       });
 
-      testWidgets('getMasterySnapshot failure defaults to zeros', (tester) async {
+      testWidgets('getMasterySnapshot failure shows mastery card error', (tester) async {
         final mastery = FakeMasteryGraphService(
           failGetSnapshot: true,
           allMastery: [
@@ -1076,9 +1082,11 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Mastery Overview'), findsAtLeast(1));
-        expect(find.text('0'), findsAtLeast(1));
+        // The snapshot card renders its error widget instead of a zeroed
+        // mastery overview.
+        expect(find.text('Mastery Overview'), findsNothing);
         expect(find.text('Topic Performance'), findsAtLeast(1));
+        expect(find.text('Could not load the dashboard.'), findsWidgets);
       });
     });
 
@@ -1992,6 +2000,38 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Export CSV'), findsOneWidget);
+      });
+
+      testWidgets(
+          'mastery read error shows card error with retry, not empty mastery states',
+          (tester) async {
+        final masteryService = FakeMasteryGraphService(failGetAllMastery: true);
+
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: masteryService,
+          tracker: FakeStudyProgressTracker(),
+          instrumentation: FakeInstrumentationService(),
+          topicRepo: FakeTopicRepository(),
+          checklist: Future.value(const ChecklistProgress(
+            hasSubjects: true,
+            hasSources: true,
+            hasPracticeSessions: true,
+            hasScheduledLessons: true,
+          )),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Could not load the dashboard.'), findsWidgets);
+        expect(find.text('Retry'), findsWidgets);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          find.text('No topic data yet. Start studying to see your progress!'),
+          findsNothing,
+        );
       });
     });
 

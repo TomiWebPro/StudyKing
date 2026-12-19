@@ -828,6 +828,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Por favor configure su clave API primero.';
 
   @override
+  String get llmSetupMissingApiKey =>
+      'Clave API no configurada. Configure una clave API en Ajustes para usar las funciones de IA.';
+
+  @override
+  String get llmSetupMissingCustomBaseUrl =>
+      'URL base no configurada. Configure su proveedor de IA en Ajustes para usar las funciones de IA.';
+
+  @override
   String get ok => 'Aceptar';
 
   @override
@@ -1080,6 +1088,19 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get deleteSubjectConfirmation =>
       '¿Está seguro de que desea eliminar esta materia? Esto también eliminará todas las lecciones y preguntas asociadas.';
+
+  @override
+  String deleteSubjectDependents(
+    int topics,
+    int lessons,
+    int questions,
+    int sources,
+    int masteryStates,
+    int sessions,
+    int attempts,
+  ) {
+    return '¿Eliminar esta materia?\n\nContenido que se eliminará: temas: $topics, lecciones: $lessons, preguntas: $questions, fuentes: $sources, registros de dominio: $masteryStates\n\nHistorial que se conservará sin el vínculo a la materia: sesiones: $sessions, intentos: $attempts';
+  }
 
   @override
   String get sessionDetails => 'Detalles de la sesión';
@@ -4020,6 +4041,9 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get hoursUnit => ' h';
+
+  @override
   String tokensLabel(String count) {
     return '$count fichas';
   }
@@ -4591,11 +4615,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get classifySystemPrompt =>
-      'Usted es un clasificador de contenido. Responda solo con el nombre del tema.';
+      'Usted es un clasificador de contenido. Responda solo con el objeto JSON de elección que pide el usuario.';
 
   @override
   String classifyUserPrompt(String topics, String content) {
-    return 'Clasifique el siguiente contenido en uno de estos temas: $topics.\n\nContenido:\n$content\n\nDevuelva solo el nombre del tema más relevante de la lista. No explique. No añada texto adicional.';
+    return 'Clasifique el siguiente contenido en uno de estos temas:\n$topics\n\nContenido:\n$content\n\nResponda con un solo objeto JSON: type debe ser \"choice\", choice debe ser una de las claves anteriores o \"unsure\", confidence un número de 0 a 1, y probabilities un objeto que contenga todas las claves asociadas a un número de 0 a 1 que sume 1. Use las claves, nunca los títulos de los temas. Elija \"unsure\" si ningún tema coincide claramente. No explique.';
   }
 
   @override
@@ -5207,6 +5231,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get allTypes => 'Todos los tipos';
+
+  @override
+  String get allModels => 'Todos los modelos';
 
   @override
   String get taskTypeFilterLabel => 'Filtro';
@@ -6188,6 +6215,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get share => 'Compartir';
 
   @override
+  String get shareFailed => 'No se pudieron compartir los resultados.';
+
+  @override
   String backupShareText(String date) {
     return 'Copia de seguridad de StudyKing — $date';
   }
@@ -6229,7 +6259,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String lessonBuildPrompt(String topicTitle, String localeName) {
-    return 'Genera un plan de lección estructurado para el tema: \"$topicTitle\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en $localeName. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\".';
+    return 'Genera un plan de lección estructurado para el tema: \"$topicTitle\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en $localeName. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\". Para los bloques de quiz incluye también \"answerKey\" (la respuesta correcta; usa \"||\" entre alternativas) y \"options\" (un arreglo JSON de etiquetas de opción; omítelo o usa un arreglo vacío para preguntas abiertas).';
   }
 
   @override
@@ -6317,6 +6347,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get incorrectAnswer => 'Respuesta incorrecta';
+
+  @override
+  String get answerSubmittedForReview => 'Respuesta enviada para revisión';
 
   @override
   String get loadingWithEllipsis => 'Cargando...';
@@ -6489,6 +6522,22 @@ class AppLocalizationsEs extends AppLocalizations {
       'Marca esta carga como un plan de estudios para la generación estructurada de temas';
 
   @override
+  String get curriculumTopicsAvailable =>
+      'Temas del plan de estudios disponibles';
+
+  @override
+  String noCurriculumTopicsFor(String name) {
+    return 'No se encontraron temas del plan de estudios para \"$name\". Puede agregar temas manualmente.';
+  }
+
+  @override
+  String get failedToLoadTopics => 'No se pudieron cargar los temas';
+
+  @override
+  String get undoSkippedSourceExists =>
+      'Deshacer omitido: este recurso ya existe de nuevo.';
+
+  @override
   String get backupProvider => 'Proveedor de respaldo';
 
   @override
@@ -6497,6 +6546,16 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get backupApiKey => 'Clave API de respaldo';
+
+  @override
+  String get jevTopicClassification => 'Preparación de documentos con Jev';
+
+  @override
+  String get jevApiKey => 'Clave de API de TypeSafe (opcional)';
+
+  @override
+  String get jevApiKeyDescription =>
+      'Al añadir una clave, se envían el texto extraído y los nombres de los temas a TypeSafe para clasificar temas, detectar texto de relleno y verificar las secciones de los documentos importados por el mentor. Su modelo de lenguaje se encarga de los casos dudosos y los errores. Borre la clave para desactivar Jev.';
 
   @override
   String get backupApiKeyDescription =>
@@ -7360,5 +7419,57 @@ class AppLocalizationsEs extends AppLocalizations {
       one: '1 no se pudo guardar',
     );
     return '$_temp0 — $_temp1';
+  }
+
+  @override
+  String get transcriptionUnavailable =>
+      'La transcripción no está disponible. Configure un modelo de reconocimiento de voz o de IA en Ajustes.';
+
+  @override
+  String get transcriptionFileUnreadable =>
+      'No se pudo leer el archivo de audio.';
+
+  @override
+  String get transcriptionServiceFailed =>
+      'El servicio de transcripción falló. Inténtelo de nuevo más tarde.';
+
+  @override
+  String get transcriptionVideoUnavailable =>
+      'No hay transcripción disponible para este video.';
+
+  @override
+  String get transcriptionNoSpeech => 'No se detectó voz en la grabación.';
+
+  @override
+  String get transcriptionUnsupportedFormat =>
+      'Formato de audio no compatible. Convierta la grabación a MP3 o WAV, o divídala en segmentos más cortos.';
+
+  @override
+  String transcriptionFileTooLarge(String limit) {
+    return 'El archivo de audio es demasiado grande para transcribirlo de forma segura (límite $limit MB). Divida la grabación en segmentos más cortos o configure una clave de ASR en Ajustes.';
+  }
+
+  @override
+  String transcriptionDownloadTooLarge(String limit) {
+    return 'La URL de audio supera el límite de descarga de $limit MB. Descargue un segmento más corto o importe el archivo localmente.';
+  }
+
+  @override
+  String get transcriptionDownloadTimeout =>
+      'Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo.';
+
+  @override
+  String get mentorCheckinFrequency => 'Frecuencia de contacto del mentor';
+
+  @override
+  String mentorCheckinFrequencyDaysValue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Cada $count días',
+      one: 'Cada día',
+      zero: 'Desactivado',
+    );
+    return '$_temp0';
   }
 }

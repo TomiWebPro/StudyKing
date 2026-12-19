@@ -158,8 +158,9 @@ class MentorService {
   ScheduleProposal? get pendingScheduleProposal => _pendingSchedule;
   PlanProposal? get pendingPlanProposal => _pendingPlan;
   String? get pendingRescheduleSessionId => _pendingRescheduleSessionId;
-  bool get hasApiKey => _llmService.config.provider == LlmProvider.ollama ||
-      _llmService.config.apiKey.isNotEmpty;
+  /// Whether the mentor can reach the LLM: the one capability decision
+  /// from [LlmConfiguration] (keyless local providers included).
+  bool get hasApiKey => _llmService.config.canUseProvider;
   bool get wasThrottleActive => _llmService.wasThrottleActive;
 
   void clearPendingSchedule() => _pendingSchedule = null;
@@ -343,13 +344,14 @@ class MentorService {
   /// returns a proposal token and the model must ask the student in-chat.
   /// LLM-facing invariant English per AGENTS.md.
   static const String _agentSchedulingRule =
-      'AGENT SCHEDULING RULE: schedule_lesson never books a lesson on its first '
-      'call. It returns requiresConfirmation=true and a confirmationToken. '
-      'Present the proposed topic/time/duration to the student and ask them to '
-      'explicitly confirm. Do NOT say the lesson is booked yet. Only after the '
-      'student agrees, call schedule_lesson again with the same arguments plus '
-      'the confirmationToken. In agent mode no automatic confirmation dialog '
-      'appears, so the chat message itself must ask for confirmation.';
+      'AGENT SCHEDULING RULE: schedule_lesson never books a lesson. It records '
+      'the proposal as a pending action and returns requiresConfirmation=true '
+      'WITHOUT a confirmationToken: the student must confirm it themselves in '
+      'the Planner UI under Pending Actions, and you cannot confirm it for '
+      'them. Present the proposed topic/time/duration to the student and tell '
+      'them to confirm it in the Planner. Do NOT say the lesson was scheduled. '
+      'In agent mode no automatic confirmation dialog appears, so the chat '
+      'message itself must ask for confirmation.';
 
   static const String _agentPlanMutationRule =
       'AGENT PLAN-MUTATION RULE: create_plan never creates a plan. It records '
@@ -418,7 +420,7 @@ class MentorService {
         _memory.getHistory(),
       );
       if (messages.length < 2) return;
-      await ltm.generateAndStoreSummary(
+      final summaryResult = await ltm.generateAndStoreSummary(
         llmService: _llmService,
         modelId: _modelId,
         studentId: _studentId,
@@ -426,6 +428,12 @@ class MentorService {
         conversationMessages: messages,
         topicTitle: 'Mentor Session',
       );
+      if (summaryResult.isFailure) {
+        _logger.w(
+          'Failed to store mentor session summary',
+          summaryResult.error,
+        );
+      }
     } catch (e) {
       _logger.w('Failed to store mentor session summary', e);
     }

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -609,7 +610,7 @@ void main() {
       expect(submitted, isEmpty);
     });
 
-    testWidgets('restart during review delay cancels the stale timer and submits once per take', (tester) async {
+    testWidgets('restarting mic during review window cancels the pending submission', (tester) async {
       await tester.pumpWidget(wrapApp(
         VoiceBar(
           controller: controller,
@@ -617,40 +618,37 @@ void main() {
         ),
       ));
 
-      // First take: record, then stop -> review overlay armed, nothing submitted yet.
-      await tester.tap(find.byIcon(Icons.mic_none));
-      await tester.pump();
-      controller.addTranscription('First take');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.mic));
+      await tester.tap(find.byType(IconButton));
       await tester.pump();
 
+      controller.addTranscription('Hello world');
+      await tester.pump();
+
+      // Stop: the review overlay arms a 2-second submit timer.
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
       expect(find.byIcon(Icons.close), findsOneWidget);
+
+      // Restart within the review window: the pending submit must be
+      // dropped and the live transcription kept (#2795).
+      await tester.tap(find.byIcon(Icons.mic_none));
+      await tester.pump();
+
+      expect(find.byIcon(Icons.close), findsNothing);
+      expect(find.text('Hello world'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+
       expect(submitted, isEmpty);
 
-      // Restart before the 2s review timer fires.
-      await tester.tap(find.byIcon(Icons.mic_none));
-      await tester.pump();
-
-      expect(controller.isListening, isTrue);
-      expect(find.byIcon(Icons.close), findsNothing);
-      // The pending take is flushed exactly once and the overlay is gone.
-      expect(submitted, ['First take']);
-
-      // Elapsing the original review delay must not submit mid-recording.
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      expect(submitted, ['First take']);
-
-      // Second take: its transcription is submitted once when it stops.
-      controller.addTranscription('Second take');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.mic));
+      // The next take still submits its own transcription exactly once.
+      await tester.tap(find.byType(IconButton));
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
 
-      expect(submitted, ['First take', 'Second take']);
+      expect(submitted, ['Hello world']);
     });
 
     testWidgets('permission denied shows dialog and retry re-requests permission', (tester) async {

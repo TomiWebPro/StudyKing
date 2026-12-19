@@ -9,7 +9,9 @@ import 'package:studyking/core/data/repositories/engagement_nudge_repository.dar
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart' show attemptRepositoryProvider;
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
@@ -51,38 +53,14 @@ class _FakeAttemptRepo extends AttemptRepository {
 
 void main() {
   group('MentorProviders', () {
-    test('mentorAttemptRepositoryProvider creates AttemptRepository', () {
+    test('mentorProgressTrackerProvider is the shared study progress tracker', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      final repo = container.read(mentorAttemptRepositoryProvider);
-      expect(repo, isA<AttemptRepository>());
-    });
-
-    test('mentorProgressTrackerProvider is wired to mentorAttemptRepositoryProvider', () {
-      final overrideAttemptRepo = AttemptRepository();
-      final container = ProviderContainer(
-        overrides: [
-          mentorAttemptRepositoryProvider.overrideWithValue(overrideAttemptRepo),
-        ],
+      expect(
+        container.read(mentorProgressTrackerProvider),
+        same(container.read(studyProgressTrackerProvider)),
       );
-      addTearDown(container.dispose);
-
-      final tracker = container.read(mentorProgressTrackerProvider);
-      expect(tracker, isA<StudyProgressTracker>());
-    });
-
-    test('mentorProgressTrackerProvider is wired to mentorSessionRepositoryProvider', () {
-      final fakeSessionRepo = SessionRepository();
-      final container = ProviderContainer(
-        overrides: [
-          mentorSessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final tracker = container.read(mentorProgressTrackerProvider);
-      expect(tracker, isA<StudyProgressTracker>());
     });
 
     test('mentorModelIdProvider returns default model id', () {
@@ -106,15 +84,6 @@ void main() {
       expect(modelId, equals(defaultModelForProvider(container.read(llmProviderProvider))));
     });
 
-    test('mentorAttemptRepositoryProvider is singleton', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      final a = container.read(mentorAttemptRepositoryProvider);
-      final b = container.read(mentorAttemptRepositoryProvider);
-      expect(a, same(b));
-    });
-
     test('mentorProgressTrackerProvider uses overridden attemptRepo for stats', () async {
       final now = DateTime.now();
       final seededAttempts = [
@@ -127,7 +96,7 @@ void main() {
       final fakeRepo = _FakeAttemptRepo(seededAttempts);
       final container = ProviderContainer(
         overrides: [
-          mentorAttemptRepositoryProvider.overrideWithValue(fakeRepo),
+          attemptRepositoryProvider.overrideWithValue(fakeRepo),
         ],
       );
       addTearDown(container.dispose);
@@ -145,7 +114,7 @@ void main() {
       final emptyRepo = _FakeAttemptRepo([]);
       final container = ProviderContainer(
         overrides: [
-          mentorAttemptRepositoryProvider.overrideWithValue(emptyRepo),
+          attemptRepositoryProvider.overrideWithValue(emptyRepo),
         ],
       );
       addTearDown(container.dispose);
@@ -310,7 +279,7 @@ void main() {
       fakeRepo.shouldThrow = true;
       final container = ProviderContainer(
         overrides: [
-          mentorAttemptRepositoryProvider.overrideWithValue(fakeRepo),
+          attemptRepositoryProvider.overrideWithValue(fakeRepo),
         ],
       );
       addTearDown(container.dispose);
@@ -334,7 +303,7 @@ void main() {
       fakeRepo.shouldThrow = true;
       final container = ProviderContainer(
         overrides: [
-          mentorAttemptRepositoryProvider.overrideWithValue(fakeRepo),
+          attemptRepositoryProvider.overrideWithValue(fakeRepo),
         ],
       );
       addTearDown(container.dispose);

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io' show File;
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
@@ -8,7 +9,9 @@ import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/transcription_failure_message.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -22,6 +25,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class DocumentExtractor {
   static final Logger _logger = const Logger('DocumentExtractor');
@@ -77,6 +81,9 @@ class DocumentExtractor {
   /// without writing a 100 MB fixture.
   final int maxInputBytes;
 
+  /// Locale used to localize typed data-layer failures at this boundary.
+  final String _localeName;
+
   DocumentExtractor({
     PdfExtractor? pdfExtractor,
     OcrExtractor? ocrExtractor,
@@ -88,7 +95,8 @@ class DocumentExtractor {
     OcrMode ocrMode = OcrMode.hybrid,
     AsrEngine? asrEngine,
     int? maxInputBytes,
-  })  : _pdfExtractor = pdfExtractor ?? PdfExtractor(),
+  })  : _localeName = localeName,
+        _pdfExtractor = pdfExtractor ?? PdfExtractor(),
         maxInputBytes = maxInputBytes ?? maxInputBytesDefault,
         _ocrExtractor = ocrExtractor ??
             OcrExtractor(
@@ -401,6 +409,90 @@ class DocumentExtractor {
     return cleaned.trim();
   }
 
+  /// Lowercased extension of [filePath]'s basename, or `''` when it has none.
+  /// `split('.').last` would return the whole path for a dotless path.
+  static String _extensionOf(String filePath) {
+    final name = filePath.split(RegExp(r'[/\\]')).last;
+    final dot = name.lastIndexOf('.');
+    return dot <= 0 ? '' : name.substring(dot + 1).normalized;
+  }
+
+  /// Extensions that are genuinely plain text, so the UTF-8 fallback decode
+  /// below is safe for them. Binary containers (pdf/ZIP/office) must never
+  /// be decoded as text — that would persist raw binary as `extractedText`.
+  static const _plainTextExtensions = {
+    'txt',
+    'md',
+    'markdown',
+    'mdown',
+    'csv',
+    'tsv',
+    'json',
+    'jsonl',
+    'tex',
+    'log',
+    'srt',
+    'vtt',
+    'yaml',
+    'yml',
+    'rtf',
+  };
+
+  /// Extensions that are binary containers even when their bytes happen to
+  /// look printable: a scanned PDF's header and object dictionaries are
+  /// ASCII, so the printable-ratio heuristic must never override the
+  /// extension for these. ZIP-based office/epub containers are refused
+  /// earlier by the ZIP magic branch; this set also covers the non-ZIP ones.
+  static const _binaryContainerExtensions = {
+    'pdf',
+    'doc',
+    'dot',
+    'xls',
+    'xlt',
+    'ppt',
+    'pot',
+    'docx',
+    'docm',
+    'xlsx',
+    'xlsm',
+    'pptx',
+    'pptm',
+    'odt',
+    'ods',
+    'odp',
+    'epub',
+    'zip',
+    'rar',
+    '7z',
+    'gz',
+    'tgz',
+    'bz2',
+    'xz',
+    'zst',
+    'tar',
+  };
+
+  /// Heuristic: true when [bytes] look like human-readable text rather than
+  /// a binary container. Any NUL byte disqualifies; otherwise a high
+  /// printable ratio over a prefix sample is required.
+  static bool _looksLikeText(Uint8List bytes) {
+    final sampleLen = bytes.length < 4096 ? bytes.length : 4096;
+    if (sampleLen == 0) return false;
+    var printable = 0;
+    for (var i = 0; i < sampleLen; i++) {
+      final b = bytes[i];
+      if (b == 0) return false;
+      if (b == 0x09 ||
+          b == 0x0A ||
+          b == 0x0D ||
+          (b >= 0x20 && b <= 0x7E) ||
+          b >= 0x80) {
+        printable++;
+      }
+    }
+    return printable / sampleLen >= 0.85;
+  }
+
   Future<ExtractionResult> _extractPdfOrDocument(
     String rawContent,
     SourceType sourceType,
@@ -464,7 +556,7 @@ class DocumentExtractor {
               bytes[2] == 0x03 && bytes[3] == 0x04;
 
           if (isZip) {
-            final extension = filePath.split('.').last.normalized;
+            final extension = _extensionOf(filePath);
             try {
               final (text, figures) = _extractFromZip(bytes, extension);
               if (text.isNotEmpty || figures.isNotEmpty) {
@@ -502,7 +594,7 @@ class DocumentExtractor {
             );
           }
 
-          final extension = filePath.split('.').last.normalized;
+          final extension = _extensionOf(filePath);
           if (extension == 'rtf') {
             // RTF is byte-oriented (#1910): decode UTF-8 when valid, else
             // latin-1 so cp1252 accents survive instead of becoming U+FFFD.
@@ -569,6 +661,31 @@ class DocumentExtractor {
               (_) => null,
             );
             if (extracted != null) return extracted;
+          }
+
+          // Structured extraction (PDF text layer) yielded nothing. Never
+          // decode binary containers as text: for a scanned/image-only PDF
+          // that would persist raw binary as `extractedText` and feed it to
+          // every downstream LLM stage. The gate is extension-driven where
+          // the extension is known: a binary container always fails, and the
+          // printable-text heuristic only decides for unknown extensions
+          // (its 4 KB prefix sample cannot see a binary tail).
+          final isBinaryContainer =
+              _binaryContainerExtensions.contains(extension);
+          if (!_plainTextExtensions.contains(extension) &&
+              (isBinaryContainer || !_looksLikeText(bytes))) {
+            final label = extension.isEmpty ? 'file' : '$extension file';
+            _logger.w(
+              'No readable text in binary $label: ${redactPath(filePath)}',
+            );
+            return ExtractionResult(
+              text: '',
+              extractionMethod:
+                  '${extension.isEmpty ? 'file' : extension}_no_text',
+              errorMessage: 'No readable text could be extracted from this '
+                  '$label. It may be a scanned or image-only document. Try a '
+                  'text-based file or a clearer scan.',
+            );
           }
 
           final content = _decodeTextBytes(
@@ -747,6 +864,16 @@ class DocumentExtractor {
     );
   }
 
+  /// Resolves a typed transcription failure to a localized message for the
+  /// persisted [ExtractionResult.errorMessage] the UI renders verbatim.
+  String _transcriptionFailureMessage(TranscriptionFailure failure) {
+    final locale = Locale(_localeName);
+    final l10n = AppLocalizations.delegate.isSupported(locale)
+        ? lookupAppLocalizations(locale)
+        : null;
+    return transcriptionFailureMessage(failure, l10n);
+  }
+
   Future<ExtractionResult> _extractVideo(
     String rawContent,
     String? sourceUrl,
@@ -772,7 +899,7 @@ class DocumentExtractor {
       return ExtractionResult(
         text: '',
         extractionMethod: result.extractionMethod,
-        errorMessage: result.errorMessage ?? 'Transcription failed',
+        errorMessage: _transcriptionFailureMessage(result.failure!),
         durationSeconds: result.durationSeconds,
       );
     }
@@ -828,7 +955,7 @@ class DocumentExtractor {
       return ExtractionResult(
         text: '',
         extractionMethod: result.extractionMethod,
-        errorMessage: result.errorMessage ?? 'Transcription failed',
+        errorMessage: _transcriptionFailureMessage(result.failure!),
         durationSeconds: result.durationSeconds,
       );
     }

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 // ignore_for_file: override_on_non_overriding_member
 
 import 'dart:async';
@@ -333,6 +334,7 @@ Widget buildSettingsScreen({
   SettingsBox? initialSettings,
   String apiKey = '',
   String selectedModel = '',
+  LlmProvider provider = LlmProvider.openRouter,
   LlmTaskManager? taskManager,
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
@@ -366,6 +368,7 @@ Widget buildSettingsScreen({
         settingsProvider.overrideWith((ref) => _TestSettingsNotifier(fakeRepo.settings, fakeRepo)),
       apiKeyProvider.overrideWith((ref) => ApiCredential(apiKey)),
       selectedModelProvider.overrideWith((ref) => selectedModel),
+      llmProviderProvider.overrideWith((ref) => provider),
       llmTaskManagerProvider.overrideWith((ref) => effectiveTaskManager),
       llmUsageMeterProvider.overrideWith((ref) => effectiveUsageMeter),
       prepBudgetRepositoryProvider.overrideWith((ref) => effectivePrepBudgetRepository),
@@ -400,6 +403,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   SettingsBox? initialSettings,
   String apiKey = '',
   String selectedModel = '',
+  LlmProvider provider = LlmProvider.openRouter,
   LlmTaskManager? taskManager,
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
@@ -419,6 +423,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     initialSettings: initialSettings,
     apiKey: apiKey,
     selectedModel: selectedModel,
+    provider: provider,
     taskManager: taskManager,
     usageMeter: usageMeter,
     secureApiKeyService: secureApiKeyService,

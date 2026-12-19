@@ -32,6 +32,7 @@ class _FakeSubjectRepository extends SubjectRepository {
 
   @override
   Future<Result<void>> delete(String id) async {
+    deleteCalls++;
     _storage.remove(id);
     return Result.success(null);
   }
@@ -69,6 +70,21 @@ class _FakeSubjectRepository extends SubjectRepository {
   @override
   Future<Result<Subject?>> getByCode(String code) async {
     return Result.success(_storage.values.where((s) => s.code == code).firstOrNull);
+  }
+
+  SubjectDependents dependents = const SubjectDependents();
+  bool failDependents = false;
+  int deleteCalls = 0;
+
+  @override
+  Future<Result<SubjectDependents>> getDependents(String subjectId) async {
+    if (failDependents) return Result.failure('Hive read failed');
+    return Result.success(dependents);
+  }
+
+  @override
+  Future<Box<T>> openSubjectBox<T>(String boxName) {
+    throw StateError('dependent boxes are not available in this fake');
   }
 
   void addSubject(Subject subject) {
@@ -305,6 +321,50 @@ void main() {
         await repository.delete('s1');
         await repository.delete('s1');
         expect((await repository.getAll()).data, isEmpty);
+      });
+    });
+
+    group('deleteSubject', () {
+      test('block policy refuses without deleting anything', () async {
+        repository.addSubject(createTestSubject(id: 'subject-1', name: 'Physics'));
+        repository.dependents = const SubjectDependents(topics: 2, sessions: 1);
+
+        final result = await repository.deleteSubject(
+          'subject-1',
+          policy: SubjectDeletePolicy.block,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Subject_delete_blocked'));
+        expect(result.error, contains('topics=2'));
+        expect(result.error, contains('sessions=1'));
+        expect(repository.deleteCalls, 0);
+        expect((await repository.get('subject-1')).data, isNotNull);
+      });
+
+      test('a failed dependent read refuses without deleting the subject', () async {
+        repository.addSubject(createTestSubject(id: 'subject-1', name: 'Physics'));
+        repository.failDependents = true;
+
+        final result = await repository.deleteSubject('subject-1');
+
+        expect(result.isFailure, isTrue);
+        expect(repository.deleteCalls, 0);
+        expect((await repository.get('subject-1')).data, isNotNull);
+      });
+
+      test('cascade reports every store it could not clean up', () async {
+        repository.addSubject(createTestSubject(id: 'subject-1', name: 'Physics'));
+
+        final result = await repository.deleteSubject('subject-1');
+
+        expect(result.isSuccess, isTrue, reason: result.error);
+        expect(result.data!.hasFailures, isTrue);
+        expect(result.data!.failures.length, 7);
+        expect(repository.deleteCalls, 1);
+        // The subject row is deleted first; failed cleanup stays visible in
+        // the report instead of being swallowed.
+        expect((await repository.get('subject-1')).data, isNull);
       });
     });
 

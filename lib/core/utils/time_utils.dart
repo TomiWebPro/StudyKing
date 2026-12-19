@@ -168,3 +168,32 @@ extension DateTimeX on DateTime {
 
   DateTime get dateOnly => DateTime(year, month, day);
 }
+/// ISO 8601 week-year and week number (1-53) of the week containing
+/// [date].
+///
+/// Weeks run Monday-Sunday and week 1 is the week containing the
+/// year's first Thursday, so the ISO week-year is the calendar year
+/// of that Thursday: Monday 2025-12-29 is 2026-W01, not 2025-W01.
+/// This is the single implementation every feature should use
+/// instead of re-deriving week labels from months or calendar years.
+///
+/// The arithmetic runs on UTC midnights: [DateTime.difference]
+/// measures elapsed time, and between the year's first Thursday and
+/// a later Thursday a DST transition makes the span 7k days ± 1h,
+/// which truncates to 7k-1 and yields a week number one too few.
+/// UTC has no DST, so the day count is exact in every timezone.
+({int year, int week}) isoWeekYearAndNumber(DateTime date) {
+  final utcDate = DateTime.utc(date.year, date.month, date.day);
+  final thursday =
+      utcDate.add(Duration(days: DateTime.thursday - utcDate.weekday));
+  // 4 January is always in ISO week 1, so the Thursday of its week
+  // is the week-1 anchor even when 1 January itself is a Friday or
+  // Saturday (whose Thursday falls in the previous year).
+  final jan4 = DateTime.utc(thursday.year, 1, 4);
+  final firstThursday =
+      jan4.add(Duration(days: DateTime.thursday - jan4.weekday));
+  return (
+    year: thursday.year,
+    week: 1 + thursday.difference(firstThursday).inDays ~/ 7,
+  );
+}

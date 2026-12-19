@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/services/voice_service.dart';
@@ -74,10 +75,14 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
         }
       }
     } else {
-      // A pending review from the previous take must not survive into the
-      // new recording: its timer would fire mid-recording, submit a buffer
-      // mixed with the new partials and clear it while listening continues.
-      _flushPendingReview();
+      // Restarting the mic while a review is pending must not submit the
+      // stale transcription when the review timer fires mid-recording
+      // (#2795): cancel the timer and hide the overlay before listening.
+      _reviewTimer?.cancel();
+      _reviewTimer = null;
+      if (_showReviewOverlay) {
+        setState(() => _showReviewOverlay = false);
+      }
       final granted = await widget.controller.requestPermission();
       if (!granted) {
         if (mounted) {
@@ -136,25 +141,6 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
         ],
       ),
     );
-  }
-
-  /// Submits a pending review exactly once and clears its timer/overlay
-  /// before a new recording starts. Without this, the review timer fires
-  /// during the new recording, submitting a buffer mixed with its partials.
-  void _flushPendingReview() {
-    final pending = _currentTranscription;
-    final hadOverlay = _showReviewOverlay;
-    _reviewTimer?.cancel();
-    _reviewTimer = null;
-    if (pending.isNotEmpty) {
-      widget.onTranscriptionSubmitted(pending);
-    }
-    if (hadOverlay || pending.isNotEmpty) {
-      setState(() {
-        _showReviewOverlay = false;
-        _currentTranscription = '';
-      });
-    }
   }
 
   void _cancelReview() {
