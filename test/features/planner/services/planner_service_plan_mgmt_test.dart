@@ -194,6 +194,98 @@ void main() {
     });
   });
 
+  group('read failures are not masked as success (#526)', () {
+    test('loadExistingPlanFor propagates an active-plan-id read failure',
+        () async {
+      final svc = createPlannerService(
+        planRepo: planRepo,
+        planContextRepo: FakePlanContextRepository()..failOnGetActive = true,
+      );
+      final result = await svc.loadExistingPlanFor('test-student');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('get active plan failed'));
+    });
+
+    test('loadExistingPlanFor propagates a loadPlanById failure', () async {
+      final contextRepo = FakePlanContextRepository();
+      await contextRepo.setActivePlanId('test-student', 'active-plan');
+      final svc = createPlannerService(
+        planRepo: planRepo,
+        planContextRepo: contextRepo,
+      );
+      planRepo.returnFailureOnLoad = true;
+
+      final result = await svc.loadExistingPlanFor('test-student');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('load plan failure'));
+    });
+
+    test('loadExistingPlanFor propagates a loadPlan failure', () async {
+      planRepo.returnFailureOnLoad = true;
+      final result = await service.loadExistingPlanFor('test-student');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('load plan failure'));
+    });
+
+    test('loadPlanById propagates a read failure', () async {
+      planRepo.returnFailureOnLoad = true;
+      final result = await service.loadPlanById('some-plan');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('load plan failure'));
+    });
+
+    test('getPlans propagates a read failure', () async {
+      planRepo.returnFailureOnGetAll = true;
+      final result = await service.getPlans();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('get all plans failure'));
+    });
+
+    test('getActivePlanId propagates a read failure', () async {
+      final svc = createPlannerService(
+        planRepo: planRepo,
+        planContextRepo: FakePlanContextRepository()..failOnGetActive = true,
+      );
+      final result = await svc.getActivePlanId();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('get active plan failed'));
+    });
+
+    test('getActivePlanId still returns success(null) when none is set',
+        () async {
+      final result = await service.getActivePlanId();
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('setActivePlanId propagates a plans read failure and writes nothing',
+        () async {
+      final contextRepo = FakePlanContextRepository();
+      final svc = createPlannerService(
+        planRepo: planRepo,
+        planContextRepo: contextRepo,
+      );
+      planRepo.returnFailureOnGetAll = true;
+
+      final result = await svc.setActivePlanId('some-plan');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('get all plans failure'));
+      expect((await contextRepo.getActivePlanId('test-student')).data, isNull,
+          reason: 'a failed read must not be mistaken for "does not belong" '
+              'and must not write the pointer');
+    });
+
+    test('getAdherenceMetricsFor propagates a records read failure', () async {
+      final svc = createPlannerService(
+        planRepo: planRepo,
+        adherenceRepo: FakeAdherenceRepo()..returnFailureOnGetByStudent = true,
+      );
+      final result = await svc.getAdherenceMetricsFor('test-student');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('get adherence records failure'));
+    });
+  });
+
   group('loadRoadmaps', () {
     test('returns empty list when no roadmaps exist', () async {
       final roadmaps = await service.loadRoadmaps();

@@ -43,6 +43,97 @@ String? importedFeatureOf(String importingFile, String importUri) {
   return RegExp(r'^lib/features/(\w+)/').firstMatch(target)?.group(1);
 }
 
+/// Returns [source] with comments and string-literal contents blanked out
+/// (positions and newlines preserved), so structural scans cannot match text
+/// inside a comment or a user-facing message.
+String codeOnly(String source) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < source.length) {
+    final c = source[i];
+    final next = i + 1 < source.length ? source[i + 1] : '';
+    if (c == '/' && next == '/') {
+      while (i < source.length && source[i] != '\n') {
+        out.write(' ');
+        i++;
+      }
+    } else if (c == '/' && next == '*') {
+      out.write('  ');
+      i += 2;
+      while (i < source.length &&
+          !(source[i] == '*' &&
+              i + 1 < source.length &&
+              source[i + 1] == '/')) {
+        out.write(source[i] == '\n' ? '\n' : ' ');
+        i++;
+      }
+      if (i < source.length) {
+        out.write('  ');
+        i += 2;
+      }
+    } else if (c == "'" || c == '"') {
+      // Raw strings (r'...') do not process backslash escapes.
+      final raw = i > 0 &&
+          source[i - 1] == 'r' &&
+          (i < 2 || !RegExp(r'[A-Za-z0-9_]').hasMatch(source[i - 2]));
+      final delimiter = source.startsWith(c * 3, i) ? c * 3 : c;
+      out.write(' ' * delimiter.length);
+      i += delimiter.length;
+      while (i < source.length) {
+        if (!raw && source[i] == r'\') {
+          out.write('  ');
+          i += 2;
+          continue;
+        }
+        if (source.startsWith(delimiter, i)) {
+          out.write(' ' * delimiter.length);
+          i += delimiter.length;
+          break;
+        }
+        out.write(source[i] == '\n' ? '\n' : ' ');
+        i++;
+      }
+    } else {
+      out.write(c);
+      i++;
+    }
+  }
+  return out.toString();
+}
+
+/// Finds `Result.success(...)` calls whose argument reads `.data`, e.g.
+/// `Result.success(planResult.data ?? [])`. A repository read returns
+/// `Result<T>`, so wrapping its `.data` in `Result.success` reports a failed
+/// read as a success with a fallback value: callers can no longer tell
+/// "nothing stored" from "storage is broken" (#526).
+///
+/// Known limits of the static rule: a `.data` read interpolated inside a
+/// string argument, a read assigned to a local first, or a success built
+/// through a helper are not counted. The ratchet stops the common shape.
+List<String> maskedResultSuccessSites(String source) {
+  final code = codeOnly(source);
+  final sites = <String>[];
+  for (final match in RegExp(r'Result\.success\(').allMatches(code)) {
+    final open = match.end - 1;
+    var depth = 0;
+    var i = open;
+    while (i < code.length) {
+      if (code[i] == '(') depth++;
+      if (code[i] == ')') {
+        depth--;
+        if (depth == 0) break;
+      }
+      i++;
+    }
+    if (i >= code.length) continue;
+    if (!RegExp(r'\.data\b').hasMatch(code.substring(open + 1, i))) continue;
+    final snippet =
+        source.substring(match.start, i + 1).replaceAll(RegExp(r'\s+'), ' ');
+    sites.add(snippet.length > 120 ? '${snippet.substring(0, 120)}...' : snippet);
+  }
+  return sites;
+}
+
 void main() {
   group('Architectural constraints', () {
     final projectRoot = Directory.current.path.replaceAll(r'\', '/');
@@ -639,6 +730,59 @@ void main() {
         );
         expect(counts.studentIds, 2);
         expect(counts.paths, 1);
+      });
+    });
+
+    group('Masked Result failures (#526)', () {
+      // A repository/service read returns Result<T>. Wrapping a `.data`
+      // access in Result.success reports a failed read as a success with a
+      // fallback value (null, [], 0), so callers cannot distinguish "nothing
+      // stored" from "storage is broken". Baseline measured on master
+      // 58df550c with the rule below: 49 sites in lib, 8 of them in
+      // planner_service.dart (all post-isFailure-guard successes: the daily
+      // cap status, the six reads #526 fixed, and the roadmap/pending-action
+      // reads owned elsewhere). Lower the number when a file is cleaned up;
+      // never raise it.
+      const libBaseline = 49;
+
+      test('no new Result.success(... .data) masked failures', () {
+        final violations = <String>[];
+        var total = 0;
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final relative = entity.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          final sites = maskedResultSuccessSites(entity.readAsStringSync());
+          if (sites.isEmpty) continue;
+          total += sites.length;
+          violations.add('$relative (${sites.length}): ${sites.first}');
+        }
+        expect(total, lessThanOrEqualTo(libBaseline),
+            reason: 'Propagate the Result failure instead of masking it as a '
+                'success with a fallback value:\n${violations.join('\n')}');
+      });
+
+      test('seeded masked-failure fixture is detected', () {
+        const fixture = '''
+Future<Result<int>> count() async {
+  final result = await repo.count();
+  return Result.success(result.data ?? 0);
+}
+''';
+        expect(maskedResultSuccessSites(fixture), hasLength(1));
+      });
+
+      test('success values that are not a Result read are not counted', () {
+        const code = '''
+final plain = Result.success(42);
+final database = Result.success(db.databaseName);
+final message = Result.success('repo.data is not a read');
+// Result.success(commentedOut.data)
+final afterCheck =
+    result.isFailure ? Result.failure(result.error) : Result.success(result.data);
+''';
+        expect(maskedResultSuccessSites(code), hasLength(1));
       });
     });
   });

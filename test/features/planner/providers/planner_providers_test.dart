@@ -9,6 +9,7 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -52,6 +53,29 @@ class _FakePlanRepository extends PlanRepository {
   Future<Result<void>> savePlan(PersonalLearningPlan plan) async {
     if (_throwOnSavePlan) throw Exception('save plan error');
     _plan = plan;
+    return Result.success(null);
+  }
+}
+
+class _FakePlanContextRepository extends PlanContextRepository {
+  final Map<String, String> _active = {};
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<String?>> getActivePlanId(String studentId) async =>
+      Result.success(_active[studentId]);
+
+  @override
+  Future<Result<void>> setActivePlanId(String studentId, String planId) async {
+    _active[studentId] = planId;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> clearActivePlanId(String studentId) async {
+    _active.remove(studentId);
     return Result.success(null);
   }
 }
@@ -500,6 +524,7 @@ class _FakeErrorPlannerService extends PlannerService {
     super.planService,
     super.fixedStudentId,
     super.repository,
+    super.planContextRepo,
     this.throwOnScheduleLesson = false,
     this.throwOnAcceptPendingAction = false,
     this.throwOnDismissPendingAction = false,
@@ -596,6 +621,7 @@ PlannerService _createService({
   );
   return PlannerService(
     planRepo: pRepo,
+    planContextRepo: _FakePlanContextRepository(),
     masteryService: _FakeMasteryGraphService(),
     repository: mRepo,
     topicRepository: tRepo,
@@ -636,6 +662,7 @@ _FakeErrorPlannerService _createErrorService({
 }) {
   return _FakeErrorPlannerService(
     planRepo: planRepo ?? _FakePlanRepository(),
+    planContextRepo: _FakePlanContextRepository(),
     masteryService: _FakeMasteryGraphService(),
     repository: masteryRepo ?? _FakeMasteryRepository(),
     topicRepository: topicRepo ?? _FakeTopicRepository(),

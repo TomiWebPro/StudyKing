@@ -81,6 +81,8 @@ class FakeTopicRepository extends TopicRepository {
 class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _plans = {};
   bool throwOnLoad = false;
+  bool returnFailureOnLoad = false;
+  bool returnFailureOnGetAll = false;
   bool throwOnSave = false;
   bool failOnSave = false;
   bool failOnDelete = false;
@@ -93,6 +95,7 @@ class FakePlanRepository extends PlanRepository {
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
     if (throwOnLoad) throw Exception('load plan error');
+    if (returnFailureOnLoad) return Result.failure('load plan failure');
     final match = _plans.values.where((p) => p.studentId == studentId).firstOrNull;
     return Result.success(match);
   }
@@ -100,6 +103,7 @@ class FakePlanRepository extends PlanRepository {
   @override
   Future<Result<PersonalLearningPlan?>> loadPlanById(String planId) async {
     if (throwOnLoad) throw Exception('load plan error');
+    if (returnFailureOnLoad) return Result.failure('load plan failure');
     return Result.success(_plans[planId]);
   }
 
@@ -113,7 +117,9 @@ class FakePlanRepository extends PlanRepository {
 
   @override
   Future<Result<List<PersonalLearningPlan>>> getAllPlansForStudent(String studentId) async =>
-      Result.success(_plans.values.where((p) => p.studentId == studentId).toList());
+      returnFailureOnGetAll
+          ? Result.failure('get all plans failure')
+          : Result.success(_plans.values.where((p) => p.studentId == studentId).toList());
 
   @override
   Future<Result<void>> deletePlanById(String planId) async {
@@ -296,6 +302,7 @@ class FakePendingActionRepository extends PendingActionRepository {
 class FakeAdherenceRepo extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records = [];
   bool throwOnGetByStudent = false;
+  bool returnFailureOnGetByStudent = false;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -303,6 +310,9 @@ class FakeAdherenceRepo extends PlanAdherenceRepository {
   @override
   Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async {
     if (throwOnGetByStudent) throw Exception('get by student error');
+    if (returnFailureOnGetByStudent) {
+      return Result.failure('get adherence records failure');
+    }
     return Result.success(_records.where((r) => r.studentId == studentId).toList());
   }
 
