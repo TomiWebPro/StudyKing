@@ -645,14 +645,24 @@ CI runs golden tests **without** `--update-goldens`. A failure means a visual
 regression was detected — the diff image is saved to the CI artifacts for
 review.
 
-Because golden PNGs are untracked, `matchesGoldenFile`-style comparison is a
-no-op on a clean CI checkout. The registry matrix therefore also has a
-deterministic render/compare gate (`.github/workflows/screen-goldens.yml` +
-`scripts/check_screen_goldens.sh`): the matrix is rendered twice and both runs
-must be byte-identical, and the rendered PNGs are uploaded as artifacts for
-review. The variant-distinctness and determinism assertions inside the test
-run in the normal `flutter test` job as well, so the suite can fail in CI even
-without committed baselines.
+Because golden PNGs are untracked, there is no baseline to compare against on
+a clean CI checkout. That skip is never silent (#656):
+
+- **In CI** (`CI=true`, set by GitHub Actions) `expectVisualGolden` calls
+  `markTestSkipped` with the missing path and the
+  `flutter test --update-goldens` reason, so the skip is visible in the test
+  summary instead of a green pass.
+- **Locally** it prints a one-line notice and returns.
+- Every skipped comparison increments `missingGoldenBaselineSkips`, asserted
+  in `test/helpers/visual_goldens_test.dart`, so a refactor cannot
+  reintroduce the silent early return.
+
+The registry matrix therefore also has a deterministic render/compare gate
+(`.github/workflows/screen-goldens.yml` + `scripts/check_screen_goldens.sh`):
+the matrix is rendered twice and both runs must be byte-identical, and the
+rendered PNGs are uploaded as artifacts for review. The variant-distinctness
+and determinism assertions inside the test run in the normal `flutter test`
+job as well, so the suite can fail in CI even without committed baselines.
 
 ---
 

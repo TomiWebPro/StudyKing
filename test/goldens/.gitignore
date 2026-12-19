@@ -1,6 +1,9 @@
 # Golden PNG fixtures are binary test artifacts, not tracked in git.
 # They are regenerated locally via:  flutter test --update-goldens
-# CI may cache them or regenerate on demand.
+# CI has no baselines: `expectVisualGolden` marks each missing comparison as a
+# visible skip (and counts it in `missingGoldenBaselineSkips`) instead of
+# passing silently. See docs/development/visual-testing.md "CI behaviour" and
+# issue #656.
 # Keep the directory itself (and this .gitignore) so the convention
 # `test/goldens/` always exists.
 *.png

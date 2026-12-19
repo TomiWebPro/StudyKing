@@ -2,7 +2,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -15,6 +15,22 @@ import 'package:flutter_to_image/flutter_to_image.dart';
 final _exportDirectory = Platform.environment['STUDYKING_SCREENSHOT_OUTPUT'];
 
 bool get exportingScreenshots => _exportDirectory != null;
+
+/// Golden comparisons skipped because the baseline PNG was absent (#656).
+///
+/// Golden fixtures are untracked (test/goldens/.gitignore), so a clean
+/// checkout has nothing to compare against. The skip is never silent: in CI
+/// the running test is marked skipped with the missing path, locally a
+/// notice is printed. `visual_goldens_test.dart` asserts this counter so the
+/// early return cannot regress into a silent pass.
+int missingGoldenBaselineSkips = 0;
+
+/// Test override for CI detection - `Platform.environment` is immutable, so
+/// a unit test cannot set `CI=true` itself.
+@visibleForTesting
+bool? debugGoldenCiOverride;
+
+bool get _isCi => debugGoldenCiOverride ?? Platform.environment['CI'] == 'true';
 
 const phone = Size(375, 800);
 const landscape = Size(800, 375);
@@ -315,7 +331,19 @@ Future<void> expectVisualGolden(Uint8List png, String relativePath) async {
       !File.fromUri(_packageRoot.uri.resolveUri(uri)).existsSync()) {
     // Golden PNGs are untracked fixtures (see test/goldens/.gitignore),
     // regenerated locally via `flutter test --update-goldens`. A clean
-    // checkout (e.g. CI) has none, so there is nothing to compare against.
+    // checkout (e.g. CI) has none, so there is nothing to compare against -
+    // but the skip must stay visible instead of passing silently (#656).
+    missingGoldenBaselineSkips++;
+    final reason =
+        'No golden baseline at ${uri.path} - run '
+        '`flutter test --update-goldens` to generate it.';
+    if (_isCi) {
+      // Shows up in the test summary as a skip with this reason.
+      markTestSkipped(reason);
+    } else {
+      // ignore: avoid_print
+      print('[golden] skipped: $reason');
+    }
     return;
   }
   // Decode PNGs on the real engine loop, then report failures in the test
