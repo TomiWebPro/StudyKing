@@ -7,6 +7,7 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
+import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 
 /// A settings box whose writes fail, simulating a closed box or a full disk.
@@ -40,6 +41,109 @@ class _FailingSaveKeyService extends SecureApiKeyService {
   @override
   Future<Result<void>> saveBackupApiKey(String key) async =>
       Result.failure('injected secure storage failure');
+}
+
+/// Secure key service whose migration write fails.
+class _FailingMigrateKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<void>> migrateFromHive(
+    String primary,
+    String backup, {
+    Map<String, String> services = const {},
+  }) async =>
+      Result.failure('injected secure storage failure');
+}
+
+/// A box that fails only when [throwingKey] is written.
+class _ThrowingKeyBox implements Box<dynamic> {
+  _ThrowingKeyBox(this._inner, this._throwingKey);
+
+  final Box<dynamic> _inner;
+  final dynamic _throwingKey;
+
+  @override
+  bool get isOpen => _inner.isOpen;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      _inner.get(key, defaultValue: defaultValue);
+
+  @override
+  Map<dynamic, dynamic> toMap() => Map<dynamic, dynamic>.from(_inner.toMap());
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    if (key == _throwingKey) {
+      throw HiveError('injected write failure for $key');
+    }
+    await _inner.put(key, value);
+  }
+
+  @override
+  Future<void> putAll(Map<dynamic, dynamic> entries) => _inner.putAll(entries);
+
+  @override
+  Future<void> deleteAll(Iterable<dynamic> keys) =>
+      _inner.deleteAll(keys.toList());
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} is not supported');
+}
+
+/// A box whose first [deleteAll] fails and whose retry succeeds, so the
+/// migration's plaintext-removal retry is observable.
+class _ThrowOnceDeleteBox implements Box<dynamic> {
+  _ThrowOnceDeleteBox(this._inner);
+
+  final Box<dynamic> _inner;
+  int deleteAttempts = 0;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      _inner.get(key, defaultValue: defaultValue);
+
+  @override
+  Iterable<dynamic> get keys => _inner.keys;
+
+  @override
+  Map<dynamic, dynamic> toMap() => Map<dynamic, dynamic>.from(_inner.toMap());
+
+  @override
+  Future<void> put(dynamic key, dynamic value) => _inner.put(key, value);
+
+  @override
+  Future<void> putAll(Map<dynamic, dynamic> entries) => _inner.putAll(entries);
+
+  @override
+  Future<void> deleteAll(Iterable<dynamic> keys) async {
+    deleteAttempts++;
+    if (deleteAttempts == 1) {
+      throw HiveError('injected delete failure');
+    }
+    await _inner.deleteAll(keys.toList());
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} is not supported');
+}
+
+/// A box whose clear fails, simulating a closed box or a full disk.
+class _ThrowingClearBox implements Box<dynamic> {
+  _ThrowingClearBox(this._inner);
+
+  final Box<dynamic> _inner;
+
+  @override
+  bool get isOpen => _inner.isOpen;
+
+  @override
+  Future<int> clear() async => throw HiveError('injected clear failure');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} is not supported');
 }
 
 void main() {
@@ -99,6 +203,96 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect((await failing.getSettings()).data!.fontSize, 18.0);
+    });
+  });
+
+  group('credential migration atomicity (#331)', () {
+    test(
+        'a failing batch names the box, keeps the settings record and '
+        'still removes the plaintext keys', () async {
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put('settings', <String, dynamic>{
+        'fontSize': 16.0,
+        'apiKey_openai': 'sk-embedded',
+      });
+      await box.put('apiKey', 'sk-plaintext');
+      final throwing = _ThrowOnceDeleteBox(box);
+
+      final result = await repository.migrateCredentials(throwing);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('settings'));
+      expect(throwing.deleteAttempts, 2,
+          reason: 'the retry after the rollback must run');
+      expect(box.containsKey('apiKey'), isFalse,
+          reason: 'no plaintext secret may survive');
+      expect(box.get('settings'), {'fontSize': 16.0},
+          reason: 'rollback must not restore embedded plaintext keys');
+      expect((await repository.getApiKey(service: 'openai')).data, 'sk-embedded');
+      expect(
+        (await repository.getApiKey(service: 'default')).data,
+        'sk-plaintext',
+        reason: 'the secure copy was written before the batch',
+      );
+    });
+
+    test('a failing secure migration leaves the box untouched', () async {
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put('settings', <String, dynamic>{'fontSize': 18.0});
+      await box.put('apiKey', 'sk-keep');
+      final failing = SettingsRepository(keys: _FailingMigrateKeyService());
+      final before = Map<dynamic, dynamic>.from(box.toMap());
+
+      final result = await failing.migrateCredentials(box);
+
+      expect(result.isFailure, isTrue);
+      expect(box.toMap(), before);
+    });
+
+    test('a successful migration removes the plaintext keys', () async {
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put('apiKey', 'sk-plain');
+
+      final result = await repository.migrateCredentials(box);
+
+      expect(result.isSuccess, isTrue);
+      expect(box.containsKey('apiKey'), isFalse);
+      expect(
+        (await repository.getApiKey(service: 'default')).data,
+        'sk-plain',
+      );
+    });
+  });
+
+  group('saveProfileData atomicity (#331)', () {
+    test('a failing pointer write rolls the profile entry back', () async {
+      final box = Hive.box(HiveBoxNames.profile);
+      repository.attachBoxes(profile: _ThrowingKeyBox(box, 'current_profile'));
+
+      final result = await repository
+          .saveProfileData(UserProfile(id: 'profile-1', name: 'P'));
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('profile'));
+      expect(box.containsKey('profile-1'), isFalse);
+      expect(box.containsKey('current_profile'), isFalse);
+    });
+  });
+
+  group('clearSettings ordering (#1231)', () {
+    test('a failing box clear leaves the secure keys intact', () async {
+      await repository.saveApiKey(service: 'default', key: 'sk-survivor');
+      final box = Hive.box(HiveBoxNames.settings);
+      repository.attachBoxes(settings: _ThrowingClearBox(box));
+
+      final result = await repository.clearSettings();
+
+      expect(result.isFailure, isTrue);
+      expect(
+        (await repository.getApiKey(service: 'default')).data,
+        'sk-survivor',
+        reason: 'the irreversible key clear must not run before the box clear',
+      );
     });
   });
 }
