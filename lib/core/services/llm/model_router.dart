@@ -63,7 +63,9 @@ enum LlmTaskType {
     // covers syllabus/topic-list extraction (ContentPipeline uses the
     // classification model for this), keeping ingestion spend attributable
     // instead of leaking into the 'unknown' bucket (Vision §0 token principle).
-    if (f.contains('classif') || f.contains('topic_extraction')) {
+    if (f.contains('classif') ||
+        f.contains('topic_extraction') ||
+        f == 'conversation_intent') {
       return LlmTaskType.classification;
     }
     // Vision Next-Term §4.1 prep features: all map to background so the
