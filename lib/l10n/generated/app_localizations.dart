@@ -11936,6 +11936,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count,plural,=0{Off} =1{Every day} other{Every {count} days}}'**
   String mentorCheckinFrequencyDaysValue(int count);
+
+  /// Button on the startup error screen that deletes unusable local data after confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Reset local data'**
+  String get resetLocalData;
+
+  /// Title of the destructive confirmation dialog shown when the storage key is permanently unusable
+  ///
+  /// In en, this message translates to:
+  /// **'Reset local data?'**
+  String get resetLocalDataTitle;
+
+  /// Explanation in the destructive reset confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.'**
+  String get resetLocalDataBody;
+
+  /// Instruction above the confirmation text field
+  ///
+  /// In en, this message translates to:
+  /// **'Type {word} to confirm.'**
+  String resetLocalDataTypeToConfirm(String word);
+
+  /// Exact word the user must type to enable the destructive reset action
+  ///
+  /// In en, this message translates to:
+  /// **'RESET'**
+  String get resetLocalDataConfirmWord;
+
+  /// Shown on the startup error screen when the confirmed local-data reset fails or times out
+  ///
+  /// In en, this message translates to:
+  /// **'Could not reset local data. Try again or restart the app.'**
+  String get resetLocalDataFailed;
+
+  /// Snackbar shown after a reset-initiated startup succeeds
+  ///
+  /// In en, this message translates to:
+  /// **'Local data was reset. You can restore a backup if you have one.'**
+  String get localDataResetRestoreHint;
+
+  /// Action label that opens the backup import
+  ///
+  /// In en, this message translates to:
+  /// **'Restore backup'**
+  String get restoreBackup;
 }
 
 class _AppLocalizationsDelegate

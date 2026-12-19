@@ -9527,5 +9527,42 @@
         "type": "int"
       }
     }
+  },
+  "resetLocalData": "Reset local data",
+  "@resetLocalData": {
+    "description": "Button on the startup error screen that deletes unusable local data after confirmation"
+  },
+  "resetLocalDataTitle": "Reset local data?",
+  "@resetLocalDataTitle": {
+    "description": "Title of the destructive confirmation dialog shown when the storage key is permanently unusable"
+  },
+  "resetLocalDataBody": "This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.",
+  "@resetLocalDataBody": {
+    "description": "Explanation in the destructive reset confirmation dialog"
+  },
+  "resetLocalDataTypeToConfirm": "Type {word} to confirm.",
+  "@resetLocalDataTypeToConfirm": {
+    "description": "Instruction above the confirmation text field",
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
+  "resetLocalDataConfirmWord": "RESET",
+  "@resetLocalDataConfirmWord": {
+    "description": "Exact word the user must type to enable the destructive reset action"
+  },
+  "resetLocalDataFailed": "Could not reset local data. Try again or restart the app.",
+  "@resetLocalDataFailed": {
+    "description": "Shown on the startup error screen when the confirmed local-data reset fails or times out"
+  },
+  "localDataResetRestoreHint": "Local data was reset. You can restore a backup if you have one.",
+  "@localDataResetRestoreHint": {
+    "description": "Snackbar shown after a reset-initiated startup succeeds"
+  },
+  "restoreBackup": "Restore backup",
+  "@restoreBackup": {
+    "description": "Action label that opens the backup import"
   }
 }
