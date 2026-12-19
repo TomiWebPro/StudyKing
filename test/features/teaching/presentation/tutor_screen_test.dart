@@ -1409,7 +1409,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(seconds: 2));
 
-        // The failed turn offers a retry.
+        // Announce the failure without merging the Retry and Cancel actions.
+        final l10n = AppLocalizations.of(tester.element(find.byType(TutorScreen)))!;
+        final failure = tester.getSemantics(find.text(l10n.messageFailedRetry));
+        expect(failure.flagsCollection.isLiveRegion, isTrue);
+        expect(failure.label, l10n.messageFailedRetry);
         expect(find.text('Retry'), findsOneWidget);
 
         await tester.tap(find.text('Retry'));

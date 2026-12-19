@@ -5,7 +5,8 @@ import 'package:studyking/core/utils/string_extensions.dart';
 /// Extra caller-supplied check over raw generated question data (#2746).
 /// The shared [QuestionValidator] always applies its structural rules;
 /// this hook only adds to them.
-typedef QuestionDataValidator = bool Function(Map<String, dynamic> questionData);
+typedef QuestionDataValidator =
+    bool Function(Map<String, dynamic> questionData);
 
 /// The one structural validator for generated questions (#2746).
 ///
@@ -51,10 +52,24 @@ class QuestionValidator {
   }) {
     final reasons = <String>[];
 
-    final text = qData['text'] as String? ?? '';
+    String readString(String field, [String fallback = '']) {
+      final value = qData[field];
+      if (value == null) return fallback;
+      if (value is String) return value;
+      reasons.add('invalid $field');
+      return fallback;
+    }
+
+    final rawOptions = qData['options'];
+    if (rawOptions != null &&
+        (rawOptions is! List || rawOptions.any((value) => value is! String))) {
+      reasons.add('invalid options');
+    }
+
+    final text = readString('text');
     if (text.normalized.isEmpty) reasons.add('empty text');
 
-    final typeStr = qData['type'] as String? ?? 'singleChoice';
+    final typeStr = readString('type', 'singleChoice');
     if (!allowedTypes.contains(typeStr)) {
       reasons.add('disallowed type: $typeStr');
     }
@@ -63,18 +78,23 @@ class QuestionValidator {
     if (questionType == null) {
       reasons.add('unknown type: $typeStr');
     } else {
-      reasons.addAll(_answerKeyReasons(
-        type: questionType,
-        correctAnswer: qData['correctAnswer'] as String? ?? '',
-        acceptableAnswers: qData['acceptableAnswers'] is List
-            ? (qData['acceptableAnswers'] as List).whereType<String>().toList()
-            : const [],
-        options:
-            (qData['options'] as List<dynamic>?)?.cast<String>() ?? const [],
-      ));
+      reasons.addAll(
+        _answerKeyReasons(
+          type: questionType,
+          correctAnswer: readString('correctAnswer'),
+          acceptableAnswers: qData['acceptableAnswers'] is List
+              ? (qData['acceptableAnswers'] as List)
+                    .whereType<String>()
+                    .toList()
+              : const [],
+          options: rawOptions is List
+              ? rawOptions.whereType<String>().toList()
+              : const [],
+        ),
+      );
     }
 
-    final explanation = qData['explanation'] as String? ?? '';
+    final explanation = readString('explanation');
     if (explanation.normalized.isEmpty) reasons.add('empty explanation');
 
     if (extraValidator != null && !extraValidator(qData)) {
@@ -89,12 +109,11 @@ class QuestionValidator {
     Map<String, dynamic> qData, {
     List<String> allowedTypes = defaultAllowedTypes,
     QuestionDataValidator? extraValidator,
-  }) =>
-      validateData(
-        qData,
-        allowedTypes: allowedTypes,
-        extraValidator: extraValidator,
-      ).isEmpty;
+  }) => validateData(
+    qData,
+    allowedTypes: allowedTypes,
+    extraValidator: extraValidator,
+  ).isEmpty;
 
   /// Structural reasons a persisted [question] is invalid (empty = valid).
   ///
@@ -117,12 +136,14 @@ class QuestionValidator {
     }
 
     final markscheme = question.markscheme;
-    reasons.addAll(_answerKeyReasons(
-      type: question.type,
-      correctAnswer: markscheme?.correctAnswer ?? '',
-      acceptableAnswers: markscheme?.acceptableAnswers ?? const [],
-      options: question.options,
-    ));
+    reasons.addAll(
+      _answerKeyReasons(
+        type: question.type,
+        correctAnswer: markscheme?.correctAnswer ?? '',
+        acceptableAnswers: markscheme?.acceptableAnswers ?? const [],
+        options: question.options,
+      ),
+    );
 
     final explanation =
         (markscheme?.explanation ?? question.explanation ?? '').normalized;
@@ -133,8 +154,9 @@ class QuestionValidator {
 
   /// The [ValidationStatus] a validated question should transition to:
   /// `approved` when [reasons] is empty, otherwise `needsReview`.
-  ValidationStatus statusForReasons(List<String> reasons) =>
-      reasons.isEmpty ? ValidationStatus.approved : ValidationStatus.needsReview;
+  ValidationStatus statusForReasons(List<String> reasons) => reasons.isEmpty
+      ? ValidationStatus.approved
+      : ValidationStatus.needsReview;
 
   List<String> _answerKeyReasons({
     required QuestionType type,

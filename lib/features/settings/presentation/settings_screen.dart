@@ -3155,7 +3155,6 @@ class _PrepCategoryRow extends StatelessWidget {
             divisions: 100,
             label: l10n.prepCapPercent(percent),
             activeColor: Theme.of(context).colorScheme.primary,
-            inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
             onChanged: onPercentChanged == null
                 ? null
                 : (value) => onPercentChanged!(value.round()),

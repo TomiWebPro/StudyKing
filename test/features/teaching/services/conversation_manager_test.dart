@@ -19,6 +19,8 @@ import 'package:studyking/features/teaching/services/exercise_evaluator.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import '../../../helpers/fakes.dart';
 
+const _jpegPayload = '/9j/4AAQSkZJRg==';
+
 class FakeConversationRepo extends ConversationRepository {
   final List<ConversationMessage> _messages = [];
   final List<String> deletedSessionIds = [];
@@ -515,7 +517,7 @@ void main() {
         final timedManager = buildWithClock(clock: clock);
 
         clock.advance(const Duration(minutes: 27));
-        await timedManager.processImage('fakeBase64Data').toList();
+        await timedManager.processImage(_jpegPayload).toList();
 
         expect(llmService.lastSystemPrompt, isNotNull);
         expect(
@@ -1781,7 +1783,7 @@ void main() {
         // below re-persists the message and re-grades the answer.
         llmService.shouldThrowStream = false;
         llmService.streamResponse = 'I can see your work!';
-        await m.processImage('fakeBase64Data').toList();
+        await m.processImage(_jpegPayload).toList();
 
         // Retry: only the reply is regenerated.
         llmService.streamResponse = 'Great job!';
@@ -1822,7 +1824,7 @@ void main() {
       });
 
       test('processes image and adds messages', () async {
-        final chunks = await manager.processImage('fakeBase64Data').toList();
+        final chunks = await manager.processImage(_jpegPayload).toList();
 
         expect(chunks.isNotEmpty, isTrue);
         expect(manager.messages.length, equals(2));
@@ -1832,7 +1834,7 @@ void main() {
       test('transitions to teaching when image is submitted during greeting', () async {
         expect(manager.phase, equals(ConversationPhase.greeting));
 
-        await manager.processImage('fakeBase64Data').toList();
+        await manager.processImage(_jpegPayload).toList();
 
         expect(manager.phase, equals(ConversationPhase.teaching));
       });
@@ -1841,7 +1843,7 @@ void main() {
         llmService.shouldThrowStream = true;
 
         expect(
-          () => manager.processImage('fakeBase64Data').toList(),
+          () => manager.processImage(_jpegPayload).toList(),
           throwsA(isA<Exception>()),
         );
       });
@@ -1851,7 +1853,7 @@ void main() {
         // feature that classifies as LlmTaskType.tutor (Vision Next-Term §0:
         // students steer where tokens go), not the 'general' default that
         // leaks into the 'unknown' bucket.
-        await manager.processImage('fakeBase64Data').toList();
+        await manager.processImage(_jpegPayload).toList();
 
         expect(llmService.lastFeature, isNotNull);
         expect(llmService.lastFeature, contains('teaching'));
@@ -1864,18 +1866,28 @@ void main() {
 
       test('sends the image as image data, not embedded in the prompt text',
           () async {
-        await manager.processImage('fakeBase64Data').toList();
+        await manager.processImage(_jpegPayload).toList();
 
         expect(
           llmService.lastImageDataUrl,
-          'data:image/jpeg;base64,fakeBase64Data',
+          'data:image/jpeg;base64,$_jpegPayload',
           reason: 'the pixel payload must travel as a multimodal part (#2427)',
         );
         expect(
           llmService.lastStreamMessage,
-          isNot(contains('fakeBase64Data')),
+          isNot(contains(_jpegPayload)),
           reason: 'the text prompt must not carry the raw base64 blob',
         );
+      });
+
+      test('rejects invalid base64 before recording or sending an image', () async {
+        final before = manager.messages.length;
+        await expectLater(
+          manager.processImage('!invalid!').toList(),
+          throwsFormatException,
+        );
+        expect(llmService.lastImageDataUrl, isNull);
+        expect(manager.messages, hasLength(before));
       });
 
       test('declares png for a PNG drawing payload (#3311)', () async {

@@ -746,9 +746,11 @@ class ConversationManager {
   /// [mediaType] declares the payload's MIME type when the caller knows it
   /// (the drawing canvas always encodes PNG); when omitted it is sniffed
   /// from the payload's magic bytes, so a PNG drawing is no longer declared
-  /// as JPEG and a picked photo keeps its real type. Unknown or undecodable
-  /// payloads keep the historical `image/jpeg` fallback.
+  /// as JPEG and a picked photo keeps its real type. Unknown signatures retain the
+  /// JPEG fallback. An undecodable prefix throws [FormatException] before
+  /// the turn is recorded.
   Stream<String> processImage(String base64Image, {String? mediaType}) async* {
+    final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
     _stopRequested = false;
     { final memResult = await _memory.addUserMessage('[Image submitted for analysis]'); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
@@ -762,7 +764,6 @@ class ConversationManager {
     // the answer, so it is graded instead of leaking into a later text turn.
     await _resolveDeferredTutorReply();
 
-    final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
     final imageData = 'data:$mimeType;base64,$base64Image';
     final l10n = lookupAppLocalizations(Locale(localeName));
     // The image travels as a real multimodal content part (#2427); the text
@@ -1469,16 +1470,20 @@ class ConversationManager {
 /// Only the signature prefix is decoded (a padded 24-character slice is
 /// always a whole number of base64 quanta), so sniffing a multi-MB drawing
 /// costs nothing. Falls back to `image/jpeg` - the type every image used to
-/// be declared as - when the payload is not decodable or not a recognized
-/// image format.
+/// be declared as - for decodable payloads with unrecognized signatures.
 String _imageMediaTypeFromBase64(String base64Image) {
   final prefix =
       base64Image.length >= 24 ? base64Image.substring(0, 24) : base64Image;
   List<int> bytes;
   try {
     bytes = base64.decode(base64.normalize(prefix));
-  } catch (_) {
-    return 'image/jpeg';
+  } on FormatException catch (error) {
+    // FormatException.source may contain student image data.
+    ConversationManager._logger.w(
+      'Failed to decode tutor image prefix',
+      error.message,
+    );
+    throw const FormatException('Invalid base64 image prefix');
   }
   bool startsWith(List<int> signature) {
     if (bytes.length < signature.length) return false;

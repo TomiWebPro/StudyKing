@@ -3388,7 +3388,7 @@ abstract class AppLocalizations {
   /// **'Adjust Plan'**
   String get adjustPlan;
 
-  /// Affirmative button that dismisses the stale session
+  /// Button to dismiss a nudge or a stale session
   ///
   /// In en, this message translates to:
   /// **'Dismiss'**

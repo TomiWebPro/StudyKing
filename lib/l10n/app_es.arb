@@ -2546,7 +2546,7 @@
   },
   "dismiss": "Descartar",
   "@dismiss": {
-    "description": "Button to dismiss a nudge"
+    "description": "Botón para descartar un aviso o una sesión obsoleta"
   },
   "voiceInput": "Entrada de voz",
   "@voiceInput": {
@@ -5627,10 +5627,6 @@
   "dismissStaleSessionConfirmation": "¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.",
   "@dismissStaleSessionConfirmation": {
     "description": "Cuerpo de confirmación al descartar una sesión obsoleta"
-  },
-  "dismiss": "Descartar",
-  "@dismiss": {
-    "description": "Botón afirmativo que descarta la sesión obsoleta"
   },
   "keepSession": "Conservar sesión",
   "@keepSession": {

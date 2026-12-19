@@ -34,6 +34,29 @@ void main() {
     const validator = QuestionValidator();
 
     group('validateData (generation-time rules)', () {
+      test('rejects malformed generated options without throwing', () {
+        for (final options in [
+          [1, 2],
+          ['1', '2', null],
+          '1,2',
+        ]) {
+          expect(
+            validator.validateData({
+              'text': 't',
+              'type': 'singleChoice',
+              'options': options,
+              'correctAnswer': '1',
+              'explanation': 'e',
+            }),
+            contains('invalid options'),
+          );
+        }
+        expect(
+          validator.validateData({'correctAnswer': 1}),
+          contains('invalid correctAnswer'),
+        );
+      });
+
       test('valid single-choice data passes', () {
         expect(
           validator.validateData({
@@ -84,15 +107,13 @@ void main() {
       test('valid persisted question passes and maps to approved', () {
         final reasons = validator.validateQuestion(_question());
         expect(reasons, isEmpty);
-        expect(
-          validator.statusForReasons(reasons),
-          ValidationStatus.approved,
-        );
+        expect(validator.statusForReasons(reasons), ValidationStatus.approved);
       });
 
       test('empty key on a persisted question maps to needsReview', () {
-        final reasons =
-            validator.validateQuestion(_question(correctAnswer: ''));
+        final reasons = validator.validateQuestion(
+          _question(correctAnswer: ''),
+        );
         expect(reasons, contains('empty correct answer'));
         expect(
           validator.statusForReasons(reasons),
@@ -101,8 +122,9 @@ void main() {
       });
 
       test('key not in options maps to needsReview', () {
-        final reasons =
-            validator.validateQuestion(_question(correctAnswer: '5'));
+        final reasons = validator.validateQuestion(
+          _question(correctAnswer: '5'),
+        );
         expect(reasons, contains('correct answer not in options'));
       });
 
@@ -127,10 +149,7 @@ void main() {
           correctAnswer: '',
         );
         // acceptableAnswers empty too -> flagged; key present -> passes.
-        expect(
-          validator.validateQuestion(q),
-          contains('empty correct answer'),
-        );
+        expect(validator.validateQuestion(q), contains('empty correct answer'));
         final withKey = _question(
           type: QuestionType.typedAnswer,
           options: const [],
