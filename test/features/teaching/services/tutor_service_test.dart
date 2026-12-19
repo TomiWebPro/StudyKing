@@ -314,6 +314,10 @@ class FakeMasteryRecorder extends MasteryRecorder {
 
   final List<RecordedLessonAttempt> recordedAttempts = [];
 
+  /// When true, [recordAttempt] fails without recording, simulating a
+  /// mastery/SM-2 write failure so retry behaviour can be asserted.
+  bool shouldFailRecordAttempt = false;
+
   @override
   Future<Result<void>> recordAttempt({
     required String studentId,
@@ -326,6 +330,9 @@ class FakeMasteryRecorder extends MasteryRecorder {
     required String userAnswer,
     DateTime? timestamp,
   }) async {
+    if (shouldFailRecordAttempt) {
+      return Result.failure('Simulated mastery write failure');
+    }
     recordedAttempts.add(RecordedLessonAttempt(
       studentId: studentId,
       questionId: questionId,
@@ -2284,6 +2291,77 @@ void main() {
           ),
           isEmpty,
         );
+      });
+
+      test(
+          'flushes answers evicted by the history cap so all 61 reach '
+          'attempts (#2572)', () async {
+        exerciseEvaluator.score = 0.9;
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        final questionsBefore = fakeQuestionRepo.createdQuestions.length;
+
+        for (var i = 0; i < 61; i++) {
+          manager.transitionToExercise();
+          await manager.sendMessage('answer $i').toList();
+        }
+
+        // The in-memory buffer stays bounded...
+        expect(manager.evaluatedExercises, hasLength(60));
+
+        await tutorService.endLesson();
+
+        // ...but no answer was lost before the write-through: the one evicted
+        // mid-lesson was flushed then, the other 60 at lesson end.
+        expect(fakeQuestionRepo.createdQuestions.length, questionsBefore + 61);
+        expect(masteryRecorder.recordedAttempts, hasLength(61));
+        expect(
+          masteryRecorder.recordedAttempts.map((a) => a.userAnswer).toSet(),
+          hasLength(61),
+        );
+      });
+
+      test(
+          'keeps an evicted answer buffered when its attempt write fails '
+          '(#2572)', () async {
+        exerciseEvaluator.score = 0.9;
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        masteryRecorder.shouldFailRecordAttempt = true;
+        for (var i = 0; i < 61; i++) {
+          manager.transitionToExercise();
+          await manager.sendMessage('answer $i').toList();
+        }
+
+        // A failed write is never trimmed: the cap holds 60 plus the evicted
+        // answer, still first in line for a retry.
+        expect(masteryRecorder.recordedAttempts, isEmpty);
+        expect(manager.evaluatedExercises, hasLength(61));
+        expect(
+          manager.evaluatedExercises.first.studentAnswer,
+          equals('answer 0'),
+        );
+
+        // Once the recorder recovers, the retry persists both pending entries.
+        masteryRecorder.shouldFailRecordAttempt = false;
+        manager.transitionToExercise();
+        await manager.sendMessage('answer 61').toList();
+
+        expect(manager.evaluatedExercises, hasLength(60));
+        expect(masteryRecorder.recordedAttempts, hasLength(2));
       });
 
       test('preserves confidence rating correctly without overflow', () async {
