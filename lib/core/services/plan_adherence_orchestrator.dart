@@ -3,6 +3,7 @@ import '../utils/logger.dart';
 import '../utils/study_utils.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import '../utils/study_streak.dart';
 import '../utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -184,18 +185,27 @@ class PlanAdherenceOrchestrator {
         countByDay[day] = (countByDay[day] ?? 0) + 1;
       }
 
-      var expected = DateTime.now().dateOnly;
-      if (!scoreSumByDay.containsKey(expected)) {
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
-      }
+      // Canonical streak semantics (#351): the low-adherence streak
+      // days (today-or-yesterday anchor) come from study_streak.dart;
+      // at most [lowDays] of them are summed (mirrors the repository
+      // streak in PlanAdherenceRepository).
+      final dayScores = <DateTime, double>{
+        for (final day in scoreSumByDay.keys)
+          day: scoreSumByDay[day]! / countByDay[day]!,
+      };
+      final lowDaySet = dayScores.entries
+          .where((e) => e.value < 0.5)
+          .map((e) => e.key)
+          .toSet();
+      final streakDays = currentStreakDays(
+        lowDaySet,
+        DateTime.now(),
+        evaluatedDays: dayScores.keys.toSet(),
+      ).take(lowDays);
 
       var missed = 0;
-      var streak = 0;
-      while (streak < lowDays) {
-        final scoreSum = scoreSumByDay[expected];
-        if (scoreSum == null) break;
-        final dayScore = scoreSum / countByDay[expected]!;
-        if (dayScore >= 0.5) break;
+      for (final expected in streakDays) {
+        final dayScore = dayScores[expected]!;
 
         final recordedPlanned = plannedByDay[expected] ?? 0;
         final dayPlanned = recordedPlanned > 0
@@ -209,9 +219,6 @@ class PlanAdherenceOrchestrator {
                   plan.targetMinutesPerDay)
               .round();
         }
-
-        streak++;
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
       }
       return missed;
     } catch (e) {

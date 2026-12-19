@@ -1287,6 +1287,19 @@
   "@deleteSubjectConfirmation": {
     "description": "Confirmation text for subject deletion"
   },
+  "deleteSubjectDependents": "¿Eliminar esta materia?\n\nContenido que se eliminará: temas: {topics}, lecciones: {lessons}, preguntas: {questions}, fuentes: {sources}, registros de dominio: {masteryStates}\n\nHistorial que se conservará sin el vínculo a la materia: sesiones: {sessions}, intentos: {attempts}",
+  "@deleteSubjectDependents": {
+    "description": "Confirmation text for subject deletion when dependent rows exist",
+    "placeholders": {
+      "topics": {"type": "int"},
+      "lessons": {"type": "int"},
+      "questions": {"type": "int"},
+      "sources": {"type": "int"},
+      "masteryStates": {"type": "int"},
+      "sessions": {"type": "int"},
+      "attempts": {"type": "int"}
+    }
+  },
   "sessionDetails": "Detalles de la sesión",
   "@sessionDetails": {
     "description": "Title for session details dialog"
@@ -5201,6 +5214,10 @@
         "type": "String"
       }
     }
+  },
+  "hoursUnit": "\u00a0h",
+  "@hoursUnit": {
+    "description": "Short hours unit suffix, painted smaller than the KPI number"
   },
   "tokensLabel": "{count} fichas",
   "@tokensLabel": {
@@ -9437,5 +9454,7 @@
   "transcriptionUnsupportedFormat": "Formato de audio no compatible. Convierta la grabación a MP3 o WAV, o divídala en segmentos más cortos.",
   "transcriptionFileTooLarge": "El archivo de audio es demasiado grande para transcribirlo de forma segura (límite {limit} MB). Divida la grabación en segmentos más cortos o configure una clave de ASR en Ajustes.",
   "transcriptionDownloadTooLarge": "La URL de audio supera el límite de descarga de {limit} MB. Descargue un segmento más corto o importe el archivo localmente.",
-  "transcriptionDownloadTimeout": "Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo."
+  "transcriptionDownloadTimeout": "Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo.",
+  "mentorCheckinFrequency": "Frecuencia de contacto del mentor",
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Desactivado} =1{Cada día} other{Cada {count} días}}"
 }

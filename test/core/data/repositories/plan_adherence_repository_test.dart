@@ -398,6 +398,20 @@ void main() {
           (await repository.getConsecutiveLowAdherenceDays('s1')).data, 0);
       });
 
+      test('low streak ending yesterday still counts (#351 canonical '
+          'today-or-yesterday anchor)', () async {
+        // Fixed clock is 2024-06-03; no record today (06-03), low
+        // days on 06-02 and 06-01.
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', date: DateTime(2024, 6, 2),
+          adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', date: DateTime(2024, 6, 1),
+          adherenceScore: 0.3));
+        expect(
+          (await repository.getConsecutiveLowAdherenceDays('s1')).data, 2);
+      });
+
       test('stale low days with no record today do not count', () async {
         await repository.create(createTestAdherence(
           id: 'a1', studentId: 's1', date: DateTime(2024, 6, 1),

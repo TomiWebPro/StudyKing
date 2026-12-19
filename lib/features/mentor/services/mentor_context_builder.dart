@@ -193,7 +193,10 @@ class MentorContextBuilder {
     final adherenceDeviation = (await _loadAdherence()).data;
     final todayMinutes = await _getTodayStudyMinutes();
     final dailyCap = SettingsService.getDailyCapMinutes();
-    final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
+    // Null means the streak read failed: skip the streak lines rather
+    // than telling the LLM the student has a 0-day streak
+    // (architect-marker: failure-as-empty).
+    final consecutiveDays = (await _getConsecutiveStudyDays()).data;
     final daysSinceLastActivity = _studentIdService.getDaysSinceLastActivity();
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final bullet = l10n.mentorBulletPoint;
@@ -485,15 +488,17 @@ class MentorContextBuilder {
       buffer.writeln('$bullet${_buildProviderStatusLine()}');
     }
 
-    if (consecutiveDays >= 1 && todayMinutes == 0) {
-      // Streak at risk: student has a streak but hasn't studied today.
-      // Inject the at-risk directive so the LLM can proactively nudge
-      // (Vision Next-Term §3.1 scenario audit: streak-risk context injection).
-      buffer.writeln('$bullet${l10n.mentorContextStreakAtRisk(consecutiveDays)}');
-    } else if (consecutiveDays >= 7) {
-      buffer.writeln('$bullet${l10n.mentorContextStreak(consecutiveDays)}');
-    } else if (consecutiveDays >= 3) {
-      buffer.writeln('$bullet${l10n.mentorContextStreakGood(consecutiveDays)}');
+    if (consecutiveDays != null) {
+      if (consecutiveDays >= 1 && todayMinutes == 0) {
+        // Streak at risk: student has a streak but hasn't studied today.
+        // Inject the at-risk directive so the LLM can proactively nudge
+        // (Vision Next-Term §3.1 scenario audit: streak-risk context injection).
+        buffer.writeln('$bullet${l10n.mentorContextStreakAtRisk(consecutiveDays)}');
+      } else if (consecutiveDays >= 7) {
+        buffer.writeln('$bullet${l10n.mentorContextStreak(consecutiveDays)}');
+      } else if (consecutiveDays >= 3) {
+        buffer.writeln('$bullet${l10n.mentorContextStreakGood(consecutiveDays)}');
+      }
     }
 
     // Vision Next-Term §3.1 (scenario_overworked_student.md context audit):

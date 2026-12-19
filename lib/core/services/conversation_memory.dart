@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -23,6 +21,10 @@ class ConversationMemory {
   bool _truncationNotified = false;
   int _idCounter = 0;
 
+  /// Serialises [addMessage] work so two overlapping calls cannot compress
+  /// or drop the same range concurrently (issue #2129).
+  Future<void> _mutationChain = Future<void>.value();
+
   ConversationMemory({
     this.maxTurns = 20,
     this.sessionId,
@@ -38,12 +40,17 @@ class ConversationMemory {
     if (repo == null || sid == null) return;
     final result = await Result.capture(() async {
       final storedResult = await repo.getSessionMessages(sid);
+      if (storedResult.isFailure) {
+        _logger.w(
+          'Failed to read stored messages for trimming',
+          storedResult.error,
+        );
+        return;
+      }
       final stored = storedResult.data ?? [];
       if (stored.length > maxTurns * 2) {
         final toRemove = stored.sublist(0, stored.length - maxTurns * 2);
-        for (final msg in toRemove) {
-          await repo.deleteMessage(msg.id);
-        }
+        await _deleteStoredMessages(toRemove);
       }
     }, context: '_trimRepository');
     if (result.isFailure) {
@@ -51,7 +58,44 @@ class ConversationMemory {
     }
   }
 
-  Future<Result<void>> addMessage(String role, String content) async {
+  /// Deletes [toDelete] from the repository, logging (but not rethrowing)
+  /// each failed delete so a single bad key cannot abort the rest.
+  Future<void> _deleteStoredMessages(List<ConversationMessage> toDelete) async {
+    final repo = _repository;
+    if (repo == null) return;
+    for (final msg in toDelete) {
+      final result = await repo.deleteMessage(msg.id);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to delete conversation message ${msg.id} from repository',
+          result.error,
+        );
+      }
+    }
+  }
+
+  /// Whether the first [prefix.length] messages are still exactly [prefix].
+  ///
+  /// Checked after every `await` that precedes a destructive list mutation:
+  /// a `clear()` or `loadFromRepository()` may have replaced the list while
+  /// the summarizer was running, and indices captured before the await must
+  /// not be applied to a different list (issue #2129).
+  bool _stillCoversPrefix(List<ConversationMessage> prefix) {
+    if (messages.length < prefix.length) return false;
+    for (var i = 0; i < prefix.length; i++) {
+      if (messages[i].id != prefix[i].id) return false;
+    }
+    return true;
+  }
+
+  Future<Result<void>> addMessage(String role, String content) {
+    final result = _mutationChain.then((_) => _addMessage(role, content));
+    // Keep the chain alive even if a mutation errors, so later calls run.
+    _mutationChain = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<Result<void>> _addMessage(String role, String content) async {
     final messageRole = switch (role) {
       'assistant' => MessageRole.tutor,
       'system' => MessageRole.system,
@@ -85,7 +129,9 @@ class ConversationMemory {
     // The in-memory message may stay, but a failed Hive write must reach the
     // caller instead of being masked as success (#1417).
     final persistResult = await _persistMessage(msg);
-    unawaited(_trimRepository());
+    // Awaited so the queued deletes are not lost when the app exits
+    // (issue #1677).
+    await _trimRepository();
 
     return persistResult.isFailure ? persistResult : reduceResult;
   }
@@ -103,6 +149,12 @@ class ConversationMemory {
     try {
       final summary = await summarizer(toSummarise);
       if (summary == null || summary.isEmpty) return;
+      if (!_stillCoversPrefix(toSummarise)) {
+        _logger.w(
+          'Discarding summary: conversation changed while it was being generated',
+        );
+        return;
+      }
 
       final summaryMsg = ConversationMessage(
         id: '${sessionId ?? 'mem'}_summary_${DateTime.now().millisecondsSinceEpoch}_${_idCounter++}',
@@ -115,7 +167,13 @@ class ConversationMemory {
 
       messages.removeRange(0, countToSummarise);
       messages.insert(0, summaryMsg);
-      await _persistMessage(summaryMsg);
+      final persisted = await _persistMessage(summaryMsg);
+      if (persisted.isSuccess) {
+        // The summary now covers them: drop the originals from storage so a
+        // reload cannot send both the summary and its source messages
+        // (issue #1897).
+        await _deleteStoredMessages(toSummarise);
+      }
 
       _logger.i('Compressed ${toSummarise.length} messages into summary');
     } catch (e) {
@@ -136,6 +194,12 @@ class ConversationMemory {
     final toDrop = messages.sublist(0, dropCount);
 
     final summary = await _summarizeBatch(toDrop);
+    if (!_stillCoversPrefix(toDrop)) {
+      _logger.w(
+        'Discarding dropped-message summary: conversation changed while it was being generated',
+      );
+      return;
+    }
     if (summary != null && summary.isNotEmpty) {
       final summaryMsg = ConversationMessage(
         id: '${sessionId ?? 'mem'}_drop_summary_${DateTime.now().millisecondsSinceEpoch}_${_idCounter++}',
@@ -147,10 +211,16 @@ class ConversationMemory {
       );
       messages.removeRange(0, dropCount);
       messages.insert(0, summaryMsg);
-      await _persistMessage(summaryMsg);
+      final persisted = await _persistMessage(summaryMsg);
+      if (persisted.isSuccess) {
+        await _deleteStoredMessages(toDrop);
+      }
       _logger.i('Summarised ${toDrop.length} dropped messages into summary');
     } else {
       messages.removeRange(0, dropCount);
+      // They are no longer visible to the AI, so do not reload them into the
+      // next session either (issue #1897).
+      await _deleteStoredMessages(toDrop);
       if (!_truncationNotified) {
         _truncationNotified = true;
         final truncMsg = ConversationMessage(
@@ -202,7 +272,12 @@ class ConversationMemory {
 
   List<ConversationMessage> getHistory() => List.from(messages);
 
-  void clear() => messages.clear();
+  void clear() {
+    messages.clear();
+    // The next overflow must notify again: the notice was about the history
+    // that no longer exists (issue #1833).
+    _truncationNotified = false;
+  }
 
   List<ConversationMessage> getRecent({int turns = 5}) {
     final recent = messages.length > turns * 2
@@ -216,9 +291,15 @@ class ConversationMemory {
     final repo = _repository;
     if (repo == null || sid == null) return;
     final storedResult = await repo.getSessionMessages(sid);
-    final stored = storedResult.data ?? [];
+    if (storedResult.isFailure) {
+      _logger.w('Failed to load conversation messages', storedResult.error);
+      return;
+    }
     messages.clear();
-    messages.addAll(stored);
+    messages.addAll(storedResult.data ?? []);
+    // The loaded history has not been truncated yet in this session, so a
+    // later overflow must show the notice again (issue #1833).
+    _truncationNotified = false;
   }
 
   static List<Map<String, String>> fromConversationMessages(

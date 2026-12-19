@@ -41,6 +41,7 @@ class _FakeSessionRepo extends SessionRepository {
   int _todayDurationMs = 0;
   Map<String, int> _todayDurationBySubject = {};
   bool _failTodayDuration = false;
+  bool _failAllSessions = false;
 
   void setAllSessions(List<Session> sessions) => _allSessions = sessions;
   void setTodaySessions(List<Session> sessions) => _todaySessions = sessions;
@@ -48,9 +49,12 @@ class _FakeSessionRepo extends SessionRepository {
   void setTodayDurationBySubject(Map<String, int> map) =>
       _todayDurationBySubject = Map<String, int>.from(map);
   void setFailTodayDuration(bool v) => _failTodayDuration = v;
+  void setFailAllSessions(bool v) => _failAllSessions = v;
 
   @override
-  Future<Result<List<Session>>> getAll() async => Result.success(_allSessions);
+  Future<Result<List<Session>>> getAll() async => _failAllSessions
+      ? Result.failure('simulated session read failure')
+      : Result.success(_allSessions);
 
   @override
   Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success(_todaySessions);
@@ -1817,6 +1821,7 @@ void main() {
           id: 's$i', studentId: 'test-student',
           startTime: now.subtract(Duration(days: i)),
           completed: true,
+          actualDurationMs: 1800000,
         )));
         // Student studied today — streak is safe, show milestone message
         sessionRepo.setTodayDurationMs(1800000); // 30 min
@@ -1836,6 +1841,7 @@ void main() {
           id: 's$i', studentId: 'test-student',
           startTime: now.subtract(Duration(days: i)),
           completed: true,
+          actualDurationMs: 1800000,
         )));
         // Student studied today — streak is safe
         sessionRepo.setTodayDurationMs(1800000); // 30 min
@@ -1849,7 +1855,7 @@ void main() {
       test('does not show streak milestone for fewer than 3 consecutive days when studied today', () async {
         final sessionRepo = _FakeSessionRepo();
         sessionRepo.setAllSessions([
-          Session(id: 's1', studentId: 'test-student', startTime: DateTime.now(), completed: true),
+          Session(id: 's1', studentId: 'test-student', startTime: DateTime.now(), completed: true, actualDurationMs: 1800000),
         ]);
         // Student studied today — no at-risk, no milestone (only 1 day)
         sessionRepo.setTodayDurationMs(1800000);
@@ -1873,6 +1879,7 @@ void main() {
           id: 's$i', studentId: 'test-student',
           startTime: now.subtract(Duration(days: i)),
           completed: true,
+          actualDurationMs: 1800000,
         )));
         // No study session today — streak is at risk
         sessionRepo.setTodayDurationMs(0);
@@ -1895,6 +1902,10 @@ void main() {
           id: 's$i', studentId: 'test-student',
           startTime: now.subtract(Duration(days: i)),
           completed: true,
+          // Canonical #351 qualification needs real study: a positive
+          // duration (or a completed interval), not just the legacy
+          // completed flag.
+          actualDurationMs: 1800000,
         )));
         // The read fails: minutes today are unknown, not zero.
         sessionRepo.setFailTodayDuration(true);
@@ -1907,6 +1918,27 @@ void main() {
         expect(result.data, contains('consecutive study days'));
       });
 
+      test('a failing streak read produces no streak line at all '
+          '(architect-marker: failure-as-empty)', () async {
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setAllSessions(List.generate(5, (i) => Session(
+          id: 's$i', studentId: 'test-student',
+          startTime: DateTime.now().subtract(Duration(days: i)),
+          completed: true,
+          actualDurationMs: 1800000,
+        )));
+        sessionRepo.setFailAllSessions(true);
+
+        final builder = _createBuilder(sessionRepository: sessionRepo);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        // Unknown streak: no at-risk line and no milestone line, rather
+        // than claiming the student's streak is 0.
+        expect(result.data, isNot(contains('streak is at risk')));
+        expect(result.data, isNot(contains('consecutive study days')));
+        expect(result.data, isNot(contains('day study streak')));
+      });
+
       test('does not show streak-at-risk when streak exists and student studied today', () async {
         final sessionRepo = _FakeSessionRepo();
         final now = DateTime.now();
@@ -1914,6 +1946,7 @@ void main() {
           id: 's$i', studentId: 'test-student',
           startTime: now.subtract(Duration(days: i)),
           completed: true,
+          actualDurationMs: 1800000,
         )));
         // Student studied today — streak is safe
         sessionRepo.setTodayDurationMs(1200000); // 20 min
