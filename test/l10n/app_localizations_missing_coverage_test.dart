@@ -1187,7 +1187,7 @@ void main() {
     test('incorrectFeedback', () => expect(l10n.incorrectFeedback, 'Incorrect'));
     test('incorrectLabel', () => expect(l10n.incorrectLabel, 'Incorrect'));
     test('increaseDuration', () => expect(l10n.increaseDuration, 'Increase duration'));
-    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practice directly in focus mode — timer keeps running'));
+    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practice directly in focus mode — no timer during practice'));
     test('interactiveConversationalLessons', () => expect(l10n.interactiveConversationalLessons, 'Interactive conversational lessons'));
     test('interpretingImage', () => expect(l10n.interpretingImage, 'Interpreting image…'));
     test('keepPracticing', () => expect(l10n.keepPracticing, 'Keep practicing to improve your score!'));
@@ -2954,7 +2954,7 @@ void main() {
     test('incorrectFeedback', () => expect(l10n.incorrectFeedback, 'Incorrecto'));
     test('incorrectLabel', () => expect(l10n.incorrectLabel, 'Incorrectas'));
     test('increaseDuration', () => expect(l10n.increaseDuration, 'Aumentar duración'));
-    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practique directamente en modo de enfoque — el temporizador sigue corriendo'));
+    test('inlinePracticeSubtitle', () => expect(l10n.inlinePracticeSubtitle, 'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica'));
     test('interactiveConversationalLessons', () => expect(l10n.interactiveConversationalLessons, 'Lecciones conversacionales interactivas'));
     test('interpretingImage', () => expect(l10n.interpretingImage, 'Interpretando imagen…'));
     test('keepPracticing', () => expect(l10n.keepPracticing, '¡Siga practicando para mejorar su puntuación!'));

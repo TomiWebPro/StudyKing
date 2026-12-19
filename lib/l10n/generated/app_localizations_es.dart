@@ -6165,7 +6165,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get inlinePracticeSubtitle =>
-      'Practique directamente en modo de enfoque — el temporizador sigue corriendo';
+      'Practique directamente en modo de enfoque — el temporizador no corre durante la práctica';
 
   @override
   String get fullPracticeSubtitle =>

@@ -9895,10 +9895,10 @@ abstract class AppLocalizations {
   /// **'This topic requires mastery of: {topicNames}. Would you like to practice those first?'**
   String prerequisiteMasteryRequired(String topicNames);
 
-  /// Subtitle for inline practice option in focus mode
+  /// Subtitle for inline practice option in focus mode; practice and the timer are exclusive
   ///
   /// In en, this message translates to:
-  /// **'Practice directly in focus mode — timer keeps running'**
+  /// **'Practice directly in focus mode — no timer during practice'**
   String get inlinePracticeSubtitle;
 
   /// Subtitle for full practice session option in focus mode

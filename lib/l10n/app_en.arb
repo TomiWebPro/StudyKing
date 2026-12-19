@@ -7977,9 +7977,9 @@
        "topicNames": { "type": "String" }
      }
    },
-   "inlinePracticeSubtitle": "Practice directly in focus mode — timer keeps running",
+   "inlinePracticeSubtitle": "Practice directly in focus mode — no timer during practice",
    "@inlinePracticeSubtitle": {
-     "description": "Subtitle for inline practice option in focus mode"
+     "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
     "fullPracticeSubtitle": "Navigate to full practice session screen",
     "@fullPracticeSubtitle": {

@@ -6100,7 +6100,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get inlinePracticeSubtitle =>
-      'Practice directly in focus mode — timer keeps running';
+      'Practice directly in focus mode — no timer during practice';
 
   @override
   String get fullPracticeSubtitle => 'Navigate to full practice session screen';
