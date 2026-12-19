@@ -539,8 +539,6 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           TextButton(
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             onPressed: () => Navigator.pushNamed(context, AppRoutes.apiConfig),
             child: Text(l10n.configureNow, style: const TextStyle(fontSize: 12)),
