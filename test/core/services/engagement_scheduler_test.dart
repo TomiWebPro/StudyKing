@@ -4409,6 +4409,10 @@ void main() {
     test('a restarted scheduler continues the counter instead of reusing ids',
         () async {
       Future<int> firstMentorNudgeId() async {
+        // Each call models a fresh app restart: clear the mentor check-in
+        // cadence master persists up front (#317) so a nudge is due again.
+        await Hive.box(HiveBoxNames.settings)
+            .delete(SettingsService.mentorLastCheckinKey);
         final notif = _FakeNotificationService();
         final scheduler = EngagementScheduler(
           tracker: _FakeTracker(),
