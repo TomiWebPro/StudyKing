@@ -117,6 +117,12 @@ class EngagementScheduler {
   bool get hasActiveTimers =>
       _dailyTimer != null || _eveningTimer != null || _lessonCheckTimer != null;
   int _notificationIdCounter = 1000;
+
+  /// Set when the welcome-back nudge for a missed period could not be
+  /// persisted: `scheduler_last_run` keeps its old value so the next launch
+  /// retries, even if a daily check runs in this launch (#316).
+  bool _welcomeBackPending = false;
+
   /// Keys of lessons that already had an upcoming-lesson reminder shown
   /// for their current 30-minute window, as `lessonId|startTimeMillis`.
   /// Keying by start time (not just lesson id) means a lesson rescheduled
@@ -392,6 +398,10 @@ class EngagementScheduler {
   /// launch measures absence from the last activity (daily/evening
   /// check or startup), not from the last time the app was launched.
   Future<void> _persistSchedulerLastRun() async {
+    // A failed welcome-back nudge must keep the old marker so the next
+    // launch retries it; a daily check running later in this same launch
+    // must not overwrite it (#316).
+    if (_welcomeBackPending) return;
     try {
       final box = Hive.isBoxOpen(HiveBoxNames.settings)
           ? Hive.box(HiveBoxNames.settings)
@@ -414,6 +424,11 @@ class EngagementScheduler {
       final lastRunStr = schedulerBox.get(schedulerBoxKey) as String?;
       final lastRun = lastRunStr != null ? DateTime.tryParse(lastRunStr) : null;
       final now = _clock.now();
+      // Only advance the marker when the welcome-back nudge for the missed
+      // period was persisted (or none was due). Advancing it after a failed
+      // create shrinks the next measured gap to 0-1 days and loses the
+      // nudge forever instead of retrying it on the next launch (#316).
+      var advanceMarker = true;
 
       if (lastRun != null) {
         // Calendar-day count: elapsed-time `difference().inDays`
@@ -430,11 +445,15 @@ class EngagementScheduler {
           ));
           if (createResult.isFailure) {
             _logger.w('Failed to persist welcome-back nudge', createResult.error);
+            _welcomeBackPending = true;
+            advanceMarker = false;
           }
         }
       }
 
-      await schedulerBox.put(schedulerBoxKey, now.toIso8601String());
+      if (advanceMarker) {
+        await schedulerBox.put(schedulerBoxKey, now.toIso8601String());
+      }
     } catch (e) {
       _logger.w('Failed to backfill missed scheduler checks: $e');
     }
@@ -539,6 +558,19 @@ class EngagementScheduler {
     if (!_isNotificationEnabled('mentor')) return;
     final frequencyDays = _getMentorCheckinFrequency();
     if (frequencyDays == 0) return;
+    final now = _clock.now();
+    final lastCheckin = _getMentorLastCheckin();
+    // Calendar-day arithmetic via the canonical helper: elapsed-time
+    // `difference().inDays` truncates a 23h/25h DST day and would delay the
+    // next check-in by one day.
+    if (lastCheckin != null &&
+        calendarDaysBetween(now, lastCheckin) < frequencyDays) {
+      return;
+    }
+    // Record the attempt up front so the cadence is "at most once per N
+    // days" even when the mentor check fails: a failure is logged and
+    // retried on the next due day, not on every daily tick (#317).
+    await _persistMentorLastCheckin(now);
     try {
       final result = await mentorService.checkWellbeingAndGenerateNudges();
       if (result.isFailure) {
@@ -569,6 +601,28 @@ class EngagementScheduler {
     } catch (e) {
       _logger.w('Failed to get mentor checkin frequency: $e');
       return 1;
+    }
+  }
+
+  DateTime? _getMentorLastCheckin() {
+    try {
+      return SettingsService.getMentorLastCheckin();
+    } catch (e) {
+      _logger.w('Failed to get mentor last check-in: $e');
+      return null;
+    }
+  }
+
+  Future<void> _persistMentorLastCheckin(DateTime at) async {
+    try {
+      final saved = await SettingsService.setMentorLastCheckin(at);
+      if (!saved) {
+        _logger.w(
+          'Mentor last check-in not persisted (settings box unavailable)',
+        );
+      }
+    } catch (e) {
+      _logger.w('Failed to persist mentor last check-in: $e');
     }
   }
 
