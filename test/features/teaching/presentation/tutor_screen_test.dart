@@ -399,6 +399,10 @@ class _FakeTutorService extends TutorService {
   final List<String?> cancelledSessionIds = [];
   int endLessonCalls = 0;
 
+  /// When set, `endLesson` waits for it, so tests can observe the screen while
+  /// an end-of-lesson save is still in flight (#643).
+  Completer<void>? endLessonGate;
+
   /// Number of initial `cancelActiveSession` calls that return a failure,
   /// so the discard-retry path can be exercised (#1583, #2398).
   int cancelFailures;
@@ -476,6 +480,8 @@ class _FakeTutorService extends TutorService {
   @override
   Future<Result<void>> endLesson() async {
     endLessonCalls++;
+    final gate = endLessonGate;
+    if (gate != null) await gate.future;
     if (endLessonCalls <= endLessonFailures) {
       return Result.failure('Simulated persistence failure');
     }
@@ -1425,6 +1431,55 @@ void main() {
         // Rendered once, not twice: the retry reused the persisted message.
         expect(find.text('Hello tutor'), findsOneWidget);
         expect(find.text('Retry'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'an in-flight end disables End Lesson and runs once (#643)',
+      (tester) async {
+        final tutorService = _FakeTutorService();
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Start the end from the AppBar dialog and hold the save open.
+        tutorService.endLessonGate = Completer<void>();
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+        await tester.pump(const Duration(seconds: 2));
+        await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+        await tester.pump();
+        expect(tutorService.endLessonCalls, 1);
+
+        // While it is in flight the action is disabled: no second
+        // confirmation dialog and no second service call.
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.widgetWithText(FilledButton, 'End Lesson'), findsNothing);
+        expect(tutorService.endLessonCalls, 1);
+        // Dismiss the still-open overflow menu.
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pump(const Duration(seconds: 2));
+
+        tutorService.endLessonGate!.complete();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.text('Lesson Complete'), findsOneWidget);
+        expect(tutorService.endLessonCalls, 1);
         expect(tester.takeException(), isNull);
       },
     );

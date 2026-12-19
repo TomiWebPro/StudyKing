@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -115,6 +116,27 @@ class FakeTutorSessionRepository extends TutorSessionRepository {
         .where((s) =>
             s.studentId == studentId && s.status == SessionStatus.inProgress)
         .toList());
+  }
+}
+
+/// [FakeTutorSessionRepository] whose completed-session save can be held
+/// open, so overlapping `endLesson` calls can be started deterministically
+/// while the first one is still persisting (#643).
+class GatedTutorSessionRepository extends FakeTutorSessionRepository {
+  /// When set, completed-session saves wait for it before writing.
+  Completer<void>? gate;
+
+  /// Number of completed-session saves that reached [saveSession].
+  int completedSaveCalls = 0;
+
+  @override
+  Future<Result<void>> saveSession(TutorSession session) async {
+    if (session.status == SessionStatus.completed) {
+      completedSaveCalls++;
+      final pending = gate;
+      if (pending != null) await pending.future;
+    }
+    return super.saveSession(session);
   }
 }
 
@@ -2098,6 +2120,77 @@ void main() {
         expect(masteryService.recordedAttempts.first['studentId'], equals('student-1'));
         expect(masteryService.recordedAttempts.first['topicId'], equals('topic-1'));
         expect(masteryService.recordedAttempts.first['isCorrect'], isTrue);
+      });
+
+      test(
+          'overlapping end calls persist and record the lesson exactly once '
+          '(#643)', () async {
+        final gatedRepo = GatedTutorSessionRepository();
+        final recapRepo = CapturingLessonRecapRepository();
+        final service = TutorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: fakeQuestionRepo,
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: fakeSessionRepo,
+            subjectRepository: SubjectRepository(),
+            conversationRepository: conversationRepo,
+            tutorSessionRepository: gatedRepo,
+          ),
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          lessonRecapService: LessonRecapService(
+            llmService: llmService,
+            modelId: 'test-model',
+            repository: recapRepo,
+            localeName: 'en',
+          ),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        manager.transitionToExercise();
+        await manager.sendMessage('x = 3').toList();
+        expect(manager.evaluatedExercises, hasLength(2));
+        final questionsBefore = fakeQuestionRepo.createdQuestions.length;
+
+        // Hold the final session save open so the second end call enters
+        // while the first one is still persisting.
+        gatedRepo.gate = Completer<void>();
+        final first = service.endLesson();
+        final second = service.endLesson();
+
+        // The second call shares the first run instead of re-entering it.
+        expect(gatedRepo.completedSaveCalls, 1);
+        expect(identical(first, second), isTrue);
+
+        gatedRepo.gate!.complete();
+        final results = await Future.wait([first, second]);
+
+        expect(results.every((result) => result.isSuccess), isTrue);
+        expect(gatedRepo.completedSaveCalls, 1);
+        // One bank question and one mastery attempt per exercise, not two.
+        expect(fakeQuestionRepo.createdQuestions.length, questionsBefore + 2);
+        expect(masteryRecorder.recordedAttempts, hasLength(2));
+        // One recap for the lesson.
+        expect(recapRepo.saved, hasLength(1));
+        expect(service.currentManager, isNull);
       });
 
       test(
