@@ -106,15 +106,20 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
               ),
             ),
             const SizedBox(height: 8),
-            Slider(
-              value: _paceHours,
-              min: 0.5,
-              max: 8.0,
-              divisions: 15,
-              label: '${formatDecimal(_paceHours, l10n.localeName, minFractionDigits: 1)} ${l10n.hoursPerDay}',
-              onChanged: (value) {
-                setState(() => _paceHours = value);
-              },
+            Semantics(
+              label: l10n.dailyPace,
+              slider: true,
+              value: l10n.hoursPerDayAbbrev(formatDecimal(_paceHours, l10n.localeName)),
+              child: Slider(
+                value: _paceHours,
+                min: 0.5,
+                max: 8.0,
+                divisions: 15,
+                label: '${formatDecimal(_paceHours, l10n.localeName, minFractionDigits: 1)} ${l10n.hoursPerDay}',
+                onChanged: (value) {
+                  setState(() => _paceHours = value);
+                },
+              ),
             ),
           ],
         ),
@@ -145,15 +150,20 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
                 // SyllabusGoal.targetHoursPerDay is an int, so the
                 // per-subject slider only offers whole-hour steps;
                 // half-hour steps would be rounded up on save.
-                Slider(
-                  value: goalHours,
-                  min: 1.0,
-                  max: 8.0,
-                  divisions: 7,
-                  label: '${formatDecimal(goalHours, l10n.localeName, minFractionDigits: 1)} ${l10n.hoursPerDay}',
-                  onChanged: (value) {
-                    _updateSyllabusHours(goal, value);
-                  },
+                Semantics(
+                  label: '${goal.subjectTitle}, ${l10n.dailyPace}',
+                  slider: true,
+                  value: l10n.hoursPerDayAbbrev(formatDecimal(goalHours, l10n.localeName)),
+                  child: Slider(
+                    value: goalHours,
+                    min: 1.0,
+                    max: 8.0,
+                    divisions: 7,
+                    label: '${formatDecimal(goalHours, l10n.localeName, minFractionDigits: 1)} ${l10n.hoursPerDay}',
+                    onChanged: (value) {
+                      _updateSyllabusHours(goal, value);
+                    },
+                  ),
                 ),
               ],
             ),

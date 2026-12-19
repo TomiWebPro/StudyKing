@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/features/subjects/presentation/dialogs/topic_dependency_dialog.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+import '../../../../helpers/slider_semantics.dart';
 
 Widget _buildTestApp(Widget dialog) {
   return MaterialApp(
@@ -107,6 +110,31 @@ void main() {
 
       await tester.drag(slider, const Offset(100, 0));
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('sliders expose accessible names (#3423)', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp(
+        TopicDependencyDialog(
+          topic: topicA,
+          allTopics: allTopics,
+        ),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      final sliders = find.byType(Slider);
+      expect(sliders, findsNWidgets(2));
+
+      final mastery = sliderSemantics(tester, sliders.at(0));
+      expect(mastery.outer.label, contains('Mastery Threshold'));
+      expect(mastery.slider.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
+
+      final weight = sliderSemantics(tester, sliders.at(1));
+      expect(weight.outer.label, contains('Syllabus Weight'));
+      expect(weight.slider.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
+      handle.dispose();
     });
 
     testWidgets('required toggle switch works', (tester) async {

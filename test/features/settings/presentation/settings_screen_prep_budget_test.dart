@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import '../../../helpers/slider_semantics.dart';
 import 'settings_screen_test_helpers.dart';
 
 void main() {
@@ -198,6 +200,29 @@ void main() {
 
       await scrollToWidget(tester, find.text('Background tasks'));
       expect(find.byType(Slider), findsNWidgets(5));
+    });
+
+    testWidgets('prep cap sliders expose accessible names (#3423)',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpWithSettings(tester);
+
+      await scrollToWidget(tester, find.text('Embeddings'));
+      final embeddingsRow = find.ancestor(
+        of: find.text('Embeddings'),
+        matching: find.byType(Padding),
+      );
+      final slider = find.descendant(
+        of: embeddingsRow,
+        matching: find.byType(Slider),
+      );
+      await tester.ensureVisible(slider.first);
+      await tester.pumpAndSettle();
+
+      final semantics = sliderSemantics(tester, slider.first);
+      expect(semantics.outer.label, 'Embeddings');
+      expect(semantics.slider.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
+      handle.dispose();
     });
 
     testWidgets('slider interaction updates category percent', (tester) async {

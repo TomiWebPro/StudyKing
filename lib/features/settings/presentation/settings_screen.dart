@@ -3087,17 +3087,22 @@ class _PrepCategoryRow extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 4),
-          Slider(
-            value: percent.toDouble(),
-            min: 0,
-            max: 100,
-            divisions: 100,
-            label: l10n.prepCapPercent(percent),
-            activeColor: Theme.of(context).colorScheme.primary,
-            inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-            onChanged: onPercentChanged == null
-                ? null
-                : (value) => onPercentChanged!(value.round()),
+          Semantics(
+            label: label,
+            slider: true,
+            value: l10n.prepCapPercent(percent),
+            child: Slider(
+              value: percent.toDouble(),
+              min: 0,
+              max: 100,
+              divisions: 100,
+              label: l10n.prepCapPercent(percent),
+              activeColor: Theme.of(context).colorScheme.primary,
+              inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
+              onChanged: onPercentChanged == null
+                  ? null
+                  : (value) => onPercentChanged!(value.round()),
+            ),
           ),
         ],
       ),
