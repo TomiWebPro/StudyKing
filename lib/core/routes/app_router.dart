@@ -120,6 +120,16 @@ class DashboardArgs {
   const DashboardArgs({required this.studentId});
 }
 
+/// Route arguments for [AppRoutes.settings].
+class SettingsScreenArgs {
+  /// Opens the existing Backup & Restore import picker after the first
+  /// frame - the restore entry offered after a confirmed local-data reset
+  /// (#3403).
+  final bool openBackupImport;
+
+  const SettingsScreenArgs({this.openBackupImport = false});
+}
+
 class TutorArgs {
   final String topicId;
   final String topicTitle;
@@ -183,7 +193,14 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
   final service = studentIdService ?? StudentIdService.shared;
   switch (routeSettings.name) {
     case AppRoutes.settings:
-      return _materialPageRoute(const SettingsScreen(), routeSettings);
+      final settingsArgs = routeSettings.arguments;
+      return _materialPageRoute(
+        SettingsScreen(
+          openBackupImport: settingsArgs is SettingsScreenArgs &&
+              settingsArgs.openBackupImport,
+        ),
+        routeSettings,
+      );
     case AppRoutes.profile:
       return _materialPageRoute(const ProfileScreen(), routeSettings);
     case AppRoutes.apiConfig:

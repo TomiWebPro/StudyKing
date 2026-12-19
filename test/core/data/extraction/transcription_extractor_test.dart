@@ -20,6 +20,19 @@ class _FakeLlmService extends LlmService {
           ),
         );
 
+  String? mediaFormat;
+
+  @override
+  Future<Result<String>> transcribeMedia({
+    required String modelId,
+    required String format,
+    required List<int> bytes,
+  }) async {
+    mediaFormat = format;
+    if (_onChat != null) return _onChat();
+    return Result.success('transcribed text');
+  }
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -305,7 +318,7 @@ void main() {
         extractor.dispose();
       });
 
-      test('transcribes audio URL via LLM', () async {
+      test('does not ask a text model to transcribe a bare audio URL', () async {
         final llm = _FakeLlmService(
           onChat: () async => Result.success('url transcription'),
         );
@@ -320,8 +333,8 @@ void main() {
           sourceUrl: null,
         );
 
-        expect(result.text, 'url transcription');
-        expect(result.extractionMethod, 'transcribed_llm');
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'audio_url_requires_download');
         extractor.dispose();
       });
     });
@@ -896,7 +909,7 @@ void main() {
     });
 
     group('transcribeVideo with http URL and LLM', () {
-      test('transcribes via LLM for non-YouTube URL', () async {
+      test('requires a guarded download for non-YouTube video URLs', () async {
         final llm = _FakeLlmService(
           onChat: () async => Result.success('video transcript'),
         );
@@ -911,8 +924,8 @@ void main() {
           sourceUrl: null,
         );
 
-        expect(result.text, 'video transcript');
-        expect(result.extractionMethod, 'transcribed_llm');
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'video_url_requires_download');
         extractor.dispose();
       });
     });
@@ -1140,6 +1153,46 @@ void main() {
     });
 
     group('transcribeAudio with ASR engine', () {
+      test('empty sourceUrl does not shadow file:// content (#1082)', () async {
+        final dir = Directory.systemTemp.createTempSync('asr_empty_url_test_');
+        try {
+          final file = File('${dir.path}/test.mp3');
+          await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+          var asrCalls = 0;
+          final extractor = TranscriptionExtractor(
+            modelId: 'test-model',
+            localeName: 'en',
+            asrEngine: _FakeAsrEngine(
+              isAvailable: true,
+              onTranscribeFile: (_) async {
+                asrCalls++;
+                return const TranscriptionResult(
+                  text: 'asr transcribed text',
+                  extractionMethod: 'whisper_api',
+                );
+              },
+            ),
+          );
+          addTearDown(extractor.dispose);
+
+          final emptyResult = await extractor.transcribeAudio(
+            rawContent: 'file://${file.path}',
+            sourceUrl: '',
+          );
+          final nullResult = await extractor.transcribeAudio(
+            rawContent: 'file://${file.path}',
+            sourceUrl: null,
+          );
+
+          expect(emptyResult.text, 'asr transcribed text');
+          expect(nullResult.text, 'asr transcribed text');
+          expect(asrCalls, 2);
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+
       test('uses ASR engine when available for file transcription', () async {
         final dir = Directory.systemTemp.createTempSync('asr_audio_test_');
         try {

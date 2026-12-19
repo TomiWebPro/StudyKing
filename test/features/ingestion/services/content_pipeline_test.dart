@@ -134,6 +134,22 @@ class FakeOcrEngine implements OcrEngine {
       Result.success(const OcrEngineResult(text: '', engineName: 'fake'));
 }
 
+/// OCR engine that fails the test when invoked: reprocessing a source with
+/// stored text must never send that text back through OCR (#3335).
+class ThrowingOcrEngine implements OcrEngine {
+  int calls = 0;
+
+  @override
+  String get name => 'throwing';
+  @override
+  bool get supportsConfidence => false;
+  @override
+  Future<Result<OcrEngineResult>> recognize(OcrImageInput input) async {
+    calls++;
+    throw StateError('OCR must not run when stored extracted text is reused');
+  }
+}
+
 class FakeOcrExtractor extends OcrExtractor {
   FakeOcrExtractor()
       : super(
@@ -507,6 +523,26 @@ class FailingLinkSubjectRepository extends SubjectRepository {
     String topicId,
   ) async =>
       Result.failure('simulated subject link failure');
+}
+
+/// SubjectRepository that records linked topic ids in memory, so syllabus
+/// extraction tests can assert links without Hive adapters.
+class RecordingSubjectRepository extends SubjectRepository {
+  RecordingSubjectRepository() : super();
+
+  final List<String> linkedTopicIds = [];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> addTopicToSubject(
+    String subjectId,
+    String topicId,
+  ) async {
+    linkedTopicIds.add(topicId);
+    return Result.success(null);
+  }
 }
 
 /// SubjectRepository that records topic links and succeeds.
@@ -2765,6 +2801,124 @@ void main() {
     });
   });
 
+  // --- reprocess text reuse (issue #3335) ---
+  // Reprocessing a source that already has extracted text must use that text
+  // as plain text, never re-run media extraction (OCR/ASR) on it, and a failed
+  // run must never erase readable material that is already stored.
+  group('ContentPipeline reprocess text reuse (#3335)', () {
+    test('reprocessing an image source reuses stored text instead of OCR',
+        () async {
+      final ocrEngine = ThrowingOcrEngine();
+      final docExtractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: OcrExtractor(
+          mode: OcrMode.fast,
+          modelId: 'fake-model',
+          localeName: 'en',
+          mlKitEngine: ocrEngine,
+          llmEngine: ocrEngine,
+        ),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+      addTearDown(docExtractor.dispose);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: docExtractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+      final existing = Source(
+        id: 'src-img',
+        title: 'Image with OCR text',
+        type: SourceType.image,
+        content: 'file:///tmp/x.png',
+        contentHash: 'original-hash',
+        studentId: 's1',
+        extractedText: 'Readable OCR text',
+        chunks: 'stored-chunks',
+        extractionMeta: '{"pageCount":3}',
+      );
+      await sourceRepo.create(existing);
+
+      final result = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(ocrEngine.calls, 0);
+      final stored = sourceRepo.getStored('src-img')!;
+      expect(stored.extractedText, 'Readable OCR text');
+      // The original media payload and its hash survive the reuse run.
+      expect(stored.content, 'file:///tmp/x.png');
+      expect(stored.contentHash, 'original-hash');
+      expect(stored.type, SourceType.image);
+      expect(stored.extractionMeta, '{"pageCount":3}');
+    });
+
+    test('a failed extraction on an existing source keeps stored text/chunks',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: '',
+          extractionMethod: 'image_ocr_unavailable',
+          errorMessage: 'OCR failed',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+      await sourceRepo.create(Source(
+        id: 'src-fail',
+        title: 'T',
+        type: SourceType.image,
+        content: 'file:///tmp/x.png',
+        studentId: 's1',
+        extractedText: 'keep this text',
+        chunks: 'keep these chunks',
+      ));
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'file:///tmp/x.png',
+        type: SourceType.image,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        existingSourceId: 'src-fail',
+      );
+
+      expect(result.isFailure, isTrue);
+      final stored = sourceRepo.getStored('src-fail')!;
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.extractedText, 'keep this text');
+      expect(stored.chunks, 'keep these chunks');
+    });
+  });
+
   // --- failure-handler integrity (issue #339) ---
   // A late-stage throw must persist the staged extraction artefacts with a
   // failed status instead of rewriting the pristine source.
@@ -3075,8 +3229,8 @@ void main() {
       );
 
       expect(result.isSuccess, isTrue);
-      // The fake LLM response is not valid JSON, so the fallback split
-      // yields one topic name whose creation fails; no id may be
+      // The fake LLM response is not valid JSON, so topic extraction fails
+      // honestly (#2234) instead of guessing names; no topic id may be
       // returned for it.
       expect(result.data!.topicId, isEmpty);
     });
@@ -3143,6 +3297,117 @@ void main() {
       expect(subjectAfterSecond.data, isNotNull);
       expect(subjectAfterSecond.data!.topicIds, hasLength(2));
       expect(second.data!.topicId, first.data!.topicId);
+    });
+  });
+
+  group('ContentPipeline syllabus topic extraction (#2234)', () {
+    Future<Result<Source>> runSyllabusPipeline(
+      String llmReply, {
+      required StoringTopicRepository topicRepo,
+    }) {
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(llmReply),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: topicRepo,
+        questionRepository: FakeQuestionRepository(),
+        subjectRepository: RecordingSubjectRepository(),
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'syllabus text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      return pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+    }
+
+    void expectSurfacedExtractionFailure(Result<Source> result) {
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isEmpty);
+      // The extraction-meta marker is the logic contract; the student-visible
+      // message is localized (en here), never a hardcoded literal.
+      expect(
+        result.data!.extractionMeta,
+        contains('syllabusTopicExtractionFailed'),
+      );
+      expect(
+        result.data!.errorMessage,
+        contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorSyllabusTopicExtractionFailed),
+      );
+    }
+
+    test('a prose reply creates no topics and records a stage problem',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final result = await runSyllabusPipeline(
+        'Here are the topics:\n1. Algebra\n- Geometry',
+        topicRepo: topicRepo,
+      );
+
+      expect(topicRepo.stored, isEmpty);
+      expectSurfacedExtractionFailure(result);
+    });
+
+    test('markdown bullets create no topics and record a stage problem',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final result = await runSyllabusPipeline(
+        '- Algebra\n- Geometry',
+        topicRepo: topicRepo,
+      );
+
+      expect(topicRepo.stored, isEmpty);
+      expectSurfacedExtractionFailure(result);
+    });
+
+    test('a bracketed reply with a trailing comma creates no topics',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final result = await runSyllabusPipeline(
+        '["Algebra", "Geometry",]',
+        topicRepo: topicRepo,
+      );
+
+      expect(topicRepo.stored, isEmpty);
+      expectSurfacedExtractionFailure(result);
+    });
+
+    test('an empty JSON array is a clean no-topics result', () async {
+      final topicRepo = StoringTopicRepository();
+      final result = await runSyllabusPipeline('[]', topicRepo: topicRepo);
+
+      expect(result.isSuccess, isTrue);
+      expect(topicRepo.stored, isEmpty);
+      expect(result.data!.topicId, isEmpty);
+      expect(
+        result.data!.errorMessage,
+        isNot(contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorSyllabusTopicExtractionFailed)),
+      );
+      expect(
+        result.data!.extractionMeta,
+        isNot(contains('syllabusTopicExtractionFailed')),
+      );
     });
   });
 
