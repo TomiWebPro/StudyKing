@@ -434,6 +434,90 @@ void main() {
       });
     });
 
+    group('Planner save Result discards (#517)', () {
+      // Regression gate for the failure-as-success class: a `savePlan` /
+      // `saveRoadmap` Result awaited without being captured can never be
+      // checked, so a failed write is reported as success. Baseline was 4
+      // bare sites when #517 was filed; the fix took it to 0 and this guard
+      // keeps it there.
+      final saveCallPattern =
+          RegExp(r'await\s+[\w.]*\.(savePlan|saveRoadmap)\s*\(');
+
+      /// Returns the bare (uncaptured) save calls in [content], one
+      /// `line N: text` entry per hit. A call counts as captured when the
+      /// same line assigns it (`= await ...`), or when the previous
+      /// non-blank line ends with `=` (multi-line assignment).
+      List<String> uncheckedSaveCalls(String content) {
+        final lines = content.split('\n');
+        final violations = <String>[];
+        var inBlockComment = false;
+        for (var i = 0; i < lines.length; i++) {
+          final line = lines[i];
+          final trimmed = line.trim();
+          if (inBlockComment) {
+            if (trimmed.contains('*/')) inBlockComment = false;
+            continue;
+          }
+          if (trimmed.startsWith('/*')) {
+            if (!trimmed.substring(2).contains('*/')) inBlockComment = true;
+            continue;
+          }
+          if (trimmed.startsWith('//')) continue;
+          for (final match in saveCallPattern.allMatches(line)) {
+            final before = line.substring(0, match.start);
+            if (before.contains('=')) continue; // captured on this line
+            var j = i - 1;
+            while (j >= 0 && lines[j].trim().isEmpty) {
+              j--;
+            }
+            if (j >= 0 && lines[j].trimRight().endsWith('=')) continue;
+            violations.add('line ${i + 1}: $trimmed');
+          }
+        }
+        return violations;
+      }
+
+      test('no bare savePlan/saveRoadmap Result discards in planner services',
+          () {
+        final plannerServiceFiles = Directory('$libDir/features/planner/services')
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+        expect(plannerServiceFiles, isNotEmpty);
+
+        final violations = <String>[
+          for (final file in plannerServiceFiles)
+            ...uncheckedSaveCalls(file.readAsStringSync()).map((v) =>
+                '${file.path.replaceAll(r'\', '/').substring(projectRoot.length + 1)}: $v'),
+        ];
+
+        expect(
+          violations,
+          isEmpty,
+          reason: 'A savePlan/saveRoadmap Result must be captured and checked '
+              '(#517): a failed write must never be reported as success.',
+        );
+      });
+
+      test('seeded bare saves are detected (positive control)', () {
+        const seeded = '''
+Future<void> f() async {
+  await _planRepository.savePlan(plan);
+  final saveResult = await _planRepository.savePlan(plan);
+  final multi =
+      await roadmapRepo.saveRoadmap(roadmap);
+  await roadmapRepo.saveRoadmap(roadmap);
+}
+''';
+        final hits = uncheckedSaveCalls(seeded);
+        expect(hits, hasLength(2));
+        expect(hits[0], contains('savePlan'));
+        expect(hits[1], contains('saveRoadmap'));
+      });
+    });
+
     group('Service/Repository throw statements', () {
       // Baseline allowlist: pre-existing, intentional `throw`/`rethrow`/
       // `Future.error` sites. The value is the exact number of sites (as
