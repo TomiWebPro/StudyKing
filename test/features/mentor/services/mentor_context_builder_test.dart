@@ -407,12 +407,32 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(result.data, isNot(contains('null')));
-        // Accuracy and study time are omitted when the read failed...
+        // Every stats line is omitted when the read failed: a failed read is
+        // "unknown", never "0 attempts" or "0% accuracy" (#370).
         expect(result.data, isNot(contains('Accuracy:')));
         expect(result.data, isNot(contains('Total study time:')));
-        // ...while count lines degrade to explicit zero defaults.
-        expect(result.data, contains('Total attempts: 0'));
-        expect(result.data, contains('Weekly activity: 0'));
+        expect(result.data, isNot(contains('Total attempts:')));
+        expect(result.data, isNot(contains('Correct attempts:')));
+        expect(result.data, isNot(contains('Topics studied:')));
+        expect(result.data, isNot(contains('Weekly activity:')));
+      });
+
+      test('a partial stats map renders only the parseable count lines '
+          '(#370)', () async {
+        final tracker = _FakeProgressTracker()
+          ..setStats({'totalAttempts': 4});
+        final builder = _createBuilder(progressTracker: tracker);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('null')));
+        expect(result.data, contains('Total attempts: 4'));
+        expect(result.data, isNot(contains('Correct attempts:')));
+        expect(result.data, isNot(contains('Topics studied:')));
+        expect(result.data, isNot(contains('Weekly activity:')));
+        expect(result.data, isNot(contains('Accuracy:')));
+        expect(result.data, isNot(contains('Total study time:')));
       });
 
       test('non-numeric stat values are omitted, never interpolated raw '

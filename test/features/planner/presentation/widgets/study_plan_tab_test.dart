@@ -15,8 +15,7 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/presentation/widgets/study_plan_tab.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
-import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
-import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/locale_switch_harness.dart';
@@ -70,6 +69,34 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
+class _DismissFailingPlannerService extends _FakePlannerService {
+  List<Session> remaining;
+  int dismissCalls = 0;
+
+  _DismissFailingPlannerService(this.remaining);
+
+  @override
+  Future<Result<List<Session>>> getMissedLessons() async {
+    return Result.success(remaining);
+  }
+
+  @override
+  Future<Result<void>> dismissAllMissed() async {
+    dismissCalls++;
+    // Partial dismissal: the first lesson persisted, the next save failed,
+    // so the reload must show the remainder instead of a stale full list.
+    if (remaining.isNotEmpty) remaining = remaining.sublist(1);
+    return Result.failure('save failed');
+  }
+}
+
+class _SeededPlannerNotifier extends PlannerNotifier {
+  _SeededPlannerNotifier(PlannerState initial, PlannerService service)
+      : super(service) {
+    state = initial;
+  }
+}
+
 class _ControlledTopicRepository extends TopicRepository {
   final Completer<Result<List<Topic>>> topicsResult =
       Completer<Result<List<Topic>>>();
@@ -85,14 +112,18 @@ class _ControlledTopicRepository extends TopicRepository {
 
 Widget buildApp(
   Widget widget, {
-  SubjectRepository? subjects,
+  Future<List<Subject>> Function()? subjects,
   TopicRepository? topics,
+  PlannerService? plannerService,
+  PlannerNotifier? planner,
 }) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      plannerServiceProvider
+          .overrideWithValue(plannerService ?? _FakePlannerService()),
+      if (planner != null) plannerProvider.overrideWith((ref) => planner),
       if (subjects != null)
-        subjectRepositoryProvider.overrideWithValue(subjects),
+        subjectListProvider.overrideWith((ref) => subjects()),
       if (topics != null) topicRepositoryProvider.overrideWithValue(topics),
     ],
     child: MaterialApp(
@@ -104,37 +135,18 @@ Widget buildApp(
   );
 }
 
-class _SubjectList extends SubjectRepository {
-  @override
-  Future<void> init() async {}
-
-  @override
-  Future<Result<List<Subject>>> getAll() async => Result.success([
-    Subject(id: 's', name: 'Algebra', topicIds: [], createdAt: DateTime(2026)),
-  ]);
-}
-
-class _RecoveringSubjectRepository extends SubjectRepository {
-  int calls = 0;
-  @override
-  Future<void> init() async {}
-
-  @override
-  Future<Result<List<Subject>>> getAll() async {
-    if (++calls == 1) return Result.failure('connection interrupted');
-    return Result.success([]);
-  }
-}
-
-class _ThrowingSubjectRepository extends SubjectRepository {
-  @override
-  Future<void> init() async {}
-
-  @override
-  Future<Result<List<Subject>>> getAll() async {
-    throw Exception('Failed to load subjects');
-  }
-}
+final _algebra = Subject(
+  id: 's',
+  name: 'Algebra',
+  topicIds: [],
+  createdAt: DateTime(2026),
+);
+final _biology = Subject(
+  id: 'b',
+  name: 'Biology',
+  topicIds: [],
+  createdAt: DateTime(2026),
+);
 
 void main() {
   testWidgets('subject selector stacks at double text on desktop', (
@@ -168,7 +180,7 @@ void main() {
       tester.view.physicalSize = Size(width, 800);
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
-        buildApp(const StudyPlanTab(), subjects: _SubjectList()),
+        buildApp(const StudyPlanTab(), subjects: () async => [_algebra]),
       );
       await tester.pumpAndSettle();
       final fields = find.byWidgetPredicate(
@@ -209,6 +221,47 @@ void main() {
 
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('a failed dismiss shows the error and refreshes the missed section',
+        (tester) async {
+      // #367: a failing save must not look like a successful dismissal and
+      // the section must show what actually persisted.
+      final lessons = List.generate(
+        4,
+        (i) => Session(
+          id: 'missed-$i',
+          studentId: 'student-1',
+          topicId: 'topic-$i',
+          startTime: DateTime(2026, 12, 15, 9 + i),
+        ),
+      );
+      final service = _DismissFailingPlannerService(List.of(lessons));
+      final seeded = _SeededPlannerNotifier(
+        PlannerState(missedLessons: lessons),
+        service,
+      );
+
+      await tester.pumpWidget(buildApp(
+        const StudyPlanTab(),
+        plannerService: service,
+        planner: seeded,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Missed Lessons (4)'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Dismiss All Missed'));
+      await tester.tap(find.text('Dismiss All Missed'));
+      await tester.pumpAndSettle();
+
+      expect(service.dismissCalls, 1);
+      // The failed Result is surfaced by the tab error banner ...
+      expect(find.text('Failed to dismiss missed lessons'), findsOneWidget);
+      // ... and the list was reloaded from the service instead of staying
+      // stale at 4.
+      expect(find.text('Missed Lessons (3)'), findsOneWidget);
+      expect(find.text('Missed Lessons (4)'), findsNothing);
+    });
   });
 
   group('StudyPlanTab - disposal during generation', () {
@@ -224,7 +277,7 @@ void main() {
               return showTab ? const StudyPlanTab() : const SizedBox.shrink();
             },
           ),
-          subjects: _SubjectList(),
+          subjects: () async => [_algebra],
           topics: topics,
         ),
       );
@@ -262,16 +315,22 @@ void main() {
 
   group('StudyPlanTab - locale switch', () {
     testWidgets('a failed subject lookup can be retried', (tester) async {
-      final subjects = _RecoveringSubjectRepository();
+      var calls = 0;
       await tester.pumpWidget(
-        buildApp(const StudyPlanTab(), subjects: subjects),
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async {
+            if (++calls == 1) throw Exception('connection interrupted');
+            return <Subject>[];
+          },
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.text('Failed to load subjects'), findsOneWidget);
       expect(find.textContaining('connection interrupted'), findsNothing);
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
-      expect(subjects.calls, 2);
+      expect(calls, 2);
       expect(find.text('Failed to load subjects'), findsNothing);
     });
 
@@ -283,8 +342,8 @@ void main() {
           child: ProviderScope(
             overrides: [
               plannerServiceProvider.overrideWithValue(_FakePlannerService()),
-              subjectRepositoryProvider.overrideWithValue(
-                _ThrowingSubjectRepository(),
+              subjectListProvider.overrideWith(
+                (ref) async => throw Exception('subjects unavailable'),
               ),
             ],
             child: Scaffold(body: const StudyPlanTab()),
@@ -301,6 +360,89 @@ void main() {
 
       expect(find.text('Error al cargar las materias'), findsOneWidget);
       expect(find.text('Failed to load subjects'), findsNothing);
+    });
+  });
+
+  group('StudyPlanTab - subject load states', () {
+    testWidgets('pending subjects show a loading hint, not the empty card', (
+      tester,
+    ) async {
+      final pending = Completer<List<Subject>>();
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(), subjects: () => pending.future),
+      );
+      await tester.pump();
+
+      expect(find.text('Loading subjects...'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
+      expect(find.text('Create Subject'), findsNothing);
+
+      pending.complete([]);
+      await tester.pumpAndSettle();
+      expect(find.text('No subjects yet'), findsOneWidget);
+    });
+
+    testWidgets('subject load failure shows only the retry surface', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => throw Exception('offline'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Failed to load subjects'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
+      expect(find.text('Create Subject'), findsNothing);
+    });
+
+    testWidgets('subjects are single-sourced from the shared provider', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [_algebra, _biology],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Effective selection defaults to the first loaded subject.
+      expect(find.text('Algebra'), findsOneWidget);
+
+      await tester.tap(find.text('Algebra'));
+      await tester.pumpAndSettle();
+      expect(find.text('Biology'), findsOneWidget);
+
+      await tester.tap(find.text('Biology').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Biology'), findsOneWidget);
+      expect(find.text('Algebra'), findsNothing);
+    });
+
+    testWidgets('multi-syllabus rows receive the same provider list', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [_algebra, _biology],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Several subjects'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add Course/Subject'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(find.text('Biology'), findsOneWidget);
     });
   });
 }

@@ -1,35 +1,20 @@
-// ignore_for_file: discarded_futures, unawaited_futures
-import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 
-void main() {
-  late String tempDirPath;
+import '../../helpers/hive_test_utils.dart';
 
+void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    final dir = await Directory.systemTemp.createTemp('hive_test_');
-    tempDirPath = dir.path;
-    Hive.init(tempDirPath);
+    await HiveTestHelper.setUpHive();
     await HiveInitializer.initialize();
   });
 
-  tearDownAll(() {
-    final boxes = [
-      'question_evaluations', 'mastery_states', 'question_mastery_states',
-      'topic_dependencies', 'learning_plans',
-      'subjects', 'topics', 'questions', 'answers', 'sources',
-      'attempts', 'lessonBlocks', 'lessons', 'sessions', 'progress', 'tasks',
-      'conversations', 'tutor_sessions', 'plan_adherence_metrics',
-      'mastery_improvement_metrics',
-      'db_version',
-    ];
-    for (final box in boxes) {
-      if (Hive.isBoxOpen(box)) {
-        Hive.deleteBoxFromDisk(box);
-      }
-    }
+  tearDownAll(() async {
+    // Closes every box opened by HiveInitializer.initialize() and deletes
+    // the temporary Hive directory.
+    await HiveTestHelper.tearDownHive();
   });
 
   group('HiveInitializer', () {

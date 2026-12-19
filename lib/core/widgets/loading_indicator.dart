@@ -9,12 +9,17 @@ class LoadingIndicator extends StatelessWidget {
   final Color? color;
   final String? semanticsLabel;
 
+  /// Explicit square size for the spinner. When null the legacy sizing
+  /// applies (12dp for hairline strokes, breakpoint size otherwise).
+  final double? size;
+
   const LoadingIndicator({
     super.key,
     this.message,
     this.strokeWidth = 4,
     this.color,
     this.semanticsLabel,
+    this.size,
   });
 
   @override
@@ -31,9 +36,11 @@ class LoadingIndicator extends StatelessWidget {
             FittedBox(
               fit: BoxFit.scaleDown,
               child: SizedBox.square(
-                dimension: strokeWidth <= 2
-                    ? 12
-                    : ResponsiveUtils.loadingSize(context),
+                dimension:
+                    size ??
+                    (strokeWidth <= 2
+                        ? 12
+                        : ResponsiveUtils.loadingSize(context)),
                 child: CircularProgressIndicator(
                   strokeWidth: strokeWidth,
                   color: color,
