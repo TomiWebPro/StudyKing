@@ -7965,6 +7965,9 @@
     "@timerOnlyDescription": {
       "description": "Description shown in the mode toggle when timer mode is selected"
     },
+    "resumeFocusSessionTitle": "¿Reanudar la sesión de concentración?",
+    "resumeFocusSessionBody": "Una sesión de concentración anterior sigue en curso. Reanúdala para continuar o descártala para cerrarla conservando el tiempo que ya estudió.",
+    "dismissSessionKeepTime": "Descartar y conservar el tiempo",
    "generateLessonFromContent": "Generar lección desde este material",
    "@generateLessonFromContent": {
      "description": "Checkbox label to generate AI lesson from uploaded content"

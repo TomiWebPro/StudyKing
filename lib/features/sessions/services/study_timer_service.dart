@@ -9,6 +9,7 @@ import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/study_time.dart';
 
 class StudyTimerService {
   static final Logger _logger = const Logger('StudyTimerService');
@@ -304,6 +305,81 @@ class StudyTimerService {
     _lastTickTime = _clock.now();
     _logger.i('Session resumed');
     return Result.success(null);
+  }
+
+  /// The newest persisted running focus session for the current student,
+  /// if any - the row to re-adopt after a restart.
+  ///
+  /// Once the app process dies nothing owns a persisted in-progress row:
+  /// the in-memory timer is gone but the row still counts as running, and
+  /// the 24h stale sweep later zeroes it. The focus timer offers Resume or
+  /// Dismiss for this row instead of leaving it to that sweep (#3483).
+  Future<Result<Session?>> getRestorableSession() async {
+    try {
+      final result = await _repository.getActive(studentId);
+      if (result.isFailure) {
+        _logger.w('getRestorableSession failed', result.error);
+        return Result.failure(result.error);
+      }
+      final restorable = (result.data ?? const <Session>[])
+          .where((s) =>
+              s.type == SessionType.focus &&
+              s.status == SessionStatus.inProgress &&
+              s.endTime == null &&
+              !s.completed)
+          .toList()
+        ..sort((a, b) => b.startTime.compareTo(a.startTime));
+      return Result.success(restorable.isEmpty ? null : restorable.first);
+    } catch (e) {
+      _logger.w('getRestorableSession failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Re-adopts a persisted running [session] after a restart.
+  ///
+  /// The elapsed time is reconciled from [Session.startTime] under the
+  /// canonical study-time cap ([maxTimerSessionDuration] when no planned
+  /// duration was recorded) and never below an already recorded
+  /// [Session.actualDurationMs]. At the cap the session is adopted paused so
+  /// the student ends it explicitly instead of the first tick
+  /// auto-completing it.
+  Future<Result<Session>> adoptSession(Session session) async {
+    try {
+      if (_currentSession != null) {
+        // Restore must never clobber a live session owned by the timer
+        // (a second mounted focus screen, or one adopted a moment ago).
+        return Result.failure('Session_already_active');
+      }
+      final now = _clock.now();
+      final plannedMs =
+          (session.plannedDuration ?? maxTimerSessionDuration).inMilliseconds;
+      final elapsedMs = now.difference(session.startTime).inMilliseconds;
+      var reconciledMs = elapsedMs <= 0
+          ? 0
+          : (elapsedMs > plannedMs ? plannedMs : elapsedMs);
+      if (session.actualDurationMs > reconciledMs) {
+        reconciledMs = session.actualDurationMs;
+      }
+      _autoCompleteRetryTimer?.cancel();
+      _autoCompleteRetryTimer = null;
+      _autoCompleteFailures = 0;
+      _currentSession = session;
+      _elapsedMs = reconciledMs;
+      _isPaused = _elapsedMs >= plannedMs;
+      if (_isPaused) {
+        _timer?.cancel();
+        _timer = null;
+        _lastTickTime = null;
+      } else {
+        _startTimer();
+      }
+      _logger.i('Adopted persisted session: ${session.id}');
+      return Result.success(session);
+    } catch (e) {
+      _logger.w('Failed to adopt persisted session', e);
+      return Result.failure(e.toString());
+    }
   }
 
   /// Completes the active session exactly once, however many callers

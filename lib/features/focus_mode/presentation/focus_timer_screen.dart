@@ -207,6 +207,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         setState(() => _initialized = true);
       }
       _loadInitialData();
+      unawaited(_maybeRestoreActiveSession());
     } catch (e) {
       _logger.w('Failed to initialize', e);
       if (mounted) {
@@ -218,6 +219,83 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   Future<void> _loadInitialData() async {
     await _loadSubjects();
     await _loadDueCounts();
+  }
+
+  /// Offers Resume / Dismiss for a focus session persisted before a restart
+  /// (#3483): the in-memory timer is gone, but the row still counts as
+  /// running and the 24h sweep would later zero its studied time.
+  Future<void> _maybeRestoreActiveSession() async {
+    if (_service.hasActiveSession) return;
+    final result = await _service.getRestorableSession();
+    if (result.isFailure) {
+      _logger.w('Failed to look for a restorable focus session', result.error);
+      return;
+    }
+    final session = result.data;
+    if (session == null || !mounted || _service.hasActiveSession) return;
+
+    final l10n = AppLocalizations.of(context)!;
+    final resume = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.resumeFocusSessionTitle),
+        content: Text(l10n.resumeFocusSessionBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l10n.dismissSessionKeepTime),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.resume),
+          ),
+        ],
+      ),
+    );
+    // Back-button dismissal of the dialog leaves the row untouched for the
+    // next visit (and the stale sweep now credits it).
+    if (!mounted || resume == null) return;
+    // Another mounted focus screen may have adopted the row while the
+    // dialog was open; never clobber its live session.
+    if (_service.hasActiveSession) return;
+
+    final adopted = await _service.adoptSession(session);
+    if (adopted.isFailure) {
+      _logger.w('Failed to restore focus session', adopted.error);
+      return;
+    }
+    if (resume) {
+      if (mounted) setState(() {});
+      return;
+    }
+    // Dismiss: close the row once with the reconciled credit.
+    final completed = await _service.completeSession();
+    if (completed.isFailure) {
+      _logger.w('Failed to close restored focus session', completed.error);
+      if (mounted) {
+        final errorL10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content:
+                  Text(errorL10n.failedToSaveSession(completed.error ?? ''))),
+        );
+      }
+      return;
+    }
+    // The completion callback treats every completion as a just-finished
+    // study block and starts the break; a reconciled session did not just
+    // finish, so there is no break to take. The remaining completion side
+    // effects (adherence, badges, stats) match the history screen's
+    // dismiss-with-credit path and are kept.
+    _breakTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _inBreak = false;
+        _completedSession = null;
+      });
+      await _loadStats();
+    }
   }
 
   Future<void> _loadSubjects() async {
