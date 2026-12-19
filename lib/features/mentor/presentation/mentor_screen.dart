@@ -980,16 +980,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   Semantics(
                     liveRegion: true,
                     label: l10n.pleaseWait,
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 4,
-                      ),
+                    child: _buildInlineStatusBand(
+                      bandKey: const ValueKey('mentorThrottleBand'),
                       color: Theme.of(context)
                           .colorScheme
                           .surfaceContainerHighest
                           .withValues(alpha: 0.7),
+                      verticalPadding: 4,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1228,8 +1225,57 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     );
   }
 
+  /// Inline status band shared by the retry and throttling notices (#237).
+  ///
+  /// The band follows the screen content gutter instead of a fixed 16 px
+  /// inset, so its fill matches the app bar/form column and its icon/text
+  /// line up with chat bubbles and cards at every width (12 px on phones,
+  /// 32 px at desktop inside the 840 px form column).
+  Widget _buildInlineStatusBand({
+    required Key bandKey,
+    required Color color,
+    required Widget child,
+    double verticalPadding = 8,
+  }) {
+    return Padding(
+      // Horizontal gutter only: the band joins the screen's content column
+      // without adding vertical bulk that would overflow at large text.
+      padding: EdgeInsets.symmetric(
+        horizontal: ResponsiveUtils.screenPadding(context).left,
+      ),
+      child: Container(
+        key: bandKey,
+        width: double.infinity,
+        padding: EdgeInsets.symmetric(vertical: verticalPadding),
+        color: color,
+        child: child,
+      ),
+    );
+  }
+
   Widget _buildRetryBanner(AppLocalizations l10n) {
     final cs = Theme.of(context).colorScheme;
+    final icon = Icon(
+      Icons.error_outline,
+      size: AppIconSize.inline,
+      color: cs.onErrorContainer,
+    );
+    final messageText = Text(
+      l10n.messageFailedRetry,
+      // Bounded so an extreme text scale can never squeeze the band past the
+      // viewport; the full sentence stays in the band's semantics label.
+      maxLines: 4,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: cs.onErrorContainer,
+      ),
+    );
+    final action = TextButton.icon(
+      style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
+      onPressed: _retryLastMessage,
+      icon: const Icon(Icons.refresh, size: AppIconSize.inline),
+      label: Text(l10n.retry),
+    );
     // The localized message already includes the retry instruction. Expose
     // the whole banner as one action so the button label isn't repeated.
     return Semantics(
@@ -1239,32 +1285,15 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       excludeSemantics: true,
       label: l10n.messageFailedRetry,
       onTap: _retryLastMessage,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: _buildInlineStatusBand(
+        bandKey: const ValueKey('mentorRetryBand'),
         color: cs.errorContainer,
         child: Row(
           children: [
-            Icon(
-              Icons.error_outline,
-              size: AppIconSize.inline,
-              color: cs.onErrorContainer,
-            ),
+            icon,
             const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                l10n.messageFailedRetry,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
-              ),
-            ),
-            TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
-              onPressed: _retryLastMessage,
-              icon: const Icon(Icons.refresh, size: AppIconSize.inline),
-              label: Text(l10n.retry),
-            ),
+            Expanded(child: messageText),
+            action,
           ],
         ),
       ),

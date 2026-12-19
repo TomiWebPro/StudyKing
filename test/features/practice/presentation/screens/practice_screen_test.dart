@@ -322,11 +322,12 @@ class _RetryTracker extends _FakeStudyProgressTracker {
 }
 
 class _FakeSessionRepository extends SessionRepository {
-  _FakeSessionRepository() : super();
+  _FakeSessionRepository([this.sessions = const []]);
+  final List<Session> sessions;
   @override
-  Future<Result<List<Session>>> getByStudent(String studentId) async => Result.success([]);
+  Future<Result<List<Session>>> getByStudent(String studentId) async => Result.success(sessions);
   @override
-  Future<Result<List<Session>>> getAll() async => Result.success([]);
+  Future<Result<List<Session>>> getAll() async => Result.success(sessions);
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -405,6 +406,7 @@ Widget _buildTestApp({
   bool showNoQuestionsBanner = false,
   PrerequisiteCheckService? prerequisiteService,
   SourceRepository? sourceRepo,
+  SessionRepository? sessionRepo,
 }) {
   final dueCounts = srDueCounts ?? <String, int>{};
   final effectiveSrService = srService ?? _FakeSpacedRepetitionService(dueCounts);
@@ -424,7 +426,7 @@ Widget _buildTestApp({
       attemptRepositoryProvider.overrideWithValue(attemptRepo ?? _FakeAttemptRepository()),
       if (scorer != null) readinessScorerProvider.overrideWithValue(scorer),
       masteryGraphServiceProvider.overrideWithValue(masteryService ?? _FakeMasteryGraphService()),
-      sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+      sessionRepositoryProvider.overrideWithValue(sessionRepo ?? _FakeSessionRepository()),
       studyProgressTrackerProvider.overrideWithValue(tracker ?? _FakeStudyProgressTracker()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
     ],
@@ -2152,6 +2154,110 @@ void main() {
         }
         expect(tester.takeException(), isNull);
       });
+    });
+  });
+
+  group('PracticeScreen - Recent Sessions row (#231)', () {
+    Session recentSession() => Session(
+          id: 'session-recent-1',
+          studentId: 'test-student-id',
+          subjectId: '1',
+          startTime: DateTime(2025, 1, 3, 9),
+          endTime: DateTime(2025, 1, 3, 9, 30),
+          completed: true,
+          questionsAnswered: 10,
+          correctAnswers: 8,
+        );
+
+    Future<void> pumpWithSession(WidgetTester tester, Size size) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final box = _FakeSubjectBox()
+        ..addSubject(_subject(id: '1', name: 'Mathematics'));
+      await tester.pumpWidget(_buildTestApp(
+        subjectRepo: _FakeSubjectRepository(box),
+        sessionRepo: _FakeSessionRepository([recentSession()]),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Finder recentRow() => find
+        .ancestor(of: find.text('80%'), matching: find.byType(Row))
+        .first;
+
+    testWidgets(
+        'desktop groups metadata with the subject and emphasizes the score',
+        (tester) async {
+      await pumpWithSession(tester, const Size(1200, 2000));
+
+      expect(find.text('Recent Sessions'), findsOneWidget);
+      expect(find.text('80%'), findsOneWidget);
+
+      final texts = find
+          .descendant(of: recentRow(), matching: find.byType(Text))
+          .evaluate()
+          .map((e) => e.widget as Text)
+          .toList();
+      // Subject, date and score in reading order.
+      expect(texts, hasLength(3));
+      expect(texts.first.data, 'Mathematics');
+
+      final subjectStyle = texts[0].style!;
+      final dateStyle = texts[1].style!;
+      final scoreStyle = texts[2].style!;
+      expect(subjectStyle.color, isNot(dateStyle.color));
+      expect(dateStyle.fontWeight, isNot(FontWeight.w600));
+      expect(scoreStyle.fontWeight, FontWeight.w600);
+      expect(
+        scoreStyle.fontFeatures,
+        contains(const FontFeature.tabularFigures()),
+      );
+
+      // Metadata follows the subject instead of the far edge.
+      final dateDx = tester.getTopLeft(find.text(texts[1].data!)).dx;
+      expect(dateDx, lessThan(600));
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('phone keeps the metadata right-aligned', (tester) async {
+      await pumpWithSession(tester, const Size(375, 2000));
+
+      expect(find.text('80%'), findsOneWidget);
+      final dateText = find
+          .descendant(of: recentRow(), matching: find.byType(Text))
+          .at(1);
+      final dateDx = tester.getTopLeft(dateText).dx;
+      expect(dateDx, greaterThan(187));
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('large text stacks a demoted date under an emphasized score',
+        (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpWithSession(tester, const Size(375, 2000));
+
+      final scoreFinder = find.text('80%');
+      expect(scoreFinder, findsOneWidget);
+      final scoreStyle = tester.widget<Text>(scoreFinder).style!;
+
+      final wrap = find
+          .ancestor(of: scoreFinder, matching: find.byType(Wrap))
+          .first;
+      final dateStyle = tester
+          .widget<Text>(
+            find.descendant(of: wrap, matching: find.byType(Text)).first,
+          )
+          .style!;
+
+      expect(scoreStyle.fontWeight, FontWeight.w600);
+      expect(dateStyle.fontWeight, isNot(FontWeight.w600));
+      expect(dateStyle.color, scoreStyle.color);
+      expect(tester.takeException(), isNull);
     });
   });
 }
