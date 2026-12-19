@@ -50,7 +50,8 @@ import 'package:studyking/features/mentor/services/tools/revisit_sources_tool.da
 import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.dart';
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart'
+    show LlmConfiguration, LlmProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
@@ -488,22 +489,35 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 3):
     // the mentor agent can switch AI provider at runtime. The callback
-    // persists the new provider/endpoint/model and API key (#2125) and then
-    // updates the Riverpod StateProviders so the switch takes effect for
-    // subsequent LlmService reads AND survives the next launch.
+    // persists the new provider/model and restores that provider's stored key
+    // (#2125), then updates the Riverpod StateProviders so the switch takes
+    // effect for subsequent LlmService reads AND survives the next launch.
+    //
+    // Endpoint and key are never model-supplied (#3470): the host is always
+    // the provider's default, or the custom host already configured in
+    // Settings, and the key always comes from secure storage.
     SwitchProviderTool(
       onSwitch: ({
         required LlmProvider provider,
-        required String? apiKey,
-        required String? baseUrl,
         required String? model,
       }) async {
+        final currentBaseUrl = ref.read(apiBaseUrlProvider);
+        final keepingCustomHost = provider == LlmProvider.custom &&
+            currentBaseUrl.isNotEmpty &&
+            !ProviderSwitchController.knownDefaultUrls
+                .contains(currentBaseUrl);
+        if (provider == LlmProvider.custom && !keepingCustomHost) {
+          return Result.failure(
+            'No custom endpoint is configured. Set the custom base URL and '
+            'API key in Settings first.',
+          );
+        }
         // Resolve the endpoint for the NEW provider before mutating any
-        // state: a switch without an explicit baseUrl resets to the new
-        // provider's default instead of keeping the previous host, so the
-        // new key is never sent to the previous endpoint.
-        final effectiveBaseUrl = (baseUrl != null && baseUrl.isNotEmpty)
-            ? baseUrl
+        // state: a switch always resets to the new provider's default (or
+        // keeps the configured custom host), so the new key is never sent to
+        // the previous endpoint.
+        final effectiveBaseUrl = keepingCustomHost
+            ? currentBaseUrl
             : defaultBaseUrlForProvider(provider);
         if (effectiveBaseUrl.isNotEmpty &&
             !isAllowedEndpoint(effectiveBaseUrl,
@@ -517,20 +531,18 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             : defaultModelForProvider(provider);
 
         // One controller owns the provider-scoped state (#417): the outgoing
-        // provider's key is remembered, the incoming provider's key is
-        // restored, and an explicit key wins over stored state.
+        // provider's key is remembered and the incoming provider's key is
+        // restored from secure storage.
         final controller = ref.read(providerSwitchControllerProvider);
         final switched = await controller.switchProvider(
           from: ref.read(llmProviderProvider),
           to: provider,
           backup: false,
           currentKey: ref.read(apiKeyProvider).reveal(),
-          currentBaseUrl: ref.read(apiBaseUrlProvider),
+          currentBaseUrl: currentBaseUrl,
           currentModel: ref.read(selectedModelProvider),
-          apiKey: apiKey,
-          baseUrl: effectiveBaseUrl,
           model: effectiveModel,
-          keepCustomBaseUrl: false,
+          keepCustomBaseUrl: keepingCustomHost,
         );
         if (switched.isFailure) {
           return Result.failure(
@@ -538,6 +550,17 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
           );
         }
         final resolved = switched.data!;
+        // Fail closed before persisting anything: a provider that needs a key
+        // must have one stored for it, otherwise the student would switch to
+        // an unusable configuration. The key itself is never taken from the
+        // model; it is added in Settings.
+        if (LlmConfiguration.requiresApiKeyFor(provider) &&
+            resolved.apiKey.trim().isEmpty) {
+          return Result.failure(
+            'No API key is stored for ${provider.name}. Add one in Settings '
+            'before switching.',
+          );
+        }
 
         // Persist BEFORE mutating the in-memory providers (#2125):
         // main.dart seeds apiKey/llmProvider/apiBaseUrl/selectedModel from

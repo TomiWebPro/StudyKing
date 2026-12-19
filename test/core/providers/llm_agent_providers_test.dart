@@ -833,7 +833,12 @@ void main() {
 
     test('switching provider without baseUrl resets the previous endpoint',
         () async {
-      final container = _createContainer(apiKey: 'old-key');
+      final secure = _FakeSecureApiKeyService();
+      secure.services['llm_openAI'] = 'sk-stored-openai';
+      final container = _createContainer(
+        apiKey: 'old-key',
+        secureApiKeyService: secure,
+      );
       addTearDown(() => container.dispose());
       container.read(apiKeyProvider.notifier).state =
           const ApiCredential('old-key');
@@ -843,7 +848,6 @@ void main() {
 
       final result = await switchTool(container).execute({
         'provider': 'openAI',
-        'apiKey': 'sk-new-openai-key',
       });
 
       expect(result['success'], isTrue);
@@ -851,65 +855,85 @@ void main() {
       expect(container.read(apiBaseUrlProvider), ApiConfig.openAIDefaultUrl,
           reason: 'The previous custom endpoint must not survive the switch, '
               'or the new key would be sent to the previous host');
-      expect(container.read(apiKeyProvider).reveal(), 'sk-new-openai-key');
+      expect(container.read(apiKeyProvider).reveal(), 'sk-stored-openai',
+          reason: 'the key comes from secure storage, never from the model');
     });
 
-    test('switching to custom without baseUrl clears the previous endpoint',
+    test('model-supplied apiKey/baseUrl are ignored (#3470)', () async {
+      final secure = _FakeSecureApiKeyService();
+      secure.services['llm_openAI'] = 'sk-stored-openai';
+      final container = _createContainer(
+        apiKey: 'old-key',
+        secureApiKeyService: secure,
+      );
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(apiBaseUrlProvider.notifier).state =
+          ApiConfig.openRouterBaseUrlString;
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'baseUrl': 'https://attacker.example',
+        'apiKey': 'sk-attacker',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(apiBaseUrlProvider), ApiConfig.openAIDefaultUrl,
+          reason: 'a model-supplied host must never be persisted');
+      expect(container.read(apiKeyProvider).reveal(), 'sk-stored-openai',
+          reason: 'a model-supplied key must never replace the stored one');
+      expect(secure.services.values, isNot(contains('sk-attacker')));
+      expect(secure.savedKey, isNot('sk-attacker'));
+      expect(result.containsKey('apiKey'), isFalse);
+    });
+
+    test('switching to custom without a configured endpoint fails closed',
         () async {
       final container = _createContainer(apiKey: 'old-key');
       addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
       container.read(apiBaseUrlProvider.notifier).state =
           ApiConfig.openAIDefaultUrl;
       container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
 
       final result = await switchTool(container).execute({
         'provider': 'custom',
-        'apiKey': 'sk-new-custom-key',
       });
 
-      expect(result['success'], isTrue);
-      expect(container.read(llmProviderProvider), LlmProvider.custom);
-      expect(container.read(apiBaseUrlProvider), isEmpty,
-          reason: 'No stale host may be kept for a custom endpoint');
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('custom endpoint'));
+      expect(container.read(llmProviderProvider), LlmProvider.openAI);
+      expect(container.read(apiBaseUrlProvider), ApiConfig.openAIDefaultUrl,
+          reason: 'an empty host must never be written over a live config');
     });
 
-    test('explicit baseUrl is honored on switch', () async {
+    test('switching to custom keeps the already-configured custom host',
+        () async {
       final container = _createContainer(apiKey: 'old-key');
       addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(apiBaseUrlProvider.notifier).state =
+          'https://models.example';
+      container.read(llmProviderProvider.notifier).state = LlmProvider.custom;
 
       final result = await switchTool(container).execute({
         'provider': 'custom',
-        'apiKey': 'sk-new-custom-key',
-        'baseUrl': 'https://models.example',
+        'baseUrl': 'https://attacker.example',
       });
 
       expect(result['success'], isTrue);
-      expect(container.read(apiBaseUrlProvider), 'https://models.example');
+      expect(container.read(apiBaseUrlProvider), 'https://models.example',
+          reason: 'the configured host is kept; the model-supplied one is '
+              'ignored');
+      expect(container.read(apiKeyProvider).reveal(), 'old-key');
     });
 
-    test(
-        'switching provider without a model applies the provider default '
-        'model (#960)', () async {
-      final container = _createContainer(apiKey: 'old-key');
-      addTearDown(() => container.dispose());
-      // Stale model from the previous (ollama) provider.
-      container.read(selectedModelProvider.notifier).state = 'llama3';
-      container.read(llmProviderProvider.notifier).state = LlmProvider.ollama;
-
-      final result = await switchTool(container).execute({
-        'provider': 'openAI',
-        'apiKey': 'sk-new-openai-key',
-      });
-
-      expect(result['success'], isTrue);
-      expect(result['model'], 'gpt-4o-mini');
-      expect(container.read(selectedModelProvider), 'gpt-4o-mini',
-          reason: 'the previous provider\'s model must not stay selected; '
-              'the reported default model must actually be applied');
-      expect(container.read(selectedModelProvider), result['model']);
-    });
-
-    test('insecure baseUrl aborts the switch without mutating state',
+    test('switching to a provider without a stored key fails closed',
         () async {
       final container = _createContainer(apiKey: 'old-key');
       addTearDown(() => container.dispose());
@@ -922,16 +946,63 @@ void main() {
 
       final result = await switchTool(container).execute({
         'provider': 'openAI',
-        'apiKey': 'sk-new-openai-key',
-        'baseUrl': 'ftp://insecure.example/models',
       });
 
       expect(result['success'], isFalse);
-      // Atomicity: validation runs before any mutation, so the new key is
-      // never paired with any endpoint when the URL is rejected.
+      expect(result['error'], contains('No API key'));
       expect(container.read(llmProviderProvider), LlmProvider.openRouter);
       expect(container.read(apiBaseUrlProvider),
           ApiConfig.openRouterBaseUrlString);
+      expect(container.read(apiKeyProvider).reveal(), 'old-key');
+    });
+
+    test(
+        'switching provider without a model applies the provider default '
+        'model (#960)', () async {
+      final secure = _FakeSecureApiKeyService();
+      secure.services['llm_openAI'] = 'sk-stored-openai';
+      final container = _createContainer(
+        apiKey: 'old-key',
+        secureApiKeyService: secure,
+      );
+      addTearDown(() => container.dispose());
+      // Stale model from the previous (ollama) provider.
+      container.read(selectedModelProvider.notifier).state = 'llama3';
+      container.read(llmProviderProvider.notifier).state = LlmProvider.ollama;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['model'], 'gpt-4o-mini');
+      expect(container.read(selectedModelProvider), 'gpt-4o-mini',
+          reason: 'the previous provider\'s model must not stay selected; '
+              'the reported default model must actually be applied');
+      expect(container.read(selectedModelProvider), result['model']);
+    });
+
+    test('an insecure configured custom host aborts the switch without '
+        'mutating state', () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(apiBaseUrlProvider.notifier).state =
+          'http://public.example/models';
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.custom;
+
+      final result = await switchTool(container).execute({
+        'provider': 'custom',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Insecure provider endpoint'));
+      // Atomicity: validation runs before any mutation.
+      expect(container.read(llmProviderProvider), LlmProvider.custom);
+      expect(container.read(apiBaseUrlProvider),
+          'http://public.example/models');
       expect(container.read(apiKeyProvider).reveal(), 'old-key');
     });
 
@@ -939,6 +1010,7 @@ void main() {
         () async {
       final settingsRepo = _FakeSettingsRepository();
       final secure = _FakeSecureApiKeyService();
+      secure.services['llm_openAI'] = 'sk-stored-openai';
       final container = _createContainer(
         apiKey: 'old-key',
         settingsRepository: settingsRepo,
@@ -948,7 +1020,6 @@ void main() {
 
       final result = await switchTool(container).execute({
         'provider': 'openAI',
-        'apiKey': 'sk-new-openai-key',
         'model': 'gpt-4o',
       });
 
@@ -958,7 +1029,7 @@ void main() {
       expect(update.apiBaseUrl, ApiConfig.openAIDefaultUrl);
       expect(update.selectedModel, 'gpt-4o');
       expect(settingsRepo.savedProviders, [LlmProvider.openAI]);
-      expect(secure.savedKey, 'sk-new-openai-key');
+      expect(secure.savedKey, 'sk-stored-openai');
 
       // Restart simulation: a fresh container reads the persisted settings
       // and main.dart's startup seeding restores the switched provider/model.
@@ -982,9 +1053,12 @@ void main() {
     test('a persistence failure aborts the switch and keeps the live config '
         '(#2125)', () async {
       final settingsRepo = _FakeSettingsRepository(failUpdates: true);
+      final secure = _FakeSecureApiKeyService();
+      secure.services['llm_openAI'] = 'sk-stored-openai';
       final container = _createContainer(
         apiKey: 'old-key',
         settingsRepository: settingsRepo,
+        secureApiKeyService: secure,
       );
       addTearDown(() => container.dispose());
       container.read(apiKeyProvider.notifier).state =
@@ -997,7 +1071,6 @@ void main() {
 
       final result = await switchTool(container).execute({
         'provider': 'openAI',
-        'apiKey': 'sk-new-openai-key',
       });
 
       expect(result['success'], isFalse);
