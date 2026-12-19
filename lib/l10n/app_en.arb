@@ -2552,7 +2552,7 @@
   },
   "dismiss": "Dismiss",
   "@dismiss": {
-    "description": "Button to dismiss a nudge"
+    "description": "Button to dismiss a nudge or a stale session"
   },
   "voiceInput": "Voice Input",
   "@voiceInput": {
@@ -5654,10 +5654,6 @@
   "dismissStaleSessionConfirmation": "Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.",
   "@dismissStaleSessionConfirmation": {
     "description": "Confirmation body when dismissing a stale session"
-  },
-  "dismiss": "Dismiss",
-  "@dismiss": {
-    "description": "Affirmative button that dismisses the stale session"
   },
   "keepSession": "Keep session",
   "@keepSession": {

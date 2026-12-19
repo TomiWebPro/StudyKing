@@ -87,6 +87,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Reject duplicate ARB keys
+        run: dart run scripts/validate_arb_no_duplicates.dart
+
       # Report-only: master still has pre-existing analyzer findings (#470
       # and the focus-timer test duplicate definition). Ratchet deadline
       # 2027-06-30, tracked in #908.
