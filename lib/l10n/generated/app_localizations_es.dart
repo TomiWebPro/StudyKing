@@ -1256,6 +1256,15 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pieChart => 'Gráfico circular';
 
   @override
+  String get tableChart => 'Tabla';
+
+  @override
+  String get flowchart => 'Diagrama de flujo';
+
+  @override
+  String get noData => 'Sin datos';
+
+  @override
   String get llmValidation => 'Validación con LLM';
 
   @override

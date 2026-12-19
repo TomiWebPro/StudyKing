@@ -1502,6 +1502,18 @@
   "@pieChart": {
     "description": "Pie chart type option"
   },
+  "tableChart": "Tabla",
+  "@tableChart": {
+    "description": "Table chart title fallback"
+  },
+  "flowchart": "Diagrama de flujo",
+  "@flowchart": {
+    "description": "Flowchart diagram title fallback"
+  },
+  "noData": "Sin datos",
+  "@noData": {
+    "description": "Empty state for a chart with no data points"
+  },
   "llmValidation": "Validación con LLM",
   "@llmValidation": {
     "description": "Section title for LLM validation"
