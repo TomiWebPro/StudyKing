@@ -2712,6 +2712,67 @@ void main() {
           expect(saved.summary.workloadDistribution, {'mon': 60});
         });
 
+        test('places only the window capacity and logs the unplaced remainder',
+            () async {
+          // Issue #516: 120 missed minutes over three 30-minute days.
+          // Each day's cap is ceil(30 * 0.5) = 15, so the window
+          // capacity is 45: every day takes 15 and the other 75
+          // minutes stay unplaced, with a trace so a later retry can
+          // be reasoned about.
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          addTearDown(() => debugPrint = original);
+
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (var i = 1; i <= 3; i++)
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 30,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 90,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 120, plan,
+            strategy: 'days:3',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          // 45 placed = min(120 missed, 45 capacity), 15 per day.
+          expect(saved.dailyPlans.map((d) => d.targetMinutes), [45, 45, 45]);
+          expect(
+            saved.summary.totalMinutes,
+            saved.dailyPlans.fold<int>(0, (s, d) => s + d.targetMinutes),
+          );
+          expect(saved.summary.totalMinutes, 135);
+          expect(
+            logs.where((l) => l.contains(
+                'placed 45 of 120 missed minutes; 75 remain unplaced')),
+            isNotEmpty,
+          );
+        });
+
         test("'all' spreads over remaining days only, not past plan days", () async {
           // Issue #1868: on a plan with past/today days, 'all' must
           // divide over the remaining days only.
