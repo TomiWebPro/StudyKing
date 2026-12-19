@@ -1591,13 +1591,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Semantics(
-                      headingLevel: 3,
-                      child: _reportSectionHeader(
-                        ctx,
-                        Icons.track_changes,
-                        l10n.mentorAccuracy,
-                      ),
+                    _reportSectionHeader(
+                      ctx,
+                      Icons.track_changes,
+                      l10n.mentorAccuracy,
                     ),
                     if (report.totalAttempts == 0)
                       Padding(
@@ -1696,13 +1693,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ),
                     if (report.weakTopics.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.warning_amber_rounded,
-                          l10n.weakAreas,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.warning_amber_rounded,
+                        l10n.weakAreas,
                       ),
                       ...report.weakTopics
                           .take(3)
@@ -1775,13 +1769,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.badges.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.emoji_events,
-                          l10n.mentorBadges,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.emoji_events,
+                        l10n.mentorBadges,
                       ),
                       Wrap(
                         spacing: 8,
@@ -1808,13 +1799,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.recommendations.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.lightbulb_outline,
-                          l10n.mentorRecommendationsSection,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.lightbulb_outline,
+                        l10n.mentorRecommendationsSection,
                       ),
                       ...report.recommendations
                           .take(3)
