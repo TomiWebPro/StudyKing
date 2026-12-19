@@ -583,10 +583,17 @@ class CapturingLessonRecapRepository extends LessonRecapRepository {
 class FakeSessionRepository extends SessionRepository {
   final List<Session> _savedSessions = [];
 
+  /// Keys whose [save] fails, so a test can fail only the merged booked-row
+  /// write while the standalone tutor-session save still succeeds (#3358).
+  final Set<String> failSaveKeys = {};
+
   List<Session> get savedSessions => List.unmodifiable(_savedSessions);
 
   @override
   Future<Result<void>> save(String key, Session session) async {
+    if (failSaveKeys.contains(key)) {
+      return Result.failure('Simulated session save failure for $key');
+    }
     _savedSessions.add(session);
     return Result.success(null);
   }
@@ -3174,6 +3181,73 @@ void main() {
         final today =
             (await fakeSessionRepo.getTodayDurationMs('student-1')).data!;
         expect(today, const Duration(minutes: 30).inMilliseconds);
+      });
+
+      test(
+          'failed merge into the booked session still persists the tutor '
+          'outcome and never completes the booked row (#3358)', () async {
+        final planner = RecordingPlannerService();
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: planner,
+        );
+        await fakeSessionRepo.save(
+          'scheduled-1',
+          Session(
+            id: 'scheduled-1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now(),
+            completed: false,
+            reminderScheduled: true,
+            tutorMetadata: TutorMetadata(topicTitle: 'Fractions'),
+          ),
+        );
+        // Only the merged booked-row write fails; the standalone tutor
+        // session save must still go through.
+        fakeSessionRepo.failSaveKeys.add('scheduled-1');
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          scheduledSessionId: 'scheduled-1',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        await service.endLesson();
+
+        // The lesson outcome survives in a standalone Session row...
+        final standalone = fakeSessionRepo.savedSessions
+            .where((s) => s.id != 'scheduled-1')
+            .toList();
+        expect(standalone, hasLength(1));
+        expect(
+          standalone.single.tutorMetadata?.topicTitle,
+          equals('Fractions'),
+        );
+
+        // ...the booked row is not completed without it, and its reminder
+        // stays armed because no lesson outcome was recorded there.
+        final booked = fakeSessionRepo.savedSessions
+            .where((s) => s.id == 'scheduled-1')
+            .last;
+        expect(booked.completed, isFalse);
+        expect(booked.status, isNot(SessionStatus.completed));
+        expect(booked.reminderScheduled, isTrue);
+        expect(planner.cancelledReminders, isEmpty);
       });
     });
 

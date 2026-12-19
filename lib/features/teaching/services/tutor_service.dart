@@ -668,8 +668,8 @@ class TutorService {
     }
     await _recordLessonActivity(session);
     await _recordLearningMethodEffectiveness(session);
-    await _saveAsSessionModel(session);
-    await _updateScheduledSession(session);
+    final bookedRowMerged = await _saveAsSessionModel(session);
+    await _updateScheduledSession(session, bookedRowMerged: bookedRowMerged);
     await _updateLessonRecord(session);
     _enqueueBackgroundTasks(session);
     await _generateAndStoreSessionSummary(session);
@@ -881,7 +881,13 @@ class TutorService {
     }
   }
 
-  Future<void> _saveAsSessionModel(TutorSession session) async {
+  /// Persists the lesson outcome as a Session record.
+  ///
+  /// Returns whether the booked planner row (when one was involved) was
+  /// merged with the outcome. `false` means the outcome was saved as a
+  /// standalone Session instead, so the booked row must not be completed as
+  /// if the lesson had been recorded there (#3358).
+  Future<bool> _saveAsSessionModel(TutorSession session) async {
     try {
       final now = _clock.now();
       final elapsedMs = _elapsedMinutes(session) * msPerMinute;
@@ -919,20 +925,22 @@ class TutorService {
           );
           final mergeResult = await _database.sessionRepository
               .save(merged.id, merged);
-          if (mergeResult.isFailure) {
-            _logger.w(
-              'Failed to merge tutor session ${session.id} into booked '
-              'session $scheduledSessionId',
-              mergeResult.error,
-            );
-          }
-          return;
+          if (mergeResult.isSuccess) return true;
+          _logger.w(
+            'Failed to merge tutor session ${session.id} into booked '
+            'session $scheduledSessionId; saving the tutor session as a '
+            'standalone Session instead',
+            mergeResult.error,
+          );
+          // Fall through to the standalone save below: a failed merge must
+          // never lose the lesson outcome (#3358).
+        } else {
+          _logger.w(
+            'Booked session $scheduledSessionId not found; saving tutor '
+            'session ${session.id} as a standalone Session',
+            existingResult.error,
+          );
         }
-        _logger.w(
-          'Booked session $scheduledSessionId not found; saving tutor '
-          'session ${session.id} as a standalone Session',
-          existingResult.error,
-        );
       }
 
       final sessionToSave = Session(
@@ -958,13 +966,29 @@ class TutorService {
           saveAsResult.error,
         );
       }
+      return false;
     } catch (e) {
       _logger.w('Failed to save tutor session as Session', e);
+      return false;
     }
   }
 
-  Future<void> _updateScheduledSession(TutorSession session) async {
+  Future<void> _updateScheduledSession(
+    TutorSession session, {
+    bool bookedRowMerged = true,
+  }) async {
     if (_scheduledSessionId == null) return;
+    if (!bookedRowMerged) {
+      // The lesson outcome was not merged into the booked row (it lives in
+      // the standalone Session saved by `_saveAsSessionModel`), so completing
+      // the row here would mark a lesson done that holds none of its data and
+      // disarm a reminder for a record that still needs reconciling (#3358).
+      _logger.w(
+        'Not completing booked session $_scheduledSessionId: the tutor '
+        'outcome could not be merged into it; its reminder stays armed',
+      );
+      return;
+    }
     try {
       final existingResult = await _database.sessionRepository.get(_scheduledSessionId!);
       if (existingResult.isSuccess && existingResult.data != null) {
