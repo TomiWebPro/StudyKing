@@ -3622,6 +3622,12 @@ abstract class AppLocalizations {
   /// **'Summary'**
   String get blockTypeSummary;
 
+  /// Label for text block type
+  ///
+  /// In en, this message translates to:
+  /// **'Text'**
+  String get blockTypeText;
+
   /// Label for visual/diagram block type
   ///
   /// In en, this message translates to:

@@ -2726,6 +2726,10 @@
   "@blockTypeSummary": {
     "description": "Label for summary block type"
   },
+  "blockTypeText": "Text",
+  "@blockTypeText": {
+    "description": "Label for text block type"
+  },
   "blockTypeVisual": "Visual",
   "@blockTypeVisual": {
     "description": "Label for visual/diagram block type"

@@ -2138,6 +2138,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get blockTypeSummary => 'Summary';
 
   @override
+  String get blockTypeText => 'Text';
+
+  @override
   String get blockTypeVisual => 'Visual';
 
   @override
