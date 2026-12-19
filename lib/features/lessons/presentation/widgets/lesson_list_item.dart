@@ -30,10 +30,16 @@ class LessonListItem extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final unavailable = lesson.blocks.isEmpty;
-    final textStyle = Theme.of(context).textTheme.labelLarge?.copyWith(
-      color: unavailable ? muted : Theme.of(context).colorScheme.onSurface,
-      fontWeight: FontWeight.w600,
-    );
+    // Block-count meta is a caption, not a second label (#226): labelMedium
+    // (12sp w500) in onSurfaceVariant restores the title > meta > chip
+    // hierarchy. Unavailable rows already render the intended caption role
+    // (muted ink), so their established style is kept unchanged.
+    final textStyle = unavailable
+        ? Theme.of(context).textTheme.labelLarge?.copyWith(
+            color: muted,
+            fontWeight: FontWeight.w600,
+          )
+        : Theme.of(context).textTheme.labelMedium?.copyWith(color: muted);
     final fullWidthDetails =
         ResponsiveUtils.breakpointOf(context).isXs &&
         MediaQuery.textScalerOf(context).scale(14) > 18;

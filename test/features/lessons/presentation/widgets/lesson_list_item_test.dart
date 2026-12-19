@@ -253,6 +253,52 @@ void main() {
       expect(find.text('1 block'), findsOneWidget);
     });
 
+    testWidgets('block count meta renders as a caption below the title', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = phone;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        visualApp(
+          LessonListItem(lesson: createLesson(), topicTitle: 'Topic 1'),
+          const Locale('en'),
+          ThemeMode.light,
+          1,
+        ),
+      );
+
+      final title = tester.widget<Text>(find.text('Algebra Basics'));
+      final meta = tester.widget<Text>(find.text('3 blocks'));
+      final theme = Theme.of(tester.element(find.byType(LessonListItem)));
+      // Caption role (#226): labelMedium, not a bold label.
+      expect(meta.style?.fontSize, theme.textTheme.labelMedium?.fontSize);
+      expect(meta.style?.fontWeight, theme.textTheme.labelMedium?.fontWeight);
+      // Hierarchy title > meta: smaller and lighter than the lesson title.
+      expect(meta.style!.fontSize, lessThan(title.style!.fontSize!));
+      expect(
+        meta.style!.fontWeight!.value,
+        lessThan(title.style!.fontWeight!.value),
+      );
+      // Muted ink, distinct from the title's onSurface.
+      expect(meta.style?.color, theme.colorScheme.onSurfaceVariant);
+      expect(meta.style?.color, isNot(title.style?.color));
+    });
+
+    testWidgets('unavailable row keeps muted meta and title ink', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildApp(
+        LessonListItem(lesson: createLesson(blockCount: 0), topicTitle: 'Topic 1'),
+      ));
+
+      final theme = Theme.of(tester.element(find.byType(LessonListItem)));
+      final meta = tester.widget<Text>(find.text('0 blocks'));
+      final title = tester.widget<Text>(find.text('Algebra Basics'));
+      expect(meta.style?.color, theme.colorScheme.onSurfaceVariant);
+      expect(title.style?.color, theme.colorScheme.onSurfaceVariant);
+    });
+
     testWidgets('renders zero block count correctly', (tester) async {
       final lesson = createLesson(blockCount: 0);
       await tester.pumpWidget(buildApp(
