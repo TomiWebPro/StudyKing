@@ -404,7 +404,7 @@ class FakeMentorSourceRepository extends SourceRepository {
 
 class FakeLongTermMemory extends LongTermMemory {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<String> buildMemoryContext(String studentId) async => '';
