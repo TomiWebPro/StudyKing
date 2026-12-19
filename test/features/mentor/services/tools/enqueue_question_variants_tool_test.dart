@@ -475,6 +475,74 @@ void main() {
         expect(result['error'], contains('not found'));
         expect(tm.tasks, isEmpty);
       });
+
+      test(
+        'fails the LlmTask and books no tokens when generation fails',
+        () async {
+          final question = _buildTestQuestion('q1');
+          final repo = _FakeQuestionRepoWithGet({'q1': question});
+          fakeVariantService.onGenerate =
+              (source, {count = 3, String? taskType}) async {
+            return Result.failure('variant LLM exploded');
+          };
+
+          final tm = LlmTaskManager();
+          final tool = EnqueueQuestionVariantsTool(
+            variantService: fakeVariantService,
+            questionRepo: repo,
+            taskManager: tm,
+          );
+
+          final result = await tool.execute({'questionId': 'q1'});
+
+          expect(result['success'], isFalse);
+          expect(result['error'], contains('variant LLM exploded'));
+          final task = tm.tasks.singleWhere(
+            (t) => t.feature == 'question_variants',
+          );
+          expect(task.status, LlmTaskStatus.failed);
+          expect(task.tokensUsed, 0);
+          expect(task.error, contains('variant LLM exploded'));
+        },
+      );
+
+      test('books the actual LLM usage, not the pre-run estimate', () async {
+        final question = _buildTestQuestion('q1');
+        final repo = _FakeQuestionRepoWithGet({'q1': question});
+        final tm = LlmTaskManager();
+        fakeVariantService.onGenerate =
+            (source, {count = 3, String? taskType}) async {
+          final child = tm.createTask(
+            feature: 'llm_call',
+            modelId: 'variant_generation',
+          );
+          tm.startTask(child);
+          tm.completeTaskWithTokenSplit(
+            child,
+            tokensUsed: 777,
+            inputTokens: 500,
+            outputTokens: 277,
+          );
+          return Result.success([_buildTestQuestion('v1')]);
+        };
+
+        final tool = EnqueueQuestionVariantsTool(
+          variantService: fakeVariantService,
+          questionRepo: repo,
+          taskManager: tm,
+        );
+
+        final result = await tool.execute({'questionId': 'q1'});
+
+        expect(result['success'], isTrue);
+        final task = tm.tasks.singleWhere(
+          (t) => t.feature == 'question_variants',
+        );
+        expect(task.status, LlmTaskStatus.done);
+        expect(task.tokensUsed, 777);
+        expect(task.inputTokens, 500);
+        expect(task.outputTokens, 277);
+      });
     });
 
     group('per-subject opt-in enforcement', () {

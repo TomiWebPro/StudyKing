@@ -89,7 +89,12 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key});
+  /// Opens the Backup & Restore import picker once after the first frame.
+  /// Used by the post-reset restore entry (#3403) so it reuses this
+  /// screen's existing import flow instead of reimplementing it.
+  final bool openBackupImport;
+
+  const SettingsScreen({super.key, this.openBackupImport = false});
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -104,6 +109,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.openBackupImport) {
+      // Route argument from the post-reset restore entry (#3403): the
+      // picker needs a mounted context and an inherited navigator, so
+      // start it after the first frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_importBackup());
+      });
+    }
+  }
 
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
@@ -132,6 +150,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ));
         }
         return false;
+      }
+      if (snapshot.data!.hasUnreadableRecords) {
+        // A corrupt record can never heal by retrying, and retention keeps
+        // the previous generations: back up everything readable instead of
+        // aborting every future backup (#3326).
+        _logger.w(
+          'Auto-backup continues without unreadable records '
+          '${snapshot.data!.unreadableRecords}',
+        );
       }
       final boxData = snapshot.data!.boxData;
       // Exclude sensitive data from auto-backup
@@ -422,6 +449,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onChanged: (value) async {
                     await _persistSettings(SettingsUpdate(weeklyDigestEnabled: value), l10n);
                   },
+                ),
+                _tile(
+                  l10n.mentorCheckinFrequency,
+                  _getMentorCheckinFrequencyLabel(l10n),
+                  Icons.psychology,
+                  () => _showMentorCheckinFrequencyDialog(),
                 ),
                 // Proactive batches run from in-app timers; only the daily
                 // reminder and lesson alarms are OS-scheduled, so the
@@ -839,6 +872,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ),
       ),
     );
+  }
+
+  String _getMentorCheckinFrequencyLabel(AppLocalizations l10n) {
+    try {
+      return l10n.mentorCheckinFrequencyDaysValue(
+        SettingsService.getMentorCheckinFrequency(),
+      );
+    } catch (e) {
+      _logger.w('Failed to get mentor check-in frequency label', e);
+      return l10n.mentorCheckinFrequencyDaysValue(1);
+    }
+  }
+
+  Future<void> _showMentorCheckinFrequencyDialog() async {
+    try {
+      final current = SettingsService.getMentorCheckinFrequency();
+      final options = [0, 1, 3, 7, 14, 30];
+      final l10n = AppLocalizations.of(context)!;
+      await showModalBottomSheet(
+        context: context,
+        builder: (_) => ListView(
+          children: options
+              .map((days) => ListTile(
+                    title: Text(l10n.mentorCheckinFrequencyDaysValue(days)),
+                    trailing: days == current
+                        ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
+                        : null,
+                    onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final failureText = l10n.somethingWentWrong;
+                      final saved = await SettingsService.setMentorCheckinFrequency(days);
+                      if (!saved) {
+                        _logger.w('Failed to set mentor check-in frequency');
+                        if (mounted) {
+                          messenger.showSnackBar(SnackBar(content: Text(failureText)));
+                        }
+                        return;
+                      }
+                      if (mounted) {
+                        setState(() {});
+                        Navigator.pop(context);
+                      }
+                    },
+                  ))
+              .toList(),
+        ),
+      );
+    } catch (e) {
+      _logger.w('Failed to show mentor check-in frequency dialog: $e');
+    }
   }
 
   String _getDailyCapLabel(AppLocalizations l10n) {
@@ -1346,6 +1429,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           builder: (ctx) => AlertDialog(
             title: Text(l10n.exportBackup),
             content: Text(l10n.backupPartialWarning(skippedBoxes.join(', '))),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+      }
+
+      // Unreadable individual records are contained, but the user must know
+      // before sharing a backup that silently misses them (#3326).
+      final unreadableRecords = snapshot.data!.unreadableRecords;
+      if (unreadableRecords.isNotEmpty) {
+        final records = unreadableRecords.entries
+            .map((entry) => '${entry.key}: ${entry.value.join(', ')}')
+            .join('; ');
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupUnreadableRecordsWarning(records)),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
@@ -2097,10 +2207,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(tokenUsageFeatureLabel(e.key, l10n)),
-                      Text(
-                        l10n.tokensLabel(
-                          formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                      Expanded(child: Text(tokenUsageFeatureLabel(e.key, l10n))),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          l10n.tokensLabel(
+                            formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                          ),
+                          textAlign: TextAlign.end,
                         ),
                       ),
                     ],
@@ -2997,10 +3111,13 @@ class _PrepCategoryRow extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: AppWeight.medium,
-                      )),
+              Expanded(
+                child: Text(label,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: AppWeight.medium,
+                        )),
+              ),
+              const SizedBox(width: 8),
               Text(l10n.prepCapPercent(percent),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontWeight: AppWeight.emphasis,

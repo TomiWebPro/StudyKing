@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart' show Box;
@@ -480,6 +481,49 @@ void main() {
 
       expect(find.text('Current Session'), findsOneWidget);
       expect(find.widgetWithText(ElevatedButton, 'End'), findsOneWidget);
+    });
+
+    testWidgets('tracked elapsed label is readable but not a live region (#3349)', (tester) async {
+      final handle = tester.ensureSemantics();
+
+      List<String> liveLabels() {
+        final labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.flagsCollection.isLiveRegion) labels.add(node.label);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+        visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+        return labels;
+      }
+
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+
+      final initialLive = liveLabels();
+      final elapsedFinder = find.bySemanticsLabel(RegExp('Current Session: '));
+      expect(elapsedFinder, findsOneWidget);
+      expect(tester.getSemantics(elapsedFinder).flagsCollection.isLiveRegion, isFalse);
+      final before = tester.getSemantics(elapsedFinder).label;
+
+      // Real time has to pass: the elapsed seconds come from DateTime.now(),
+      // not from the fake tick count.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));
+      await tester.pump(const Duration(seconds: 1));
+
+      final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Current Session: ')));
+      expect(after.label, isNot(before), reason: 'the visible elapsed value still updates');
+      expect(after.label, isNot(contains('\n')), reason: 'the elapsed value is read once, not duplicated');
+      expect(after.flagsCollection.isLiveRegion, isFalse);
+      expect(liveLabels(), initialLive, reason: 'no per-tick live-region announcement');
+
+      handle.dispose();
     });
 
     testWidgets('end button shows session complete dialog', (tester) async {

@@ -1,3 +1,4 @@
+import '../../../../helpers/model_grader.dart';
 import 'dart:async';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
@@ -1864,6 +1865,7 @@ void main() {
 
           await tester.pumpWidget(ProviderScope(
             overrides: [
+              llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
               settingsProvider.overrideWith((ref) => FakeSettingsController()),
               questionRepositoryProvider.overrideWithValue(failingRepo),
             ],
@@ -2661,6 +2663,7 @@ Widget sessionAppWithRepo({
 }) {
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       settingsProvider.overrideWith((ref) => FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(result),
       sourceRepositoryProvider.overrideWithValue(sourceRepo ?? FakeSourceRepository()),
@@ -2711,6 +2714,7 @@ Widget _orderedSessionApp({
 }) {
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       settingsProvider.overrideWith((ref) => FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(
         _OrderedFakeRepo(questions),

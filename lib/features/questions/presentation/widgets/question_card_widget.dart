@@ -10,10 +10,8 @@ import '../../../../core/utils/logger.dart';
 import '../../../../core/utils/responsive.dart';
 import '../../../../core/widgets/rich_content_renderer.dart';
 import '../../../../core/providers/service_providers.dart' show visionInterpretationServiceProvider;
-import 'package:studyking/core/utils/answer_comparator.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/multi_answer_codec.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'single_answer_widget.dart';
 import 'canvas_drawing_widget.dart';
 import 'graph_drawing_widget.dart';
@@ -24,6 +22,8 @@ class QuestionCardWidget extends StatefulWidget {
   final Question question;
   final String? currentAnswer;
   final bool isSubmitted;
+  /// Supplied by the grader. Null means no verdict yet.
+  final bool? isCorrect;
   final bool isFeedbackVisible;
   final ValueChanged<String?> onAnswerSubmitted;
   final ValueChanged<String?>? onAnswerChanged;
@@ -36,6 +36,7 @@ class QuestionCardWidget extends StatefulWidget {
     required this.question,
     this.currentAnswer,
     this.isSubmitted = false,
+    this.isCorrect,
     this.isFeedbackVisible = false,
     required this.onAnswerSubmitted,
     this.onAnswerChanged,
@@ -130,10 +131,10 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
                     ),
                   ),
                   const Spacer(),
-                  if (widget.isSubmitted)
+                  if (widget.isSubmitted && widget.isCorrect != null)
                     Chip(
-                      label: Text(_isCurrentAnswerCorrect() ? l10n.correctFeedback : l10n.incorrectFeedback, overflow: TextOverflow.ellipsis),
-                      backgroundColor: _isCurrentAnswerCorrect()
+                      label: Text(widget.isCorrect! ? l10n.correctFeedback : l10n.incorrectFeedback, overflow: TextOverflow.ellipsis),
+                      backgroundColor: widget.isCorrect!
                           ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.2)
                           : Theme.of(context).colorScheme.error.withValues(alpha: 0.2),
                       shape: RoundedRectangleBorder(
@@ -242,6 +243,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
     return SingleAnswerWidget(
       options: widget.question.options,
       correctAnswer: _getCorrectAnswer(),
+      isCorrect: widget.isCorrect,
       selectedAnswer: _localAnswer,
       isSubmitted: widget.isSubmitted,
       isFeedbackVisible: widget.isFeedbackVisible,
@@ -473,24 +475,6 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
 
   String? _getCorrectAnswer() {
     return widget.question.markscheme?.correctAnswer;
-  }
-
-  bool _isCurrentAnswerCorrect() {
-    final correct = _getCorrectAnswer();
-    if (correct == null || _localAnswer == null) return false;
-    if (widget.question.type == QuestionType.multiChoice) {
-      final selected = MultiAnswerCodec.decode(_localAnswer!)
-          .map((e) => e.normalized)
-          .toSet();
-      final expected = MultiAnswerCodec.decode(correct)
-          .map((e) => e.normalized)
-          .toSet();
-      return selected.isNotEmpty &&
-          expected.isNotEmpty &&
-          selected.length == expected.length &&
-          selected.containsAll(expected);
-    }
-    return AnswerComparator.areEquivalent(_localAnswer!, correct);
   }
 
   bool get _canSubmit {

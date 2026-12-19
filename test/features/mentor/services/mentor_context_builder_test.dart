@@ -327,6 +327,7 @@ class _FakeLearningMethodAnalyticsService
 }
 
 MentorContextBuilder _createBuilder({
+  Future<List<String>> Function(String)? expandSearch,
   StudyProgressTracker? progressTracker,
   MasteryGraphService? masteryService,
   PlannerService? plannerService,
@@ -344,6 +345,7 @@ MentorContextBuilder _createBuilder({
   StudentIdService? studentIdService,
 }) {
   return MentorContextBuilder(
+    expandSearch: expandSearch,
     progressTracker: progressTracker ?? _FakeProgressTracker(),
     masteryService: masteryService ?? _FakeMasteryGraphService(),
     plannerService: plannerService ?? _FakePlannerService(),
@@ -407,12 +409,32 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(result.data, isNot(contains('null')));
-        // Accuracy and study time are omitted when the read failed...
+        // Every stats line is omitted when the read failed: a failed read is
+        // "unknown", never "0 attempts" or "0% accuracy" (#370).
         expect(result.data, isNot(contains('Accuracy:')));
         expect(result.data, isNot(contains('Total study time:')));
-        // ...while count lines degrade to explicit zero defaults.
-        expect(result.data, contains('Total attempts: 0'));
-        expect(result.data, contains('Weekly activity: 0'));
+        expect(result.data, isNot(contains('Total attempts:')));
+        expect(result.data, isNot(contains('Correct attempts:')));
+        expect(result.data, isNot(contains('Topics studied:')));
+        expect(result.data, isNot(contains('Weekly activity:')));
+      });
+
+      test('a partial stats map renders only the parseable count lines '
+          '(#370)', () async {
+        final tracker = _FakeProgressTracker()
+          ..setStats({'totalAttempts': 4});
+        final builder = _createBuilder(progressTracker: tracker);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('null')));
+        expect(result.data, contains('Total attempts: 4'));
+        expect(result.data, isNot(contains('Correct attempts:')));
+        expect(result.data, isNot(contains('Topics studied:')));
+        expect(result.data, isNot(contains('Weekly activity:')));
+        expect(result.data, isNot(contains('Accuracy:')));
+        expect(result.data, isNot(contains('Total study time:')));
       });
 
       test('non-numeric stat values are omitted, never interpolated raw '
@@ -1271,6 +1293,7 @@ void main() {
 
         final builder = _createBuilder(
           plannerService: planner,
+          expandSearch: (_) async => ['aldol condensation'],
           sourceRepository: sourceRepo,
         );
         final result = await builder.buildContextPrompt(
@@ -1425,6 +1448,7 @@ void main() {
 
         final builder = _createBuilder(
           plannerService: planner,
+          expandSearch: (_) async => ['aldol'],
           sourceRepository: sourceRepo,
         );
         final result = await builder.buildContextPrompt(
@@ -1475,6 +1499,7 @@ void main() {
 
         final builder = _createBuilder(
           plannerService: planner,
+          expandSearch: (_) async => ['aldol'],
           sourceRepository: sourceRepo,
         );
         final result = await builder.buildContextPrompt(
@@ -1515,6 +1540,7 @@ void main() {
 
         final builder = _createBuilder(
           plannerService: planner,
+          expandSearch: (_) async => ['fotosíntesis'],
           sourceRepository: sourceRepo,
           localeName: 'es',
         );

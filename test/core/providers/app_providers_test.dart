@@ -7,6 +7,7 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -38,6 +39,8 @@ import 'package:studyking/features/lessons/data/repositories/lesson_repository.d
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
+    show topicRepositoryProvider;
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
@@ -63,6 +66,12 @@ void main() {
   });
 
   group('app providers', () {
+    test('shellTabProvider defaults to home', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      expect(container.read(shellTabProvider), equals(ShellTab.home));
+    });
+
     test('themeModeProvider defaults to light', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
@@ -302,6 +311,26 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(notifications.overworkHoursStudied, hasLength(1));
+    });
+
+    test('behavioral: nudge text resolves topic titles through the resolver',
+        () async {
+      final notifications = _SchedulerNotifications();
+      final container = _makeSchedulerContainer(
+        notifications,
+        mastery: _SchedulerWeakTopicMastery(),
+        topicRepository: _SchedulerTopicRepo(),
+      );
+      addTearDown(container.dispose);
+      await container.read(studentIdProvider.future);
+      final scheduler = container.read(engagementSchedulerProvider);
+
+      await scheduler.updateSettings(SettingsBox());
+      final result = await scheduler.runDailyChecksNow();
+
+      expect(result.isSuccess, isTrue);
+      expect(notifications.lowMasteryTopics, ['Algebra'],
+          reason: 'the persisted id must be resolved for display');
     });
 
     test('behavioral: container disposal disposes the owned scheduler',
@@ -571,6 +600,8 @@ class _FakeNotificationService extends NotificationService {
 ProviderContainer _makeSchedulerContainer(
   _SchedulerNotifications notifications, {
   int todayMs = 10 * 3600 * 1000,
+  MasteryGraphService? mastery,
+  TopicRepository? topicRepository,
 }) {
   const studentId = 'scheduler-student';
   return ProviderContainer(
@@ -581,7 +612,10 @@ ProviderContainer _makeSchedulerContainer(
       engagementAdherenceRepoProvider
           .overrideWithValue(_SchedulerAdherenceRepo()),
       studyProgressTrackerProvider.overrideWithValue(_SchedulerTracker()),
-      masteryGraphServiceProvider.overrideWithValue(_SchedulerMastery()),
+      masteryGraphServiceProvider
+          .overrideWithValue(mastery ?? _SchedulerMastery()),
+      topicRepositoryProvider
+          .overrideWithValue(topicRepository ?? TopicRepository()),
       planOrchestratorProvider.overrideWithValue(_SchedulerOrchestrator()),
       databaseProvider.overrideWithValue(_schedulerDatabase(todayMs)),
       engagementPlannerServiceProvider.overrideWithValue(_SchedulerPlanner()),
@@ -661,6 +695,33 @@ class _SchedulerMastery extends MasteryGraphService {
   Future<Result<List<MasteryState>>> getTopicsNeedingReview(
       String studentId) async {
     return Result.success([]);
+  }
+}
+
+/// Mastery fake with one weak topic, used to drive the display-name
+/// resolution path from the scheduler provider.
+class _SchedulerWeakTopicMastery extends _SchedulerMastery {
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+      {String? subjectId}) async {
+    return Result.success([
+      MasteryState.initial(studentId: studentId, topicId: 'topic-1'),
+    ]);
+  }
+}
+
+/// Topic-repository fake mapping one id to a title for the resolver.
+class _SchedulerTopicRepo extends TopicRepository {
+  @override
+  Future<Result<Topic?>> get(String key) async {
+    if (key != 'topic-1') return Result.success(null);
+    return Result.success(Topic(
+      id: key,
+      subjectId: 'subject-1',
+      title: 'Algebra',
+      description: '',
+      syllabusText: '',
+    ));
   }
 }
 
@@ -835,6 +896,7 @@ class _SchedulerNotifications extends NotificationService {
   Future<Result<void>> showRevisionNudge({
     required int id,
     required String topicName,
+    String? topicId,
     required int daysSinceLastPractice,
   }) async {
     revisionTopicNames.add(topicName);

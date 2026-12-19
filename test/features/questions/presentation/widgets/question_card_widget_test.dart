@@ -24,6 +24,7 @@ Widget buildWidget({
   Question? question,
   String? currentAnswer,
   bool isSubmitted = false,
+  bool? isCorrect,
   bool isFeedbackVisible = false,
   ValueChanged<String?>? onAnswerSubmitted,
   ValueChanged<String?>? onAnswerChanged,
@@ -42,6 +43,7 @@ Widget buildWidget({
             question: question ?? _defaultQuestion(),
             currentAnswer: currentAnswer,
             isSubmitted: isSubmitted,
+            isCorrect: isCorrect,
             isFeedbackVisible: isFeedbackVisible,
             onAnswerSubmitted: onAnswerSubmitted ?? (answer) {},
             onAnswerChanged: onAnswerChanged ?? (answer) {},
@@ -312,7 +314,7 @@ void main() {
         await tester.pumpWidget(buildWidget(
           question: question,
           currentAnswer: 'A||B',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: true,
           onAnswerSubmitted: (_) {},
         ));
 
@@ -327,7 +329,7 @@ void main() {
         await tester.pumpWidget(buildWidget(
           question: question,
           currentAnswer: 'A||C',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: false,
         ));
 
         expect(find.text('Incorrect'), findsOneWidget);
@@ -543,7 +545,7 @@ void main() {
       testWidgets('shows correct indicator for correct answer', (tester) async {
         await tester.pumpWidget(buildWidget(
           currentAnswer: '4',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: true,
         ));
         expect(find.text('Correct!'), findsOneWidget);
       });
@@ -551,7 +553,7 @@ void main() {
       testWidgets('shows incorrect indicator for wrong answer', (tester) async {
         await tester.pumpWidget(buildWidget(
           currentAnswer: '5',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: false,
         ));
         expect(find.text('Incorrect'), findsOneWidget);
       });
@@ -559,7 +561,7 @@ void main() {
       testWidgets('shows feedback chip colors', (tester) async {
         await tester.pumpWidget(buildWidget(
           currentAnswer: '4',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: true,
         ));
 
         expect(find.text('Correct!'), findsOneWidget);
@@ -813,12 +815,13 @@ void main() {
         expect(find.byType(Card), findsOneWidget);
       });
 
-      testWidgets('isCurrentAnswerCorrect returns false when answer is null', (tester) async {
+      testWidgets('no verdict is inferred from an exact answer', (tester) async {
         await tester.pumpWidget(buildWidget(
-          currentAnswer: null,
+          currentAnswer: '4',
           isSubmitted: true,
         ));
-        expect(find.text('Incorrect'), findsOneWidget);
+        expect(find.text('Incorrect'), findsNothing);
+        expect(find.text('Correct!'), findsNothing);
       });
 
       testWidgets('single choice shows correct after submission', (tester) async {
@@ -829,7 +832,7 @@ void main() {
         await tester.pumpWidget(buildWidget(
           question: question,
           currentAnswer: 'A',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: true,
         ));
         expect(find.text('Correct!'), findsOneWidget);
       });
@@ -842,7 +845,7 @@ void main() {
         await tester.pumpWidget(buildWidget(
           question: question,
           currentAnswer: 'B',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: false,
         ));
         expect(find.text('Incorrect'), findsOneWidget);
       });
@@ -941,7 +944,7 @@ void main() {
         await tester.pumpWidget(buildWidget(
           question: question,
           currentAnswer: 'A||B',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: true,
         ));
 
         expect(find.text('Correct!'), findsOneWidget);
@@ -955,7 +958,7 @@ void main() {
         await tester.pumpWidget(buildWidget(
           question: question,
           currentAnswer: 'A||C',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: false,
         ));
 
         expect(find.text('Incorrect'), findsOneWidget);
@@ -1014,7 +1017,7 @@ void main() {
         await tester.pumpWidget(buildWidget(
           question: question,
           currentAnswer: 'A',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: true,
         ));
         expect(find.text('Correct!'), findsOneWidget);
       });
@@ -1027,7 +1030,7 @@ void main() {
         await tester.pumpWidget(buildWidget(
           question: question,
           currentAnswer: 'A',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: false,
         ));
         expect(find.text('Incorrect'), findsOneWidget);
       });
@@ -1390,7 +1393,7 @@ void main() {
         await tester.pumpWidget(buildWidget(
           question: question,
           currentAnswer: 'A',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: true,
           isFeedbackVisible: false,
         ));
         expect(find.text('Correct!'), findsOneWidget);
@@ -1400,7 +1403,7 @@ void main() {
       testWidgets('hides feedback when isFeedbackVisible is false for typed answer', (tester) async {
         await tester.pumpWidget(buildWidget(
           currentAnswer: '4',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: true,
           isFeedbackVisible: false,
         ));
         expect(find.text('Correct!'), findsOneWidget);
@@ -1432,7 +1435,7 @@ void main() {
         await tester.pumpWidget(buildWidget(
           question: question,
           currentAnswer: 'A||B',
-          isSubmitted: true,
+          isSubmitted: true, isCorrect: true,
         ));
         expect(find.text('Correct!'), findsOneWidget);
       });

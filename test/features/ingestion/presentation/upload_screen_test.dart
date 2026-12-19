@@ -165,6 +165,7 @@ class _FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
     if (processUploadShouldThrow) {
@@ -241,6 +242,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
     return Result.failure('Upload failed: server error');
@@ -296,6 +298,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
@@ -351,6 +354,7 @@ class _CancellablePipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
     processFullPipelineCalled = true;
@@ -411,6 +415,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
@@ -465,6 +470,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;

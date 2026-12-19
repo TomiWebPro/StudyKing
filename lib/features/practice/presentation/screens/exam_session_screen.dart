@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -48,7 +47,6 @@ class ExamSessionScreen extends ConsumerStatefulWidget {
 class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   static final Logger _logger = const Logger('ExamSessionScreen');
   late ExamSessionService _examService;
-  late AnswerValidationService _validationService;
   late QuestionRepository _questionRepo;
   late MasteryRecorder _masteryRecorder;
   late StudentIdService _studentIdService;
@@ -60,6 +58,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   String? _currentAnswer;
   bool _isSubmitted = false;
   bool _isSubmitting = false;
+  bool _gradingUnavailable = false;
   // The in-flight _submitAnswer() future, if any. Exit/auto-submit paths
   // await this instead of calling _submitAnswer() again (which would bail
   // out on the _isSubmitting guard and mis-record the question as skipped).
@@ -98,15 +97,6 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     _studentIdService = ref.read(studentIdServiceProvider);
     _examService.timeRemainingNotifier.addListener(_onTimeChanged);
     unawaited(_loadQuestions());
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _validationService = AnswerValidationService(
-      messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
-      evaluator: ref.read(llmAnswerEvaluatorProvider),
-    );
   }
 
   @override
@@ -281,24 +271,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   void _onAnswerSelected(String? answer) {
-    setState(() => _currentAnswer = answer);
-  }
-
-  bool _validateAnswer(Question question, String answer) {
-    if (question.markscheme == null ||
-        question.markscheme!.correctAnswer.normalized.isEmpty) {
-      setState(() => _isCorrect = false);
-      return false;
-    }
-    final result = _isRecognizedTextAnswer(question, answer)
-        ? _validationService.validateRecognizedAnswer(question, answer)
-        : _validationService.validateAnswerForQuestion(question, answer);
-    setState(() => _isCorrect = result.isCorrect);
-    return result.isCorrect;
-  }
-
-  bool _isRecognizedTextAnswer(Question question, String answer) {
-    return question.type == QuestionType.canvas && !_validationService.isImageData(answer);
+    if (_isSubmitting || _isSubmitted) return;
+    setState(() {
+      _currentAnswer = answer;
+      _gradingUnavailable = false;
+    });
   }
 
   Future<void> _submitAnswer() async {
@@ -330,48 +307,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Future<void> _submitAnswerInternal() async {
-    _isSubmitting = true;
+    setState(() {
+      _isSubmitting = true;
+      _gradingUnavailable = false;
+    });
     final question = _questions[_currentIndex];
-    // Rich answers (graph drawing, file upload, audio recording) cannot
-    // be graded by the synchronous validators: a drawing's pixels, an
-    // uploaded file and a recording's audio need the LLM evaluator
-    // (audio is transcribed and judged on the transcript, never on its
-    // file path). Await its verdict instead of the old sync stubs (any
-    // non-empty drawing counted as correct). Evaluator failures and
-    // manual-review outcomes are never correct.
-    final isRichAnswer = question.type == QuestionType.graphDrawing ||
-        question.type == QuestionType.fileUpload ||
-        question.type == QuestionType.audioRecording;
-    bool isCorrect;
-    if (isRichAnswer &&
-        question.markscheme != null &&
-        question.markscheme!.correctAnswer.isNotEmpty) {
-      final evalResult = await _validationService.evaluateRichAnswer(
-        question,
-        _currentAnswer!,
-      );
-      if (!mounted) return;
-      if (evalResult.isFailure) {
-        _logger.w('Rich answer evaluation failed', evalResult.error);
-        isCorrect = false;
-      } else {
-        final evaluation = evalResult.data!;
-        if (evaluation.needsManualReview) {
-          _logger.w('Rich answer flagged for manual review: ${question.id}');
-        }
-        isCorrect = evaluation.isCorrect;
-      }
-      setState(() => _isCorrect = isCorrect);
-    } else if (isRichAnswer) {
-      // No answer key to grade against: fail closed, never auto-correct.
-      _logger.w('Rich answer has no markscheme; flagging manual review: ${question.id}');
-      setState(() => _isCorrect = false);
-      isCorrect = false;
-    } else {
-      isCorrect = _validateAnswer(question, _currentAnswer!);
-    }
-    final timeSpentMs = _computeTimeSpent();
     final userAnswer = _currentAnswer!;
+    final timeSpentMs = _computeTimeSpent();
 
     // A question without an answer key can never be graded; mirror the
     // practice screen and refuse to record it as a wrong mastery/SM-2
@@ -385,10 +327,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       if (!mounted) return;
       _results.add(ExamQuestionResult(
         question: question,
-        userAnswer: userAnswer,
+        userAnswer: answerForHistory(question, userAnswer),
         isCorrect: false,
         timeSpentMs: timeSpentMs,
-        wasSkipped: false,
+        wasSkipped: true,
       ));
       setState(() {
         _isSubmitted = true;
@@ -398,6 +340,20 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       return;
     }
 
+    final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
+    if (!mounted) return;
+    if (isCorrect == null) {
+      setState(() {
+        _isSubmitting = false;
+        _gradingUnavailable = true;
+      });
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${l10n.somethingWentWrong} ${l10n.tryAgain}')),
+      );
+      return;
+    }
+    setState(() => _isCorrect = isCorrect);
     Result<void> recordResult;
     try {
       recordResult = await _masteryRecorder.recordAttempt(
@@ -408,7 +364,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         isCorrect: isCorrect,
         timeSpentMs: timeSpentMs,
         confidence: _currentConfidence,
-        userAnswer: userAnswer,
+        userAnswer: answerForHistory(question, userAnswer),
       );
     } catch (e) {
       _logger.w('Failed to record mastery attempt', e);
@@ -441,7 +397,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
     _results.add(ExamQuestionResult(
       question: question,
-      userAnswer: userAnswer,
+      userAnswer: answerForHistory(question, userAnswer),
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
       wasSkipped: false,
@@ -458,6 +414,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     if (_currentIndex < _questions.length - 1) {
       setState(() {
         _currentIndex++;
+        _gradingUnavailable = false;
         _currentAnswer = null;
         _isSubmitted = false;
         _isSubmitting = false;
@@ -526,14 +483,17 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     // (_isSubmitted, _currentIndex not yet advanced), that question
     // is already in _results with its real answer — skip it here so
     // it is not appended a second time as skipped.
+    final appendedSkipped = <ExamQuestionResult>[];
     for (final q in _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0))) {
-      _results.add(ExamQuestionResult(
+      final skipped = ExamQuestionResult(
         question: q,
         userAnswer: null,
         isCorrect: false,
         timeSpentMs: 0,
         wasSkipped: true,
-      ));
+      );
+      _results.add(skipped);
+      appendedSkipped.add(skipped);
     }
 
     final finishResult = await _examService.finishExam(
@@ -543,6 +503,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     );
     if (!mounted) return;
     if (finishResult.isFailure) {
+      // The exam stays active after a failed save, so roll the skipped
+      // entries back: a retry must not persist a skipped and an answered
+      // entry for the same question (#1352).
+      _results.removeWhere(appendedSkipped.contains);
       _isFinishingExam = false;
       _logger.w('Failed to auto-submit exam', finishResult.error);
       if (mounted) {
@@ -671,7 +635,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                     key: ValueKey('question_${question.id}_$_currentIndex'),
                     question: question,
                     currentAnswer: _currentAnswer,
-                    isSubmitted: _isSubmitted,
+                    isSubmitted: _isSubmitted || _isSubmitting,
+                    isCorrect: _isSubmitted && !_results.last.wasSkipped ? _isCorrect : null,
                     isFeedbackVisible: _isFeedbackVisible,
                     onAnswerSelected: _onAnswerSelected,
                   ),
@@ -690,14 +655,35 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                       child: Text(l10n.submitAnswer),
                     ),
+                    if (_gradingUnavailable)
+                      TextButton(
+                        onPressed: () {
+                          _results.add(ExamQuestionResult(
+                            question: question,
+                            userAnswer: answerForHistory(question, _currentAnswer!),
+                            isCorrect: false,
+                            timeSpentMs: _computeTimeSpent(),
+                            wasSkipped: true,
+                          ));
+                          setState(() {
+                            _isSubmitted = true;
+                            _gradingUnavailable = false;
+                          });
+                          _nextQuestion();
+                        },
+                        child: Text(l10n.skip),
+                      ),
                   ],
                     if (_isSubmitted)
                     Column(
                       children: [
-                        PracticeFeedbackWidget(
-                          isCorrect: _isCorrect,
-                          explanation: question.explanation,
-                        ),
+                        if (_results.last.wasSkipped)
+                          Text(l10n.markschemeUnavailable)
+                        else
+                          PracticeFeedbackWidget(
+                            isCorrect: _isCorrect,
+                            explanation: question.explanation,
+                          ),
                         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                         PracticeSessionNavButtons(
                           onPrevious: null,
@@ -736,7 +722,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       ),
     );
     if (result == true) {
-      if (_currentAnswer != null && !_isSubmitted) {
+      if (_currentAnswer != null && !_isSubmitted && !_gradingUnavailable) {
         // Await the in-flight submit (or start one now) before deciding
         // the current question's outcome. Previously this returned
         // immediately while a submit was pending, or after a failed
@@ -744,7 +730,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
         // question as skipped.
         await _submitAnswer();
         if (!mounted) return false;
-        if (!_isSubmitted) {
+        if (!_isSubmitted && !_gradingUnavailable) {
           // The submit failed (or never recorded): keep the exam open so
           // the student can retry Submit instead of persisting the
           // answered question as skipped.
