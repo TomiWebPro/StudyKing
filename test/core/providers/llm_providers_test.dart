@@ -13,11 +13,25 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdProvider, studentIdValueProvider;
+import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/logger.dart';
+
+/// Hand-written fake for the InitGate contract (#1156): a box-backed service
+/// whose init can fail without opening a real Hive box.
+class _FakeGate with InitGate {
+  _FakeGate(this.initLabel);
+
+  @override
+  final String initLabel;
+
+  @override
+  final Logger initLogger = const Logger('_FakeGate');
+}
 
 /// Hand-written fake: counts [close] calls so provider-lifecycle tests can
 /// prove the previous service's client is closed on rebuild (#769).
@@ -568,6 +582,51 @@ void main() {
       await reloaded.init();
       expect(reloaded.getRecords().map((r) => r.id),
           contains('provider-window-1'));
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // #1156: the startup boundary awaits the box-backed LLM services'
+  // init and surfaces a failure instead of dropping the future.
+  // ------------------------------------------------------------------
+  group('llmCoreServicesReadyProvider (#1156)', () {
+    test('completes after the box-backed services initialize', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final manager = container.read(llmTaskManagerProvider);
+      await container.read(llmCoreServicesReadyProvider.future);
+
+      // Behavioural assertion: awaiting the boundary also settled the
+      // service's own init - they share the idempotent InitGate future.
+      expect(manager.initStarted, isTrue);
+      expect(manager.initFailed, isFalse);
+    });
+
+    test('llmCoreInitFailureMessage is null when every service is healthy',
+        () async {
+      final gate = _FakeGate('LlmUsageMeter');
+      await gate.initOnce(() async {});
+
+      expect(llmCoreInitFailureMessage([gate]), isNull);
+    });
+
+    test('llmCoreInitFailureMessage names each failed service', () async {
+      final failing = _FakeGate('LlmTaskManager');
+      await failing.initOnce(() async => throw StateError('box exploded'));
+      final alsoFailing = _FakeGate('LlmResponseCache');
+      await alsoFailing.initOnce(() async => throw StateError('no cache'));
+      final healthy = _FakeGate('LlmUsageMeter');
+      await healthy.initOnce(() async {});
+
+      final message =
+          llmCoreInitFailureMessage([healthy, failing, alsoFailing]);
+
+      expect(message, isNotNull);
+      expect(message, contains('LlmTaskManager'));
+      expect(message, contains('LlmResponseCache'));
+      expect(message, isNot(contains('LlmUsageMeter')));
+      expect(message, contains('restart'));
     });
   });
 }

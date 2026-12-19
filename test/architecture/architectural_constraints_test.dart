@@ -43,6 +43,28 @@ String? importedFeatureOf(String importingFile, String importUri) {
   return RegExp(r'^lib/features/(\w+)/').firstMatch(target)?.group(1);
 }
 
+/// Counts discarded `init()` futures in [source] (#1156).
+///
+/// A discard is an `unawaited(x.init())` call or a bare `x.init();`
+/// statement: either way the returned future is dropped, so a failed init
+/// can only be noticed through the service's InitGate logging. `await
+/// x.init()`, `return x.init()` and `final f = x.init()` are not discards.
+///
+/// Line-based on purpose: a discard split across lines is not counted (the
+/// ratchet stops the common shape, not every possible one).
+int countDiscardedInitFutures(String source) {
+  final unawaitedInit =
+      RegExp(r'^unawaited\(\s*[\w.]+\.init\([^;]*\)\s*\);\s*$');
+  final bareInit = RegExp(r'^[\w.]+\.init\([^;]*\);\s*$');
+  var count = 0;
+  for (final rawLine in source.split('\n')) {
+    final line = rawLine.trim();
+    if (line.isEmpty || line.startsWith('//')) continue;
+    if (unawaitedInit.hasMatch(line) || bareInit.hasMatch(line)) count++;
+  }
+  return count;
+}
+
 void main() {
   group('Architectural constraints', () {
     final projectRoot = Directory.current.path.replaceAll(r'\', '/');
@@ -639,6 +661,47 @@ void main() {
         );
         expect(counts.studentIds, 2);
         expect(counts.paths, 1);
+      });
+    });
+
+    group('Discarded init futures in provider files (#1156)', () {
+      // A provider that fires a box-backed service's init and drops the
+      // future leaves an init failure observable only in logs. Await it at
+      // an async boundary instead (llmCoreServicesReadyProvider is the
+      // #1156 pattern). These pre-existing sites are kept safe by the
+      // services' InitGate (#2282): pre-init use is safe and failures are
+      // recorded. Lower the counts when a file is cleaned up; never raise
+      // them.
+      const baseline = <String, int>{
+        'lib/core/providers/llm_providers.dart': 3,
+        'lib/core/providers/idle_executor_providers.dart': 1,
+        'lib/features/ingestion/providers/ingestion_providers.dart': 1,
+      };
+
+      test('no new discarded init futures in provider files', () {
+        final offenders = <String>[];
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final relative = entity.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          if (!relative.contains('/providers/')) continue;
+          final count = countDiscardedInitFutures(entity.readAsStringSync());
+          final allowed = baseline[relative] ?? 0;
+          if (count > allowed) offenders.add('$relative: $count > $allowed');
+        }
+        expect(offenders, isEmpty,
+            reason:
+                'Await init at a startup boundary instead of discarding the future');
+      });
+
+      test('seeded discarded-init fixture is detected', () {
+        expect(countDiscardedInitFutures('unawaited(manager.init());\n'), 1);
+        expect(countDiscardedInitFutures('  service.init();\n'), 1);
+        expect(countDiscardedInitFutures('await service.init();\n'), 0);
+        expect(countDiscardedInitFutures('final f = service.init();\n'), 0);
+        expect(countDiscardedInitFutures('return service.init();\n'), 0);
+        expect(countDiscardedInitFutures('// unawaited(old.init());\n'), 0);
       });
     });
   });
