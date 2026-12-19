@@ -3137,6 +3137,52 @@ void main() {
   });
 
   group('IdleExecutor prep attribution (issue #575)', () {
+    test('nested prep totals do not duplicate metered calls', () async {
+      final manager = LlmTaskManager();
+      final meter = LlmUsageMeter();
+      final executor = IdleExecutor(llmTaskManager: manager, usageMeter: meter);
+      addTearDown(executor.dispose);
+
+      await executor.enqueuePrepTool(
+        'nested ingestion',
+        () async {
+          for (final feature in ['inner_prep', 'llm_call']) {
+            final id = manager.createTask(feature: feature, modelId: 'test');
+            manager.startTask(id);
+            manager.completeTaskWithTokenSplit(
+              id,
+              tokensUsed: 100,
+              inputTokens: 70,
+              outputTokens: 30,
+              estimatedCost: 0.01,
+            );
+            if (feature == 'inner_prep') {
+              manager.markAggregatedParent(id);
+            } else {
+              meter.recordUsage(
+                id: id,
+                feature: feature,
+                modelId: 'test',
+                inputTokens: 70,
+                outputTokens: 30,
+                taskType: 'classification',
+              );
+            }
+          }
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      expect(meter.getTotalTokensPerTaskType()['pdf_ingestion'], 100);
+      expect(meter.getRecords(), hasLength(1));
+      final outer = manager.tasks.singleWhere((t) => t.modelId == 'background');
+      expect(outer.tokensUsed, 100);
+      expect(outer.estimatedCost, 0.01);
+    });
+
     test('concurrent foreground LLM work is not charged to the prep task',
         () async {
       final manager = LlmTaskManager();

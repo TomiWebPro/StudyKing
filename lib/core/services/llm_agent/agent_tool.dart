@@ -269,6 +269,8 @@ abstract class PrepTool extends AgentTool {
     var cost = 0.0;
     for (final task in taskManager.tasks) {
       if (task.id == taskId || preRunIds.contains(task.id)) continue;
+      // Nested prep parents summarize calls already counted here.
+      if (task.isAggregatedParent) continue;
       // Only this run's own children when the executor stamped an
       // attribution id; direct invocations have no session and keep the
       // window-based sum (documented tradeoff in #405).
