@@ -2,6 +2,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -17,6 +18,13 @@ import '../data/repositories/question_lookup.dart';
 
 class StudyProgressTracker {
   static final Logger _logger = const Logger('StudyProgressTracker');
+
+  // The combined study-time projection is window-based; the lifetime figure
+  // uses the full representable range so it is simply the de-duplicated
+  // history total.
+  static final DateTime _lifetimeStart = DateTime.utc(1970);
+  static final DateTime _lifetimeEnd = DateTime.utc(2100);
+
   final AttemptRepository _attemptRepo;
   final MasteryGraphService _masteryService;
   final SessionRepository? _sessionRepo;
@@ -82,8 +90,6 @@ class StudyProgressTracker {
       final weeklyAccuracy = weeklyAttempts > 0
           ? (weeklyCorrect / weeklyAttempts * 100).round()
           : 0;
-      final weeklyAttemptTimeMs = weeklyAttemptModels.fold<int>(
-          0, (sum, a) => sum + a.timeSpentMs);
 
       final today = now.dateOnly;
       final dailyAttempts = attempts.where((a) {
@@ -91,16 +97,15 @@ class StudyProgressTracker {
         return date == today;
       }).length;
 
-      var sessionTimeMs = 0;
-      var weeklySessionTimeMs = 0;
       var sessionCount = 0;
       var tutorSessionCount = 0;
       var focusSessionCount = 0;
+      var sessions = <Session>[];
 
       if (_sessionRepo != null) {
         final sessionsResult = await _sessionRepo.getByStudent(studentId);
         if (sessionsResult.isSuccess) {
-          final sessions = sessionsResult.data!;
+          sessions = sessionsResult.data!;
           sessionCount = sessions.length;
           for (final s in sessions) {
             if (s.type == SessionType.tutoring) {
@@ -108,14 +113,29 @@ class StudyProgressTracker {
             } else if (s.type == SessionType.focus) {
               focusSessionCount++;
             }
-            sessionTimeMs += s.actualDurationMs;
-            if (inWeek(s.startTime)) weeklySessionTimeMs += s.actualDurationMs;
           }
         }
       }
 
-      final totalStudyTimeMs = totalTimeMs + sessionTimeMs;
-      final weeklyStudyTimeMs = weeklyAttemptTimeMs + weeklySessionTimeMs;
+      // One projection for session and attempt time: session credit comes
+      // from the canonical window rule and attempt time is only added
+      // outside the sessions that already measured it (#530). The previous
+      // arithmetic added raw session duration on top of every attempt, so
+      // practice/exam/tutor/lesson sessions were counted twice.
+      final totalStudyTimeMs = combinedStudyMs(
+        sessions: sessions,
+        attempts: attempts,
+        windowStart: _lifetimeStart,
+        windowEnd: _lifetimeEnd,
+        now: now,
+      );
+      final weeklyStudyTimeMs = combinedStudyMs(
+        sessions: sessions,
+        attempts: attempts,
+        windowStart: weekStart,
+        windowEnd: weekEnd,
+        now: now,
+      );
 
       return Result.success({
         'totalAttempts': totalAttempts,
@@ -263,13 +283,18 @@ class StudyProgressTracker {
 
       // [now] is injectable so tests can pin the trend to fixed
       // dates (including DST-zone dates); production callers omit
-      // it and get the wall clock.
-      final effectiveNow = now ?? DateTime.now();
+      // it and get the injected Clock (SystemClock in production).
+      final effectiveNow = now ?? _clock.now();
+      // Every bucket is one calendar week anchored on the canonical
+      // Monday start (startOfWeek), not a rolling 7×24h span: a rolling
+      // window straddled two calendar weeks (so a week's attempts could
+      // be split across buckets) and its `weekStart` was "now minus 6
+      // days", which only happened to be a Monday when now was a Sunday.
+      final currentWeekStart = startOfWeek(effectiveNow);
 
       bool hasPriorData = false;
       for (final a in allAttempts) {
-        if (a.timestamp
-            .isBefore(effectiveNow.subtract(const Duration(days: 7)))) {
+        if (a.timestamp.isBefore(currentWeekStart)) {
           hasPriorData = true;
           break;
         }
@@ -282,17 +307,19 @@ class StudyProgressTracker {
       final weekAccuracies = <double>[];
 
       for (var i = 0; i < weeks; i++) {
-        final weekStart = effectiveNow.subtract(Duration(days: i * 7 + 6));
-        final windowStart = effectiveNow.subtract(Duration(days: (i + 1) * 7));
-        final windowEnd = effectiveNow.subtract(Duration(days: i * 7));
+        // One Monday-to-Monday calendar week per entry, walking back
+        // from the week containing [effectiveNow].
+        final weekStart = addCalendarDays(currentWeekStart, -7 * i);
+        final windowEnd = addCalendarDays(weekStart, 7);
 
-        // Half-open (windowStart, windowEnd] windows keep consecutive
+        // Half-open [weekStart, windowEnd) windows keep consecutive
         // weeks disjoint: an attempt on a boundary day lands in exactly
         // one bucket, and future-dated attempts (clock skew) are never
         // counted in the current week.
         final weekAttempts = allAttempts.where((a) {
-          return a.timestamp.isAfter(windowStart) &&
-                 !a.timestamp.isAfter(windowEnd);
+          return !a.timestamp.isBefore(weekStart) &&
+                 a.timestamp.isBefore(windowEnd) &&
+                 !a.timestamp.isAfter(effectiveNow);
         }).toList();
 
         final correct = weekAttempts.where((a) => a.isCorrect).length;

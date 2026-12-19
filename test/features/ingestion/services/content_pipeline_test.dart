@@ -509,6 +509,26 @@ class FailingLinkSubjectRepository extends SubjectRepository {
       Result.failure('simulated subject link failure');
 }
 
+/// SubjectRepository that records linked topic ids in memory, so syllabus
+/// extraction tests can assert links without Hive adapters.
+class RecordingSubjectRepository extends SubjectRepository {
+  RecordingSubjectRepository() : super();
+
+  final List<String> linkedTopicIds = [];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> addTopicToSubject(
+    String subjectId,
+    String topicId,
+  ) async {
+    linkedTopicIds.add(topicId);
+    return Result.success(null);
+  }
+}
+
 /// SubjectRepository that records topic links and succeeds.
 class RecordingLinkSubjectRepository extends SubjectRepository {
   RecordingLinkSubjectRepository() : super();
@@ -3075,8 +3095,8 @@ void main() {
       );
 
       expect(result.isSuccess, isTrue);
-      // The fake LLM response is not valid JSON, so the fallback split
-      // yields one topic name whose creation fails; no id may be
+      // The fake LLM response is not valid JSON, so topic extraction fails
+      // honestly (#2234) instead of guessing names; no topic id may be
       // returned for it.
       expect(result.data!.topicId, isEmpty);
     });
@@ -3143,6 +3163,117 @@ void main() {
       expect(subjectAfterSecond.data, isNotNull);
       expect(subjectAfterSecond.data!.topicIds, hasLength(2));
       expect(second.data!.topicId, first.data!.topicId);
+    });
+  });
+
+  group('ContentPipeline syllabus topic extraction (#2234)', () {
+    Future<Result<Source>> runSyllabusPipeline(
+      String llmReply, {
+      required StoringTopicRepository topicRepo,
+    }) {
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(llmReply),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: topicRepo,
+        questionRepository: FakeQuestionRepository(),
+        subjectRepository: RecordingSubjectRepository(),
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'syllabus text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      return pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+    }
+
+    void expectSurfacedExtractionFailure(Result<Source> result) {
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isEmpty);
+      // The extraction-meta marker is the logic contract; the student-visible
+      // message is localized (en here), never a hardcoded literal.
+      expect(
+        result.data!.extractionMeta,
+        contains('syllabusTopicExtractionFailed'),
+      );
+      expect(
+        result.data!.errorMessage,
+        contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorSyllabusTopicExtractionFailed),
+      );
+    }
+
+    test('a prose reply creates no topics and records a stage problem',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final result = await runSyllabusPipeline(
+        'Here are the topics:\n1. Algebra\n- Geometry',
+        topicRepo: topicRepo,
+      );
+
+      expect(topicRepo.stored, isEmpty);
+      expectSurfacedExtractionFailure(result);
+    });
+
+    test('markdown bullets create no topics and record a stage problem',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final result = await runSyllabusPipeline(
+        '- Algebra\n- Geometry',
+        topicRepo: topicRepo,
+      );
+
+      expect(topicRepo.stored, isEmpty);
+      expectSurfacedExtractionFailure(result);
+    });
+
+    test('a bracketed reply with a trailing comma creates no topics',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final result = await runSyllabusPipeline(
+        '["Algebra", "Geometry",]',
+        topicRepo: topicRepo,
+      );
+
+      expect(topicRepo.stored, isEmpty);
+      expectSurfacedExtractionFailure(result);
+    });
+
+    test('an empty JSON array is a clean no-topics result', () async {
+      final topicRepo = StoringTopicRepository();
+      final result = await runSyllabusPipeline('[]', topicRepo: topicRepo);
+
+      expect(result.isSuccess, isTrue);
+      expect(topicRepo.stored, isEmpty);
+      expect(result.data!.topicId, isEmpty);
+      expect(
+        result.data!.errorMessage,
+        isNot(contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorSyllabusTopicExtractionFailed)),
+      );
+      expect(
+        result.data!.extractionMeta,
+        isNot(contains('syllabusTopicExtractionFailed')),
+      );
     });
   });
 

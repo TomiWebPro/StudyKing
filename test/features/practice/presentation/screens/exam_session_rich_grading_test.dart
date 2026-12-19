@@ -125,9 +125,9 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
     score: 0.0,
     feedback: 'Does not match',
   );
-
   /// When set, the evaluator fails instead of returning [nextResult].
   Result<EvaluationResult>? nextFailure;
+  bool failGraph = false;
   int graphCalls = 0;
   int audioCalls = 0;
   String? lastAudio;
@@ -138,7 +138,9 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
     Markscheme? markscheme,
   ) async {
     graphCalls++;
-    return nextFailure ?? Result.success(nextResult);
+    if (nextFailure != null) return nextFailure!;
+    if (failGraph) return Result.failure('evaluator unavailable');
+    return Result.success(nextResult);
   }
 
   @override
@@ -184,7 +186,11 @@ class _CapturingMasteryRecorder extends MasteryRecorder {
   }
 }
 
-Question _richQuestion(String id, QuestionType type) {
+Question _richQuestion(
+  String id,
+  QuestionType type, {
+  bool withMarkscheme = true,
+}) {
   final now = DateTime(2024, 1, 1);
   return Question(
     id: id,
@@ -192,7 +198,8 @@ Question _richQuestion(String id, QuestionType type) {
     type: type,
     subjectId: 'sub1',
     topicId: 't1',
-    markscheme: Markscheme(questionId: id, correctAnswer: 'expected'),
+    markscheme:
+        withMarkscheme ? Markscheme(questionId: id, correctAnswer: 'expected') : null,
     options: [],
     createdAt: now,
     updatedAt: now,
@@ -358,7 +365,10 @@ void main() {
       // answer must not be written as a graded incorrect attempt.
       expect(evaluator.graphCalls, 1);
       expect(recorder.callCount, 0);
-      expect(find.byType(PracticeFeedbackWidget), findsOneWidget);
+      final feedback = tester.widget<PracticeFeedbackWidget>(
+        find.byType(PracticeFeedbackWidget),
+      );
+      expect(feedback.isCorrect, isFalse);
 
       // Moving on finishes the exam: the row is kept for the answered
       // question but flagged so it is never offered as a mistake.
@@ -392,7 +402,39 @@ void main() {
 
       expect(evaluator.graphCalls, 1);
       expect(recorder.callCount, 0);
-      expect(find.byType(PracticeFeedbackWidget), findsOneWidget);
+      final failureFeedback = tester.widget<PracticeFeedbackWidget>(
+        find.byType(PracticeFeedbackWidget),
+      );
+      expect(failureFeedback.isCorrect, isFalse);
+    });
+
+    testWidgets('a rich answer without a markscheme fails closed',
+        (tester) async {
+      final evaluator = _FakeEvaluator();
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildApp(
+        question: _richQuestion(
+          'q-graph',
+          QuestionType.graphDrawing,
+          withMarkscheme: false,
+        ),
+        evaluator: evaluator,
+        recorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+
+      tester
+          .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
+          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+      await tester.pump();
+      await _submit(tester);
+
+      // Nothing to grade against: no evaluator call, never auto-correct and
+      // no attempt recorded without an answer key.
+      expect(evaluator.graphCalls, 0);
+      expect(recorder.callCount, 0);
+      expect(recorder.lastIsCorrect, isNull);
     });
 
     testWidgets('audio is judged by the evaluator, not by its file path',
