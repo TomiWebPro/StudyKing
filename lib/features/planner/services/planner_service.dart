@@ -166,6 +166,24 @@ class PlannerService {
     }
   }
 
+  /// Refuses plan generation above the student's configured daily cap (#3547).
+  ///
+  /// Generation is the one mutation that used to write `targetMinutesPerDay`
+  /// unchecked, so a plan could be created above the cap and then refuse
+  /// every later re-save, pace change or booking. Returns the refusal message,
+  /// or null when generation may proceed. Same cap source and fail-open
+  /// policy as [_resolveDailyCapMinutes].
+  String? _dailyCapRefusal(int requestedMinutesPerDay, String operation) {
+    final capMinutes = _resolveDailyCapMinutes();
+    if (capMinutes <= 0 || requestedMinutesPerDay <= capMinutes) return null;
+    _logger.w(
+      '$operation blocked by daily cap: requested '
+      '${requestedMinutesPerDay}min/day exceeds cap ${capMinutes}min/day',
+    );
+    return 'Creating a plan at $requestedMinutesPerDay minutes per day would '
+        'exceed the daily study cap of $capMinutes minutes';
+  }
+
   /// Minutes already planned for [day] by not-yet-completed sessions
   /// starting that calendar day (booked lessons). Completed/ended sessions
   /// are excluded: their actual minutes count separately and must not be
@@ -416,6 +434,8 @@ class PlannerService {
     String? name,
   }) async {
     try {
+      final capRefusal = _dailyCapRefusal(hoursValue * 60, 'generatePlan');
+      if (capRefusal != null) return Result.failure(capRefusal);
       await planRepo.init();
       await roadmapRepo.init();
 
@@ -448,6 +468,9 @@ class PlannerService {
     String? existingPlanId,
   }) async {
     try {
+      final capRefusal =
+          _dailyCapRefusal(hoursValue * 60, 'generatePlanFromSyllabus');
+      if (capRefusal != null) return Result.failure(capRefusal);
       await planRepo.init();
       await roadmapRepo.init();
 
