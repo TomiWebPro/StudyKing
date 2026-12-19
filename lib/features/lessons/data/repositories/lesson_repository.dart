@@ -16,8 +16,8 @@ class LessonRepository extends Repository<Lesson> {
 
   Future<Result<void>> create(Lesson lesson) async {
     try {
-      await save(lesson.id, lesson);
-      return Result.success(null);
+      final saved = await save(lesson.id, lesson);
+      return saved;
     } catch (e) {
       _logger.w('Error creating lesson', e);
       return Result.failure(e.toString());
@@ -34,7 +34,7 @@ class LessonRepository extends Repository<Lesson> {
     ValidationStatus status,
   ) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Lesson_box_not_open');
       }
       final lesson = box.get(lessonId);
@@ -81,13 +81,16 @@ class LessonRepository extends Repository<Lesson> {
   Future<Result<void>> addBlock(LessonBlock block) async {
     try {
       final lessonResult = await get(block.lessonId);
+      if (lessonResult.isFailure) {
+        return Result.failure(lessonResult.error);
+      }
       final lesson = lessonResult.data;
       if (lesson == null) {
         return Result.failure('Lesson_not_found: ${block.lessonId}');
       }
       final updated = lesson.copyWith(blocks: [...lesson.blocks, block]);
-      await save(lesson.id, updated);
-      return Result.success(null);
+      final saved = await save(lesson.id, updated);
+      return saved;
     } catch (e) {
       _logger.w('Error adding block to lesson', e);
       return Result.failure(e.toString());
@@ -97,6 +100,9 @@ class LessonRepository extends Repository<Lesson> {
   Future<Result<List<LessonBlock>>> getBlocksForLesson(String lessonId) async {
     try {
       final lessonResult = await get(lessonId);
+      if (lessonResult.isFailure) {
+        return Result.failure(lessonResult.error);
+      }
       final lesson = lessonResult.data;
       if (lesson == null) {
         return Result.success([]);
@@ -111,6 +117,9 @@ class LessonRepository extends Repository<Lesson> {
   Future<Result<List<LessonBlock>>> getBlocksBySubject(String subjectId) async {
     try {
       final lessonsResult = await getAll();
+      if (lessonsResult.isFailure) {
+        return Result.failure(lessonsResult.error);
+      }
       final lessons = lessonsResult.data ?? [];
       final blocks = lessons
           .expand((l) => l.blocks)

@@ -3,8 +3,10 @@ name: Coverage
 on:
   push:
     branches: [master]
+  # No base-branch filter: Codecov must run on every PR, whatever branch it
+  # targets. The default pull_request types (opened, synchronize, reopened)
+  # cover new PRs and every subsequent push to the PR branch.
   pull_request:
-    branches: [master]
 
 jobs:
   test:
@@ -19,16 +21,86 @@ jobs:
           channel: stable
           flutter-version: 3.50.3
 
+      - name: Precache artifacts
+        run: flutter precache
+
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Install JUnit report converter
+        run: dart pub global activate junitreport
+
+      # --file-reporter keeps the usual console output and additionally
+      # writes every result as JSON (also when tests fail), which the next
+      # step converts to the JUnit XML Codecov Test Analytics expects.
+      # Flutter itself has no JUnit reporter.
       - name: Run tests with coverage
-        run: flutter test --coverage
+        run: flutter test --coverage --file-reporter json:test-results.json
+
+      # --base strips the checkout path so test classnames are stable
+      # across runners/runs (needed for flake detection on Codecov).
+      - name: Convert test results to JUnit XML
+        if: ${{ !cancelled() && hashFiles('test-results.json') != '' }}
+        run: dart pub global run junitreport:tojunit --base "$PWD/" --input test-results.json --output junit.xml
+
+      # Uploads use !cancelled() instead of the default success(): Codecov
+      # must receive coverage + test results even when tests fail (that was
+      # why it never ran on most PRs). The job still fails on the test step
+      # above, so PR gating is unchanged.
+      # NOTE: codecov/test-results-action is deprecated by Codecov in favour
+      # of codecov-action with report_type: test_results.
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() && hashFiles('junit.xml') != '' }}
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./junit.xml
+          report_type: test_results
+          fail_ci_if_error: false
+          verbose: true
 
       - name: Upload coverage reports to Codecov
+        if: ${{ !cancelled() && hashFiles('coverage/lcov.info') != '' }}
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/lcov.info
           fail_ci_if_error: true
           verbose: true
+
+  # Analyzer + convention gate (#908). The blocking part is the #2688
+  # future-lint baseline. The other two steps are report-only until their
+  # known failures are fixed: dated ratchet tracked in #908, flip them to
+  # blocking (delete continue-on-error) by 2027-06-30.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # Report-only: master still has pre-existing analyzer findings (#470
+      # and the focus-timer test duplicate definition). Ratchet deadline
+      # 2027-06-30, tracked in #908.
+      - name: Analyze (report-only ratchet, #908)
+        continue-on-error: true
+        run: flutter analyze
+
+      # Blocking: fails on any new discarded/unawaited Future and when the
+      # dated baseline in scripts/lint_baseline.txt grows or goes stale.
+      - name: Future-lint baseline gate (#2688)
+        run: bash scripts/check_lint_baseline.sh
+
+      # Report-only: check 3 still reports ~90 Hive.init() files (#2847).
+      # Ratchet deadline 2027-06-30, tracked in #908.
+      - name: Test convention checks (report-only ratchet, #908)
+        continue-on-error: true
+        run: bash scripts/check_test_conventions.sh

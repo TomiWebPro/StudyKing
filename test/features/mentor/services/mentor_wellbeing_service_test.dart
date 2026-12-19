@@ -8,6 +8,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
@@ -17,41 +18,70 @@ class _FakeSessionRepo extends SessionRepository {
   List<Session> _todaySessions = [];
   int _todayDurationMs = 0;
   int? _consecutiveDays;
+  bool _failConsecutiveDays = false;
 
   void setAllSessions(List<Session> sessions) => _allSessions = sessions;
   void setTodaySessions(List<Session> sessions) => _todaySessions = sessions;
   void setTodayDurationMs(int ms) => _todayDurationMs = ms;
   void setConsecutiveDays(int days) => _consecutiveDays = days;
+  void setFailConsecutiveDays(bool fail) => _failConsecutiveDays = fail;
 
   @override
   Future<Result<List<Session>>> getAll() async => Result.success(_allSessions);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success(_todaySessions);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success(_todaySessions);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(_todayDurationMs);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(_todayDurationMs);
 
   @override
   Future<Result<int>> getConsecutiveStudyDays() async {
+    if (_failConsecutiveDays) {
+      return Result.failure('simulated streak read failure');
+    }
     if (_consecutiveDays != null) return Result.success(_consecutiveDays!);
     return super.getConsecutiveStudyDays();
   }
 }
 
+/// Session repo stub that answers per calendar date, used to verify the
+/// late-night check sees last night's sessions on the morning after.
+class _DateAwareSessionRepo extends _FakeSessionRepo {
+  List<Session> yesterdaySessions = [];
+
+  @override
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(date.year, date.month, date.day);
+    if (day == today) return Result.success(_todaySessions);
+    if (day == today.subtract(const Duration(days: 1))) {
+      return Result.success(yesterdaySessions);
+    }
+    return Result.success([]);
+  }
+}
+
+/// Faithful stand-in for the real repository's write path: records are
+/// keyed by id (Hive `put` semantics, so a deterministic per-day id is a
+/// duplicate rather than a second record), `getTodayCount` reflects what
+/// was actually created today on top of any seeded baseline, and `create`
+/// enforces the same per-day cap as the real repository (#1865/#1866).
 class _FakeNudgeRepo extends EngagementNudgeRepository {
-  final List<EngagementNudgeModel> _nudges = [];
-  int _todayCount = 0;
+  final Map<String, EngagementNudgeModel> _nudgesById = {};
+  int _todayCountBaseline = 0;
   bool _throwOnCreate = false;
   bool _throwOnGetTodayCount = false;
   bool _failOnCreate = false;
 
-  void setTodayCount(int count) => _todayCount = count;
+  void setTodayCount(int count) => _todayCountBaseline = count;
   void setThrowOnCreate() => _throwOnCreate = true;
   void setThrowOnGetTodayCount() => _throwOnGetTodayCount = true;
   void setFailOnCreate() => _failOnCreate = true;
 
-  List<EngagementNudgeModel> get createdNudges => List.unmodifiable(_nudges);
+  List<EngagementNudgeModel> get createdNudges =>
+      List.unmodifiable(_nudgesById.values.toList());
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -59,14 +89,24 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
   @override
   Future<Result<int>> getTodayCount(String studentId) async {
     if (_throwOnGetTodayCount) return Result.failure('Simulated error');
-    return Result.success(_todayCount);
+    final today = DateTime.now();
+    final createdToday =
+        _nudgesById.values.where((n) => n.sentAt.isSameDay(today)).length;
+    return Result.success(_todayCountBaseline + createdToday);
   }
 
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async {
     if (_throwOnCreate) throw Exception('Simulated error');
     if (_failOnCreate) return Result.failure('Simulated write failure');
-    _nudges.add(nudge);
+    if (_nudgesById.containsKey(nudge.id)) {
+      return Result.failure('Duplicate nudge ${nudge.id}');
+    }
+    final todayCount = (await getTodayCount(nudge.studentId)).data ?? 0;
+    if (todayCount >= EngagementNudgeRepository.maxPerStudentPerDay) {
+      return Result.failure('Daily nudge cap reached');
+    }
+    _nudgesById[nudge.id] = nudge;
     return Result.success(null);
   }
 }
@@ -98,6 +138,18 @@ MentorWellbeingService _createService({
     studentId: studentId,
   );
 }
+
+/// A late-night session that actually happened (completed, with a recorded
+/// duration) — the only kind the late-night check may count (#880).
+Session completedLateSession(String id, DateTime startTime) => Session(
+      id: id,
+      studentId: 'test-student',
+      startTime: startTime,
+      endTime: startTime.add(const Duration(hours: 1)),
+      actualDurationMs: 3600000,
+      completed: true,
+      status: SessionStatus.completed,
+    );
 
 void main() {
   setUpAll(() async {
@@ -137,10 +189,9 @@ void main() {
 
       test('creates wellbeing nudge for late-night sessions', () async {
         final now = DateTime.now();
-        final lateNightSession = Session(
-          id: 'late-1',
-          studentId: 'test-student',
-          startTime: DateTime(now.year, now.month, now.day, 23, 0),
+        final lateNightSession = completedLateSession(
+          'late-1',
+          DateTime(now.year, now.month, now.day, 23, 0),
         );
         final sessionRepo = _FakeSessionRepo();
         sessionRepo.setTodaySessions([lateNightSession]);
@@ -155,6 +206,122 @@ void main() {
         expect(result.data, isNotEmpty);
         expect(nudgeRepo.createdNudges, isNotEmpty);
         expect(nudgeRepo.createdNudges.first.message, contains('late-night'));
+      });
+
+      test('creates late-night nudge for yesterday sessions on the morning after',
+          () async {
+        // A 23:00 session belongs to yesterday's calendar date, so the
+        // 09:00 automatic check would miss it if only today's sessions
+        // were evaluated.
+        final yesterday = DateTime.now().subtract(const Duration(days: 1));
+        final lateNightSession = completedLateSession(
+          'late-yesterday',
+          DateTime(
+            yesterday.year,
+            yesterday.month,
+            yesterday.day,
+            23,
+            0,
+          ),
+        );
+        final sessionRepo = _DateAwareSessionRepo();
+        sessionRepo.setTodaySessions([]);
+        sessionRepo.yesterdaySessions = [lateNightSession];
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(result.data, isNotEmpty);
+        expect(nudgeRepo.createdNudges, hasLength(1));
+        expect(
+          nudgeRepo.createdNudges.first.message,
+          contains('1 late-night study session'),
+        );
+      });
+
+      test('does not double-count a session visible on both dates', () async {
+        // A date-agnostic repository returns the same late session for
+        // both the today and yesterday queries; it must still count once.
+        final now = DateTime.now();
+        final lateNightSession = completedLateSession(
+          'late-1',
+          DateTime(now.year, now.month, now.day, 23, 0),
+        );
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setTodaySessions([lateNightSession]);
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(result.data, isNotEmpty);
+        expect(nudgeRepo.createdNudges, hasLength(1));
+        expect(
+          nudgeRepo.createdNudges.first.message,
+          contains('1 late-night study session'),
+        );
+      });
+
+      test('does not warn for a planned lesson booked later tonight', () async {
+        // Regression (#880): a lesson merely booked for 23:00 (planned, no
+        // recorded duration, no endTime) has not happened yet — the morning
+        // check must not warn about "late-night study sessions" for it.
+        final now = DateTime.now();
+        final plannedSession = Session(
+          id: 'planned-late',
+          studentId: 'test-student',
+          startTime: DateTime(now.year, now.month, now.day, 23, 0),
+          status: SessionStatus.planned,
+        );
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setTodaySessions([plannedSession]);
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(
+          result.data!.where((m) => m.contains('late-night')),
+          isEmpty,
+        );
+        expect(nudgeRepo.createdNudges, isEmpty);
+      });
+
+      test('does not warn for a cancelled late-night session', () async {
+        // Regression (#880): a cancelled session never happened as booked,
+        // so it must not count toward the late-night warning either.
+        final now = DateTime.now();
+        final cancelledSession = Session(
+          id: 'cancelled-late',
+          studentId: 'test-student',
+          startTime: DateTime(now.year, now.month, now.day, 23, 0),
+          status: SessionStatus.cancelled,
+        );
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setTodaySessions([cancelledSession]);
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(
+          result.data!.where((m) => m.contains('late-night')),
+          isEmpty,
+        );
+        expect(nudgeRepo.createdNudges, isEmpty);
       });
 
       test('creates revision nudge when 3+ at-risk questions', () async {
@@ -297,10 +464,9 @@ void main() {
           final now = DateTime.now();
           final sessionRepo = _FakeSessionRepo();
           sessionRepo.setTodaySessions([
-            Session(
-              id: 'late-1',
-              studentId: 'test-student',
-              startTime: DateTime(now.year, now.month, now.day, 23, 0),
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
             ),
           ]);
 
@@ -328,10 +494,9 @@ void main() {
           final now = DateTime.now();
           final sessionRepo = _FakeSessionRepo();
           sessionRepo.setTodaySessions([
-            Session(
-              id: 'late-1',
-              studentId: 'test-student',
-              startTime: DateTime(now.year, now.month, now.day, 23, 0),
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
             ),
           ]);
 
@@ -414,6 +579,40 @@ void main() {
           await box.clear();
           await box.close();
         });
+
+        test('creates no nudges when the count read fails (fail closed, #1347)',
+            () async {
+          // A failed count read used to be treated as zero, lifting the
+          // daily cap: a storage error could create up to four nudges.
+          Hive.init(Directory.systemTemp.path);
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.delete('dailyCapMinutes');
+
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          nudgeRepo.setThrowOnGetTodayCount();
+
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges();
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isEmpty);
+          expect(nudgeRepo.createdNudges, isEmpty);
+
+          await box.clear();
+          await box.close();
+        });
       });
 
       group('streak messages', () {
@@ -424,6 +623,7 @@ void main() {
             id: 's$i', studentId: 'test-student',
             startTime: now.subtract(Duration(days: i)),
             completed: true,
+            actualDurationMs: 1800000,
           )));
 
           final service = _createService(sessionRepository: sessionRepo);
@@ -454,9 +654,9 @@ void main() {
           expect(persisted.studentId, equals('test-student'));
         });
 
-        test('persists streak nudge for longer streak (e.g. 10 days)', () async {
+        test('persists streak nudge at the 14-day milestone', () async {
           final sessionRepo = _FakeSessionRepo();
-          sessionRepo.setConsecutiveDays(10);
+          sessionRepo.setConsecutiveDays(14);
 
           final nudgeRepo = _FakeNudgeRepo();
           final service = _createService(
@@ -467,6 +667,27 @@ void main() {
           await service.checkWellbeingAndGenerateNudges();
           expect(nudgeRepo.createdNudges, isNotEmpty);
           expect(nudgeRepo.createdNudges.any((n) => n.nudgeType == NudgeType.planAdjustment.name), isTrue);
+          expect(nudgeRepo.createdNudges.first.dayCount, equals(14));
+        });
+
+        test('does not persist a streak nudge on a non-milestone day (#1865)', () async {
+          // Days 8/10 are past the 7-day milestone but not a new one:
+          // celebrating every day >= 7 re-fired the same nudge daily.
+          for (final days in [8, 10, 13]) {
+            final sessionRepo = _FakeSessionRepo();
+            sessionRepo.setConsecutiveDays(days);
+
+            final nudgeRepo = _FakeNudgeRepo();
+            final service = _createService(
+              sessionRepository: sessionRepo,
+              nudgeRepo: nudgeRepo,
+            );
+
+            final result = await service.checkWellbeingAndGenerateNudges();
+            expect(result.data!.any((m) => m.contains('study streak')), isFalse,
+                reason: 'day $days is not a streak milestone');
+            expect(nudgeRepo.createdNudges, isEmpty);
+          }
         });
 
         test('does not persist streak nudge for fewer than 7 days', () async {
@@ -482,15 +703,151 @@ void main() {
           await service.checkWellbeingAndGenerateNudges();
           expect(nudgeRepo.createdNudges.where((n) => n.message.contains('study streak')), isEmpty);
         });
+
+        test('a failed streak read is unknown, not a 0-day streak '
+            '(architect-marker: failure-as-empty)', () async {
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setConsecutiveDays(7);
+          sessionRepo.setFailConsecutiveDays(true);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges();
+          expect(result.isSuccess, isTrue);
+          expect(
+            nudgeRepo.createdNudges.where((n) => n.message.contains('study streak')),
+            isEmpty,
+          );
+          // The inactivity fallback must not fire either: it is reserved
+          // for a known zero streak.
+          expect(
+            nudgeRepo.createdNudges.where((n) => n.dayCount != null),
+            isEmpty,
+          );
+        });
+      });
+
+      group('nudge idempotency and daily budget (#1865/#1866)', () {
+        test('calling the check twice in one day creates no duplicate nudge',
+            () async {
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          final first = await service.checkWellbeingAndGenerateNudges();
+          expect(first.data, isNotEmpty);
+          expect(nudgeRepo.createdNudges, hasLength(1));
+
+          final second = await service.checkWellbeingAndGenerateNudges();
+          expect(second.data, isEmpty,
+              reason: 'the same-day repeat check must not re-report the '
+                  'already-recorded nudge');
+          expect(nudgeRepo.createdNudges, hasLength(1));
+        });
+
+        test('remaining budget goes to the highest-severity candidate',
+            () async {
+          Hive.init(Directory.systemTemp.path);
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.put('dailyCapMinutes', 60);
+
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodayDurationMs(3600000 * 2);
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+          final mastery = _FakeMasteryGraphService();
+          mastery.setAtRiskQuestions(List.generate(
+            3,
+            (i) => QuestionMasteryState(
+              studentId: 'test-student',
+              questionId: 'q-$i',
+              lastAttempt: now,
+            ),
+          ));
+
+          final nudgeRepo = _FakeNudgeRepo();
+          // One budget slot left of five, three candidates competing:
+          // overwork (medium), late-night (low), revision (low).
+          nudgeRepo.setTodayCount(EngagementNudgeRepository.maxPerStudentPerDay - 1);
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+            masteryService: mastery,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges();
+
+          expect(nudgeRepo.createdNudges, hasLength(1));
+          expect(nudgeRepo.createdNudges.single.severity,
+              equals(NudgeSeverity.medium.name),
+              reason: 'the medium-severity overwork nudge must win the '
+                  'last budget slot over the low-severity ones');
+          expect(result.data, hasLength(1));
+
+          await box.clear();
+          await box.close();
+        });
+
+        test('a full day budget persists nothing even with candidates',
+            () async {
+          Hive.init(Directory.systemTemp.path);
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.delete('dailyCapMinutes');
+
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+          final nudgeRepo = _FakeNudgeRepo();
+          nudgeRepo.setTodayCount(EngagementNudgeRepository.maxPerStudentPerDay);
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          // A first run spends nothing (budget already full); a second
+          // run must not exceed the cap either.
+          await service.checkWellbeingAndGenerateNudges();
+          final second = await service.checkWellbeingAndGenerateNudges();
+
+          expect(second.data, isEmpty);
+          expect(nudgeRepo.createdNudges, isEmpty);
+
+          await box.clear();
+          await box.close();
+        });
       });
 
       group('create failure handling', () {
         test('excludes late-night nudge message when create fails', () async {
           final now = DateTime.now();
-          final lateNightSession = Session(
-            id: 'late-1',
-            studentId: 'test-student',
-            startTime: DateTime(now.year, now.month, now.day, 23, 0),
+          final lateNightSession = completedLateSession(
+            'late-1',
+            DateTime(now.year, now.month, now.day, 23, 0),
           );
           final sessionRepo = _FakeSessionRepo();
           sessionRepo.setTodaySessions([lateNightSession]);
@@ -550,10 +907,9 @@ void main() {
 
         test('still includes nudge message when create succeeds', () async {
           final now = DateTime.now();
-          final lateNightSession = Session(
-            id: 'late-1',
-            studentId: 'test-student',
-            startTime: DateTime(now.year, now.month, now.day, 23, 0),
+          final lateNightSession = completedLateSession(
+            'late-1',
+            DateTime(now.year, now.month, now.day, 23, 0),
           );
           final sessionRepo = _FakeSessionRepo();
           sessionRepo.setTodaySessions([lateNightSession]);
