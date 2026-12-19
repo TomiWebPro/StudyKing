@@ -575,6 +575,42 @@ void main() {
       expect(find.byIcon(Icons.check_box), findsOneWidget);
     });
 
+    testWidgets('selection-mode rows expose their selected state to semantics (#3463)', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(mockQuestions),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Select multiple'));
+      await tester.pumpAndSettle();
+
+      final row = find.text('What is Newton\'s first law?');
+      expect(
+        tester.getSemantics(row),
+        isSemantics(isButton: true, hasSelectedState: true, isSelected: false),
+      );
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(row),
+        isSemantics(isButton: true, hasSelectedState: true, isSelected: true),
+      );
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(row),
+        isSemantics(isButton: true, hasSelectedState: true, isSelected: false),
+      );
+
+      semantics.dispose();
+    });
+
     for (final editing in [true, false]) {
       testWidgets('switching subjects clears the topic when ${editing ? "editing" : "creating"}',
           (tester) async {
