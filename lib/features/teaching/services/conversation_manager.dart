@@ -481,11 +481,8 @@ class ConversationManager {
       if (phase == ConversationPhase.exercise) {
         evaluatedAsAnswer = true;
         if (!turn.answerGraded) {
-          if (!turn.answerGraded) {
-            final result = await _evaluateExerciseResponse(content);
-            await _persistEvaluationResult(result);
-            turn.answerGraded = true;
-          }
+          final result = await _evaluateExerciseResponse(content);
+          await _persistEvaluationResult(result);
           turn.answerGraded = true;
         }
       } else if (phase == ConversationPhase.feedback) {
@@ -785,7 +782,10 @@ class ConversationManager {
       rethrow;
     }
 
-    _unfinishedTurn = null;
+    // An image turn never creates a turn record (#2251), so it must not
+    // discard a failed text turn's retry marker: it is not that turn and
+    // does not complete it. The marker is replaced by the next text message
+    // and cleared by the next completed text stream.
 
     final stopped = _stopRequested;
     _cancelActiveTurn = null;

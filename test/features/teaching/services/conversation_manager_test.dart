@@ -1739,6 +1739,46 @@ void main() {
       });
 
       test(
+          'an image turn between a failed answer and its retry keeps the '
+          'retry markers (#2251)', () async {
+        final repo = FakeConversationRepo();
+        final m = persistedManager(repo);
+        await m.initialize();
+
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await m.sendMessage('give me an exercise').toList();
+        expect(m.phase, equals(ConversationPhase.exercise));
+
+        llmService.shouldThrowStream = true;
+        await expectLater(
+          m.sendMessage('correct').toList(),
+          throwsA(isA<Exception>()),
+        );
+        int studentRows() => repo.savedMessages
+            .where((msg) =>
+                msg.role == MessageRole.student && msg.content == 'correct')
+            .length;
+        expect(studentRows(), equals(1));
+        expect(m.exerciseCount, equals(1));
+
+        // A successful image turn is not the failed text turn and does not
+        // complete it: it must not discard the retry marker, or the retry
+        // below re-persists the message and re-grades the answer.
+        llmService.shouldThrowStream = false;
+        llmService.streamResponse = 'I can see your work!';
+        await m.processImage('fakeBase64Data').toList();
+
+        // Retry: only the reply is regenerated.
+        llmService.streamResponse = 'Great job!';
+        await m.sendMessage('correct').toList();
+
+        expect(studentRows(), equals(1));
+        expect(m.exerciseCount, equals(1));
+      });
+
+      test(
           'a completed turn clears the retry markers: sending the same '
           'message again is a new turn (#2251)', () async {
         final repo = FakeConversationRepo();
