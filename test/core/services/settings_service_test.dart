@@ -33,6 +33,14 @@ void main() {
       expect(SettingsService.getMentorCheckinFrequency(), 1);
     });
 
+    test('mentor check-in accessors degrade gracefully when Hive is not open',
+        () async {
+      expect(SettingsService.getMentorLastCheckin(), isNull);
+      expect(await SettingsService.setMentorLastCheckin(DateTime(2026, 6, 1)),
+          isFalse);
+      expect(await SettingsService.setMentorCheckinFrequency(7), isFalse);
+    });
+
     test('getScheduleDurationMinutes returns default when Hive is not open', () {
       final result = SettingsService.getScheduleDurationMinutes();
       expect(result, greaterThan(0));
@@ -285,6 +293,43 @@ void main() {
         final box = await Hive.openBox(HiveBoxNames.settings);
         await box.delete('dailyCapMinutes');
         expect(SettingsService.getDailyCapMinutes(), 0);
+        await box.deleteFromDisk();
+      });
+    });
+
+    group('mentor check-in persistence (#317)', () {
+      test('frequency setter round-trips through the settings box', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+
+        expect(await SettingsService.setMentorCheckinFrequency(7), isTrue);
+        expect(SettingsService.getMentorCheckinFrequency(), 7);
+
+        await box.deleteFromDisk();
+      });
+
+      test('last check-in setter round-trips an ISO timestamp', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        final at = DateTime(2026, 6, 1, 9, 30);
+
+        expect(await SettingsService.setMentorLastCheckin(at), isTrue);
+        expect(SettingsService.getMentorLastCheckin(), at);
+
+        await box.deleteFromDisk();
+      });
+
+      test('unparsable last check-in reads as null and logs', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put(SettingsService.mentorLastCheckinKey, 'not-a-date');
+
+        expect(SettingsService.getMentorLastCheckin(), isNull);
+        expect(
+          _capturedLogs
+              .any((l) => l.contains('[W]') && l.contains('mentor_last_checkin')),
+          isTrue,
+        );
+
         await box.deleteFromDisk();
       });
     });
