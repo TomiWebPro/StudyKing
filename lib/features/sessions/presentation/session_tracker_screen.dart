@@ -18,6 +18,7 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
@@ -493,6 +494,15 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     super.build(context);
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
+    final subjectDropdown = safeDropdown<String>(
+      items: _subjects.map(
+        (s) => DropdownMenuItem(
+          value: s.id,
+          child: Text(s.name, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+      current: _selectedSubjectId.isEmpty ? null : _selectedSubjectId,
+    );
 
     if (_isLoading) {
       return Scaffold(
@@ -592,17 +602,14 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: DropdownButtonFormField<String>(
-                          initialValue: _selectedSubjectId.isNotEmpty ? _selectedSubjectId : null,
+                          initialValue: subjectDropdown.value,
                           decoration: InputDecoration(
                             labelText: l10n.subject,
                             border: const OutlineInputBorder(),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                             isDense: true,
                           ),
-                          items: _subjects.map((s) => DropdownMenuItem(
-                            value: s.id,
-                            child: Text(s.name, overflow: TextOverflow.ellipsis),
-                          )).toList(),
+                          items: subjectDropdown.items,
                           onChanged: (v) {
                             if (v != null) {
                               setState(() => _selectedSubjectId = v);

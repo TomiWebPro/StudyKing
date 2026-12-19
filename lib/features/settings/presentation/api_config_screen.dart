@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -785,6 +786,37 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   Widget _buildProviderSection() {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final providerDropdown = safeDropdown<LlmProvider>(
+      items: LlmProvider.values.map((provider) {
+        final label = _providerLabel(provider);
+        return DropdownMenuItem(
+          value: provider,
+          child: Row(
+            children: [
+              Text(label),
+              if (provider == LlmProvider.openRouter) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    l10n.recommended,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onPrimaryContainer,
+                      fontSize: 9,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      }),
+      current: _selectedProvider,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -820,38 +852,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<LlmProvider>(
-          initialValue: _selectedProvider,
+          initialValue: providerDropdown.value,
           decoration: const InputDecoration(
             border: OutlineInputBorder(),
           ),
-          items: LlmProvider.values.map((provider) {
-            final label = _providerLabel(provider);
-            return DropdownMenuItem(
-              value: provider,
-              child: Row(
-                children: [
-                  Text(label),
-                  if (provider == LlmProvider.openRouter) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        l10n.recommended,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onPrimaryContainer,
-                          fontSize: 9,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            );
-          }).toList(),
+          items: providerDropdown.items,
           onChanged: (value) async {
             if (value == null || value == _selectedProvider) return;
 
@@ -968,6 +973,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       if (current.isNotEmpty) current,
       ..._availableModels.map((m) => m.id),
     }.toList();
+    final modelDropdown = safeDropdown<String>(
+      items: [
+        ...ids.map((id) => DropdownMenuItem(
+              value: id,
+              child: Text(id, overflow: TextOverflow.ellipsis),
+            )),
+        DropdownMenuItem(
+          value: '__custom__',
+          child: Text(l10n.customModelEllipsis),
+        ),
+      ],
+      current: current,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1004,22 +1022,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
-          initialValue: ids.contains(current) ? current : null,
+          initialValue: modelDropdown.value,
           isExpanded: true,
           decoration: const InputDecoration(
             border: OutlineInputBorder(),
           ),
           hint: Text(l10n.enterModelId),
-          items: [
-            ...ids.map((id) => DropdownMenuItem(
-                  value: id,
-                  child: Text(id, overflow: TextOverflow.ellipsis),
-                )),
-            DropdownMenuItem(
-              value: '__custom__',
-              child: Text(l10n.customModelEllipsis),
-            ),
-          ],
+          items: modelDropdown.items,
           onChanged: (value) {
             if (value == null) return;
             if (value == '__custom__') {
@@ -1047,6 +1056,16 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   Widget _buildBackupProviderSection() {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final backupProviderDropdown = safeDropdown<LlmProvider>(
+      items: LlmProvider.values.map((provider) {
+        final label = _providerLabel(provider);
+        return DropdownMenuItem(
+          value: provider,
+          child: Text(label),
+        );
+      }),
+      current: _selectedBackupProvider,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1061,17 +1080,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<LlmProvider>(
-          initialValue: _selectedBackupProvider,
+          initialValue: backupProviderDropdown.value,
           decoration: const InputDecoration(
             border: OutlineInputBorder(),
           ),
-          items: LlmProvider.values.map((provider) {
-            final label = _providerLabel(provider);
-            return DropdownMenuItem(
-              value: provider,
-              child: Text(label),
-            );
-          }).toList(),
+          items: backupProviderDropdown.items,
           onChanged: (value) async {
             if (value == null || value == _selectedBackupProvider) return;
             final switched = await ref

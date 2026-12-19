@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -714,6 +715,50 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     }
   }
 
+  SafeDropdown<String> _subjectDropdown(
+    String selected,
+    AppLocalizations l10n,
+  ) {
+    return safeDropdown<String>(
+      items: [
+        DropdownMenuItem(value: '', child: Text(l10n.none)),
+        ..._subjects.map(
+          (s) => DropdownMenuItem(value: s.id, child: Text(s.name)),
+        ),
+      ],
+      current: selected.isEmpty ? null : selected,
+    );
+  }
+
+  SafeDropdown<String> _typeDropdown(
+    String selected,
+    AppLocalizations l10n,
+  ) {
+    return safeDropdown<String>(
+      items: QuestionType.values.map(
+        (t) => DropdownMenuItem(
+          value: t.name,
+          child: Text(questionTypeLabel(t, l10n)),
+        ),
+      ),
+      current: selected,
+      fallback: QuestionType.singleChoice.name,
+    );
+  }
+
+  SafeDropdown<String> _difficultyDropdown(String selected) {
+    return safeDropdown<String>(
+      items: ['easy', 'medium', 'hard'].map(
+        (d) => DropdownMenuItem(
+          value: d,
+          child: Text(d[0].toUpperCase() + d.substring(1)),
+        ),
+      ),
+      current: selected,
+      fallback: 'easy',
+    );
+  }
+
   Future<void> _editQuestion(Question question) async {
     final l10n = AppLocalizations.of(context)!;
     final textController = TextEditingController(text: question.text);
@@ -756,7 +801,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       final result = await showDialog<Map<String, dynamic>>(
         context: context,
         builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setInnerState) => AlertDialog(
+          builder: (ctx, setInnerState) {
+            final subjectDropdown = _subjectDropdown(selectedSubjectId, l10n);
+            final typeDropdown = _typeDropdown(selectedType, l10n);
+            final difficultyDropdown = _difficultyDropdown(selectedDifficulty);
+            return AlertDialog(
             title: Text(l10n.editQuestion),
             content: SingleChildScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
@@ -779,18 +828,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedSubjectId.isEmpty ? null : selectedSubjectId,
+                    initialValue: subjectDropdown.value,
                     decoration: InputDecoration(
                       labelText: l10n.subject,
                       border: const OutlineInputBorder(),
                     ),
-                    items: [
-                      DropdownMenuItem(value: '', child: Text(l10n.none)),
-                      ..._subjects.map((s) => DropdownMenuItem(
-                        value: s.id,
-                        child: Text(s.name),
-                      )),
-                    ],
+                    items: subjectDropdown.items,
                     onChanged: (v) {
                       selectedSubjectId = v ?? '';
                       selectedTopicId = '';
@@ -806,15 +849,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedType,
+                    initialValue: typeDropdown.value,
                     decoration: InputDecoration(
                       labelText: l10n.type,
                       border: const OutlineInputBorder(),
                     ),
-                    items: QuestionType.values.map((t) => DropdownMenuItem(
-                      value: t.name,
-                      child: Text(questionTypeLabel(t, l10n)),
-                    )).toList(),
+                    items: typeDropdown.items,
                     onChanged: (v) {
                       selectedType = v ?? QuestionType.singleChoice.name;
                       setInnerState(() {});
@@ -822,15 +862,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedDifficulty,
+                    initialValue: difficultyDropdown.value,
                     decoration: InputDecoration(
                       labelText: l10n.difficulty,
                       border: const OutlineInputBorder(),
                     ),
-                    items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
-                      value: d,
-                      child: Text(d[0].toUpperCase() + d.substring(1)),
-                    )).toList(),
+                    items: difficultyDropdown.items,
                     onChanged: (v) => selectedDifficulty = v ?? 'easy',
                   ),
                   if (_allSources.where((s) => selectedSubjectId.isEmpty || s.subjectId == selectedSubjectId).isNotEmpty) ...[
@@ -1076,7 +1113,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 child: Text(l10n.save),
               ),
             ],
-          ),
+          );
+          },
         ),
       );
 
@@ -1363,7 +1401,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         final result = await showDialog<Map<String, dynamic>>(
           context: context,
           builder: (ctx) => StatefulBuilder(
-            builder: (ctx, setInnerState) => AlertDialog(
+            builder: (ctx, setInnerState) {
+              final subjectDropdown =
+                  _subjectDropdown(selectedSubjectId, l10n);
+              final typeDropdown = _typeDropdown(selectedType, l10n);
+              final difficultyDropdown =
+                  _difficultyDropdown(selectedDifficulty);
+              return AlertDialog(
               title: Text(l10n.createQuestion),
               content: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -1381,18 +1425,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      initialValue: selectedSubjectId.isEmpty ? null : selectedSubjectId,
+                      initialValue: subjectDropdown.value,
                       decoration: InputDecoration(
                         labelText: l10n.subject,
                         border: const OutlineInputBorder(),
                       ),
-                      items: [
-                        DropdownMenuItem(value: '', child: Text(l10n.none)),
-                        ..._subjects.map((s) => DropdownMenuItem(
-                          value: s.id,
-                          child: Text(s.name),
-                        )),
-                      ],
+                      items: subjectDropdown.items,
                       onChanged: (v) {
                         selectedSubjectId = v ?? '';
                         selectedTopicId = '';
@@ -1409,15 +1447,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      initialValue: selectedType,
+                      initialValue: typeDropdown.value,
                       decoration: InputDecoration(
                         labelText: l10n.type,
                         border: const OutlineInputBorder(),
                       ),
-                      items: QuestionType.values.map((t) => DropdownMenuItem(
-                        value: t.name,
-                        child: Text(questionTypeLabel(t, l10n)),
-                      )).toList(),
+                      items: typeDropdown.items,
                       onChanged: (v) {
                         selectedType = v ?? QuestionType.singleChoice.name;
                         setInnerState(() => answerKeyError = false);
@@ -1425,15 +1460,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      initialValue: selectedDifficulty,
+                      initialValue: difficultyDropdown.value,
                       decoration: InputDecoration(
                         labelText: l10n.difficulty,
                         border: const OutlineInputBorder(),
                       ),
-                      items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
-                        value: d,
-                        child: Text(d[0].toUpperCase() + d.substring(1)),
-                      )).toList(),
+                      items: difficultyDropdown.items,
                       onChanged: (v) => selectedDifficulty = v ?? 'easy',
                     ),
                     if (sourcesForSubject().isNotEmpty) ...[
@@ -1689,7 +1721,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                   child: Text(l10n.save),
                 ),
               ],
-            ),
+            );
+            },
           ),
         );
 

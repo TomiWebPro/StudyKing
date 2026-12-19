@@ -1068,6 +1068,44 @@ void main() {
       expect(find.text('New Focus Session'), findsOneWidget);
     });
 
+    testWidgets(
+      'duplicate subject ids do not trip the dropdown assertion after selection (#209)',
+      (tester) async {
+        final subjectRepo = _FakeSubjectRepo(
+          subjects: [
+            Subject(id: 'dup', name: 'Math'),
+            Subject(id: 'dup', name: 'Math duplicate'),
+          ],
+        );
+        await tester.pumpWidget(
+          _buildTestApp(const FocusTimerScreen(), subjectRepo: subjectRepo),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await _scrollTap(tester, find.byType(Switch));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Selecting the duplicated subject used to leave two items matching
+        // the selected value, tripping DropdownButton's "exactly one item
+        // with this value" assertion; safeDropdown de-duplicates them.
+        await _scrollTap(tester, find.byType(DropdownButtonFormField<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Math').last);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, 'dup');
+        expect(
+          dropdown.items!.where((item) => item.value == 'dup'),
+          hasLength(1),
+        );
+      },
+    );
+
     testWidgets('accepts preselectedTopicId parameter', (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen(preselectedTopicId: 'topic-1'));
 

@@ -222,6 +222,38 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('duplicate subject ids are deduplicated in the dropdown', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [
+            Subject(
+              id: 'dup',
+              name: 'Algebra',
+              topicIds: [],
+              createdAt: DateTime(2026),
+            ),
+            Subject(
+              id: 'dup',
+              name: 'Geometry',
+              topicIds: [],
+              createdAt: DateTime(2026),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final dropdown = tester.widget<DropdownButton<String>>(
+        find.byType(DropdownButton<String>),
+      );
+      expect(dropdown.items, hasLength(1));
+      expect(dropdown.value, 'dup');
+    });
+
     testWidgets('a failed dismiss shows the error and refreshes the missed section',
         (tester) async {
       // #367: a failing save must not look like a successful dismissal and
