@@ -6725,7 +6725,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get providerChangedBody =>
-      'Changing the provider will clear the selected model. You\'ll need to select a new model.';
+      'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.';
 
   @override
   String get practiceQuestions => 'Practice Questions';

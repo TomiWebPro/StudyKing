@@ -6800,7 +6800,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get providerChangedBody =>
-      'Cambiar de proveedor borrará el modelo seleccionado. Deberá seleccionar un modelo nuevo.';
+      'Cambiar de proveedor borra el modelo seleccionado y usa la clave API guardada para el nuevo proveedor.';
 
   @override
   String get practiceQuestions => 'Preguntas de práctica';

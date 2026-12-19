@@ -10932,7 +10932,7 @@ abstract class AppLocalizations {
   /// AlertDialog body when changing AI provider
   ///
   /// In en, this message translates to:
-  /// **'Changing the provider will clear the selected model. You\'ll need to select a new model.'**
+  /// **'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.'**
   String get providerChangedBody;
 
   /// ActionChip label for practice questions

@@ -73,6 +73,170 @@ String defaultBaseUrlForProvider(LlmProvider provider) {
   }
 }
 
+/// The provider-scoped LLM configuration resolved by
+/// [ProviderSwitchController.switchProvider].
+class ProviderSwitchResult {
+  const ProviderSwitchResult({
+    required this.provider,
+    required this.apiKey,
+    required this.baseUrl,
+    required this.model,
+  });
+
+  final LlmProvider provider;
+  final String apiKey;
+  final String baseUrl;
+  final String model;
+
+  @override
+  String toString() =>
+      'ProviderSwitchResult(${provider.name}, '
+      'apiKey: ${apiKey.isEmpty ? 'empty' : 'set'}, baseUrl: $baseUrl, '
+      'model: $model)';
+}
+
+/// Owns provider-scoped LLM configuration (provider, model, base URL and key)
+/// for the primary and backup slots (#417).
+///
+/// Each provider keeps its own API key in secure storage, so switching
+/// providers never sends the previous provider's key to the new provider's
+/// host, and switching back restores the remembered key. Both the API config
+/// screen and the `switch_provider` agent tool go through this controller so
+/// the key always rotates together with the endpoint.
+class ProviderSwitchController {
+  ProviderSwitchController(this._ref);
+
+  final Ref _ref;
+
+  static const _primaryPrefix = 'llm_';
+  static const _backupPrefix = 'llm_backup_';
+
+  /// Endpoints that are provider defaults rather than a user's custom host.
+  static final knownDefaultUrls = [
+    ApiConfig.openRouterBaseUrlString,
+    ApiConfig.ollamaDefaultUrl,
+    ApiConfig.openAIDefaultUrl,
+  ];
+
+  /// The secure-storage service slot that holds [provider]'s key.
+  static String serviceFor(LlmProvider provider, {required bool backup}) =>
+      '${backup ? _backupPrefix : _primaryPrefix}${provider.name}';
+
+  SecureApiKeyService get _keys => _ref.read(secureApiKeyServiceProvider);
+
+  /// Resolves the complete provider-scoped state for switching from [from] to
+  /// [to]: the active key is remembered under [from], the key stored for [to]
+  /// is restored, the model follows the reset policy, and the base URL
+  /// follows the provider defaults unless the current custom host is kept.
+  ///
+  /// An explicit [apiKey], [baseUrl] or [model] wins over stored state. Only
+  /// credentials are persisted here; applying the result to the live
+  /// providers or the settings box stays with the caller.
+  Future<Result<ProviderSwitchResult>> switchProvider({
+    required LlmProvider from,
+    required LlmProvider to,
+    required bool backup,
+    required String currentKey,
+    required String currentBaseUrl,
+    required String currentModel,
+    String? apiKey,
+    String? baseUrl,
+    String? model,
+    bool resetModel = true,
+    bool keepCustomBaseUrl = true,
+  }) async {
+    final remembered = await rememberKey(
+      provider: from,
+      backup: backup,
+      key: currentKey,
+    );
+    if (remembered.isFailure) {
+      return Result.failure(
+        remembered.error ?? 'Failed to remember the API key for ${from.name}',
+      );
+    }
+    final explicitKey = apiKey?.trim() ?? '';
+    // Only touch secure storage for the incoming key when the caller did not
+    // supply one: a failing read must not abort a switch that has its key.
+    var restoredKey = '';
+    if (explicitKey.isEmpty) {
+      final restored = await storedKey(provider: to, backup: backup);
+      if (restored.isFailure) {
+        return Result.failure(
+          restored.error ?? 'Failed to load the API key for ${to.name}',
+        );
+      }
+      restoredKey = restored.data ?? '';
+    }
+    final explicitUrl = baseUrl?.trim() ?? '';
+    final explicitModel = model?.trim() ?? '';
+    final resolvedUrl = explicitUrl.isNotEmpty
+        ? explicitUrl
+        : (!keepCustomBaseUrl || _isDefaultUrl(currentBaseUrl)
+              ? defaultBaseUrlForProvider(to)
+              : currentBaseUrl);
+    return Result.success(
+      ProviderSwitchResult(
+        provider: to,
+        apiKey: explicitKey.isNotEmpty ? explicitKey : restoredKey,
+        baseUrl: resolvedUrl,
+        model: explicitModel.isNotEmpty
+            ? explicitModel
+            : (resetModel ? '' : currentModel),
+      ),
+    );
+  }
+
+  /// Saves a non-empty [key] under [provider]'s dedicated slot so it can be
+  /// restored when the student switches back. A blank key writes nothing: an
+  /// empty form field must not delete a remembered credential.
+  Future<Result<void>> rememberKey({
+    required LlmProvider provider,
+    required bool backup,
+    required String key,
+  }) {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) return Future.value(Result.success(null));
+    return _keys.saveForService(serviceFor(provider, backup: backup), trimmed);
+  }
+
+  /// Reads the key stored for [provider], or an empty string when none is.
+  Future<Result<String>> storedKey({
+    required LlmProvider provider,
+    required bool backup,
+  }) async {
+    final result = await _keys.getForService(
+      serviceFor(provider, backup: backup),
+    );
+    if (result.isFailure) {
+      return Result.failure(result.error ?? 'Failed to read the stored API key');
+    }
+    return Result.success(result.data ?? '');
+  }
+
+  /// Persists the active [key] in [provider]'s slot and mirrors it into the
+  /// legacy single slot that startup seeding still reads.
+  Future<Result<void>> persistKey({
+    required LlmProvider provider,
+    required bool backup,
+    required String key,
+  }) async {
+    final saved = await _keys.saveForService(
+      serviceFor(provider, backup: backup),
+      key,
+    );
+    if (saved.isFailure) return saved;
+    return backup ? _keys.saveBackupApiKey(key) : _keys.saveApiKey(key);
+  }
+
+  static bool _isDefaultUrl(String url) =>
+      url.isEmpty || knownDefaultUrls.contains(url);
+}
+
+final providerSwitchControllerProvider = Provider<ProviderSwitchController>(
+  (ref) => ProviderSwitchController(ref),
+);
+
 /// Shared, long-lived [ConfirmationGate] for all gated agent tools (#1681).
 ///
 /// Deliberately watches nothing: the tools registry is rebuilt whenever the
@@ -345,7 +509,29 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         final effectiveModel = (model != null && model.isNotEmpty)
             ? model
             : defaultModelForProvider(provider);
-        final newApiKey = apiKey ?? '';
+
+        // One controller owns the provider-scoped state (#417): the outgoing
+        // provider's key is remembered, the incoming provider's key is
+        // restored, and an explicit key wins over stored state.
+        final controller = ref.read(providerSwitchControllerProvider);
+        final switched = await controller.switchProvider(
+          from: ref.read(llmProviderProvider),
+          to: provider,
+          backup: false,
+          currentKey: ref.read(apiKeyProvider).reveal(),
+          currentBaseUrl: ref.read(apiBaseUrlProvider),
+          currentModel: ref.read(selectedModelProvider),
+          apiKey: apiKey,
+          baseUrl: effectiveBaseUrl,
+          model: effectiveModel,
+          keepCustomBaseUrl: false,
+        );
+        if (switched.isFailure) {
+          return Result.failure(
+            switched.error ?? 'Failed to rotate the provider API key',
+          );
+        }
+        final resolved = switched.data!;
 
         // Persist BEFORE mutating the in-memory providers (#2125):
         // main.dart seeds apiKey/llmProvider/apiBaseUrl/selectedModel from
@@ -355,8 +541,8 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         final settingsResult =
             await ref.read(settingsProvider.notifier).updateSettings(
                   SettingsUpdate(
-                    apiBaseUrl: effectiveBaseUrl,
-                    selectedModel: effectiveModel,
+                    apiBaseUrl: resolved.baseUrl,
+                    selectedModel: resolved.model,
                     llmProviderName: provider.name,
                   ),
                   llmProvider: provider,
@@ -366,23 +552,24 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             settingsResult.error ?? 'Failed to persist provider switch',
           );
         }
-        if (newApiKey.isNotEmpty) {
-          final keyResult = await ref
-              .read(secureApiKeyServiceProvider)
-              .saveApiKey(newApiKey);
-          if (keyResult.isFailure) {
-            return Result.failure(
-              keyResult.error ?? 'Failed to persist API key',
-            );
-          }
+        final keyResult = await controller.persistKey(
+          provider: provider,
+          backup: false,
+          key: resolved.apiKey,
+        );
+        if (keyResult.isFailure) {
+          return Result.failure(
+            keyResult.error ?? 'Failed to persist API key',
+          );
         }
 
         // Persistence succeeded: apply the switch atomically so the new key
         // is only ever paired with the new endpoint.
-        ref.read(apiKeyProvider.notifier).state = ApiCredential(newApiKey);
+        ref.read(apiKeyProvider.notifier).state =
+            ApiCredential(resolved.apiKey);
         ref.read(llmProviderProvider.notifier).state = provider;
-        ref.read(apiBaseUrlProvider.notifier).state = effectiveBaseUrl;
-        ref.read(selectedModelProvider.notifier).state = effectiveModel;
+        ref.read(apiBaseUrlProvider.notifier).state = resolved.baseUrl;
+        ref.read(selectedModelProvider.notifier).state = resolved.model;
         return Result.success(null);
       },
     ),
