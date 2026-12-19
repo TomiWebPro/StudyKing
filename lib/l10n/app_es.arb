@@ -536,11 +536,11 @@
       }
     }
   },
-  "accuracy": "Exactitud",
+  "accuracy": "Precisión",
   "@accuracy": {
     "description": "Label for accuracy stat"
   },
-  "topicAccuracySemantics": "{percent} de exactitud",
+  "topicAccuracySemantics": "{percent} de precisión",
   "@topicAccuracySemantics": {
     "description": "Screen-reader label for a topic's accuracy progress bar",
     "placeholders": {
@@ -3521,7 +3521,7 @@
   "@mentorChangesDone": {
     "description": "Generic confirmation after schedule changes"
   },
-  "mentorAccuracy": "Exactitud",
+  "mentorAccuracy": "Precisión",
   "@mentorAccuracy": {
     "description": "Section header for accuracy in progress report"
   },
