@@ -13,6 +13,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
@@ -565,6 +566,7 @@ void main() {
       );
 
       expect(result.isFailure, isTrue);
+      expect(result.error, contains('API key is empty'));
       expect(client.callCount, 0);
     });
 
@@ -1111,9 +1113,9 @@ void main() {
           apiKey: 'key',
         );
         final memory = ConversationMemory(maxTurns: 5);
-        memory.addMessage('user', 'Previous question');
-        memory.addMessage('assistant', 'Previous answer');
-        memory.addMessage('user', 'Hello');
+        await memory.addMessage('user', 'Previous question');
+        await memory.addMessage('assistant', 'Previous answer');
+        await memory.addMessage('user', 'Hello');
         final service = LlmService(config: config, httpClient: client);
         final result = await service.chat(
           message: 'Hello',
@@ -7485,6 +7487,116 @@ void main() {
       );
 
       expect(client.callCount, 2);
+    });
+    group('OpenCode Go provider', () {
+      test('chat calls opencode go endpoint with User-Agent and x-opencode-session', () async {
+        final mockClient = MockClient((request) async {
+          expect(request.method, 'POST');
+          expect(
+            request.url.toString(),
+            'https://opencode.ai/inference/go/openai/v1/chat/completions',
+          );
+          expect(request.headers['Authorization'], 'Bearer oc_sk_test');
+          expect(request.headers['User-Agent'], 'StudyKing/1.0');
+          expect(request.headers['x-opencode-session'], 'ses_123');
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['model'], 'kimi-k3');
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'Hello from Go'}}
+              ],
+            }),
+            200,
+          );
+        });
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openCodeGo,
+          apiKey: 'oc_sk_test',
+        );
+        final service = LlmService(config: config, httpClient: mockClient);
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'kimi-k3',
+          sessionId: 'ses_123',
+        );
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 'Hello from Go');
+      });
+
+      test('normalizes /chat/completions and root /inference/go base URLs', () async {
+        final seenUrls = <String>[];
+        final mockClient = MockClient((request) async {
+          seenUrls.add(request.url.toString());
+          expect(request.headers['x-opencode-session'], 'studyking-tutor');
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'OK'}}
+              ],
+            }),
+            200,
+          );
+        });
+
+        for (final baseUrl in [
+          'https://opencode.ai/inference/go/openai/v1/chat/completions',
+          'https://opencode.ai/inference/go',
+        ]) {
+          final service = LlmService(
+            config: LlmConfiguration(
+              provider: LlmProvider.openCodeGo,
+              apiKey: 'oc_sk_test',
+              baseUrl: baseUrl,
+            ),
+            httpClient: mockClient,
+          );
+          final result = await service.chat(
+            message: 'Hi',
+            modelId: 'kimi-k3',
+            feature: 'tutor',
+          );
+          expect(result.isSuccess, isTrue);
+        }
+
+        expect(seenUrls, [
+          'https://opencode.ai/inference/go/openai/v1/chat/completions',
+          'https://opencode.ai/inference/go/openai/v1/chat/completions',
+        ]);
+      });
+
+      test('chatStream streams OpenCode Go SSE responses with headers', () async {
+        final mockClient = MockClient.streaming((request, bodyStream) async {
+          expect(
+            request.url.toString(),
+            'https://opencode.ai/inference/go/openai/v1/chat/completions',
+          );
+          expect(request.headers['Authorization'], 'Bearer oc_sk_test');
+          expect(request.headers['User-Agent'], 'StudyKing/1.0');
+          expect(request.headers['x-opencode-session'], 'ses_stream');
+          final sse =
+              'data: ${jsonEncode({"choices": [{"delta": {"content": "Hi "}}]})}\n'
+              'data: ${jsonEncode({"choices": [{"delta": {"content": "Go"}}]})}\n'
+              'data: [DONE]\n';
+          return http.StreamedResponse(
+            Stream.fromIterable([utf8.encode(sse)]),
+            200,
+          );
+        });
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openCodeGo,
+          apiKey: 'oc_sk_test',
+        );
+        final service = LlmService(config: config, httpClient: mockClient);
+        final stream = service.chatStream(
+          message: 'Hi',
+          modelId: 'kimi-k3',
+          sessionId: 'ses_stream',
+        );
+        await expectLater(stream, emitsInOrder(['Hi ', 'Go', emitsDone]));
+      });
     });
   });
 }
