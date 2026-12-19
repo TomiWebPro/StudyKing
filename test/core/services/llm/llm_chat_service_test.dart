@@ -4793,6 +4793,45 @@ void main() {
       expect(client.callCount, 2);
     });
 
+    for (final invalid in ['not-json', '{"message":{"content":42}}']) {
+      test('Ollama rejects $invalid before a valid terminator (#3457)', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          '{"message":{"content":"A"},"done":false}\n'
+          '$invalid\n'
+          '{"done":true}\n',
+          200,
+        );
+        final cache = LlmResponseCache();
+        await cache.init();
+        final manager = LlmTaskManager();
+        await manager.init();
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          cache: cache,
+          taskManager: manager,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+        final before = cache.size;
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm-3457'),
+          emitsInOrder([
+            'A',
+            emitsError(predicate((Object e) =>
+                e.toString().contains('Ollama sent a malformed stream chunk'))),
+            emitsDone,
+          ]),
+        );
+        expect(cache.size, before);
+        expect(manager.tasks.first.status, LlmTaskStatus.failed);
+        expect(manager.activeTasks, isEmpty);
+      });
+    }
+
     test('Ollama stream without done:true fails and is not cached', () async {
       final client = _FakeHttpClient();
       client.handler = (_) async {
