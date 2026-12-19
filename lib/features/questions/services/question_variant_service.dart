@@ -182,6 +182,19 @@ class QuestionVariantService {
           'Failed to re-read source ${source.id} before linking variants',
           latestResult.error,
         );
+      } else if (latest == null) {
+        // The repository reports a missing key as success(null)
+        // (core/data/repository.dart), so a source deleted while the LLM ran
+        // is indistinguishable from "no data" here. Never fall back to the
+        // pre-LLM snapshot in that case: saving it would resurrect the
+        // deleted question (#3441, same class in ingestion: #3371).
+        _logger.w(
+          'Source ${source.id} was deleted during variant generation; '
+          'skipping source link-back',
+        );
+        return Result.failure(
+          'Source question was deleted during variant generation',
+        );
       }
       final base = latest ?? source;
       final mergedGroupId =
