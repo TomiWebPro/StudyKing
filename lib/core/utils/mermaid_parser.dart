@@ -13,6 +13,7 @@
 library;
 
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 
 /// Diagram families StudyKing can render from a Mermaid spec.
@@ -222,7 +223,7 @@ class MermaidParser {
     final edges = <MermaidEdge>[];
 
     for (final line in lines) {
-      if (_directiveFlowchart.hasMatch(line.trim().toLowerCase())) continue;
+      if (_directiveFlowchart.hasMatch(line.normalized)) continue;
       final edge = _parseEdge(line);
       if (edge != null) {
         edges.add(edge);
@@ -349,7 +350,7 @@ class MermaidParser {
     String? title;
     final data = <MermaidDatum>[];
     for (final line in lines) {
-      final t = line.trim().toLowerCase();
+      final t = line.normalized;
       if (_directiveBar.hasMatch(t)) {
         final tm = _barTitle.firstMatch(line.trim());
         if (tm != null) title = tm.group(1)!.trim();
