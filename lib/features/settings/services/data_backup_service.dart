@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory, File, FileSystemException;
 import 'dart:typed_data';
@@ -625,6 +626,27 @@ class DataBackupService {
     }
   }
 
+  // Automatic and manual backups can use different service instances.
+  // Serialize the entire sweep, staging, rotation and cleanup per destination.
+  static final _exportTails = <String, Completer<void>>{};
+
+  static Future<T> _withExportLock<T>(
+    Directory directory,
+    Future<T> Function() export,
+  ) async {
+    final key = path.normalize(directory.absolute.path);
+    final previous = _exportTails[key];
+    final done = Completer<void>();
+    _exportTails[key] = done;
+    try {
+      if (previous != null) await previous.future;
+      return await export();
+    } finally {
+      if (identical(_exportTails[key], done)) _exportTails.remove(key);
+      done.complete();
+    }
+  }
+
   Future<Result<String>> exportAllData({
     required Map<String, List<Map<String, dynamic>>> boxData,
     String? filename,
@@ -664,48 +686,50 @@ class DataBackupService {
           await getApplicationDocumentsDirectory(),
         BackupDirectory.temporary => await getTemporaryDirectory(),
       };
-      // A killed export can leave a plaintext staging directory behind; sweep
-      // stale ones before creating the new one (#1610).
-      await _sweepStaleStagingDirs(dir);
-      final ext = compress ? '.skbak' : '.json';
-      final file = File(
-        path.join(dir.path, '${filename ?? 'studyking_backup'}$ext'),
-      );
+      return await _withExportLock(dir, () async {
+        // A killed export can leave a plaintext staging directory behind; sweep
+        // stale ones before creating the new one (#1610).
+        await _sweepStaleStagingDirs(dir);
+        final ext = compress ? '.skbak' : '.json';
+        final file = File(
+          path.join(dir.path, '${filename ?? 'studyking_backup'}$ext'),
+        );
 
-      // The completed file replaces the previous backup only after the new
-      // payload has been encoded and written.
-      final stagingDir = await dir.createTemp('.studyking-backup-');
-      final stagingFile = File(path.join(stagingDir.path, 'backup'));
-      try {
-        if (compress) {
-          var data = Uint8List.fromList(
-            GZipEncoder().encode(utf8.encode(json))!,
-          );
-          if (encrypted) {
-            data = await compute(_encryptData, (data, password));
+        // The completed file replaces the previous backup only after the new
+        // payload has been encoded and written.
+        final stagingDir = await dir.createTemp('.studyking-backup-');
+        final stagingFile = File(path.join(stagingDir.path, 'backup'));
+        try {
+          if (compress) {
+            var data = Uint8List.fromList(
+              GZipEncoder().encode(utf8.encode(json))!,
+            );
+            if (encrypted) {
+              data = await compute(_encryptData, (data, password));
+            }
+            await stagingFile.writeAsBytes(data, flush: true);
+          } else {
+            await stagingFile.writeAsString(json, flush: true);
           }
-          await stagingFile.writeAsBytes(data, flush: true);
-        } else {
-          await stagingFile.writeAsString(json, flush: true);
+          // The default slot is shared by every automatic backup: shift the
+          // existing file into a generation slot first so the new payload only
+          // ever replaces a copy that is still restorable alongside it (#1487).
+          if (filename == null) await _rotateBackupGenerations(file);
+          await stagingFile.rename(file.path);
+        } finally {
+          try {
+            if (await stagingFile.exists()) await stagingFile.delete();
+          } on FileSystemException catch (e) {
+            _logger.w('Could not remove backup staging file', e);
+          }
+          try {
+            await stagingDir.delete(recursive: true);
+          } on FileSystemException catch (e) {
+            _logger.w('Could not remove backup staging directory', e);
+          }
         }
-        // The default slot is shared by every automatic backup: shift the
-        // existing file into a generation slot first so the new payload only
-        // ever replaces a copy that is still restorable alongside it (#1487).
-        if (filename == null) await _rotateBackupGenerations(file);
-        await stagingFile.rename(file.path);
-      } finally {
-        try {
-          if (await stagingFile.exists()) await stagingFile.delete();
-        } on FileSystemException catch (e) {
-          _logger.w('Could not remove backup staging file', e);
-        }
-        try {
-          await stagingDir.delete(recursive: true);
-        } on FileSystemException catch (e) {
-          _logger.w('Could not remove backup staging directory', e);
-        }
-      }
-      return Result.success(file.path);
+        return Result.success(file.path);
+      });
     } catch (e) {
       _logger.w('Failed to export backup', e);
       return Result.failure(e.toString());
