@@ -7504,4 +7504,33 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get resetLocalData => 'Restablecer datos locales';
+
+  @override
+  String get resetLocalDataTitle => '¿Restablecer los datos locales?';
+
+  @override
+  String get resetLocalDataBody =>
+      'Esto elimina permanentemente la clave de almacenamiento local y todos los datos de estudio locales de este dispositivo. No se puede deshacer. Si tiene una copia de seguridad, téngala lista para restaurarla después.';
+
+  @override
+  String resetLocalDataTypeToConfirm(String word) {
+    return 'Escriba $word para confirmar.';
+  }
+
+  @override
+  String get resetLocalDataConfirmWord => 'BORRAR';
+
+  @override
+  String get resetLocalDataFailed =>
+      'No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.';
+
+  @override
+  String get localDataResetRestoreHint =>
+      'Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.';
+
+  @override
+  String get restoreBackup => 'Restaurar copia';
 }

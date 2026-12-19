@@ -7422,4 +7422,33 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get resetLocalData => 'Reset local data';
+
+  @override
+  String get resetLocalDataTitle => 'Reset local data?';
+
+  @override
+  String get resetLocalDataBody =>
+      'This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.';
+
+  @override
+  String resetLocalDataTypeToConfirm(String word) {
+    return 'Type $word to confirm.';
+  }
+
+  @override
+  String get resetLocalDataConfirmWord => 'RESET';
+
+  @override
+  String get resetLocalDataFailed =>
+      'Could not reset local data. Try again or restart the app.';
+
+  @override
+  String get localDataResetRestoreHint =>
+      'Local data was reset. You can restore a backup if you have one.';
+
+  @override
+  String get restoreBackup => 'Restore backup';
 }
