@@ -30,17 +30,6 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class ProgressExportService {
   static final Logger _logger = const Logger('ProgressExportService');
 
-  static const Map<String, dynamic> _defaultOverallStats = {
-    'totalAttempts': 0,
-    'correctAttempts': 0,
-    'accuracy': 0.0,
-    'avgTimePerQuestion': 0.0,
-    'totalStudyTimeHours': 0.0,
-    'weeklyActivity': 0,
-    'dailyActivity': 0,
-    'topicsStudied': 0,
-  };
-
   final StudyProgressTracker _tracker;
   final MasteryGraphService _masteryService;
   final AttemptRepository _attemptRepo;
@@ -61,42 +50,111 @@ class ProgressExportService {
         _attemptRepo = attemptRepo,
         _topicRepository = topicRepository;
 
-  Future<Result<String>> exportComprehensiveJSON(String studentId, AppLocalizations l10n) async {
-    return Result.capture(() async {
-      final overallStatsResult = await _tracker.getOverallStats(studentId);
-      if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
-      }
-      final overallStats = overallStatsResult.data ?? _defaultOverallStats;
-      final masteryResult = await _masteryService.getAllTopicMastery(studentId);
-      if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
-      }
-      final masteryStates =
-          masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
-      final attemptsResult = await _attemptRepo.getByStudent(studentId);
-      if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
-      }
-      final attempts = attemptsResult.data ?? [];
-      final badgesResult = await _tracker.getBadges(studentId);
-      if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
-      }
-      final badges = badgesResult.data ?? [];
+  /// Gathers every source a comprehensive export renders, once.
+  ///
+  /// A failed read is no longer masked with a default: the export aborts
+  /// with a [Result.failure] naming the failed sections (and the raw error
+  /// context), so the caller can never share a report that is silently
+  /// missing mastery, attempts or badges. Only [_ExportData] fields backed
+  /// by successful reads are ever rendered.
+  Future<Result<_ExportData>> _collectExportData(
+    String studentId, {
+    bool includeWeeklyTrend = false,
+  }) async {
+    final failures = <String>[];
 
+    var overallStats = <String, dynamic>{};
+    final overallStatsResult = await _tracker.getOverallStats(studentId);
+    overallStatsResult.when<void>(
+      success: (value) {
+        overallStats = value;
+      },
+      failure: (error) {
+        failures.add('overall statistics ($error)');
+      },
+    );
+
+    var masteryStates = <MasteryState>[];
+    final masteryResult = await _masteryService.getAllTopicMastery(studentId);
+    masteryResult.when<void>(
+      success: (value) {
+        masteryStates = value;
+      },
+      failure: (error) {
+        failures.add('topic mastery ($error)');
+      },
+    );
+
+    var attempts = <StudentAttempt>[];
+    final attemptsResult = await _attemptRepo.getByStudent(studentId);
+    attemptsResult.when<void>(
+      success: (value) {
+        attempts = value;
+      },
+      failure: (error) {
+        failures.add('attempts ($error)');
+      },
+    );
+
+    var badges = <Map<String, dynamic>>[];
+    final badgesResult = await _tracker.getBadges(studentId);
+    badgesResult.when<void>(
+      success: (value) {
+        badges = value;
+      },
+      failure: (error) {
+        failures.add('badges ($error)');
+      },
+    );
+
+    var weeklyTrend = <Map<String, dynamic>>[];
+    if (includeWeeklyTrend) {
+      final trendResult =
+          await _tracker.getWeeklyTrend(4, studentId: studentId);
+      trendResult.when<void>(
+        success: (value) {
+          weeklyTrend = value;
+        },
+        failure: (error) {
+          failures.add('weekly trend ($error)');
+        },
+      );
+    }
+
+    if (failures.isNotEmpty) {
+      final message = 'Export incomplete: ${failures.join('; ')}';
+      _logger.w('$message for ${redactIdentifier(studentId)}');
+      return Result.failure(message);
+    }
+
+    return Result.success(_ExportData(
+      overallStats: overallStats,
+      masteryStates: masteryStates,
+      attempts: attempts,
+      badges: badges,
+      weeklyTrend: weeklyTrend,
+    ));
+  }
+
+  Future<Result<String>> exportComprehensiveJSON(String studentId, AppLocalizations l10n) async {
+    final dataResult = await _collectExportData(studentId);
+    if (dataResult.isFailure) {
+      return Result.failure(dataResult.error);
+    }
+    final data = dataResult.data!;
+    return Result.capture(() async {
       return jsonEncode({
         'exportDate': DateTime.now().toUtc().toIso8601String(),
-        'overallStats': overallStats,
-        'topicMastery': masteryStates.map((ms) => ms.toJson()).toList(),
-        'attempts': attempts.map((a) => {
+        'overallStats': data.overallStats,
+        'topicMastery': data.masteryStates.map((ms) => ms.toJson()).toList(),
+        'attempts': data.attempts.map((a) => {
           'questionId': a.questionId,
           'subjectId': a.subjectId,
           'isCorrect': a.isCorrect,
           'timeSpentMs': a.timeSpentMs,
           'timestamp': a.timestamp.toUtc().toIso8601String(),
         }).toList(),
-        'badges': badges,
+        'badges': data.badges,
       });
     }, context: 'exportComprehensiveJSON');
   }
@@ -105,34 +163,18 @@ class ProgressExportService {
     String studentId, {
     AppLocalizations? l10n,
   }) async {
+    final dataResult =
+        await _collectExportData(studentId, includeWeeklyTrend: true);
+    if (dataResult.isFailure) {
+      return Result.failure(dataResult.error);
+    }
+    final data = dataResult.data!;
+    final overallStats = data.overallStats;
+    final masteryStates = data.masteryStates;
+    final attempts = data.attempts;
+    final badges = data.badges;
+    final trend = data.weeklyTrend;
     return Result.capture(() async {
-      final overallStatsResult = await _tracker.getOverallStats(studentId);
-      if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
-      }
-      final overallStats = overallStatsResult.data ?? _defaultOverallStats;
-      final masteryResult = await _masteryService.getAllTopicMastery(studentId);
-      if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
-      }
-      final masteryStates =
-          masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
-      final attemptsResult = await _attemptRepo.getByStudent(studentId);
-      if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
-      }
-      final attempts = attemptsResult.data ?? [];
-      final badgesResult = await _tracker.getBadges(studentId);
-      if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
-      }
-      final badges = badgesResult.data ?? [];
-      final trendResult = await _tracker.getWeeklyTrend(4, studentId: studentId);
-      if (trendResult.isFailure) {
-        _logger.w('getWeeklyTrend failed for ${redactIdentifier(studentId)}: ${trendResult.error}');
-      }
-      final trend = trendResult.data ?? [];
-
       final buffer = StringBuffer();
 
       buffer.writeln('=== Overall Statistics ===');
@@ -310,28 +352,16 @@ class ProgressExportService {
     String studentId,
     AppLocalizations l10n,
   ) async {
+    final dataResult = await _collectExportData(studentId);
+    if (dataResult.isFailure) {
+      return Result.failure(dataResult.error);
+    }
+    final data = dataResult.data!;
+    final overallStats = data.overallStats;
+    final masteryStates = data.masteryStates;
+    final attempts = data.attempts;
+    final badges = data.badges;
     return Result.capture(() async {
-    final overallStatsResult = await _tracker.getOverallStats(studentId);
-    if (overallStatsResult.isFailure) {
-      _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
-    }
-    final overallStats = overallStatsResult.data ?? _defaultOverallStats;
-    final masteryResult = await _masteryService.getAllTopicMastery(studentId);
-    if (masteryResult.isFailure) {
-      _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
-    }
-    final masteryStates =
-        masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
-    final attemptsResult = await _attemptRepo.getByStudent(studentId);
-    if (attemptsResult.isFailure) {
-      _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
-    }
-    final attempts = attemptsResult.data ?? [];
-    final badgesResult = await _tracker.getBadges(studentId);
-    if (badgesResult.isFailure) {
-      _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
-    }
-    final badges = badgesResult.data ?? [];
     final topicTitles = await _resolveTopicTitles(masteryStates);
 
     final pdf = pw.Document(theme: await PdfFonts.theme());
@@ -371,14 +401,14 @@ class ProgressExportService {
           pw.TableHelper.fromTextArray(
             headers: [l10n.pdfMetric, l10n.pdfValue],
             data: [
-              [l10n.csvColTotalAttempts, '${overallStats['totalAttempts']}'],
-              [l10n.correctAnswers, '${overallStats['correctAttempts']}'],
+              [l10n.csvColTotalAttempts, '${overallStats['totalAttempts'] ?? 0}'],
+              [l10n.correctAnswers, '${overallStats['correctAttempts'] ?? 0}'],
               [l10n.accuracy, formatPercent(double.tryParse('${overallStats['accuracy']}') ?? 0, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)],
               [l10n.avgTime, '${formatDecimal(_toDouble(overallStats['avgTimePerQuestion']), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 1)}s'],
               [l10n.totalStudyTime, '${formatDecimal(_toDouble(overallStats['totalStudyTimeHours']), l10n.localeName, minFractionDigits: 1, maxFractionDigits: 1)}h'],
-              [l10n.csvColWeeklyActivity, '${overallStats['weeklyActivity']}'],
-              [l10n.csvColDailyActivity, '${overallStats['dailyActivity']}'],
-              [l10n.csvColTopicsStudied, '${overallStats['topicsStudied']}'],
+              [l10n.csvColWeeklyActivity, '${overallStats['weeklyActivity'] ?? 0}'],
+              [l10n.csvColDailyActivity, '${overallStats['dailyActivity'] ?? 0}'],
+              [l10n.csvColTopicsStudied, '${overallStats['topicsStudied'] ?? 0}'],
             ],
             headerStyle: pw.TextStyle(
               fontWeight: pw.FontWeight.bold,
@@ -526,47 +556,11 @@ class ProgressExportService {
     AppLocalizations l10n, {
     Rect? sharePositionOrigin,
   }) async {
-    final jsonResult = await Result.capture(() async {
-      final overallStatsResult = await _tracker.getOverallStats(studentId);
-      if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for ${redactIdentifier(studentId)}: ${overallStatsResult.error}');
-      }
-      final overallStats = overallStatsResult.data ?? _defaultOverallStats;
-      final masteryResult = await _masteryService.getAllTopicMastery(studentId);
-      if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for ${redactIdentifier(studentId)}: ${masteryResult.error}');
-      }
-      final masteryStates =
-          masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
-      final attemptsResult = await _attemptRepo.getByStudent(studentId);
-      if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for ${redactIdentifier(studentId)}: ${attemptsResult.error}');
-      }
-      final attempts = attemptsResult.data ?? [];
-      final badgesResult = await _tracker.getBadges(studentId);
-      if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for ${redactIdentifier(studentId)}: ${badgesResult.error}');
-      }
-      final badges = badgesResult.data ?? [];
-
-      final json = jsonEncode({
-        'exportDate': DateTime.now().toUtc().toIso8601String(),
-        'overallStats': overallStats,
-        'topicMastery': masteryStates.map((ms) => ms.toJson()).toList(),
-        'attempts': attempts.map((a) => {
-          'questionId': a.questionId,
-          'subjectId': a.subjectId,
-          'isCorrect': a.isCorrect,
-          'timeSpentMs': a.timeSpentMs,
-          'timestamp': a.timestamp.toUtc().toIso8601String(),
-        }).toList(),
-        'badges': badges,
-      });
-
-      return json;
-    }, context: 'shareComprehensiveJSON');
+    final jsonResult = await exportComprehensiveJSON(studentId, l10n);
     if (jsonResult.isFailure) {
-      return Result.failure(jsonResult.error);
+      _logger.w(
+          'exportComprehensiveJSON failed for ${redactIdentifier(studentId)}: ${jsonResult.error}');
+      return Result.failure(jsonResult.error ?? 'Failed to export JSON');
     }
     return ShareHelper.shareWithOutcome(
       ShareParams(
@@ -603,4 +597,24 @@ class ProgressExportService {
       ),
     );
   }
+}
+
+/// Everything a comprehensive export renders, gathered once by
+/// `ProgressExportService._collectExportData`.
+class _ExportData {
+  const _ExportData({
+    required this.overallStats,
+    required this.masteryStates,
+    required this.attempts,
+    required this.badges,
+    required this.weeklyTrend,
+  });
+
+  final Map<String, dynamic> overallStats;
+  final List<MasteryState> masteryStates;
+  final List<StudentAttempt> attempts;
+  final List<Map<String, dynamic>> badges;
+
+  /// Only populated for exports that render the weekly trend (CSV).
+  final List<Map<String, dynamic>> weeklyTrend;
 }

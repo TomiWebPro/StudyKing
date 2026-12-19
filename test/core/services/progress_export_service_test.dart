@@ -764,17 +764,16 @@ void main() {
         expect(bytes.data, isNotEmpty);
       });
 
-      test('overall statistics fall back to zeroed defaults on failure',
+      test('partial overall stats map renders zeroed PDF cells, never null',
           () async {
         // Regression: the PDF export used to fall back to an empty map
-        // when getOverallStats failed, rendering literal "null" (and
-        // "nulls" for avg time) cells in the Overall Statistics table
-        // instead of the zeroed defaults the JSON/CSV exports use.
-        final bytes = await ProgressExportService(
-          tracker: _FailingStudyProgressTracker(),
-          masteryService: _FailingMasteryGraphService(),
-          attemptRepo: _FailingAttemptRepository(),
-        ).exportComprehensivePDF('student1', l10n);
+        // when a read failed, rendering literal "null" (and "nulls" for
+        // avg time) cells in the Overall Statistics table instead of the
+        // zeroed defaults the JSON/CSV exports use. A successful read with
+        // a partial map (same idea as the CSV #2491 test) must render the
+        // same zeroed cells.
+        mockTracker.overallStats = {};
+        final bytes = await service.exportComprehensivePDF('student1', l10n);
 
         expect(bytes.isSuccess, isTrue);
         final rendered = _extractPdfStrings(bytes.data!);
@@ -782,6 +781,18 @@ void main() {
         expect(rendered, contains('Total'));
         expect(rendered, contains('Attempts'));
         expect(rendered, contains('0'));
+      });
+
+      test('all-failing PDF export returns a failure, not an empty report',
+          () async {
+        final bytes = await ProgressExportService(
+          tracker: _FailingStudyProgressTracker(),
+          masteryService: _FailingMasteryGraphService(),
+          attemptRepo: _FailingAttemptRepository(),
+        ).exportComprehensivePDF('student1', l10n);
+
+        expect(bytes.isFailure, isTrue);
+        expect(bytes.error, contains('Export incomplete'));
       });
     });
 
@@ -1113,61 +1124,76 @@ void main() {
       });
     });
 
-    group('swallowed Result failures', () {
+    group('masked Result failures', () {
       ProgressExportService failingService() => ProgressExportService(
             tracker: _FailingStudyProgressTracker(),
             masteryService: _FailingMasteryGraphService(),
             attemptRepo: _FailingAttemptRepository(),
           );
 
-      test('exportComprehensiveJSON logs warnings and degrades gracefully', () async {
-        _installLogCapture();
-        addTearDown(_uninstallLogCapture);
+      test('exportComprehensiveJSON fails naming every unreadable section',
+          () async {
+        final result =
+            await failingService().exportComprehensiveJSON('student1', l10n);
 
-        final result = await failingService().exportComprehensiveJSON("student1", l10n);
-
-        expect(result.isSuccess, isTrue);
-        final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
-        expect(warnings, isNotEmpty);
-        expect(warnings.any((l) => l.contains('getOverallStats')), isTrue);
-        expect(warnings.any((l) => l.contains('getBadges')), isTrue);
-        expect(warnings.any((l) => l.contains('getAllTopicMastery')), isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Export incomplete'));
+        expect(result.error, contains('overall statistics'));
+        expect(result.error, contains('topic mastery'));
+        expect(result.error, contains('attempts'));
+        expect(result.error, contains('badges'));
+        // Raw error context is kept for diagnosis.
+        expect(result.error, contains('stats unavailable'));
+        expect(result.error, contains('badges unavailable'));
       });
 
-      test('exportComprehensiveCSV logs warnings and degrades gracefully', () async {
+      test('exportComprehensiveCSV also names the weekly trend', () async {
         _installLogCapture();
         addTearDown(_uninstallLogCapture);
 
-        final result = await failingService().exportComprehensiveCSV("student1", l10n: l10n);
+        final result = await failingService()
+            .exportComprehensiveCSV('student1', l10n: l10n);
 
-        expect(result.isSuccess, isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('weekly trend'));
+        expect(result.error, contains('trend unavailable'));
+        // One collected warning for the whole export, not one per source.
         final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
-        expect(warnings, isNotEmpty);
-        expect(warnings.any((l) => l.contains('getWeeklyTrend')), isTrue);
+        expect(warnings, hasLength(1));
+        expect(warnings.single, contains('Export incomplete'));
       });
 
-      test('exportComprehensivePDF logs warnings and degrades gracefully', () async {
-        _installLogCapture();
-        addTearDown(_uninstallLogCapture);
+      test('exportComprehensivePDF fails instead of rendering empty sections',
+          () async {
+        final result =
+            await failingService().exportComprehensivePDF('student1', l10n);
 
-        final result = await failingService().exportComprehensivePDF("student1", l10n);
-
-        expect(result.isSuccess, isTrue);
-        final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
-        expect(warnings, isNotEmpty);
-        expect(warnings.any((l) => l.contains('getOverallStats')), isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Export incomplete'));
+        expect(result.error, contains('overall statistics'));
       });
 
-      test('shareComprehensiveJSON logs warnings and degrades gracefully', () async {
-        _installLogCapture();
-        addTearDown(_uninstallLogCapture);
+      test('shareComprehensiveJSON propagates the export failure', () async {
+        final result = await failingService()
+            .shareComprehensiveJSON('student1', 'file', l10n);
 
-        final result = await failingService().shareComprehensiveJSON("student1", "file", l10n);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Export incomplete'));
+        expect(sharePlatform.calls, isEmpty);
+      });
 
-        expect(result.isSuccess || result.isFailure, isTrue);
-        final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
-        expect(warnings, isNotEmpty);
-        expect(warnings.any((l) => l.contains('getBadges')), isTrue);
+      test('one unreadable source aborts and names only that section',
+          () async {
+        final result = await ProgressExportService(
+          tracker: mockTracker,
+          masteryService: _FailingMasteryGraphService(),
+          attemptRepo: mockAttemptRepo,
+        ).exportComprehensiveJSON('student1', l10n);
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('topic mastery'));
+        expect(result.error, isNot(contains('badges')));
+        expect(result.error, isNot(contains('overall statistics')));
       });
     });
   });

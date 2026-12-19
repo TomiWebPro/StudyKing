@@ -676,6 +676,194 @@ Future<void> f() async {
       });
     });
 
+    group('Failure masked as empty success (#536)', () {
+      // Per-file baseline of masking sites, measured on master
+      // 2026-12-19 (ea8da2d): 395 `.data ??` lines in 104 files and 10
+      // `.isSuccess ? ...data!` lines in 6 files. The
+      // progress_export_service.dart sites were drained to 0 by #536 and
+      // it must stay absent from both maps. Lower a file's entry when it
+      // is drained; never raise it. A file not listed must have zero
+      // matches.
+      //
+      // Re-measured after merging master ea4ddf62 (2026-12-19T15:30Z) for
+      // four entries raised by master-side changes since ea8da2d, each
+      // verified post-isFailure-guard (the failure branch returns or falls
+      // back explicitly; the `??` only covers a null payload on success):
+      // plan_adherence_repository 1->2 (getAverageAdherence and
+      // getConsecutiveLowAdherenceDays both return the failure first),
+      // mentor_service 13->14 (:224 isFailure return, then the decode),
+      // practice_session_screen 5->6 (:218 logs the failure then falls back
+      // to shuffle), dashboard_data_providers 15->16 (:286 returns early
+      // for the pace estimate).
+      final dataFallbackBaseline = <String, int>{
+        'lib/core/data/repositories/plan_adherence_repository.dart': 2,
+        'lib/core/data/repositories/topic_repository.dart': 1,
+        'lib/core/providers/llm_agent_providers.dart': 5,
+        'lib/core/providers/service_providers.dart': 2,
+        'lib/core/routes/app_router.dart': 2,
+        'lib/core/services/badge_service.dart': 1,
+        'lib/core/services/conversation_memory.dart': 2,
+        'lib/core/services/engagement_scheduler.dart': 12,
+        'lib/core/services/instrumentation_service.dart': 5,
+        'lib/core/services/learning_method_analytics_service.dart': 1,
+        'lib/core/services/llm_agent/agent_tool.dart': 1,
+        'lib/core/services/long_term_memory.dart': 1,
+        'lib/core/services/plan_adherence_orchestrator.dart': 8,
+        'lib/core/services/study_progress_tracker.dart': 16,
+        'lib/core/utils/result_ui_state.dart': 1,
+        'lib/core/widgets/result_state_view.dart': 1,
+        'lib/features/dashboard/presentation/screens/topic_detail_screen.dart': 1,
+        'lib/features/dashboard/presentation/widgets/next_up_card.dart': 2,
+        'lib/features/dashboard/presentation/widgets/weak_areas_card.dart': 2,
+        'lib/features/dashboard/providers/dashboard_data_providers.dart': 16,
+        'lib/features/dashboard/services/dashboard_service.dart': 7,
+        'lib/features/flashcards/data/repositories/flashcard_repository.dart': 1,
+        'lib/features/flashcards/presentation/flashcard_review_screen.dart': 1,
+        'lib/features/flashcards/providers/flashcard_providers.dart': 1,
+        'lib/features/flashcards/services/flashcard_review_service.dart': 1,
+        'lib/features/focus_mode/presentation/focus_timer_screen.dart': 9,
+        'lib/features/focus_mode/presentation/widgets/inline_practice_widget.dart': 2,
+        'lib/features/focus_mode/services/focus_practice_service.dart': 3,
+        'lib/features/ingestion/data/repositories/source_repository.dart': 1,
+        'lib/features/ingestion/presentation/content_library_screen.dart': 2,
+        'lib/features/ingestion/presentation/source_detail_screen.dart': 4,
+        'lib/features/ingestion/presentation/upload_screen.dart': 6,
+        'lib/features/ingestion/services/content_pipeline.dart': 4,
+        'lib/features/lessons/data/repositories/lesson_repository.dart': 1,
+        'lib/features/lessons/presentation/lesson_list_screen.dart': 2,
+        'lib/features/lessons/services/lesson_agent_service.dart': 1,
+        'lib/features/mentor/presentation/mentor_screen.dart': 5,
+        'lib/features/mentor/services/mentor_context_builder.dart': 9,
+        'lib/features/mentor/services/mentor_planning_intent_resolver.dart': 1,
+        'lib/features/mentor/services/mentor_schedule_handler.dart': 5,
+        'lib/features/mentor/services/mentor_service.dart': 14,
+        'lib/features/mentor/services/mentor_wellbeing_service.dart': 1,
+        'lib/features/mentor/services/tools/create_plan_tool.dart': 1,
+        'lib/features/mentor/services/tools/create_practice_session_tool.dart': 9,
+        'lib/features/mentor/services/tools/enqueue_question_variants_tool.dart': 1,
+        'lib/features/mentor/services/tools/explain_differently_tool.dart': 2,
+        'lib/features/mentor/services/tools/get_adherence_trends_tool.dart': 2,
+        'lib/features/mentor/services/tools/get_student_stats_tool.dart': 2,
+        'lib/features/mentor/services/tools/get_syllabus_structure_tool.dart': 8,
+        'lib/features/mentor/services/tools/ingest_pdf_to_kb_tool.dart': 6,
+        'lib/features/mentor/services/tools/read_source_content_tool.dart': 3,
+        'lib/features/mentor/services/tools/reconstruct_chart_tool.dart': 1,
+        'lib/features/mentor/services/tools/refresh_mastery_tool.dart': 3,
+        'lib/features/mentor/services/tools/review_mistakes_tool.dart': 2,
+        'lib/features/mentor/services/tools/revisit_sources_tool.dart': 2,
+        'lib/features/mentor/services/tools/schedule_lesson_tool.dart': 1,
+        'lib/features/mentor/services/tools/search_questions_tool.dart': 1,
+        'lib/features/mentor/services/tools/search_sources_tool.dart': 2,
+        'lib/features/onboarding/providers/onboarding_providers.dart': 2,
+        'lib/features/planner/presentation/planner_screen.dart': 1,
+        'lib/features/planner/presentation/widgets/lesson_booking_sheet.dart': 1,
+        'lib/features/planner/presentation/widgets/multi_syllabus_input.dart': 1,
+        'lib/features/planner/presentation/widgets/study_plan_tab.dart': 3,
+        'lib/features/planner/presentation/widgets/subject_progress_tabs.dart': 1,
+        'lib/features/planner/presentation/widgets/syllabus_progress_card.dart': 2,
+        'lib/features/planner/providers/adherence_providers.dart': 2,
+        'lib/features/planner/providers/plan_providers.dart': 2,
+        'lib/features/planner/providers/planner_providers.dart': 12,
+        'lib/features/planner/providers/syllabus_providers.dart': 4,
+        'lib/features/planner/services/action_executor.dart': 3,
+        'lib/features/planner/services/personal_learning_plan_service.dart': 16,
+        'lib/features/planner/services/planner_service.dart': 15,
+        'lib/features/planner/services/syllabus_resolver.dart': 3,
+        'lib/features/practice/presentation/screens/exam_session_screen.dart': 1,
+        'lib/features/practice/presentation/screens/practice_screen.dart': 20,
+        'lib/features/practice/presentation/screens/practice_session_screen.dart': 6,
+        'lib/features/practice/presentation/widgets/weak_areas_sheet.dart': 2,
+        'lib/features/practice/services/exam_session_service.dart': 2,
+        'lib/features/practice/services/mistake_review_service.dart': 3,
+        'lib/features/practice/services/practice_data_service.dart': 6,
+        'lib/features/practice/services/practice_session_service.dart': 1,
+        'lib/features/practice/services/readiness_scorer.dart': 1,
+        'lib/features/practice/services/spaced_repetition_service.dart': 1,
+        'lib/features/questions/presentation/question_bank_screen.dart': 4,
+        'lib/features/sessions/presentation/session_history_screen.dart': 3,
+        'lib/features/sessions/presentation/session_tracker_screen.dart': 4,
+        'lib/features/sessions/services/study_timer_service.dart': 10,
+        'lib/features/settings/presentation/api_config_screen.dart': 1,
+        'lib/features/settings/presentation/settings_screen.dart': 2,
+        'lib/features/subjects/data/repositories/subject_repository.dart': 2,
+        'lib/features/subjects/presentation/subject_detail_screen.dart': 3,
+        'lib/features/subjects/presentation/subject_list_screen.dart': 1,
+        'lib/features/subjects/presentation/subject_selection_screen.dart': 1,
+        'lib/features/subjects/presentation/widgets/subject_history_tab.dart': 3,
+        'lib/features/subjects/presentation/widgets/subject_lessons_tab.dart': 2,
+        'lib/features/subjects/presentation/widgets/subject_stats_tab.dart': 5,
+        'lib/features/subjects/presentation/widgets/subject_topics_tab.dart': 3,
+        'lib/features/teaching/data/repositories/lesson_recap_repository.dart': 4,
+        'lib/features/teaching/data/repositories/tutor_session_repository.dart': 1,
+        'lib/features/teaching/services/conversation_intent_resolver.dart': 1,
+        'lib/features/teaching/services/conversation_manager.dart': 2,
+        'lib/features/teaching/services/tutor_service.dart': 8,
+        'lib/main.dart': 6,
+      };
+      final successDataBaseline = <String, int>{
+        'lib/core/services/long_term_memory.dart': 1,
+        'lib/core/services/study_progress_tracker.dart': 1,
+        'lib/features/dashboard/services/dashboard_service.dart': 1,
+        'lib/features/mentor/services/mentor_context_builder.dart': 1,
+        'lib/features/planner/services/personal_learning_plan_service.dart': 2,
+      };
+
+      final dataFallbackPattern = RegExp(r'\.data\s*\?\?');
+      final successDataPattern = RegExp(r'\.isSuccess\s*\?\s*\w+\.data!');
+
+      /// Counts matching lines per lib-relative file for [pattern].
+      Map<String, int> countMaskedLines(RegExp pattern) {
+        final counts = <String, int>{};
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final relative = entity.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          final count =
+              entity.readAsLinesSync().where(pattern.hasMatch).length;
+          if (count > 0) counts[relative] = count;
+        }
+        return counts;
+      }
+
+      void expectWithinBaseline(
+        String label,
+        Map<String, int> actual,
+        Map<String, int> baseline,
+      ) {
+        final violations = <String>[];
+        for (final entry in actual.entries) {
+          final allowed = baseline[entry.key] ?? 0;
+          if (entry.value > allowed) {
+            violations.add(
+                '${entry.key}: ${entry.value} $label site(s) (baseline: $allowed)');
+          }
+        }
+        if (violations.isNotEmpty) {
+          fail('New $label masking sites (§536, propagate the failure '
+              'instead):\n${violations.join('\n')}');
+        }
+      }
+
+      test('no new `.data ??` masking sites in lib/', () {
+        expectWithinBaseline(
+            '.data ??', countMaskedLines(dataFallbackPattern), dataFallbackBaseline);
+      });
+
+      test('no new `.isSuccess ? ...data!` masking sites in lib/', () {
+        expectWithinBaseline('isSuccess ? .data!',
+            countMaskedLines(successDataPattern), successDataBaseline);
+      });
+
+      test('the masking counters detect seeded sites', () {
+        const seeded = 'final a = result.data ?? [];\n'
+            'final b = result.isSuccess ? result.data! : [];\n'
+            'final c = result.data;\n';
+        expect(dataFallbackPattern.allMatches(seeded), hasLength(1));
+        expect(successDataPattern.allMatches(seeded), hasLength(1));
+      });
+    });
+
     group('Tautological hashCode assertions (#471)', () {
       test('no test asserts an expression hashCode against itself', () {
         final testDir = Directory('$projectRoot/test');
