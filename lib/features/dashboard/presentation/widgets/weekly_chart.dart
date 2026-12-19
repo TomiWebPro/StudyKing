@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/animated_bar_chart.dart';
 import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
@@ -33,6 +34,28 @@ class WeeklyChart extends ConsumerWidget {
           DateTime(startOfWeek.year, startOfWeek.month, startOfWeek.day + i),
         ): 0,
     };
+  }
+
+  /// How many calendar weeks before the newest entry [item] is.
+  ///
+  /// Derived from the entry's week start (date-based), never from its
+  /// list position, so a bar's label always matches its own week even
+  /// if the producer's order changes. Falls back to the legacy
+  /// index contract only when no dates are available.
+  int _weeksAgo(
+    WeeklyTrendEntry item,
+    DateTime? newestWeekStart,
+    int index,
+  ) {
+    final start = item.weekStart;
+    if (start == null || newestWeekStart == null) {
+      // Legacy entries without dates: the tracker's documented order is
+      // most-recent-first, so position 0 is the newest week.
+      return index;
+    }
+    // Whole calendar days, not elapsed time: across a DST transition two
+    // week starts are 6d23h apart and truncate to 6 days.
+    return (calendarDaysBetween(newestWeekStart, start) / 7).round();
   }
 
   @override
@@ -80,11 +103,25 @@ class WeeklyChart extends ConsumerWidget {
     ThemeData theme,
     WidgetRef ref,
   ) {
+    // Keep the producer's most-recent-first order: the newest week is
+    // the first bar (labelled "This Week") and no widget-side reversal
+    // can disagree with the tracker's contract. Labels come from each
+    // entry's own week start, not from its position in this list.
+    // Newest week start = "now" anchor for the "N weeks ago" labels.
+    DateTime? newestWeekStart;
+    for (final entry in trend) {
+      final start = entry.weekStart;
+      if (start != null &&
+          (newestWeekStart == null || start.isAfter(newestWeekStart))) {
+        newestWeekStart = start;
+      }
+    }
+
     final chartData = <String, int>{};
     final gapWeeks = <String>{};
     for (var i = 0; i < trend.length; i++) {
       final item = trend[i];
-      final weeksAgo = trend.length - 1 - i;
+      final weeksAgo = _weeksAgo(item, newestWeekStart, i);
       final weekLabel = weeksAgo == 0
           ? l10n.thisWeek
           : l10n.weekNumber(weeksAgo);

@@ -165,13 +165,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     // prerequisites: the id namespaces every memory key of `llmAgentProvider`
     // and the prerequisite check needs real mastery data, so a failed read
     // must never silently run the tutor identity-less (#2465).
-    var studentId = ref.read(studentIdValueProvider);
-    if (studentId.isEmpty) {
-      try {
-        studentId = await ref.read(studentIdProvider.future);
-      } catch (e) {
-        _logger.w('Failed to read student id', e);
-      }
+    var studentId = '';
+    try {
+      studentId = await ref.requireStudentId();
+    } catch (e) {
+      _logger.w('Failed to read student id', e);
     }
     if (studentId.isEmpty) {
       _logger.w(
@@ -235,13 +233,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         });
       }
       final l10n = AppLocalizations.of(context)!;
-      // studentIdValueProvider is '' until the async load resolves on a
-      // fresh launch; await the future so the first action is attributed
-      // to the real student id, never '' (#765).
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      // The first action on a fresh launch must be attributed to the real
+      // student id, never '' (#765).
+      final studentId = await ref.requireStudentId();
       final startResult = await _tutorService.startLesson(
         studentId: studentId,
         subjectId: widget.subjectId,

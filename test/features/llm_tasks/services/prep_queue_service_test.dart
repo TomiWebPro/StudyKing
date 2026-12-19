@@ -174,10 +174,9 @@ void main() {
           reason: 'a running task leaves the queued section');
     });
 
-    test('try now with a task id runs only the requested card', () async {
+    test('retryTask runs only the tapped task, not the oldest', () async {
       var quietHours = true;
-      var headRan = false;
-      var secondRan = false;
+      final ran = <String>[];
       final executor = IdleExecutor(
         shouldDeferForQuietHours: (_) => quietHours,
       );
@@ -185,23 +184,71 @@ void main() {
       final service = PrepQueueService(executors: [executor]);
       addTearDown(service.dispose);
 
-      await executor.enqueue('head job', () async {
-        headRan = true;
+      await executor.enqueue('first prep', () async {
+        ran.add('first');
       });
-      await executor.enqueue('second job', () async {
-        secondRan = true;
+      await executor.enqueue('second prep', () async {
+        ran.add('second');
       });
       expect(service.queuedTasks, hasLength(2));
-      final secondId = service.queuedTasks[1].id;
 
       quietHours = false;
-      await service.retryNow(secondId);
+      final second = service.queuedTasks
+          .firstWhere((t) => t.description == 'second prep');
+      await service.retryTask(second.id);
 
-      expect(secondRan, isTrue);
-      expect(headRan, isFalse,
-          reason: 'per-card try now must not run the head instead');
+      expect(ran, ['second'],
+          reason: 'the tapped card must run, never the oldest task');
+      expect(
+        service.queuedTasks.map((t) => t.description),
+        ['first prep'],
+      );
+    });
+
+    test('retryTask targets the executor that owns the id', () async {
+      var quietHours = true;
+      final ran = <String>[];
+      final first = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+      final second = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+      final service = PrepQueueService(executors: [first, second]);
+      addTearDown(service.dispose);
+
+      await second.enqueue('owned by the second executor', () async {
+        ran.add('second executor');
+      });
+
+      quietHours = false;
+      await service.retryTask(service.queuedTasks.single.id);
+
+      expect(ran, ['second executor']);
+      expect(service.queuedTasks, isEmpty);
+    });
+
+    test('retryTask ignores an unknown id', () async {
+      var quietHours = true;
+      var ran = false;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+      addTearDown(executor.dispose);
+      final service = PrepQueueService(executors: [executor]);
+      addTearDown(service.dispose);
+
+      await executor.enqueue('waiting prep', () async {
+        ran = true;
+      });
+
+      quietHours = false;
+      await service.retryTask('missing-task');
+
+      expect(ran, isFalse);
       expect(service.queuedTasks, hasLength(1));
-      expect(service.queuedTasks.single.description, 'head job');
     });
 
     test('dispose stops listening to the executors', () async {

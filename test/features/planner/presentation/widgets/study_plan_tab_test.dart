@@ -70,6 +70,34 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
+class _DismissFailingPlannerService extends _FakePlannerService {
+  List<Session> remaining;
+  int dismissCalls = 0;
+
+  _DismissFailingPlannerService(this.remaining);
+
+  @override
+  Future<Result<List<Session>>> getMissedLessons() async {
+    return Result.success(remaining);
+  }
+
+  @override
+  Future<Result<void>> dismissAllMissed() async {
+    dismissCalls++;
+    // Partial dismissal: the first lesson persisted, the next save failed,
+    // so the reload must show the remainder instead of a stale full list.
+    if (remaining.isNotEmpty) remaining = remaining.sublist(1);
+    return Result.failure('save failed');
+  }
+}
+
+class _SeededPlannerNotifier extends PlannerNotifier {
+  _SeededPlannerNotifier(PlannerState initial, PlannerService service)
+      : super(service) {
+    state = initial;
+  }
+}
+
 class _ControlledTopicRepository extends TopicRepository {
   final Completer<Result<List<Topic>>> topicsResult =
       Completer<Result<List<Topic>>>();
@@ -87,10 +115,14 @@ Widget buildApp(
   Widget widget, {
   SubjectRepository? subjects,
   TopicRepository? topics,
+  PlannerService? plannerService,
+  PlannerNotifier? planner,
 }) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      plannerServiceProvider
+          .overrideWithValue(plannerService ?? _FakePlannerService()),
+      if (planner != null) plannerProvider.overrideWith((ref) => planner),
       if (subjects != null)
         subjectRepositoryProvider.overrideWithValue(subjects),
       if (topics != null) topicRepositoryProvider.overrideWithValue(topics),
@@ -208,6 +240,47 @@ void main() {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a failed dismiss shows the error and refreshes the missed section',
+        (tester) async {
+      // #367: a failing save must not look like a successful dismissal and
+      // the section must show what actually persisted.
+      final lessons = List.generate(
+        4,
+        (i) => Session(
+          id: 'missed-$i',
+          studentId: 'student-1',
+          topicId: 'topic-$i',
+          startTime: DateTime(2026, 12, 15, 9 + i),
+        ),
+      );
+      final service = _DismissFailingPlannerService(List.of(lessons));
+      final seeded = _SeededPlannerNotifier(
+        PlannerState(missedLessons: lessons),
+        service,
+      );
+
+      await tester.pumpWidget(buildApp(
+        const StudyPlanTab(),
+        plannerService: service,
+        planner: seeded,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Missed Lessons (4)'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Dismiss All Missed'));
+      await tester.tap(find.text('Dismiss All Missed'));
+      await tester.pumpAndSettle();
+
+      expect(service.dismissCalls, 1);
+      // The failed Result is surfaced by the tab error banner ...
+      expect(find.text('Failed to dismiss missed lessons'), findsOneWidget);
+      // ... and the list was reloaded from the service instead of staying
+      // stale at 4.
+      expect(find.text('Missed Lessons (3)'), findsOneWidget);
+      expect(find.text('Missed Lessons (4)'), findsNothing);
     });
   });
 

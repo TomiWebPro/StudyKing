@@ -79,6 +79,21 @@ class PrepQueueService extends ChangeNotifier {
     }
   }
 
+  /// Tries to start the specific waiting prep [taskId] now (the student
+  /// pressed "try now" on that card). Only the executor that owns the id is
+  /// asked, and only that task is considered - the oldest task in the queue
+  /// is never run instead (issue #2006). Gates still apply: under CPU
+  /// pressure or an exhausted budget the job stays queued. No-op for an
+  /// unknown or no-longer-waiting id.
+  Future<void> retryTask(String taskId) async {
+    for (final executor in _executors) {
+      final ownsId = executor.queuedTasks.any((task) => task.id == taskId);
+      if (!ownsId) continue;
+      await executor.retryDeferredNow(taskId: taskId);
+      return;
+    }
+  }
+
   @override
   void dispose() {
     for (final executor in _executors) {
