@@ -85,60 +85,60 @@ class WebScraper {
         return Result.failure('Failed to fetch page: $error');
       }
       final response = guarded.data!.response;
-        if (response.statusCode != 200) {
-          await response.stream.listen(null).cancel();
-          return Result.failure(
-            'Failed to fetch page (status code: ${response.statusCode})',
+      if (response.statusCode != 200) {
+        await response.stream.listen(null).cancel();
+        return Result.failure(
+          'Failed to fetch page (status code: ${response.statusCode})',
+        );
+      }
+      if ((response.contentLength ?? 0) > _maxResponseBytes) {
+        await response.stream.listen(null).cancel();
+        return Result.failure('Web page exceeds the download size limit');
+      }
+      final mediaType = _tryParseMediaType(response.headers['content-type']);
+      if (mediaType != null && !_isSupportedMediaType(mediaType)) {
+        await response.stream.listen(null).cancel();
+        final mimeType = mediaType.mimeType.normalized;
+        _logger.w('Rejected unsupported Content-Type: $mimeType');
+        return Result.failure('Unsupported content type: $mimeType');
+      }
+      final bytes = BytesBuilder(copy: false);
+      final bodyDeadline = Stopwatch()..start();
+      await for (final chunk in response.stream.timeout(Timeouts.apiCall)) {
+        // The per-event timeout above restarts on every chunk, so it
+        // never fires for a slow-drip server. Check the wall-clock
+        // deadline per chunk instead; returning cancels the stream
+        // subscription (#1642).
+        if (bodyDeadline.elapsed > bodyTimeout) {
+          _logger.w(
+            'Aborted web page download after ${bodyTimeout.inMilliseconds}ms '
+            '(body did not finish within the deadline)',
           );
+          return Result.failure('Web page download timed out');
         }
-        if ((response.contentLength ?? 0) > _maxResponseBytes) {
-          await response.stream.listen(null).cancel();
+        if (bytes.length + chunk.length > _maxResponseBytes) {
           return Result.failure('Web page exceeds the download size limit');
         }
-        final mediaType = _tryParseMediaType(response.headers['content-type']);
-        if (mediaType != null && !_isSupportedMediaType(mediaType)) {
-          await response.stream.listen(null).cancel();
-          final mimeType = mediaType.mimeType.normalized;
-          _logger.w('Rejected unsupported Content-Type: $mimeType');
-          return Result.failure('Unsupported content type: $mimeType');
-        }
-        final bytes = BytesBuilder(copy: false);
-        final bodyDeadline = Stopwatch()..start();
-        await for (final chunk in response.stream.timeout(Timeouts.apiCall)) {
-          // The per-event timeout above restarts on every chunk, so it
-          // never fires for a slow-drip server. Check the wall-clock
-          // deadline per chunk instead; returning cancels the stream
-          // subscription (#1642).
-          if (bodyDeadline.elapsed > bodyTimeout) {
-            _logger.w(
-              'Aborted web page download after ${bodyTimeout.inMilliseconds}ms '
-              '(body did not finish within the deadline)',
-            );
-            return Result.failure('Web page download timed out');
-          }
-          if (bytes.length + chunk.length > _maxResponseBytes) {
-            return Result.failure('Web page exceeds the download size limit');
-          }
-          bytes.add(chunk);
-        }
-        final body = _decodeBody(bytes.takeBytes(), mediaType);
-        final isPlainText = mediaType?.mimeType.normalized == 'text/plain';
-        final extracted =
-            isPlainText ? body.trim() : DocumentExtractor.stripHtmlToText(body);
-        if (extracted.isEmpty) {
-          return Result.failure(
-            'No readable content found on the page',
-          );
-        }
+        bytes.add(chunk);
+      }
+      final body = _decodeBody(bytes.takeBytes(), mediaType);
+      final isPlainText = mediaType?.mimeType.normalized == 'text/plain';
+      final extracted =
+          isPlainText ? body.trim() : DocumentExtractor.stripHtmlToText(body);
+      if (extracted.isEmpty) {
+        return Result.failure(
+          'No readable content found on the page',
+        );
+      }
 
-        final metadata = isPlainText
-            ? const PageMetadata()
-            : DocumentExtractor.extractPageMetadata(body);
-        final page = ScrapedPage(content: extracted, metadata: metadata);
+      final metadata = isPlainText
+          ? const PageMetadata()
+          : DocumentExtractor.extractPageMetadata(body);
+      final page = ScrapedPage(content: extracted, metadata: metadata);
 
-        if (_cache != null) {
-          await _cache.put(url, page);
-        }
+      if (_cache != null) {
+        await _cache.put(url, page);
+      }
 
       return Result.success(page);
     } catch (e) {

@@ -10,6 +10,9 @@ import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 
+Future<List<InternetAddress>> _publicAudioHostResolver(String host) async =>
+    [InternetAddress('93.184.216.34')];
+
 class _FakeLlmService extends LlmService {
   final Future<Result<String>> Function()? _onChat;
 
@@ -54,11 +57,6 @@ class _FakeLlmService extends LlmService {
     yield 'stream response';
   }
 }
-
-/// Hermetic DNS answer for audio-URL tests: example.com/CDN hosts are
-/// public, so the SSRF guard's resolution step passes without network.
-Future<List<InternetAddress>> _publicAudioHostResolver(String host) async =>
-    [InternetAddress('93.184.216.34')];
 
 class _FakeAsrEngine extends AsrEngine {
   final bool available;
@@ -176,7 +174,7 @@ void main() {
         localeName: 'en',
         httpClient: mockClient,
       );
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver, extractor: extractor);
+      final pipeline = TranscriptionPipeline(extractor: extractor);
 
       final result = await pipeline.transcribe(
         rawContent: 'https://youtube.com/watch?v=abc123',
@@ -244,7 +242,7 @@ void main() {
           httpClient: _MockHttpClient((_) async => http.Response('', 404)),
         );
 
-        final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+        final pipeline = TranscriptionPipeline(
           extractor: extractor,
           asrEngine: asrEngine,
         );
@@ -286,7 +284,7 @@ void main() {
           httpClient: _MockHttpClient((_) async => http.Response('', 404)),
         );
 
-        final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+        final pipeline = TranscriptionPipeline(
           extractor: extractor,
           asrEngine: asrEngine,
           llmService: llm,
@@ -327,7 +325,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         httpClient: mockClient,
@@ -407,7 +405,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         llmService: llm,
         httpClient: mockClient,
@@ -435,7 +433,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         httpClient: mockClient,
       );
@@ -460,7 +458,7 @@ void main() {
         localeName: 'en',
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         llmService: llm,
       );
@@ -482,7 +480,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver, extractor: extractor);
+      final pipeline = TranscriptionPipeline(extractor: extractor);
 
       final result = await pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
@@ -507,7 +505,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         llmService: llm,
       );
@@ -535,7 +533,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         llmService: llm,
       );
@@ -569,7 +567,7 @@ void main() {
         localeName: 'en',
         httpClient: mockClient,
       );
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         llmService: llm,
       );
@@ -621,7 +619,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         httpClient: mockClient,
@@ -660,7 +658,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         httpClient: mockClient,
@@ -700,7 +698,7 @@ void main() {
         httpClient: _MockHttpClient((_) async => http.Response('', 404)),
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         // Use a small threshold so the chunked path engages without a 25MB
@@ -758,7 +756,7 @@ void main() {
         httpClient: _MockHttpClient((_) async => http.Response('', 404)),
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         maxFileSizeBytes: 1024,
@@ -868,7 +866,7 @@ void main() {
         localeName: 'en',
         httpClient: _MockHttpClient((_) async => http.Response('', 404)),
       );
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         maxFileSizeBytes: 1024,
@@ -920,7 +918,7 @@ void main() {
         localeName: 'en',
         httpClient: _MockHttpClient((_) async => http.Response('', 404)),
       );
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         maxFileSizeBytes: 1024,
@@ -1178,7 +1176,7 @@ void main() {
         httpClient: _MockHttpClient((_) async => http.Response('', 404)),
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         maxFileSizeBytes: 1024,
@@ -1211,7 +1209,7 @@ void main() {
         httpClient: _MockHttpClient((_) async => http.Response('', 404)),
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: NoopAsrEngine(),
         maxFileSizeBytes: 1024,
@@ -1250,7 +1248,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         httpClient: mockClient,
@@ -1284,7 +1282,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         llmService: llm,
         httpClient: mockClient,
@@ -1326,7 +1324,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         httpClient: mockClient,
@@ -1379,7 +1377,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         maxDownloadBytes: 2 * 1024 * 1024,
@@ -1425,7 +1423,7 @@ void main() {
         httpClient: mockClient,
       );
 
-      final pipeline = TranscriptionPipeline(hostResolver: _publicAudioHostResolver,
+      final pipeline = TranscriptionPipeline(
         extractor: extractor,
         asrEngine: asrEngine,
         httpClient: mockClient,
@@ -1440,283 +1438,6 @@ void main() {
       pipeline.dispose();
     });
 
-    test('empty sourceUrl does not shadow file:// content (#1082)', () async {
-      final dir = Directory.systemTemp.createTempSync('pipeline_empty_url_test_');
-      try {
-        final file = File('${dir.path}/test.mp3');
-        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
-
-        var asrCalls = 0;
-        final asrEngine = _FakeAsrEngine(
-          available: true,
-          onTranscribeFile: (_) async {
-            asrCalls++;
-            return TranscriptionResult(
-              text: 'asr transcript',
-              extractionMethod: 'whisper_api',
-              confidence: 0.95,
-            );
-          },
-        );
-        final extractor = TranscriptionExtractor(
-          modelId: 'test-model',
-          localeName: 'en',
-          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
-        );
-        final pipeline = TranscriptionPipeline(
-          hostResolver: _publicAudioHostResolver,
-          extractor: extractor,
-          asrEngine: asrEngine,
-        );
-
-        // '' (upload screen, URL input off) behaves exactly like null:
-        // both reach ASR via the file:// branch.
-        final emptyResult = await pipeline.transcribe(
-          rawContent: 'file://${file.path}',
-          sourceUrl: '',
-        );
-        final nullResult = await pipeline.transcribe(
-          rawContent: 'file://${file.path}',
-          sourceUrl: null,
-        );
-
-        expect(emptyResult.text, 'asr transcript');
-        expect(nullResult.text, 'asr transcript');
-        expect(emptyResult.extractionMethod, 'whisper_api');
-        expect(asrCalls, 2);
-        pipeline.dispose();
-      } finally {
-        dir.deleteSync(recursive: true);
-      }
-    });
-
-    test('blocks private/loopback/non-https audio URLs before any request (#1084)',
-        () async {
-      const blockedUrls = [
-        'http://127.0.0.1/a.mp3',
-        'https://127.0.0.1/a.mp3',
-        'https://[::1]/a.mp3',
-        'https://10.0.0.5/a.mp3',
-        'https://172.16.0.5/a.mp3',
-        'https://192.168.1.5/a.mp3',
-        'https://169.254.169.254/latest/meta-data',
-        'https://[fe80::1]/a.mp3',
-        'https://[fd00::1]/a.mp3',
-        'https://localhost/a.mp3',
-        'https://printer.local/a.mp3',
-        'https://user:pass@example.com/a.mp3',
-        'http://example.com/a.mp3',
-        'https://2130706433/a.mp3',
-      ];
-
-      for (final url in blockedUrls) {
-        var asrCalls = 0;
-        final asrEngine = _FakeAsrEngine(
-          available: true,
-          onTranscribeFile: (_) async {
-            asrCalls++;
-            return const TranscriptionResult(
-              text: 'should not happen',
-              extractionMethod: 'whisper_api',
-            );
-          },
-        );
-        final client = _ScriptedHttpClient(
-          (request) async => http.StreamedResponse(
-            Stream.value(Uint8List.fromList([0xFF, 0xFB, 0x90])),
-            200,
-            headers: {'content-type': 'audio/mpeg'},
-          ),
-        );
-        final extractor = TranscriptionExtractor(
-          modelId: 'test-model',
-          localeName: 'en',
-          httpClient: client,
-        );
-        final pipeline = TranscriptionPipeline(
-          hostResolver: _publicAudioHostResolver,
-          extractor: extractor,
-          asrEngine: asrEngine,
-          httpClient: client,
-        );
-
-        final result = await pipeline.transcribe(rawContent: url);
-
-        expect(client.requestCount, 0, reason: 'no request sent for $url');
-        expect(asrCalls, 0, reason: 'ASR not called for $url');
-        expect(result.text, '', reason: url);
-        pipeline.dispose();
-      }
-    });
-
-    test('blocks a hostname resolving to any private address (#1084)', () async {
-      for (final answers in [
-        [InternetAddress('10.0.0.5')],
-        [InternetAddress('93.184.216.34'), InternetAddress('127.0.0.1')],
-      ]) {
-        var asrCalls = 0;
-        final client = _ScriptedHttpClient(
-          (request) async => http.StreamedResponse(
-            Stream.value(Uint8List.fromList([0xFF, 0xFB, 0x90])),
-            200,
-            headers: {'content-type': 'audio/mpeg'},
-          ),
-        );
-        final extractor = TranscriptionExtractor(
-          modelId: 'test-model',
-          localeName: 'en',
-          httpClient: client,
-        );
-        final pipeline = TranscriptionPipeline(
-          hostResolver: (host) async => answers,
-          extractor: extractor,
-          asrEngine: _FakeAsrEngine(
-            available: true,
-            onTranscribeFile: (_) async {
-              asrCalls++;
-              return const TranscriptionResult(
-                text: 'should not happen',
-                extractionMethod: 'whisper_api',
-              );
-            },
-          ),
-          httpClient: client,
-        );
-
-        final result = await pipeline.transcribe(
-          rawContent: 'https://evil.example.com/a.mp3',
-        );
-
-        expect(client.requestCount, 0);
-        expect(asrCalls, 0);
-        expect(result.text, '');
-        pipeline.dispose();
-      }
-    });
-
-    test('rejects a public-to-private redirect before the second request (#1084)',
-        () async {
-      var asrCalls = 0;
-      final client = _ScriptedHttpClient(
-        (request) async => http.StreamedResponse(
-          Stream.value([]),
-          302,
-          headers: {'location': 'https://169.254.169.254/secret.mp3'},
-        ),
-      );
-      final extractor = TranscriptionExtractor(
-        modelId: 'test-model',
-        localeName: 'en',
-        httpClient: client,
-      );
-      final pipeline = TranscriptionPipeline(
-        hostResolver: _publicAudioHostResolver,
-        extractor: extractor,
-        asrEngine: _FakeAsrEngine(
-          available: true,
-          onTranscribeFile: (_) async {
-            asrCalls++;
-            return const TranscriptionResult(
-              text: 'should not happen',
-              extractionMethod: 'whisper_api',
-            );
-          },
-        ),
-        httpClient: client,
-      );
-
-      final result = await pipeline.transcribe(
-        rawContent: 'https://example.com/audio.mp3',
-      );
-
-      // Exactly the initial request; the redirect hop is never fetched.
-      expect(client.requestCount, 1);
-      expect(client.followRedirectsSeen, [false]);
-      expect(asrCalls, 0);
-      expect(result.text, '');
-      pipeline.dispose();
-    });
-
-    test('follows a public-to-public redirect and still transcribes (#1084)',
-        () async {
-      var asrCalls = 0;
-      final client = _ScriptedHttpClient(
-        (request) async {
-          if (request.url.host == 'example.com') {
-            return http.StreamedResponse(
-              Stream.value([]),
-              302,
-              headers: {'location': 'https://cdn.example.com/audio.mp3'},
-            );
-          }
-          return http.StreamedResponse(
-            Stream.value(Uint8List.fromList([0xFF, 0xFB, 0x90, 0x00])),
-            200,
-            headers: {'content-type': 'audio/mpeg'},
-          );
-        },
-      );
-      final extractor = TranscriptionExtractor(
-        modelId: 'test-model',
-        localeName: 'en',
-        httpClient: client,
-      );
-      final pipeline = TranscriptionPipeline(
-        hostResolver: _publicAudioHostResolver,
-        extractor: extractor,
-        asrEngine: _FakeAsrEngine(
-          available: true,
-          onTranscribeFile: (_) async {
-            asrCalls++;
-            return const TranscriptionResult(
-              text: 'redirected transcript',
-              extractionMethod: 'whisper_api',
-            );
-          },
-        ),
-        httpClient: client,
-      );
-
-      final result = await pipeline.transcribe(
-        rawContent: 'https://example.com/audio.mp3',
-      );
-
-      expect(client.requestCount, 2);
-      expect(client.followRedirectsSeen, [false, false]);
-      expect(asrCalls, 1);
-      expect(result.text, 'redirected transcript');
-      pipeline.dispose();
-    });
-
-    test('rejects a non-media content type before handing bytes to ASR (#1084)',
-        () async {
-      var asrCalls = 0;
-      final client = _ScriptedHttpClient(
-        (request) async => http.StreamedResponse(
-          Stream.value(Uint8List.fromList('<html>not audio</html>'.codeUnits)),
-          200,
-          headers: {'content-type': 'text/html; charset=utf-8'},
-        ),
-      );
-      final extractor = TranscriptionExtractor(
-        modelId: 'test-model',
-        localeName: 'en',
-        httpClient: client,
-      );
-      final pipeline = TranscriptionPipeline(
-        hostResolver: _publicAudioHostResolver,
-        extractor: extractor,
-        asrEngine: _FakeAsrEngine(
-          available: true,
-          onTranscribeFile: (_) async {
-            asrCalls++;
-            return const TranscriptionResult(
-              text: 'should not happen',
-              extractionMethod: 'whisper_api',
-            );
-          },
-        ),
-        httpClient: client,
     test(
         'chunk-transcribes an oversized audio URL between the chunk '
         'threshold and the download ceiling', () async {
@@ -2008,10 +1729,6 @@ void main() {
         rawContent: 'https://example.com/audio.mp3',
       );
 
-      expect(client.requestCount, 1);
-      expect(asrCalls, 0);
-      expect(result.text, '');
-      expect(result.extractionMethod, 'pipeline_no_handler');
       expect(result.text, '');
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'audio_download_failed');
@@ -2173,6 +1890,297 @@ void main() {
       expect(result.extractionMethod, 'chunked_asr_empty');
       expect(result.extractionMethod, isNot('asr_file_too_large'));
       expect(result.isError, isTrue);
+      pipeline.dispose();
+    });
+  });
+
+  group('empty sourceUrl routing and audio URL SSRF guard (#1082, #1084)', () {
+    test('empty sourceUrl does not shadow file:// content (#1082)', () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_empty_url_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var asrCalls = 0;
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            asrCalls++;
+            return TranscriptionResult(
+              text: 'asr transcript',
+              extractionMethod: 'whisper_api',
+              confidence: 0.95,
+            );
+          },
+        );
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+        );
+        final pipeline = TranscriptionPipeline(
+          hostResolver: _publicAudioHostResolver,
+          extractor: extractor,
+          asrEngine: asrEngine,
+        );
+
+        // '' (upload screen, URL input off) behaves exactly like null:
+        // both reach ASR via the file:// branch.
+        final emptyResult = await pipeline.transcribe(
+          rawContent: 'file://${file.path}',
+          sourceUrl: '',
+        );
+        final nullResult = await pipeline.transcribe(
+          rawContent: 'file://${file.path}',
+          sourceUrl: null,
+        );
+
+        expect(emptyResult.text, 'asr transcript');
+        expect(nullResult.text, 'asr transcript');
+        expect(emptyResult.extractionMethod, 'whisper_api');
+        expect(asrCalls, 2);
+        pipeline.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('blocks private/loopback/non-https audio URLs before any request (#1084)',
+        () async {
+      const blockedUrls = [
+        'http://127.0.0.1/a.mp3',
+        'https://127.0.0.1/a.mp3',
+        'https://[::1]/a.mp3',
+        'https://10.0.0.5/a.mp3',
+        'https://172.16.0.5/a.mp3',
+        'https://192.168.1.5/a.mp3',
+        'https://169.254.169.254/latest/meta-data',
+        'https://[fe80::1]/a.mp3',
+        'https://[fd00::1]/a.mp3',
+        'https://localhost/a.mp3',
+        'https://printer.local/a.mp3',
+        'https://user:pass@example.com/a.mp3',
+        'http://example.com/a.mp3',
+        'https://2130706433/a.mp3',
+      ];
+
+      for (final url in blockedUrls) {
+        var asrCalls = 0;
+        final asrEngine = _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            asrCalls++;
+            return const TranscriptionResult(
+              text: 'should not happen',
+              extractionMethod: 'whisper_api',
+            );
+          },
+        );
+        final client = _ScriptedHttpClient(
+          (request) async => http.StreamedResponse(
+            Stream.value(Uint8List.fromList([0xFF, 0xFB, 0x90])),
+            200,
+            headers: {'content-type': 'audio/mpeg'},
+          ),
+        );
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: client,
+        );
+        final pipeline = TranscriptionPipeline(
+          hostResolver: _publicAudioHostResolver,
+          extractor: extractor,
+          asrEngine: asrEngine,
+          httpClient: client,
+        );
+
+        final result = await pipeline.transcribe(rawContent: url);
+
+        expect(client.requestCount, 0, reason: 'no request sent for $url');
+        expect(asrCalls, 0, reason: 'ASR not called for $url');
+        expect(result.text, '', reason: url);
+        pipeline.dispose();
+      }
+    });
+
+    test('blocks a hostname resolving to any private address (#1084)', () async {
+      for (final answers in [
+        [InternetAddress('10.0.0.5')],
+        [InternetAddress('93.184.216.34'), InternetAddress('127.0.0.1')],
+      ]) {
+        var asrCalls = 0;
+        final client = _ScriptedHttpClient(
+          (request) async => http.StreamedResponse(
+            Stream.value(Uint8List.fromList([0xFF, 0xFB, 0x90])),
+            200,
+            headers: {'content-type': 'audio/mpeg'},
+          ),
+        );
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: client,
+        );
+        final pipeline = TranscriptionPipeline(
+          hostResolver: (host) async => answers,
+          extractor: extractor,
+          asrEngine: _FakeAsrEngine(
+            available: true,
+            onTranscribeFile: (_) async {
+              asrCalls++;
+              return const TranscriptionResult(
+                text: 'should not happen',
+                extractionMethod: 'whisper_api',
+              );
+            },
+          ),
+          httpClient: client,
+        );
+
+        final result = await pipeline.transcribe(
+          rawContent: 'https://evil.example.com/a.mp3',
+        );
+
+        expect(client.requestCount, 0);
+        expect(asrCalls, 0);
+        expect(result.text, '');
+        pipeline.dispose();
+      }
+    });
+
+    test('rejects a public-to-private redirect before the second request (#1084)',
+        () async {
+      var asrCalls = 0;
+      final client = _ScriptedHttpClient(
+        (request) async => http.StreamedResponse(
+          Stream.value([]),
+          302,
+          headers: {'location': 'https://169.254.169.254/secret.mp3'},
+        ),
+      );
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: client,
+      );
+      final pipeline = TranscriptionPipeline(
+        hostResolver: _publicAudioHostResolver,
+        extractor: extractor,
+        asrEngine: _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            asrCalls++;
+            return const TranscriptionResult(
+              text: 'should not happen',
+              extractionMethod: 'whisper_api',
+            );
+          },
+        ),
+        httpClient: client,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/audio.mp3',
+      );
+
+      // Exactly the initial request; the redirect hop is never fetched.
+      expect(client.requestCount, 1);
+      expect(client.followRedirectsSeen, [false]);
+      expect(asrCalls, 0);
+      expect(result.text, '');
+      pipeline.dispose();
+    });
+
+    test('follows a public-to-public redirect and still transcribes (#1084)',
+        () async {
+      var asrCalls = 0;
+      final client = _ScriptedHttpClient(
+        (request) async {
+          if (request.url.host == 'example.com') {
+            return http.StreamedResponse(
+              Stream.value([]),
+              302,
+              headers: {'location': 'https://cdn.example.com/audio.mp3'},
+            );
+          }
+          return http.StreamedResponse(
+            Stream.value(Uint8List.fromList([0xFF, 0xFB, 0x90, 0x00])),
+            200,
+            headers: {'content-type': 'audio/mpeg'},
+          );
+        },
+      );
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: client,
+      );
+      final pipeline = TranscriptionPipeline(
+        hostResolver: _publicAudioHostResolver,
+        extractor: extractor,
+        asrEngine: _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            asrCalls++;
+            return const TranscriptionResult(
+              text: 'redirected transcript',
+              extractionMethod: 'whisper_api',
+            );
+          },
+        ),
+        httpClient: client,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/audio.mp3',
+      );
+
+      expect(client.requestCount, 2);
+      expect(client.followRedirectsSeen, [false, false]);
+      expect(asrCalls, 1);
+      expect(result.text, 'redirected transcript');
+      pipeline.dispose();
+    });
+
+    test('rejects a non-media content type before handing bytes to ASR (#1084)',
+        () async {
+      var asrCalls = 0;
+      final client = _ScriptedHttpClient(
+        (request) async => http.StreamedResponse(
+          Stream.value(Uint8List.fromList('<html>not audio</html>'.codeUnits)),
+          200,
+          headers: {'content-type': 'text/html; charset=utf-8'},
+        ),
+      );
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: client,
+      );
+      final pipeline = TranscriptionPipeline(
+        hostResolver: _publicAudioHostResolver,
+        extractor: extractor,
+        asrEngine: _FakeAsrEngine(
+          available: true,
+          onTranscribeFile: (_) async {
+            asrCalls++;
+            return const TranscriptionResult(
+              text: 'should not happen',
+              extractionMethod: 'whisper_api',
+            );
+          },
+        ),
+        httpClient: client,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/audio.mp3',
+      );
+
+      expect(client.requestCount, 1);
+      expect(asrCalls, 0);
+      expect(result.text, '');
       pipeline.dispose();
     });
   });

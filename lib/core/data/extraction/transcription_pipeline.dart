@@ -3,6 +3,7 @@ import 'dart:io' show Directory, File, InternetAddress;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:studyking/core/constants/timeouts.dart';
+import 'package:studyking/core/errors/result.dart' show ResultErrorKind;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
@@ -575,6 +576,10 @@ class TranscriptionPipeline {
         timeout: downloadTimeout,
       );
       if (guarded.isFailure) {
+        if (guarded.errorKind == ResultErrorKind.timeout) {
+          _logger.w('Pipeline: audio URL request timed out: ${guarded.error}');
+          return const _DownloadResult.timeout();
+        }
         _logger.w('Pipeline: blocked audio URL: ${guarded.error}');
         return _DownloadResult.failed(technicalDetail: guarded.error);
       }
