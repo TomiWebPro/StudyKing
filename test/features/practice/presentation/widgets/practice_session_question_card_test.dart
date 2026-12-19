@@ -91,6 +91,7 @@ void main() {
     String correctAnswer = '4',
     List<String> options = const ['3', '4', '5', '6'],
     ValidationStatus validationStatus = ValidationStatus.pending,
+    AnswerVerification answerVerification = AnswerVerification.unverified,
   }) {
     return Question(
       id: id,
@@ -101,6 +102,7 @@ void main() {
       markscheme: Markscheme(questionId: id, correctAnswer: correctAnswer),
       options: options,
       validationStatus: validationStatus,
+      answerVerification: answerVerification,
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );
@@ -136,10 +138,30 @@ void main() {
       expect(find.text('AI-generated · not yet reviewed'), findsOneWidget);
     });
 
-    testWidgets('does not mark an approved question', (tester) async {
+    testWidgets('still marks an approved but unverified question (#3309)',
+        (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(
           question: question(validationStatus: ValidationStatus.approved),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+
+      // Approval alone says nothing about the answer key.
+      expect(find.text('AI-generated · not yet reviewed'), findsOneWidget);
+    });
+
+    testWidgets('does not mark a key-verified question (#3309)',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            validationStatus: ValidationStatus.approved,
+            answerVerification: AnswerVerification.verified,
+          ),
           currentAnswer: null,
           isSubmitted: false,
           isFeedbackVisible: false,

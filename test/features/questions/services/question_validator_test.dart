@@ -81,12 +81,14 @@ void main() {
     });
 
     group('validateQuestion (persisted-question rules)', () {
-      test('valid persisted question passes and maps to approved', () {
+      test('valid persisted question passes and stays pending, never approved',
+          () {
         final reasons = validator.validateQuestion(_question());
         expect(reasons, isEmpty);
+        // #3309: structural validity says nothing about the answer key.
         expect(
           validator.statusForReasons(reasons),
-          ValidationStatus.approved,
+          ValidationStatus.pending,
         );
       });
 

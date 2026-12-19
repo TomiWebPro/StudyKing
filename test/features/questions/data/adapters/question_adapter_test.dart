@@ -211,6 +211,51 @@ void main() {
       await box.close();
     });
 
+    test('write/read round-trip preserves answer verification (#3309)',
+        () async {
+      final box = await Hive.openBox<Question>('questions_verification');
+      final created = DateTime(2026, 5, 12);
+      final question = Question(
+        id: 'q7',
+        text: 'What is 7+7?',
+        type: QuestionType.singleChoice,
+        subjectId: 'sub7',
+        topicId: 'top7',
+        createdAt: created,
+        updatedAt: created,
+        answerVerification: AnswerVerification.verified,
+        verificationSource: VerificationSource.humanReview,
+      );
+
+      await box.put('q7', question);
+      final restored = box.get('q7')!;
+
+      expect(restored.answerVerification, AnswerVerification.verified);
+      expect(restored.verificationSource, VerificationSource.humanReview);
+      await box.close();
+    });
+
+    test('write/read defaults to unverified/none when fields absent', () async {
+      final box = await Hive.openBox<Question>('questions_verification_default');
+      final created = DateTime(2026, 5, 12);
+      final question = Question(
+        id: 'q8',
+        text: 'Explain mitosis.',
+        type: QuestionType.essay,
+        subjectId: 'sub8',
+        topicId: 'top8',
+        createdAt: created,
+        updatedAt: created,
+      );
+
+      await box.put('q8', question);
+      final restored = box.get('q8')!;
+
+      expect(restored.answerVerification, AnswerVerification.unverified);
+      expect(restored.verificationSource, VerificationSource.none);
+      await box.close();
+    });
+
     test(
       'write/read round-trip defaults to pending when field absent',
       () async {

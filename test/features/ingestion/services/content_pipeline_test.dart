@@ -795,6 +795,10 @@ class StoringQuestionRepository extends FakeQuestionRepository {
   bool corruptAllKeysOnCreate = false;
   final Set<String> corruptKeyTexts = {};
 
+  /// Stores created questions as human-approved and key-verified, to prove
+  /// the validating stage never downgrades reviewed keys (#3309).
+  bool approveOnCreate = false;
+
   @override
   Future<Result<void>> create(Question question) async {
     var toStore = question;
@@ -808,6 +812,13 @@ class StoringQuestionRepository extends FakeQuestionRepository {
         ),
       );
     }
+    if (approveOnCreate) {
+      toStore = toStore.copyWith(
+        validationStatus: ValidationStatus.approved,
+        answerVerification: AnswerVerification.verified,
+        verificationSource: VerificationSource.humanReview,
+      );
+    }
     stored[question.id] = toStore;
     return Result.success(null);
   }
@@ -819,12 +830,16 @@ class StoringQuestionRepository extends FakeQuestionRepository {
   @override
   Future<Result<void>> setValidationStatus(
     String questionId,
-    ValidationStatus status,
-  ) async {
+    ValidationStatus status, {
+    AnswerVerification? answerVerification,
+    VerificationSource? verificationSource,
+  }) async {
     final question = stored[questionId];
     if (question == null) return Result.failure('Question_not_found');
     stored[questionId] = question.copyWith(
       validationStatus: status,
+      answerVerification: answerVerification,
+      verificationSource: verificationSource,
       updatedAt: DateTime.now(),
     );
     return Result.success(null);
@@ -3967,7 +3982,7 @@ void main() {
           generateQuestions: args.generateQuestions,
         );
 
-    test('valid persisted questions are transitioned to approved (#2746)', () async {
+    test('valid persisted questions stay pending, never approved (#2746/#3309)', () async {
       final sourceRepo = FakeSourceRepository();
       final questionRepo = StoringQuestionRepository();
       final pipeline = pipelineWithQuestions(
@@ -3981,12 +3996,40 @@ void main() {
       expect(questionRepo.stored.length, 2);
       expect(
         questionRepo.stored.values
-            .every((q) => q.validationStatus == ValidationStatus.approved),
+            .every((q) => q.validationStatus == ValidationStatus.pending),
         isTrue,
-        reason: 'valid questions must transition pending -> approved',
+        reason: 'structurally valid questions keep pending: the key is '
+            'unverified (#3309)',
       );
       final storedSource = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
       expect(storedSource.processingStatus, ProcessingStatus.completed.name);
+    });
+
+    test('human-approved question is not downgraded by the validating stage (#3309)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final questionRepo = StoringQuestionRepository()..approveOnCreate = true;
+      final pipeline = pipelineWithQuestions(
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      final result = await run((pipeline: pipeline, generateQuestions: true));
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.stored.length, 2);
+      expect(
+        questionRepo.stored.values.every(
+          (q) => q.validationStatus == ValidationStatus.approved,
+        ),
+        isTrue,
+        reason: 'structural validation must not revoke a human approval',
+      );
+      expect(
+        questionRepo.stored.values.every(
+          (q) => q.answerVerification == AnswerVerification.verified,
+        ),
+        isTrue,
+      );
     });
 
     test('invalid persisted question (empty key) is flagged needs-review and the source does not silently complete (#2746)', () async {
@@ -4032,7 +4075,7 @@ void main() {
           .toList();
       expect(
         statuses,
-        contains(('Question 0', ValidationStatus.approved)),
+        contains(('Question 0', ValidationStatus.pending)),
       );
       expect(
         statuses,

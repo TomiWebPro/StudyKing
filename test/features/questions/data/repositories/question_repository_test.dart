@@ -722,15 +722,50 @@ void main() {
         );
         final before = await repository.get('ai-1');
         expect(before.data!.validationStatus, ValidationStatus.pending);
+        expect(before.data!.answerVerification, AnswerVerification.unverified);
 
         final result = await repository.setValidationStatus(
           'ai-1',
           ValidationStatus.approved,
+          answerVerification: AnswerVerification.verified,
+          verificationSource: VerificationSource.humanReview,
         );
 
         expect(result.isSuccess, isTrue);
         final after = await repository.get('ai-1');
         expect(after.data!.validationStatus, ValidationStatus.approved);
+        // #3309: status and verification land in the same write.
+        expect(after.data!.answerVerification, AnswerVerification.verified);
+        expect(
+          after.data!.verificationSource,
+          VerificationSource.humanReview,
+        );
+      });
+
+      test('omitted verification keeps the stored value (#3309)', () async {
+        await repository.create(
+          Question(
+            id: 'ai-3',
+            text: 'AI question',
+            type: QuestionType.typedAnswer,
+            subjectId: 's1',
+            topicId: 't1',
+            answerVerification: AnswerVerification.verified,
+            verificationSource: VerificationSource.automatedCheck,
+            createdAt: DateTime(2026, 5, 12),
+            updatedAt: DateTime(2026, 5, 12),
+          ),
+        );
+
+        await repository.setValidationStatus('ai-3', ValidationStatus.pending);
+
+        final after = await repository.get('ai-3');
+        expect(after.data!.validationStatus, ValidationStatus.pending);
+        expect(after.data!.answerVerification, AnswerVerification.verified);
+        expect(
+          after.data!.verificationSource,
+          VerificationSource.automatedCheck,
+        );
       });
 
       test('can return an approved question to the review queue', () async {
