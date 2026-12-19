@@ -48,6 +48,7 @@ class LessonAgentService {
     required String localeName,
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     final effectiveTaskType = taskType ?? LlmTaskType.fromFeature(feature)?.name;
     final taskId = _taskManager?.createTask(
@@ -90,6 +91,7 @@ class LessonAgentService {
         topicTitle: topicTitle,
         blocks: blocksResult.data!,
         difficulty: 3,
+        sourceId: sourceId,
       );
       if (saveResult.isFailure) {
         _taskManager?.failTask(
@@ -136,6 +138,7 @@ class LessonAgentService {
     required String topicTitle,
     required List<LessonBlock> blocks,
     int difficulty = 1,
+    String sourceId = '',
   }) async {
     final lessonId = const Uuid().v4();
     final stampedBlocks = blocks
@@ -153,6 +156,9 @@ class LessonAgentService {
       // AI-generated lessons are not yet reviewed — flag for validation
       // until a human/validator approves (vision_next_term.md §4.3).
       validationStatus: ValidationStatus.pending,
+      // Traceability edge lesson→source. Empty for ad-hoc lessons with no
+      // originating source.
+      sourceId: sourceId,
     );
 
     final createResult = await _lessonRepository.create(lesson);
@@ -400,6 +406,7 @@ class LessonAgentService {
     required String localeName,
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     try {
       final prompt = lookupAppLocalizations(Locale(localeName))
@@ -431,6 +438,7 @@ class LessonAgentService {
         topicId: topicId,
         topicTitle: topicTitle,
         blocks: blocks,
+        sourceId: sourceId,
       );
     } catch (e) {
       _logger.w('Failed to generate lesson from source', e);

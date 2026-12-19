@@ -376,13 +376,13 @@ class StubLessonAgentService implements LessonAgentService {
     String localeName = 'en',
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     final lesson =
         await _generate(subjectId, topicId, topicTitle, localeName, feature);
     return lesson == null
         ? Result.failure('Lesson generation failed')
-        : Result.success(lesson);
-  }
+        : Result.success(lesson);  }
 
   @override
   Future<Result<Lesson>> generateLessonFromSource({
@@ -393,9 +393,9 @@ class StubLessonAgentService implements LessonAgentService {
     String localeName = 'en',
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async =>
-      Result.failure('Lesson generation from source not stubbed');
-}
+      Result.failure('Lesson generation from source not stubbed');}
 
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};

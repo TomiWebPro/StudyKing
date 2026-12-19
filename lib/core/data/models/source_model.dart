@@ -101,6 +101,21 @@ class Source extends HiveObject {
   @HiveField(25, defaultValue: '')
   final String topicClassifier;
 
+  /// Full multi-topic assignment for this source. [topicId] remains the
+  /// primary link for back-compat (first element of [topicIds] when non-empty).
+  /// Populated by multi-topic classification (`matchTopicNames` +
+  /// `resolveClassifiedTopics`) and by syllabus extraction (all extracted
+  /// topics). Empty when no classification has run.
+  @HiveField(26, defaultValue: [])
+  final List<String> topicIds;
+
+  /// Syllabus→topic edges: when [type] is `SourceType.syllabus`, the topic ids
+  /// extracted from the syllabus content. Mirrors the [topicIds] for syllabus
+  /// sources so syllabus→topic links are explicit and queryable without
+  /// scanning all topics. Empty for non-syllabus sources.
+  @HiveField(27, defaultValue: [])
+  final List<String> syllabusTopicIds;
+
   Source({
     required this.id,
     required this.title,
@@ -127,6 +142,8 @@ class Source extends HiveObject {
     this.generatedConceptMapId = '',
     this.figuresJson = '',
     this.topicConfidence = '',
+    this.topicIds = const [],
+    this.syllabusTopicIds = const [],
     this.topicClassifier = '',
   });
 
@@ -178,6 +195,8 @@ class Source extends HiveObject {
     'generatedConceptMapId': generatedConceptMapId,
     'figuresJson': figuresJson,
     'topicConfidence': topicConfidence,
+    'topicIds': topicIds,
+    'syllabusTopicIds': syllabusTopicIds,
     'topicClassifier': topicClassifier,
   };
 
@@ -216,6 +235,11 @@ class Source extends HiveObject {
     generatedConceptMapId: json['generatedConceptMapId'] as String? ?? '',
     figuresJson: json['figuresJson'] as String? ?? '',
     topicConfidence: json['topicConfidence'] as String? ?? '',
+    topicIds: (json['topicIds'] as List<dynamic>?)?.map((e) => e as String).toList() ?? [],
+    syllabusTopicIds: (json['syllabusTopicIds'] as List<dynamic>?)
+            ?.map((e) => e as String)
+            .toList() ??
+        [],
     topicClassifier: json['topicClassifier'] as String? ?? '',
   );
 
@@ -245,6 +269,8 @@ class Source extends HiveObject {
     String? generatedConceptMapId,
     String? figuresJson,
     String? topicConfidence,
+    List<String>? topicIds,
+    List<String>? syllabusTopicIds,
     String? topicClassifier,
   }) {
     return Source(
@@ -273,6 +299,8 @@ class Source extends HiveObject {
       generatedConceptMapId: generatedConceptMapId ?? this.generatedConceptMapId,
       figuresJson: figuresJson ?? this.figuresJson,
       topicConfidence: topicConfidence ?? this.topicConfidence,
+      topicIds: topicIds ?? this.topicIds,
+      syllabusTopicIds: syllabusTopicIds ?? this.syllabusTopicIds,
       topicClassifier: topicClassifier ?? this.topicClassifier,
     );
   }

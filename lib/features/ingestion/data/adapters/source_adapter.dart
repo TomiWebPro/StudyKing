@@ -43,12 +43,16 @@ class SourceAdapter extends TypeAdapter<Source> {
       figuresJson: fields[23] as String? ?? '',
       topicConfidence: fields[24] as String? ?? '',
       topicClassifier: fields[25] as String? ?? '',
+      topicIds: fields[26] != null ? List<String>.from(fields[26] as List) : const [],
+      syllabusTopicIds: fields[27] != null
+          ? List<String>.from(fields[27] as List)
+          : const [],
     );
   }
 
   @override
   void write(BinaryWriter writer, Source obj) {
-    writer.writeByte(26);
+    writer.writeByte(28);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -101,5 +105,9 @@ class SourceAdapter extends TypeAdapter<Source> {
     writer.write(obj.topicConfidence);
     writer.writeByte(25);
     writer.write(obj.topicClassifier);
+    writer.writeByte(26);
+    writer.write(obj.topicIds);
+    writer.writeByte(27);
+    writer.write(obj.syllabusTopicIds);
   }
 }

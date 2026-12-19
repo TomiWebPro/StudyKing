@@ -669,6 +669,7 @@ class FakeLessonAgentService extends LessonAgentService {
     required String localeName,
     String feature = 'lesson_agent',
     String? taskType,
+    String sourceId = '',
   }) async {
     generateFromSourceCalls++;
     final lesson = lessonToReturn;

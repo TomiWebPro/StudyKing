@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// Validates a model's structured choice answer against the [criteria]
 /// (candidate key -> description) the model was asked to choose from.
 ///
@@ -51,4 +53,26 @@ bool _validDistribution(
     total += p;
   }
   return (total - 1).abs() < 0.01;
+}
+
+/// Decodes and validates a model's raw answer in one step: the answer must be
+/// JSON exactly as returned (no Markdown fences are stripped and no prose is
+/// salvaged), then it must satisfy [parseClassifierChoice].
+///
+/// This is the one structured-parse entry point for classifier answers; an
+/// unparseable or malformed answer returns null (fail closed), so callers cast
+/// no vote instead of scraping an answer out of text (#3304).
+({String key, double confidence})? parseClassifierResponse(
+  String response,
+  Map<String, String> criteria, {
+  double threshold = 0,
+}) {
+  Object? decoded;
+  try {
+    decoded = jsonDecode(response.trim());
+  } on FormatException {
+    // Not JSON: fail closed. The caller treats null as "no usable answer".
+    return null;
+  }
+  return parseClassifierChoice(decoded, criteria, threshold: threshold);
 }
