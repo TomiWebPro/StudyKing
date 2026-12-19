@@ -101,6 +101,16 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   bool _showSlides = false;
   bool _isSending = false;
   bool _initError = false;
+
+  /// Set when the student leaves during startup: a `startLesson` that is
+  /// still in flight must cancel the session it persists instead of
+  /// orphaning it as `inProgress` (#1449).
+  bool _cancelRequested = false;
+
+  /// Set once the lesson has been saved: the ended lesson must stay inert
+  /// (no further turns, voice, image or drawing) so nothing after the save
+  /// is silently dropped (#1455).
+  bool _lessonEnded = false;
   String? _retryMessage;
 
   /// Message ids already rated via thumbs feedback in this lesson; repeat
@@ -155,13 +165,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     // prerequisites: the id namespaces every memory key of `llmAgentProvider`
     // and the prerequisite check needs real mastery data, so a failed read
     // must never silently run the tutor identity-less (#2465).
-    var studentId = ref.read(studentIdValueProvider);
-    if (studentId.isEmpty) {
-      try {
-        studentId = await ref.read(studentIdProvider.future);
-      } catch (e) {
-        _logger.w('Failed to read student id', e);
-      }
+    var studentId = '';
+    try {
+      studentId = await ref.requireStudentId();
+    } catch (e) {
+      _logger.w('Failed to read student id', e);
     }
     if (studentId.isEmpty) {
       _logger.w(
@@ -205,9 +213,16 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       // attempt is still assigned and its TutorSession is still
       // `inProgress` in storage. Cancel it before starting a new lesson so
       // retry does not orphan the first session (#1011). TutorService also
-      // cleans up a stale manager in startLesson as a safeguard.
+      // cleans up a stale manager in startLesson as a safeguard. A failed
+      // cancel keeps the old state (and the screen) so it can be retried
+      // instead of silently orphaning the session (#1583, #2398).
       if (_manager != null) {
-        await _tutorService.cancelActiveSession();
+        final cancelResult = await _tutorService.cancelActiveSession();
+        if (!mounted) return;
+        if (cancelResult.isFailure) {
+          _showCancelSessionFailure(cancelResult, onRetry: _startLesson);
+          return;
+        }
         _timer?.cancel();
         _cancelClosingGraceTimer();
         if (!mounted) return;
@@ -225,13 +240,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         });
       }
       final l10n = AppLocalizations.of(context)!;
-      // studentIdValueProvider is '' until the async load resolves on a
-      // fresh launch; await the future so the first action is attributed
-      // to the real student id, never '' (#765).
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      // The first action on a fresh launch must be attributed to the real
+      // student id, never '' (#765).
+      final studentId = await ref.requireStudentId();
       final startResult = await _tutorService.startLesson(
         studentId: studentId,
         subjectId: widget.subjectId,
@@ -243,7 +254,20 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         localeName: l10n.localeName,
       );
 
-      if (!mounted) return;
+      if (!mounted || _cancelRequested) {
+        // The route was left (Cancel/back) while startLesson was still in
+        // flight: cancel the session it just persisted instead of leaving it
+        // `inProgress`. Scoped to this session id so a newer lesson started
+        // in the meantime is never cancelled (#1449). The leaving handler
+        // already popped the route, so do not pop again here.
+        final startedManager = startResult.data;
+        if (startedManager != null) {
+          await _tutorService.cancelActiveSession(
+            sessionId: startedManager.sessionId,
+          );
+        }
+        return;
+      }
       if (startResult.isFailure) {
         _logger.w('Failed to start tutor lesson: ${startResult.error}');
         setState(() {
@@ -290,6 +314,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         });
       }
     }
+  }
+
+  /// Cancel pressed on the startup loading screen: mark the in-flight start
+  /// so it is cancelled when it resolves, then leave the route (#1449).
+  void _cancelStartup() {
+    _cancelRequested = true;
+    Navigator.of(context).pop();
   }
 
   Future<void> _sendInitialGreeting() async {
@@ -362,7 +393,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   Future<void> _sendMessage() async {
     final text = _textController.text.trim();
-    if (text.isEmpty || _isSending || _manager == null) return;
+    if (text.isEmpty || _isSending || _manager == null || _lessonEnded) return;
     _textController.clear();
     _retryMessage = null;
     await _sendText(text);
@@ -370,15 +401,28 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   Future<void> _retryLastMessage() async {
     final text = _retryMessage;
-    if (text == null || text.isEmpty || _isSending || _manager == null) return;
+    if (text == null ||
+        text.isEmpty ||
+        _isSending ||
+        _manager == null ||
+        _lessonEnded) {
+      return;
+    }
     _retryMessage = null;
-    await _sendText(text);
+    // The failed turn already persisted this message and graded any exercise
+    // answer; the manager keys the retry to that unfinished turn (#2251).
+    await _sendText(text, isRetry: true);
   }
 
-  Future<void> _sendText(String text) async {
+  /// Sends [text] through the tutor.
+  ///
+  /// [isRetry] is display-only: a retried message is already in the manager
+  /// history, so it must not be rendered twice. The manager keys the retry
+  /// idempotence to the unfinished turn itself (#2251).
+  Future<void> _sendText(String text, {bool isRetry = false}) async {
     setState(() => _isSending = true);
     final buffer = StringBuffer();
-    _beginStreamingExchange(studentContent: text);
+    _beginStreamingExchange(studentContent: isRetry ? null : text);
     setState(() {});
     _scrollToBottom();
     try {
@@ -498,7 +542,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _pickImage() async {
-    if (_manager == null || _isSending) return;
+    if (_manager == null || _isSending || _lessonEnded) return;
 
     final l10n = AppLocalizations.of(context)!;
     final source = await showDialog<ImageSource>(
@@ -532,7 +576,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
     setState(() => _isSending = true);
 
-    final bytes = await pickedFile.readAsBytes();
+    Uint8List bytes;
+    try {
+      bytes = await pickedFile.readAsBytes();
+    } catch (e) {
+      // The picked temp file can already be cleaned up or unreadable; without
+      // this the composer would stay in the sending state with no error
+      // shown and no way back (#1454).
+      _logger.w('Failed to read picked image', e);
+      if (mounted) setState(() => _isSending = false);
+      return;
+    }
     // The byte read is file I/O and can outlive a route pop
     // (back → confirm exit); guard the post-await UI mutation
     // like the other async paths do.
@@ -572,7 +626,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _openDrawingCanvas() async {
-    if (_manager == null || _isSending) return;
+    if (_manager == null || _isSending || _lessonEnded) return;
 
     final l10n = AppLocalizations.of(context)!;
     final result = await showDialog<CanvasSubmitResult>(
@@ -607,7 +661,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         }
       } else if (result.imageData != null) {
         final base64Drawing = base64Encode(result.imageData!);
-        await for (final chunk in _manager!.processImage(base64Drawing)) {
+        await for (final chunk in _manager!
+            .processImage(base64Drawing, mediaType: 'image/png')) {
           if (!mounted) return;
           buffer.write(chunk);
           _updateStreamingMessage(buffer);
@@ -652,11 +707,28 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             child: Text(l10n.cancel),
           ),
           FilledButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              _manager!.clearMessages();
-              _displayMessages = List.of(_manager!.messages);
-              setState(() {});
+              // Clear the persisted transcript too, not just memory: a
+              // "cleared" conversation must not come back from Hive (#2190).
+              final clearResult = await _manager!.clearMessages();
+              if (!mounted) return;
+              if (clearResult.isFailure) {
+                _logger.w(
+                  'Failed to clear the conversation: ${clearResult.error}',
+                );
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      l10n.failedToDeleteSession(clearResult.error ?? ''),
+                    ),
+                  ),
+                );
+                return;
+              }
+              setState(() {
+                _displayMessages = List.of(_manager!.messages);
+              });
             },
             child: Text(l10n.clearConversation),
           ),
@@ -666,7 +738,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   void _showEndLessonConfirmation() {
-    if (_manager == null) return;
+    if (_manager == null || _lessonEnded) return;
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
@@ -691,9 +763,19 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<void> _handleBackNavigation() async {
+    if (_lessonEnded) {
+      // The lesson is already saved; back just leaves the ended screen.
+      Navigator.of(context).pop();
+      return;
+    }
     if (_manager == null) {
+      // A start may still be in flight (Cancel/back during startup); mark it
+      // so _startLesson cancels the session it persists instead of
+      // orphaning it as `inProgress` (#1449).
+      _cancelRequested = true;
       if (_initError) {
-        await _tutorService.cancelActiveSession();
+        await _cancelAfterInitErrorAndExit();
+        return;
       }
       if (!mounted) return;
       Navigator.of(context).pop();
@@ -723,10 +805,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     );
     if (result == 'cancel' || result == null) return;
     if (result == 'discard') {
-      _cancelClosingGraceTimer();
-      await _tutorService.cancelActiveSession();
-      _manager = null;
-      if (mounted) Navigator.of(context).pop();
+      await _discardAndExit();
       return;
     }
     if (result == 'save') {
@@ -736,6 +815,59 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         if (mounted) Navigator.of(context).pop();
       });
     }
+  }
+
+  /// Discards the active lesson and leaves the screen, but only once the
+  /// cancelled status actually persisted. A failed cancel keeps the screen
+  /// (and the tutor state) so the student can retry instead of leaving an
+  /// orphaned `inProgress` session behind (#1583, #2398).
+  Future<void> _discardAndExit() async {
+    _cancelClosingGraceTimer();
+    final cancelResult = await _tutorService.cancelActiveSession();
+    if (!mounted) return;
+    if (cancelResult.isFailure) {
+      _showCancelSessionFailure(cancelResult, onRetry: _discardAndExit);
+      return;
+    }
+    _manager = null;
+    Navigator.of(context).pop();
+  }
+
+  /// Leaves the error state after a failed init, cancelling the in-progress
+  /// session first. A failed cancel keeps the screen so it can be retried
+  /// (#1583, #2398).
+  Future<void> _cancelAfterInitErrorAndExit() async {
+    final cancelResult = await _tutorService.cancelActiveSession();
+    if (!mounted) return;
+    if (cancelResult.isFailure) {
+      _showCancelSessionFailure(
+        cancelResult,
+        onRetry: _cancelAfterInitErrorAndExit,
+      );
+      return;
+    }
+    Navigator.of(context).pop();
+  }
+
+  /// Surfaces a failed [TutorService.cancelActiveSession] with a retry
+  /// action. The service keeps the tutor state on failure, so retrying the
+  /// same operation is safe and the only way to avoid an orphaned session.
+  void _showCancelSessionFailure(
+    Result<void> result, {
+    required Future<void> Function() onRetry,
+  }) {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    _logger.w('Failed to cancel the active tutor session: ${result.error}');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.failedToSaveSession(result.error ?? '')),
+        action: SnackBarAction(
+          label: l10n.retry,
+          onPressed: () => unawaited(onRetry()),
+        ),
+      ),
+    );
   }
 
   Future<void> _endLesson() async {
@@ -757,6 +889,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       );
       return;
     }
+    // The lesson is saved: from here on nothing may start another turn, so
+    // the ended screen cannot talk to a completed manager (#1455).
+    setState(() => _lessonEnded = true);
     await onEnded();
   }
 
@@ -852,6 +987,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
     showDialog(
       context: context,
+      // Done (or back navigation) is the only way out: dismissing the
+      // summary with a barrier tap used to leave the ended lesson
+      // interactive, silently dropping later turns (#1455).
+      barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.lessonComplete),
         content: SingleChildScrollView(
@@ -1009,7 +1148,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     final voiceController = ref.watch(voiceServiceProvider);
 
     return PopScope(
-      canPop: !_isInitialized,
+      // Always route back through the screen: during startup this lets
+      // _handleBackNavigation cancel an in-flight startLesson instead of
+      // popping the route and orphaning the persisted session (#1449).
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         _handleBackNavigation();
@@ -1043,7 +1185,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
               AppBarAction(
                 Icons.stop_circle_outlined,
                 l10n.endLesson,
-                _showEndLessonConfirmation,
+                _lessonEnded ? null : _showEndLessonConfirmation,
               ),
               AppBarAction(
                 Icons.refresh,
@@ -1090,7 +1232,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                                   ref.watch(settingsProvider).reduceMotion ||
                                       MediaQuery.disableAnimationsOf(context),
                                 ))
-                        : const TutorLoading(),
+                        : TutorLoading(onCancel: _cancelStartup),
                   ),
                 if (isEnding && _isInitialized && _manager != null)
                   _buildTimeEndedBanner(l10n),
@@ -1135,7 +1277,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                   ConversationInput(
                     controller: _textController,
                     focusNode: _inputFocusNode,
-                    isEnabled: _isInitialized,
+                    isEnabled: _isInitialized && !_lessonEnded,
                     isLoading: _isSending,
                     hintText: ResponsiveUtils.breakpointOf(context).isXs
                         ? l10n.tutorComposerHintShort
@@ -1150,7 +1292,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                           child: VoiceBar(
                             controller: voiceController,
                             onTranscriptionSubmitted: _onTranscriptionSubmitted,
-                            isEnabled: _isInitialized && !_isSending,
+                            isEnabled: _isInitialized && !_isSending && !_lessonEnded,
                             reduceMotion:
                                 ref.watch(settingsProvider).reduceMotion ||
                                 MediaQuery.disableAnimationsOf(context),
@@ -1158,14 +1300,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                         ),
                         IconButton(
                           icon: const Icon(Icons.image_outlined),
-                          onPressed: _isInitialized && !_isSending
+                          onPressed: _isInitialized && !_isSending && !_lessonEnded
                               ? _pickImage
                               : null,
                           tooltip: l10n.captureImage,
                         ),
                         IconButton(
                           icon: const Icon(Icons.draw_outlined),
-                          onPressed: _isInitialized && !_isSending
+                          onPressed: _isInitialized && !_isSending && !_lessonEnded
                               ? _openDrawingCanvas
                               : null,
                           tooltip: l10n.openDrawingCanvas,
@@ -1550,7 +1692,11 @@ class TutorEmptyConversation extends StatelessWidget {
 }
 
 class TutorLoading extends StatelessWidget {
-  const TutorLoading({super.key});
+  const TutorLoading({super.key, this.onCancel});
+
+  /// Called when the student taps Cancel. Defaults to popping the route;
+  /// TutorScreen passes a handler that also cancels an in-flight start (#1449).
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -1562,7 +1708,7 @@ class TutorLoading extends StatelessWidget {
           const LoadingScreen(),
           const SizedBox(height: 32),
           OutlinedButton.icon(
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: onCancel ?? () => Navigator.of(context).pop(),
             icon: const Icon(Icons.close),
             label: Text(l10n.cancel),
           ),

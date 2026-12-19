@@ -11,6 +11,7 @@ import '../data/models/question_model.dart';
 import '../../core/errors/result.dart';
 import 'csv_encoding.dart';
 import 'logger.dart';
+import 'secret_redaction.dart';
 import 'share_helper.dart';
 import 'share_origin.dart';
 import 'share_outcome.dart';
@@ -148,7 +149,7 @@ class QuestionExportUtils {
       final file = File('${dir.path}/$fileName');
       await file.writeAsBytes(bytes);
       _logger.i(
-        'Exported $questionCount questions to $fileName: ${file.path}',
+        'Exported $questionCount questions to $fileName: ${redactPath(file.path)}',
       );
       return Result.success(QuestionExportFile(
         fileName: fileName,

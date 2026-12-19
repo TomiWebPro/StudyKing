@@ -49,6 +49,29 @@ void main() {
       expect(Logger.shouldLog(LogLevel.info), isTrue);
     });
 
+    // #208: info is diagnostic chatter and must not print outside debug
+    // builds (debugPrint does) unless verbose logging was explicitly enabled.
+    test('info is suppressed outside debug mode unless verbose', () {
+      Logger.setVerbose(false);
+      Logger.setDebugMode(false);
+      addTearDown(() {
+        Logger.setDebugMode(kDebugMode);
+        Logger.setVerbose(false);
+      });
+
+      expect(Logger.shouldLog(LogLevel.info), isFalse);
+      expect(Logger.shouldLog(LogLevel.warn), isTrue);
+      expect(Logger.shouldLog(LogLevel.error), isTrue);
+
+      logger.i('hidden in release');
+      expect(logs, isEmpty);
+
+      Logger.setVerbose(true);
+      expect(Logger.shouldLog(LogLevel.info), isTrue);
+      logger.i('visible when verbose');
+      expect(logs.single, contains('visible when verbose'));
+    });
+
     test('log methods do not throw', () {
       Logger.setVerbose(false);
       logger.d('debug message');

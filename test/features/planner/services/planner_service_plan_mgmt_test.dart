@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -92,7 +93,15 @@ void main() {
 
   setUp(() {
     masteryRepo = FakeMasteryGraphRepository();
-    topicRepo = FakeTopicRepository();
+    // Accepting a pending schedule re-validates the topic before booking.
+    topicRepo = FakeTopicRepository()
+      ..addTopic(Topic(
+        id: 'topic-1',
+        subjectId: 'subject-1',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
     planRepo = FakePlanRepository();
     roadmapRepo = FakeRoadmapRepository();
     sessionRepo = FakeSessionRepository();
