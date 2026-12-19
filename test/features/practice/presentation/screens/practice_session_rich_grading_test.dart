@@ -6,6 +6,7 @@ import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_session_stats_bar.dart';
 import 'package:studyking/features/questions/presentation/widgets/audio_recording_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -141,6 +142,12 @@ void main() {
       expect(evaluator.lastDrawing, isNotEmpty);
       expect(recorder.callCount, 1);
       expect(recorder.lastIsCorrect, isTrue);
+      // A graded correct answer still counts in both sides of the stats.
+      final stats = tester.widget<PracticeSessionStatsBar>(
+        find.byType(PracticeSessionStatsBar),
+      );
+      expect(stats.correctAnswers, 1);
+      expect(stats.answeredCount, 1);
     });
 
     testWidgets('an incorrect drawing is never graded correct',
@@ -192,6 +199,38 @@ void main() {
       expect(recorder.callCount, 0);
       // Feedback is still rendered for the submitted answer.
       expect(find.byType(PracticeFeedbackWidget), findsOneWidget);
+    });
+
+    testWidgets(
+        'manual-review verdict is not counted as correct in the stats bar',
+        (tester) async {
+      // A low-confidence verdict can be tentatively isCorrect while still
+      // requiring manual review. It is ungraded, so it must count in
+      // neither side of the stats: the answer record is the denominator,
+      // and counting only the numerator shows "1 correct / 0 answered"
+      // and overstates accuracy (#3466).
+      final evaluator = _FakeEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: true,
+          score: 1.0,
+          feedback: 'Needs a teacher',
+          needsManualReview: true,
+        );
+      final recorder = _CapturingMasteryRecorder();
+      await openRichQuestion(
+        tester,
+        type: QuestionType.graphDrawing,
+        evaluator: evaluator,
+        recorder: recorder,
+      );
+      await submitDrawing(tester);
+
+      expect(recorder.callCount, 0);
+      final stats = tester.widget<PracticeSessionStatsBar>(
+        find.byType(PracticeSessionStatsBar),
+      );
+      expect(stats.correctAnswers, 0);
+      expect(stats.answeredCount, 0);
     });
 
     testWidgets('evaluator failure records no mastery attempt',

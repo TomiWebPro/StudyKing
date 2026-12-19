@@ -572,11 +572,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
     }
 
-    if (isCorrect) _correctAnswers++;
     // Manual-review answers are ungraded: no answer record (it feeds the
     // topic breakdown and results review as a wrong answer), no mistake
-    // entry and no retry variant.
+    // entry and no retry variant. They are also left out of the correct
+    // count - the record is the stats denominator, so counting only the
+    // numerator would show "1 correct / 0 answered" and overstate
+    // accuracy (#3466).
     if (!needsManualReview) {
+      if (isCorrect) _correctAnswers++;
       _answerRecords.add(PracticeAnswerRecord(
         questionId: question.id,
         questionType: question.type,
