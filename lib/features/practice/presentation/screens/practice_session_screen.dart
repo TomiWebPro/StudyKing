@@ -27,6 +27,7 @@ import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/practice/services/practice_session_service.dart';
 import 'package:studyking/features/practice/services/practice_session_sizer.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider, settingsProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -224,7 +225,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       // the pattern used by topic / weak-area / at-risk practice modes in
       // PracticeScreen. Falls back to shuffle only if scoring yields nothing.
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(filteredQuestions);
+      final scoredResult = await scorer.scoreQuestions(filteredQuestions);
+      if (scoredResult.isFailure) {
+        // A failed readiness read must not block the session: log it and
+        // fall through to the shuffled fallback below.
+        _logger.w('Failed to score session questions', scoredResult.error);
+      }
+      final scored = scoredResult.data ?? const <ScoredQuestion>[];
       final orderedQuestions = scored.map((s) => s.question).toList();
       if (orderedQuestions.isEmpty) {
         final fallback = List<Question>.from(filteredQuestions)..shuffle();

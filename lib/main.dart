@@ -157,13 +157,26 @@ Future<Result<void>> runStartupWithTimeout(
 
 /// Resolves the initial language code at startup.
 ///
-/// A non-empty [savedLanguage] (returning user) always wins. Otherwise
-/// (first launch: no profile, or a profile whose language is still unset)
-/// the device locale is mapped onto a supported [AppLocale] so it can be
-/// persisted once and never re-detected.
+/// A non-empty [savedLanguage] (returning user) wins, but only after it is
+/// sanitised against [AppLocale.supportedLocales]: region variants resolve
+/// to their base language (`es-MX` → `es`) and unsupported/malformed values
+/// fall back to English with a warning naming the discarded value, so no
+/// consumer of [localeProvider] can ever receive an unusable locale.
+/// Otherwise (first launch: no profile, or a profile whose language is
+/// still unset) the device locale is mapped onto a supported [AppLocale] so
+/// it can be persisted once and never re-detected.
 String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
   final saved = savedLanguage?.normalized ?? '';
-  if (saved.isNotEmpty) return saved;
+  if (saved.isNotEmpty) {
+    final resolved = AppLocale.resolveSupportedLocale(saved);
+    if (resolved.languageCode != saved) {
+      _mainLogger.w(
+        'Discarding unsupported saved language "$saved"; '
+        'using "${resolved.languageCode}".',
+      );
+    }
+    return resolved.languageCode;
+  }
   return AppLocale.fromLocale(deviceLocale).locale.languageCode;
 }
 
@@ -432,9 +445,18 @@ Future<Result<void>> _runAppInitialization({
       if (jevKey.isFailure) {
         _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
       }
-      _effectiveJevApiKey = ApiCredential(jevKey.data ?? '');
-      _effectiveApiKey=ApiCredential(secureKeyResult.data ?? '');
-      _effectiveBackupApiKey=ApiCredential(secureBackupKeyResult.data ?? '');
+      _effectiveJevApiKey = ApiCredential.resolve(
+        jevKey,
+        _effectiveJevApiKey,
+      );
+      _effectiveApiKey = ApiCredential.resolve(
+        secureKeyResult,
+        _effectiveApiKey,
+      );
+      _effectiveBackupApiKey = ApiCredential.resolve(
+        secureBackupKeyResult,
+        _effectiveBackupApiKey,
+      );
     } else {
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
     }

@@ -754,7 +754,7 @@ Widget _stackedNavigator(Widget top) {
   );
 }
 
-Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver}) {
+Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, String studentIdValue = 'test-student'}) {
   return ProviderScope(
     overrides: [
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
@@ -772,7 +772,7 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
       // when the synchronous value is empty (#765); the fake service
       // resolves immediately so timer flows never touch real Hive.
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
-      studentIdValueProvider.overrideWithValue('test-student'),
+      studentIdValueProvider.overrideWithValue(studentIdValue),
     ],
     child: MediaQuery(
       data: const MediaQueryData(size: Size(800, 2000)),
@@ -1508,6 +1508,52 @@ void main() {
 
       expect(service.startCallCount, 1);
       expect(find.text('Daily Cap Warning'), findsNothing);
+    });
+
+    // #1548: per-student stats and exports key off Session.studentId; a
+    // focus session persisted with '' is silently excluded from them.
+    testWidgets('start persists the resolved student id (#1548)', (tester) async {
+      final service = FakeStudyTimerService();
+      await tester.pumpWidget(
+          _wrapApp(const FocusTimerScreen(), serviceOverride: service));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.currentSession, isNotNull);
+      expect(service.currentSession!.studentId, 'test-student');
+    });
+
+    testWidgets(
+        'start awaits the async student id when the sync value is empty (#1548)',
+        (tester) async {
+      // Fresh launch: studentIdValueProvider is '' until the future
+      // resolves, so a single sync read must not become the persisted id.
+      final service = FakeStudyTimerService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+        studentIdValue: '',
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.currentSession, isNotNull);
+      expect(service.currentSession!.studentId, 'test-student');
     });
 
     testWidgets('back during an in-flight start is blocked (#2377)',

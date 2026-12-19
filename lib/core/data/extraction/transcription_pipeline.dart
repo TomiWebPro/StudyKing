@@ -1,14 +1,16 @@
 import 'dart:async' show TimeoutException;
-import 'dart:io' show Directory, File;
+import 'dart:io' show Directory, File, InternetAddress;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:studyking/core/constants/timeouts.dart';
+import 'package:studyking/core/errors/result.dart' show ResultErrorKind;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/ssrf_guard.dart';
 
 /// Outcome of `TranscriptionPipeline._downloadToTempFile`.
 ///
@@ -88,11 +90,15 @@ class TranscriptionPipeline {
   /// stream, mirroring `WebScraper`'s use of [Timeouts.apiCall].
   final Duration downloadTimeout;
 
+  /// DNS resolver used by [SsrfGuard] before an audio URL request is sent.
+  final PublicHostResolver _hostResolver;
+
   TranscriptionPipeline({
     required TranscriptionExtractor extractor,
     AsrEngine? asrEngine,
     LlmService? llmService,
     http.Client? httpClient,
+    PublicHostResolver? hostResolver,
     int? maxFileSizeBytes,
     int? maxDownloadBytes,
     Duration? downloadTimeout,
@@ -103,13 +109,17 @@ class TranscriptionPipeline {
         _ownsClient = httpClient == null,
         maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault,
         maxDownloadBytes = maxDownloadBytes ?? _maxDownloadBytesDefault,
-        downloadTimeout = downloadTimeout ?? Timeouts.apiCall;
+        downloadTimeout = downloadTimeout ?? Timeouts.apiCall,
+        _hostResolver =
+            hostResolver ?? ((host) => InternetAddress.lookup(host));
 
   Future<TranscriptionResult> transcribe({
     required String rawContent,
     String? sourceUrl,
   }) async {
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
 
     if (isYouTubeUrl(effectiveUrl)) {
       return _transcribeYouTube(effectiveUrl);
@@ -555,9 +565,25 @@ class TranscriptionPipeline {
   Future<_DownloadResult> _downloadToTempFile(String url) async {
     File? file;
     try {
-      final request = http.Request('GET', Uri.parse(url));
-      final response =
-          await _httpClient.send(request).timeout(downloadTimeout);
+      // SSRF guard (#1084): the shared guard validates the URL and every
+      // redirect hop before a request is sent, so a public URL cannot bounce
+      // the download to a private host. Plaintext http is rejected.
+      final guarded = await SsrfGuard.fetchFollowingRedirects(
+        uri: Uri.parse(url),
+        client: _httpClient,
+        allowedSchemes: const {'https'},
+        hostResolver: _hostResolver,
+        timeout: downloadTimeout,
+      );
+      if (guarded.isFailure) {
+        if (guarded.errorKind == ResultErrorKind.timeout) {
+          _logger.w('Pipeline: audio URL request timed out: ${guarded.error}');
+          return const _DownloadResult.timeout();
+        }
+        _logger.w('Pipeline: blocked audio URL: ${guarded.error}');
+        return _DownloadResult.failed(technicalDetail: guarded.error);
+      }
+      final response = guarded.data!.response;
       if (response.statusCode != 200) {
         await response.stream.listen(null).cancel();
         _logger.w('Pipeline: failed to download URL, status ${response.statusCode}');
@@ -571,6 +597,16 @@ class TranscriptionPipeline {
       }
 
       final contentType = response.headers['content-type'] ?? '';
+      if (!_isMediaContentType(contentType, guarded.data!.uri)) {
+        await response.stream.listen(null).cancel();
+        _logger.w('Pipeline: rejected non-media content-type '
+            '"${contentType.split(';').first.trim()}" from '
+            '${guarded.data!.uri.host}');
+        return _DownloadResult.failed(
+          statusCode: response.statusCode,
+          technicalDetail: 'non-media content-type: $contentType',
+        );
+      }
       final ext = _extensionFromContentType(contentType, url);
 
       final tempDir = Directory.systemTemp;
@@ -615,6 +651,26 @@ class TranscriptionPipeline {
       }
       return _DownloadResult.failed(technicalDetail: e.toString());
     }
+  }
+
+  /// Whether [contentType] can be audio/video the ASR engine can decode.
+  ///
+  /// An absent content type falls back to the URL extension; generic binary
+  /// types are accepted because plenty of CDNs serve audio as
+  /// `application/octet-stream`.
+  bool _isMediaContentType(String contentType, Uri uri) {
+    final mediaType = contentType.split(';').first.trim().toLowerCase();
+    if (mediaType.isEmpty) {
+      final ext = p.extension(uri.path).toLowerCase();
+      return const [
+        '.mp3', '.wav', '.ogg', '.m4a', '.webm', '.mp4', '.flac', '.aac',
+        '.opus',
+      ].contains(ext);
+    }
+    return mediaType.startsWith('audio/') ||
+        mediaType.startsWith('video/') ||
+        mediaType == 'application/octet-stream' ||
+        mediaType == 'binary/octet-stream';
   }
 
   String _extensionFromContentType(String contentType, String url) {

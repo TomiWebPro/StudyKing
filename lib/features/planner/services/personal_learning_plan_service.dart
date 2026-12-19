@@ -362,9 +362,17 @@ class PersonalLearningPlanService {
 
     try {
       await _planRepository.init();
-      await _planRepository.savePlan(plan);
+      final saveResult = await _planRepository.savePlan(plan);
+      if (saveResult.isFailure) {
+        // A failed write must not be reported as a generated plan (#517):
+        // the caller would show success while nothing was persisted.
+        _logger.w('Failed to save generated plan', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
     } catch (e) {
       _logger.w('Failed to save generated plan', e);
+      return Result.failure(
+          'PersonalLearningPlanService._buildPlan: $e');
     }
 
     return Result.success(plan);
@@ -528,9 +536,16 @@ class PersonalLearningPlanService {
 
     try {
       await _planRepository.init();
-      await _planRepository.savePlan(plan);
+      final saveResult = await _planRepository.savePlan(plan);
+      if (saveResult.isFailure) {
+        // Same failure-as-success class as _buildPlan (#517/#546).
+        _logger.w('Failed to save empty mastery plan', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
     } catch (e) {
       _logger.w('Failed to save empty mastery plan', e);
+      return Result.failure(
+          'PersonalLearningPlanService._buildEmptyMasteryPlan: $e');
     }
 
     return Result.success(plan);

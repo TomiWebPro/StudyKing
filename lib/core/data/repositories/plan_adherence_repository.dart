@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_streak.dart';
@@ -65,13 +66,37 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   Future<Result<double>> getAverageAdherence(String studentId) async {
+    final metricsResult = await getByStudent(studentId);
+    if (metricsResult.isFailure) {
+      // A failed read is unknown adherence, not zero: masking it as 0.0
+      // silently cuts plan targets (the adjustment factor mapped 0 to
+      // 0.7). Propagate it so callers decide (#521).
+      _logger.w(
+        'getAverageAdherence failed to read adherence records for '
+        '$studentId',
+        metricsResult.error,
+      );
+      return Result.failure(
+          metricsResult.error ?? 'Failed to read adherence records');
+    }
+    final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
     return Result.capture(() async {
-      final metricsResult = await getByStudent(studentId);
-      if (metricsResult.isFailure) return 0.0;
-      final metrics = metricsResult.data!;
-      if (metrics.isEmpty) return 0.0;
-      return metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
-          metrics.length;
+      // One mean per calendar day before averaging (#521): raw-row means
+      // let a day with three sessions weigh three times a day with one.
+      final aggregator = AdherenceDayAggregator(clock: _clock);
+      final days = aggregator.aggregate(
+        sessions: metrics.map(
+          (m) => AdherenceSession(
+            date: m.date,
+            score: m.adherenceScore,
+            plannedQuestions: m.plannedQuestions,
+            actualQuestions: m.actualQuestions,
+            plannedMinutes: m.plannedMinutes,
+            actualMinutes: m.actualMinutes,
+          ),
+        ),
+      );
+      return aggregator.averageScore(days);
     }, context: 'getAverageAdherence');
   }
 

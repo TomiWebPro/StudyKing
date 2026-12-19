@@ -424,6 +424,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     await _persistSettings(SettingsUpdate(weeklyDigestEnabled: value), l10n);
                   },
                 ),
+                _tile(
+                  l10n.mentorCheckinFrequency,
+                  _getMentorCheckinFrequencyLabel(l10n),
+                  Icons.psychology,
+                  () => _showMentorCheckinFrequencyDialog(),
+                ),
                 // Proactive batches run from in-app timers; only the daily
                 // reminder and lesson alarms are OS-scheduled, so the
                 // foreground-only limitation must be visible here (#1723).
@@ -840,6 +846,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ),
       ),
     );
+  }
+
+  String _getMentorCheckinFrequencyLabel(AppLocalizations l10n) {
+    try {
+      return l10n.mentorCheckinFrequencyDaysValue(
+        SettingsService.getMentorCheckinFrequency(),
+      );
+    } catch (e) {
+      _logger.w('Failed to get mentor check-in frequency label', e);
+      return l10n.mentorCheckinFrequencyDaysValue(1);
+    }
+  }
+
+  Future<void> _showMentorCheckinFrequencyDialog() async {
+    try {
+      final current = SettingsService.getMentorCheckinFrequency();
+      final options = [0, 1, 3, 7, 14, 30];
+      final l10n = AppLocalizations.of(context)!;
+      await showModalBottomSheet(
+        context: context,
+        builder: (_) => ListView(
+          children: options
+              .map((days) => ListTile(
+                    title: Text(l10n.mentorCheckinFrequencyDaysValue(days)),
+                    trailing: days == current
+                        ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
+                        : null,
+                    onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final failureText = l10n.somethingWentWrong;
+                      final saved = await SettingsService.setMentorCheckinFrequency(days);
+                      if (!saved) {
+                        _logger.w('Failed to set mentor check-in frequency');
+                        if (mounted) {
+                          messenger.showSnackBar(SnackBar(content: Text(failureText)));
+                        }
+                        return;
+                      }
+                      if (mounted) {
+                        setState(() {});
+                        Navigator.pop(context);
+                      }
+                    },
+                  ))
+              .toList(),
+        ),
+      );
+    } catch (e) {
+      _logger.w('Failed to show mentor check-in frequency dialog: $e');
+    }
   }
 
   String _getDailyCapLabel(AppLocalizations l10n) {

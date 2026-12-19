@@ -339,6 +339,9 @@ class NotificationService {
   Future<Result<void>> showRevisionNudge({
     required int id,
     required String topicName,
+    // Kept for the tap payload: [topicName] is display text, the payload
+    // must stay an id so a consumer can target the topic.
+    String? topicId,
     required int daysSinceLastPractice,
   }) async {
     try {
@@ -348,7 +351,7 @@ class NotificationService {
         id: id,
         title: l10n.notifTitleTimeToReview,
         body: l10n.notificationTimeToReviewBody(daysSinceLastPractice, topicName),
-        payload: 'topic_$topicName',
+        payload: 'topic_${topicId ?? topicName}',
         channelId: NotificationChannelIds.revision,
         channelName: l10n.notifChannelRevision,
       );
