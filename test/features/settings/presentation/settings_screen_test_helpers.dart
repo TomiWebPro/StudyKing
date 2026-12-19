@@ -115,6 +115,9 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<UserProfile>> updateProfileLanguage(String language, {UserProfile? fallback}) async =>
       Result.success((fallback ?? UserProfile(id: 'default_profile', name: '')).copyWith(language: language));
+
+  @override
+  Future<Result<void>> migrateCredentials(Box<dynamic> box) async => Result.success(null);
   @override
   Future<Result<void>> clearSettings() async => Result.success(null);
   @override
