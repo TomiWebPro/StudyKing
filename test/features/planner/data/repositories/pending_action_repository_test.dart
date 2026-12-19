@@ -407,6 +407,36 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
+    test('clearAll restores records when the bulk delete fails midway',
+        () async {
+      final box = _PartiallyFailingPendingActionBox()
+        ..seed(createTestAction(id: 'a1', studentId: 's1'))
+        ..seed(createTestAction(id: 'a2', studentId: 's1'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+
+      final result = await repo.clearAll('s1');
+
+      expect(result.isFailure, isTrue);
+      expect(
+        box.keysInStorage,
+        containsAll(<String>['a1', 'a2']),
+        reason: 'a mid-way delete failure must not leave a partial clear',
+      );
+    });
+
+    test('clearAll flushes the box before reporting success', () async {
+      final box = _PartiallyFailingPendingActionBox(failDeleteAll: false)
+        ..seed(createTestAction(id: 'a1', studentId: 's1'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+
+      final result = await repo.clearAll('s1');
+
+      expect(result.isSuccess, isTrue);
+      expect(box.flushCount, 1);
+    });
+
     test('markExecuting returns failure when the write fails', () async {
       final box = _WriteFailingPendingActionBox();
       box.seed(createTestAction(id: 'a1', studentId: 's1'));
@@ -596,6 +626,57 @@ class _WriteFailingPendingActionBox implements Box<PendingActionModel> {
 
   @override
   Iterable<PendingActionModel> get values => _storage.values;
+}
+
+/// In-memory box whose [deleteAll] removes one record and then fails, to
+/// verify that `clearAll` rolls back a partial clear instead of leaving the
+/// box half-empty. With [failDeleteAll] false it behaves like a healthy box
+/// and counts flushes.
+class _PartiallyFailingPendingActionBox implements Box<PendingActionModel> {
+  _PartiallyFailingPendingActionBox({this.failDeleteAll = true});
+
+  final bool failDeleteAll;
+  final Map<String, PendingActionModel> _storage = {};
+  int flushCount = 0;
+
+  Iterable<String> get keysInStorage => _storage.keys;
+
+  @override
+  bool get isOpen => true;
+
+  void seed(PendingActionModel action) => _storage[action.id] = action;
+
+  @override
+  Iterable<PendingActionModel> get values => _storage.values;
+
+  @override
+  PendingActionModel? get(dynamic key, {PendingActionModel? defaultValue}) =>
+      _storage[key.toString()] ?? defaultValue;
+
+  @override
+  Future<void> put(dynamic key, PendingActionModel value) async {
+    _storage[key.toString()] = value;
+  }
+
+  @override
+  Future<void> deleteAll(Iterable<dynamic> keys) async {
+    for (final key in keys) {
+      _storage.remove(key.toString());
+      if (failDeleteAll) {
+        throw Exception('Simulated mid-way delete failure');
+      }
+    }
+  }
+
+  @override
+  bool containsKey(dynamic key) => _storage.containsKey(key.toString());
+
+  @override
+  Future<void> flush() async => flushCount++;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw Exception('Unexpected box call: ${invocation.memberName}');
 }
 
 class _TestPendingActionAdapter extends TypeAdapter<PendingActionModel> {
