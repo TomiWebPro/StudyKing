@@ -468,7 +468,6 @@ class LlmTaskManager with InitGate {
     );
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
-    if (_isTerminal(_tasks[idx].status)) return;
     _tasks[idx] = _tasks[idx].copyWith(
       inputTokens: inputTokens,
       outputTokens: outputTokens,
@@ -524,6 +523,11 @@ class LlmTaskManager with InitGate {
       _notify();
       return;
     }
+    // A late failure must not overwrite an earlier failure's error (#170).
+    // A done row is deliberately still updatable: the streaming catch
+    // meters the partial usage first (completing the row) and only then
+    // marks the stream failed.
+    if (task.status == LlmTaskStatus.failed) return;
     _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.failed,
       endTime: DateTime.now(),

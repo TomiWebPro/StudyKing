@@ -2144,24 +2144,21 @@ void main() {
           usageMeter: usageMeter,
         );
 
+        // The agent loop breaks out of the stream once it has what it
+        // needs; the generator is suspended at a yield, so the break
+        // cancels it and its finally must meter the spent tokens.
         final chunks = <String>[];
-        final sub = service
-            .chatStream(message: 'Hi', modelId: 'm', feature: 'abandon-stream')
-            .listen(chunks.add);
-
-        for (var i = 0; i < 200 && chunks.isEmpty; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
+        await for (final chunk
+            in service.chatStream(message: 'Hi', modelId: 'm', feature: 'abandon-stream')) {
+          chunks.add(chunk);
+          if (chunks.length == 1) break;
         }
         expect(chunks, ['Hello']);
-        final taskId = taskManager.tasks.first.id;
-        expect(taskManager.tasks.first.status, LlmTaskStatus.running);
-
-        await sub.cancel().timeout(const Duration(seconds: 5));
 
         expect(usageMeter.getRecords(), hasLength(1));
         expect(usageMeter.getRecords().first.outputTokens, greaterThan(0));
-        final task = taskManager.tasks.firstWhere((t) => t.id == taskId);
-        expect(task.status, LlmTaskStatus.cancelled);
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
       });
 
       test('portal cancel aborts an in-flight non-streaming request', () async {

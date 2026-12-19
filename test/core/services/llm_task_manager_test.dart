@@ -1164,7 +1164,10 @@ void main() {
       expect(task.tokensUsed, 100);
     });
 
-    test('failTask on a done task keeps the task done', () {
+    test('failTask after a metered completion still marks the stream failed',
+        () {
+      // The streaming catch meters partial usage (which completes the row)
+      // and only then reports the failure; this pins that order.
       var failedCallbackCount = 0;
       guardManager.onTaskFailed = (_, _) {
         failedCallbackCount++;
@@ -1176,9 +1179,9 @@ void main() {
       guardManager.failTask(taskId, 'late failure');
 
       final task = guardManager.tasks.first;
-      expect(task.status, LlmTaskStatus.done);
-      expect(task.error, isNull);
-      expect(failedCallbackCount, 0);
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, 'late failure');
+      expect(failedCallbackCount, 1);
     });
 
     test('failTask on a failed task keeps the original error', () {
