@@ -445,9 +445,18 @@ Future<Result<void>> _runAppInitialization({
       if (jevKey.isFailure) {
         _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
       }
-      _effectiveJevApiKey = ApiCredential(jevKey.data ?? '');
-      _effectiveApiKey=ApiCredential(secureKeyResult.data ?? '');
-      _effectiveBackupApiKey=ApiCredential(secureBackupKeyResult.data ?? '');
+      _effectiveJevApiKey = ApiCredential.resolve(
+        jevKey,
+        _effectiveJevApiKey,
+      );
+      _effectiveApiKey = ApiCredential.resolve(
+        secureKeyResult,
+        _effectiveApiKey,
+      );
+      _effectiveBackupApiKey = ApiCredential.resolve(
+        secureBackupKeyResult,
+        _effectiveBackupApiKey,
+      );
     } else {
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
     }

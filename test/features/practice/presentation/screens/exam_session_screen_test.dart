@@ -382,6 +382,39 @@ class _CapturingExamSessionService extends _DeterministicExamSessionService {
   }
 }
 
+/// Deterministic service whose [finishExam] fails on demand, so a test can
+/// verify the screen keeps the exam active and does not duplicate results
+/// when a save fails (#1352).
+class _FlakyExamSessionService extends _CapturingExamSessionService {
+  _FlakyExamSessionService({
+    required super.sessionRepo,
+    required super.studentIdService,
+    super.clock,
+  });
+
+  bool shouldFail = true;
+  int finishCalls = 0;
+
+  @override
+  Future<Result<ExamResult>> finishExam({
+    required ExamConfig config,
+    required List<ExamQuestionResult> questionResults,
+    bool autoSubmitted = false,
+  }) {
+    finishCalls++;
+    if (shouldFail) {
+      capturedResults = List<ExamQuestionResult>.from(questionResults);
+      capturedAutoSubmitted = autoSubmitted;
+      return Future.value(Result.failure('save failed'));
+    }
+    return super.finishExam(
+      config: config,
+      questionResults: questionResults,
+      autoSubmitted: autoSubmitted,
+    );
+  }
+}
+
 /// Deterministic service that captures the [ExamConfig] handed to
 /// `startExam`, so tests can assert the config screen's duration and
 /// difficulty choices reach the running exam (not a stale load-time
@@ -970,6 +1003,50 @@ void main() {
       final skipped = results.where((r) => r.wasSkipped).toList();
       expect(skipped, hasLength(1));
       expect(skipped.single.question.id, 'q2');
+    });
+
+    testWidgets('failed auto-submit keeps the exam active and drops the appended skipped results (#1352)',
+        (tester) async {
+      final examService = _FlakyExamSessionService(
+        sessionRepo: _FakeSessionRepository(),
+        studentIdService: _FakeStudentIdService(),
+        clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      await tester.pumpWidget(buildAppWithCapturingService(
+        examService,
+        [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+      ));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+
+      // Timer expires: the remaining questions are appended as skipped, but
+      // the save fails.
+      examService.timeRemainingNotifier.value = Duration.zero;
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(examService.finishCalls, 1);
+      expect(examService.capturedResults, hasLength(2));
+      // The exam must stay active: no results screen, question still shown.
+      expect(find.text('Practice Complete!'), findsNothing);
+      expect(find.text('1/2'), findsOneWidget);
+
+      // Retry the auto-submit after the failure: the skipped entries were
+      // rolled back, so each question is persisted exactly once.
+      examService.shouldFail = false;
+      examService.timeRemainingNotifier.value =
+          const Duration(milliseconds: 1);
+      await tester.pump();
+      examService.timeRemainingNotifier.value = Duration.zero;
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(examService.finishCalls, 2);
+      final retried = examService.capturedResults!;
+      expect(retried, hasLength(2));
+      expect(retried.map((r) => r.question.id).toList(), ['q1', 'q2']);
+      expect(retried.every((r) => r.wasSkipped), isTrue);
+      expect(find.text('Practice Complete!'), findsOneWidget);
     });
   });
 

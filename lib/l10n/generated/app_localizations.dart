@@ -1802,6 +1802,20 @@ abstract class AppLocalizations {
   /// **'Are you sure you want to delete this subject? This will also delete all associated lessons and questions.'**
   String get deleteSubjectConfirmation;
 
+  /// Confirmation text for subject deletion when dependent rows exist
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this subject?\n\nContent to delete - topics: {topics}, lessons: {lessons}, questions: {questions}, sources: {sources}, mastery records: {masteryStates}\n\nHistory kept without the subject link - sessions: {sessions}, attempts: {attempts}'**
+  String deleteSubjectDependents(
+    int topics,
+    int lessons,
+    int questions,
+    int sources,
+    int masteryStates,
+    int sessions,
+    int attempts,
+  );
+
   /// Title for session details dialog
   ///
   /// In en, this message translates to:
@@ -2071,6 +2085,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pie Chart'**
   String get pieChart;
+
+  /// Table chart title fallback
+  ///
+  /// In en, this message translates to:
+  /// **'Table'**
+  String get tableChart;
+
+  /// Flowchart diagram title fallback
+  ///
+  /// In en, this message translates to:
+  /// **'Flowchart'**
+  String get flowchart;
+
+  /// Empty state for a chart with no data points
+  ///
+  /// In en, this message translates to:
+  /// **'No data'**
+  String get noData;
 
   /// Section title for LLM validation
   ///
@@ -3607,6 +3639,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Summary'**
   String get blockTypeSummary;
+
+  /// Label for text block type
+  ///
+  /// In en, this message translates to:
+  /// **'Text'**
+  String get blockTypeText;
 
   /// Label for visual/diagram block type
   ///
@@ -6884,6 +6922,12 @@ abstract class AppLocalizations {
   /// **'Failed to load subjects'**
   String get failedToLoadSubjects;
 
+  /// Hint shown in the subject selector slot while the subjects list is still loading
+  ///
+  /// In en, this message translates to:
+  /// **'Loading subjects...'**
+  String get loadingSubjects;
+
   /// Message shown when user has too few attempts to determine weak areas
   ///
   /// In en, this message translates to:
@@ -9875,10 +9919,10 @@ abstract class AppLocalizations {
   /// **'This topic requires mastery of: {topicNames}. Would you like to practice those first?'**
   String prerequisiteMasteryRequired(String topicNames);
 
-  /// Subtitle for inline practice option in focus mode
+  /// Subtitle for inline practice option in focus mode; practice and the timer are exclusive
   ///
   /// In en, this message translates to:
-  /// **'Practice directly in focus mode — timer keeps running'**
+  /// **'Practice directly in focus mode — no timer during practice'**
   String get inlinePracticeSubtitle;
 
   /// Subtitle for full practice session option in focus mode
@@ -10938,7 +10982,7 @@ abstract class AppLocalizations {
   /// AlertDialog body when changing AI provider
   ///
   /// In en, this message translates to:
-  /// **'Changing the provider will clear the selected model. You\'ll need to select a new model.'**
+  /// **'Changing the provider clears the selected model and switches the API key to the one saved for the new provider.'**
   String get providerChangedBody;
 
   /// ActionChip label for practice questions
@@ -11078,6 +11122,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Mastery progress'**
   String get masteryProgress;
+
+  /// Estimated lessons remaining as a range from pace uncertainty
+  ///
+  /// In en, this message translates to:
+  /// **'~{min}-{max} lessons'**
+  String lessonsRange(int min, int max);
+
+  /// Label shown when the question pace is an assumption (new learner or sparse data)
+  ///
+  /// In en, this message translates to:
+  /// **'Assuming a typical pace - practice more for a personal estimate'**
+  String get lessonPaceAssumed;
 
   /// Label for the active study plan switcher
   ///
@@ -11397,6 +11453,12 @@ abstract class AppLocalizations {
   /// **'Processing was cancelled.'**
   String get pipelineErrorCancelled;
 
+  /// Content pipeline error: the syllabus topic list could not be parsed and no topics were created
+  ///
+  /// In en, this message translates to:
+  /// **'Topic extraction from the syllabus failed; no topics were created.'**
+  String get pipelineErrorSyllabusTopicExtractionFailed;
+
   /// Button label while a cancelled upload waits for its run to end
   ///
   /// In en, this message translates to:
@@ -11576,6 +11638,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Try now'**
   String get prepTryNow;
+
+  /// Snackbar shown when trying to run a queued prep job now fails unexpectedly
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t start this task — it will retry automatically'**
+  String get prepTryNowFailed;
 
   /// Section title for the prep-vs-live token allocation split
   ///
@@ -11954,6 +12022,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Timed out downloading the audio. Try again, or download the file locally and import it.'**
   String get transcriptionDownloadTimeout;
+
+  /// Settings tile for how often the proactive mentor wellbeing check runs
+  ///
+  /// In en, this message translates to:
+  /// **'Mentor check-in frequency'**
+  String get mentorCheckinFrequency;
+
+  /// Mentor check-in cadence value; 0 disables the check
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=0{Off} =1{Every day} other{Every {count} days}}'**
+  String mentorCheckinFrequencyDaysValue(int count);
 }
 
 class _AppLocalizationsDelegate
