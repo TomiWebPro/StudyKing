@@ -143,6 +143,67 @@ void main() {
     });
   });
 
+  group('LlmAnswerEvaluator - canvas drawing', () {
+    test('returns incorrect (no manual review) for empty drawing', () async {
+      final evaluator = _evaluator(llm: _StubLlmClient(), transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateCanvasDrawing('', _markscheme('sketch'));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(result.data!.needsManualReview, isFalse);
+    });
+
+    test('returns correct when LLM reports correct with high confidence', () async {
+      final llm = _StubLlmClient(
+        nextResult: Result.success(const LlmEvaluation(
+          isCorrect: true,
+          score: 0.9,
+          feedback: 'Sketch matches the expected diagram',
+          confidence: 0.95,
+        )),
+      );
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateCanvasDrawing('base64data', _markscheme('sketch'));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.isCorrect, isTrue);
+      expect(result.data!.score, closeTo(0.9, 0.0001));
+      expect(result.data!.needsManualReview, isFalse);
+      expect(llm.callCount, 1);
+    });
+
+    test('flags manual review when LLM returns low confidence', () async {
+      final llm = _StubLlmClient(
+        nextResult: Result.success(const LlmEvaluation(
+          isCorrect: true,
+          score: 0.5,
+          feedback: 'Uncertain',
+          confidence: 0.2,
+        )),
+      );
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateCanvasDrawing('base64data', _markscheme('sketch'));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isTrue);
+    });
+
+    test('flags manual review when LLM client fails (graceful fallback)', () async {
+      final llm = _StubLlmClient(nextResult: Result.failure('network error'));
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateCanvasDrawing('base64data', _markscheme('sketch'));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+    });
+  });
+
   group('LlmAnswerEvaluator - file upload', () {
     test('returns incorrect for empty upload', () async {
       final evaluator = _evaluator(llm: _StubLlmClient(), transcription: _StubTranscription());

@@ -677,11 +677,12 @@ void main() {
       expect(result.isCorrect, false);
     });
 
-    test('validateCanvasDrawing with non-empty valid data returns correct', () {
+    test('validateCanvasDrawing with non-empty valid data needs manual review', () {
       final canvasData = [{'x': 10.0, 'y': 20.0}];
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
       final result = QuestionAnswerValidator.validateCanvasDrawing(canvasData, markscheme, messages: ValidationMessages.english);
-      expect(result.isCorrect, isTrue);
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
     });
 
     test('validateCanvasDrawing with empty data returns incorrect', () {
@@ -799,15 +800,16 @@ void main() {
       expect(result.explanation, contains('Invalid drawing'));
     });
 
-    test('canvas question type validates a decoded drawing payload', () {
+    test('canvas question type flags a decoded drawing payload for manual review', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
       final payload = base64Encode(utf8.encode(jsonEncode([
         {'x': 10.0, 'y': 20.0},
         {'x': 15.0, 'y': 25.0},
       ])));
       final result = QuestionAnswerValidator.validateStatic(payload, QuestionType.canvas, markscheme, messages: ValidationMessages.english);
-      expect(result.isCorrect, isTrue);
-      expect(result.explanation, contains('Drawing detected'));
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
+      expect(result.explanation, contains('special handling'));
     });
 
     test('canvas question type returns incorrect for empty answer', () {
@@ -840,7 +842,7 @@ void main() {
       expect(result.explanation, contains('Invalid drawing'));
     });
 
-    test('canvas answer with valid drawing payload grades correct via validateAnswerForQuestion', () {
+    test('canvas answer with valid drawing payload needs manual review via validateAnswerForQuestion', () {
       final question = _question(
         id: 'q-canvas-payload',
         type: QuestionType.canvas,
@@ -851,27 +853,27 @@ void main() {
         {'x': 3.0, 'y': 4.0},
       ])));
       final result = service.validateAnswerForQuestion(question, payload);
-      expect(result.isCorrect, isTrue);
-      expect(result.explanation, contains('Drawing detected'));
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
     });
 
-    test('canvas question with PNG image payload is recognised as a valid drawing', () {
+    test('canvas question with PNG image payload needs manual review, not auto-correct', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
       final png = base64Encode([
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
         1, 2, 3, 4, 5, 6, // dummy image bytes
       ]);
       final result = QuestionAnswerValidator.validateStatic(png, QuestionType.canvas, markscheme, messages: ValidationMessages.english);
-      expect(result.isCorrect, isTrue);
-      expect(result.explanation, contains('Drawing detected'));
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
     });
 
-    test('canvas question with JPEG image payload is recognised as a valid drawing', () {
+    test('canvas question with JPEG image payload needs manual review, not auto-correct', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
       final jpeg = base64Encode([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
       final result = QuestionAnswerValidator.validateStatic(jpeg, QuestionType.canvas, markscheme, messages: ValidationMessages.english);
-      expect(result.isCorrect, isTrue);
-      expect(result.explanation, contains('Drawing detected'));
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
     });
 
     test('graphDrawing question with PNG image payload needs manual review, not auto-correct', () {

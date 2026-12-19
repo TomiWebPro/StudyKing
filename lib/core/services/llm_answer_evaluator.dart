@@ -349,8 +349,9 @@ class WhisperTranscriptionService extends TranscriptionService {
   }
 }
 
-/// Evaluates rich question types (graph drawing, file upload, audio recording)
-/// using an injectable multimodal LLM client and transcription service.
+/// Evaluates rich question types (graph drawing, canvas drawing, file upload,
+/// audio recording) using an injectable multimodal LLM client and
+/// transcription service.
 ///
 /// When the underlying client is unavailable or returns a low-confidence result,
 /// the evaluator flags the answer for manual review rather than silently marking
@@ -396,6 +397,33 @@ class LlmAnswerEvaluator {
 
     if (llmResult.isFailure) {
       _logger.w('Graph drawing LLM evaluation failed; flagging manual review', llmResult.error);
+      return Result.success(_manualReview(_messages.specialHandlingRequired));
+    }
+
+    return Result.success(_fromLlm(llmResult.data!));
+  }
+
+  Future<Result<EvaluationResult>> evaluateCanvasDrawing(
+    String drawingBase64,
+    Markscheme? markscheme,
+  ) async {
+    if (drawingBase64.trim().isEmpty) {
+      return Result.success(EvaluationResult(
+        isCorrect: false,
+        score: 0.0,
+        feedback: _messages.noDrawingDetected,
+      ));
+    }
+
+    final prompt = _buildPrompt('hand-drawn sketch', markscheme);
+    final llmResult = await _llmClient.evaluate(
+      prompt: prompt,
+      mediaBase64: drawingBase64,
+      mediaType: 'image/png',
+    );
+
+    if (llmResult.isFailure) {
+      _logger.w('Canvas drawing LLM evaluation failed; flagging manual review', llmResult.error);
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
 

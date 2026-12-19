@@ -7,6 +7,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/audio_recording_widget.dart';
+import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
@@ -30,8 +31,10 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
     feedback: 'Does not match',
   );
   int graphCalls = 0;
+  int canvasCalls = 0;
   int audioCalls = 0;
   String? lastDrawing;
+  String? lastCanvas;
   String? lastAudio;
 
   @override
@@ -41,6 +44,16 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
   ) async {
     graphCalls++;
     lastDrawing = drawingBase64;
+    return Result.success(nextResult);
+  }
+
+  @override
+  Future<Result<EvaluationResult>> evaluateCanvasDrawing(
+    String drawingBase64,
+    Markscheme? markscheme,
+  ) async {
+    canvasCalls++;
+    lastCanvas = drawingBase64;
     return Result.success(nextResult);
   }
 
@@ -109,6 +122,20 @@ void main() {
       tester
           .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
           .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+      await tester.pump();
+      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> submitCanvas(WidgetTester tester) async {
+      // A canvas save emits PNG bytes; the screen must treat them as an
+      // image answer (rich path), never as recognized text.
+      tester
+          .widget<CanvasDrawingWidget>(find.byType(CanvasDrawingWidget))
+          .onDrawingComplete(Uint8List.fromList(
+              [0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6]));
       await tester.pump();
       await tester.ensureVisible(find.text(_l10n.submitAnswer));
       await tester.pumpAndSettle();
@@ -192,6 +219,61 @@ void main() {
       expect(evaluator.lastAudio, '/tmp/expected.m4a');
       expect(recorder.callCount, 1);
       expect(recorder.lastIsCorrect, isFalse);
+    });
+
+    testWidgets('image canvas answer is graded by the evaluator, not the sync stub',
+        (tester) async {
+      final evaluator = _FakeEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: true,
+          score: 1.0,
+          feedback: 'Sketch matches',
+        );
+      final recorder = _CapturingMasteryRecorder();
+      await openRichQuestion(
+        tester,
+        type: QuestionType.canvas,
+        evaluator: evaluator,
+        recorder: recorder,
+      );
+      await submitCanvas(tester);
+
+      // The old sync stub marked any non-empty drawing correct. The
+      // evaluator must decide, and its verdict is what mastery records.
+      expect(evaluator.canvasCalls, 1);
+      expect(evaluator.lastCanvas, isNotNull);
+      expect(evaluator.lastCanvas, isNotEmpty);
+      expect(recorder.callCount, 1);
+      expect(recorder.lastIsCorrect, isTrue);
+    });
+
+    testWidgets('manual-review canvas outcome skips the mastery write',
+        (tester) async {
+      final evaluator = _FakeEvaluator()
+        ..nextResult = const EvaluationResult(
+          isCorrect: false,
+          score: 0.0,
+          feedback: 'Needs a human',
+          needsManualReview: true,
+        );
+      final recorder = _CapturingMasteryRecorder();
+      await openRichQuestion(
+        tester,
+        type: QuestionType.canvas,
+        evaluator: evaluator,
+        recorder: recorder,
+      );
+      await submitCanvas(tester);
+
+      expect(evaluator.canvasCalls, 1);
+      // An ungraded answer must never persist an attempt/SM-2/mastery.
+      expect(recorder.callCount, 0);
+      // The question is still submitted with feedback and one answer record.
+      expect(find.byType(PracticeFeedbackWidget), findsOneWidget);
+      final feedback = tester.widget<PracticeFeedbackWidget>(
+        find.byType(PracticeFeedbackWidget),
+      );
+      expect(feedback.isCorrect, isFalse);
     });
   });
 }

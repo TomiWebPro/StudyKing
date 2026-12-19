@@ -84,10 +84,11 @@ class AnswerValidationService {
     return validator.validate(answer, question.type);
   }
 
-  /// Evaluates a "rich" answer (graph drawing, file upload, audio recording)
-  /// using the injected [LlmAnswerEvaluator]. Rich types cannot be graded by the
-  /// deterministic [validateStatic] stubs, so when no evaluator is configured the
-  /// answer is flagged for manual review rather than silently marked correct.
+  /// Evaluates a "rich" answer (graph drawing, canvas drawing, file upload,
+  /// audio recording) using the injected [LlmAnswerEvaluator]. Rich types
+  /// cannot be graded by the deterministic [validateStatic] stubs, so when no
+  /// evaluator is configured the answer is flagged for manual review rather
+  /// than silently marked correct.
   ///
   /// Returns a [Result] wrapping an [EvaluationResult].
   Future<Result<EvaluationResult>> evaluateRichAnswer(Question question, String answer) async {
@@ -108,6 +109,8 @@ class AnswerValidationService {
     switch (type) {
       case QuestionType.graphDrawing:
         evalResult = await _evaluator.evaluateGraphDrawing(answer, question.markscheme);
+      case QuestionType.canvas:
+        evalResult = await _evaluator.evaluateCanvasDrawing(answer, question.markscheme);
       case QuestionType.fileUpload:
         evalResult = await _evaluator.evaluateFileUpload(answer, question.markscheme);
       case QuestionType.audioRecording:
@@ -129,6 +132,7 @@ class AnswerValidationService {
 
   bool _isRichType(QuestionType type) =>
       type == QuestionType.graphDrawing ||
+      type == QuestionType.canvas ||
       type == QuestionType.fileUpload ||
       type == QuestionType.audioRecording;
 
@@ -572,7 +576,17 @@ class QuestionAnswerValidator {
         return ValidationResult(isCorrect: false, explanation: msgs.invalidDrawingData);
       }
     }
-    return ValidationResult(isCorrect: true, explanation: msgs.drawingDetected);
+    // The synchronous validator can only tell that *something* was
+    // drawn; it cannot judge whether the drawing is correct. Mirror the
+    // graph-drawing twin (#2420): never auto-grade a scribble as
+    // correct - the verdict must come from the LLM evaluator (see
+    // evaluateRichAnswer, which routes image canvas answers), so flag
+    // manual review instead.
+    return ValidationResult(
+      isCorrect: false,
+      explanation: msgs.specialHandlingRequired,
+      needsManualReview: true,
+    );
   }
 
   static ValidationResult validateStepByStep(String answer, Markscheme? markscheme, {required ValidationMessages messages}) {

@@ -494,17 +494,21 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
       return;
     }
-    // Rich answers (graph drawing, file upload, audio recording) cannot
-    // be graded by the synchronous validators: a drawing's pixels, an
-    // uploaded file and a recording's audio need the LLM evaluator
-    // (audio is transcribed and judged on the transcript, never on its
-    // file path). Await its verdict instead of the old sync stubs (any
-    // non-empty drawing counted as correct). Evaluator failures and
-    // manual-review outcomes are never correct.
+    // Rich answers (graph drawing, image canvas, file upload, audio
+    // recording) cannot be graded by the synchronous validators: a
+    // drawing's pixels, an uploaded file and a recording's audio need the
+    // LLM evaluator (audio is transcribed and judged on the transcript,
+    // never on its file path; a canvas answer whose text was recognized
+    // keeps the text path). Await its verdict instead of the old sync
+    // stubs (any non-empty drawing counted as correct). Evaluator failures
+    // and manual-review outcomes are never correct.
     final isRichAnswer = question.type == QuestionType.graphDrawing ||
+        (question.type == QuestionType.canvas &&
+            _validationService.isImageData(_currentAnswer!)) ||
         question.type == QuestionType.fileUpload ||
         question.type == QuestionType.audioRecording;
     bool isCorrect;
+    bool needsManualReview = false;
     if (isRichAnswer) {
       final evalResult = await _validationService.evaluateRichAnswer(
         question,
@@ -516,7 +520,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         isCorrect = false;
       } else {
         final evaluation = evalResult.data!;
-        if (evaluation.needsManualReview) {
+        needsManualReview = evaluation.needsManualReview;
+        if (needsManualReview) {
           _logger.w('Rich answer flagged for manual review: ${question.id}');
         }
         isCorrect = evaluation.isCorrect;
@@ -530,36 +535,42 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         : 0;
     final userAnswer = _currentAnswer!;
 
-    final recordResult = await _masteryRecorder.recordAttempt(
-      studentId: _studentIdService.getStudentId().data ?? '',
-      questionId: question.id,
-      subjectId: question.subjectId,
-      topicId: question.topicId,
-      isCorrect: isCorrect,
-      timeSpentMs: timeSpentMs,
-      confidence: _currentConfidence,
-      userAnswer: userAnswer,
-    );
-
-    // The mastery write performs several sequential repository
-    // writes, so the screen may be disposed (parent pop, routed
-    // navigation) while it is in flight. Guard the post-await
-    // UI mutation like the other async paths do.
-    if (!mounted) return;
-
-    if (recordResult.isFailure) {
-      // MasteryRecorder only reports failure when nothing was persisted
-      // (a later sub-write failure is compensated by deleting the
-      // attempt and restoring the question), so re-enabling Submit for
-      // a retry cannot store a second attempt or advance SM-2 twice.
-      _logger.w('Failed to record mastery attempt', recordResult.error);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context)!.somethingWentWrong),
-        ),
+    // A manual-review outcome was never actually graded: persisting it
+    // would record a graded attempt and mutate SM-2/mastery from a
+    // synthetic verdict. Skip the mastery write; the question is still
+    // marked submitted below and keeps its session result entry.
+    if (!needsManualReview) {
+      final recordResult = await _masteryRecorder.recordAttempt(
+        studentId: _studentIdService.getStudentId().data ?? '',
+        questionId: question.id,
+        subjectId: question.subjectId,
+        topicId: question.topicId,
+        isCorrect: isCorrect,
+        timeSpentMs: timeSpentMs,
+        confidence: _currentConfidence,
+        userAnswer: userAnswer,
       );
-      setState(() => _isSubmitting = false);
-      return;
+
+      // The mastery write performs several sequential repository
+      // writes, so the screen may be disposed (parent pop, routed
+      // navigation) while it is in flight. Guard the post-await
+      // UI mutation like the other async paths do.
+      if (!mounted) return;
+
+      if (recordResult.isFailure) {
+        // MasteryRecorder only reports failure when nothing was persisted
+        // (a later sub-write failure is compensated by deleting the
+        // attempt and restoring the question), so re-enabling Submit for
+        // a retry cannot store a second attempt or advance SM-2 twice.
+        _logger.w('Failed to record mastery attempt', recordResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+          ),
+        );
+        setState(() => _isSubmitting = false);
+        return;
+      }
     }
 
     if (isCorrect) _correctAnswers++;
