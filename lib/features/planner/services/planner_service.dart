@@ -1646,6 +1646,56 @@ class PlannerService {
     }
   }
 
+  /// Persists one dismissed lesson (#2288/#2627). Shared by
+  /// [dismissMissed] and [dismissAllMissed] so the two paths cannot drift:
+  /// dismissed lessons did not happen, so they are persisted cancelled with
+  /// completed:false, never completed:true. The canonical streak rule (#351)
+  /// excludes cancelled sessions by status.
+  Future<Result<void>> _dismissSession(Session session) async {
+    final dismissed = session.copyWith(
+      completed: false,
+      status: SessionStatus.cancelled,
+    );
+    final saveResult = await sessionRepo.save(dismissed.id, dismissed);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to dismiss missed lesson ${dismissed.id}',
+        saveResult.error,
+      );
+      return Result.failure(saveResult.error);
+    }
+    return Result.success(null);
+  }
+
+  /// Dismisses a single missed lesson (#368). Refuses anything the shared
+  /// missed predicate does not classify as missed, so a stale card can
+  /// never cancel a lesson that is still running or was already handled.
+  Future<Result<void>> dismissMissed(String sessionId) async {
+    try {
+      await sessionRepo.init();
+      final sessionResult = await sessionRepo.get(sessionId);
+      if (sessionResult.isFailure) {
+        return Result.failure(sessionResult.error);
+      }
+      final session = sessionResult.data;
+      if (session == null) {
+        return Result.failure('Session not found: $sessionId');
+      }
+      // Defense in depth (#2627/#358): the card may be stale by the time
+      // the student taps dismiss.
+      if (!_isMissedLesson(session, _clock.now())) {
+        _logger.w(
+          'Refusing to dismiss lesson that is not missed: $sessionId',
+        );
+        return Result.failure('Lesson is not missed: $sessionId');
+      }
+      return await _dismissSession(session);
+    } catch (e) {
+      _logger.w('Failed to dismiss missed lesson', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> dismissAllMissed() async {
     try {
       await sessionRepo.init();
@@ -1663,21 +1713,8 @@ class PlannerService {
           );
           continue;
         }
-        // Dismissed lessons did not happen (#2288): persist cancelled
-        // with completed:false, never completed:true. The canonical
-        // streak rule (#351) excludes cancelled sessions by status.
-        final dismissed = session.copyWith(
-          completed: false,
-          status: SessionStatus.cancelled,
-        );
-        final saveResult = await sessionRepo.save(dismissed.id, dismissed);
-        if (saveResult.isFailure) {
-          _logger.w(
-            'Failed to dismiss missed lesson ${dismissed.id}',
-            saveResult.error,
-          );
-          return Result.failure(saveResult.error);
-        }
+        final saveResult = await _dismissSession(session);
+        if (saveResult.isFailure) return Result.failure(saveResult.error);
       }
       return Result.success(null);
     } catch (e) {

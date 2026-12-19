@@ -97,6 +97,17 @@ class MissedLessonsSection extends ConsumerWidget {
                   ),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
+                trailing: IconButton(
+                  // #368: per-item dismiss; the dismiss-all button stays
+                  // with #2134 / PR #3194.
+                  icon: Icon(Icons.close, size: AppIconSize.inline),
+                  tooltip: l10n.dismiss,
+                  onPressed: () {
+                    ref
+                        .read(plannerProvider.notifier)
+                        .dismissMissed(lesson.id, l10n);
+                  },
+                ),
               ),
             );
           }),

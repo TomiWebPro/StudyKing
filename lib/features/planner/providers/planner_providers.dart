@@ -293,6 +293,24 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     }
   }
 
+  Future<void> dismissMissed(String sessionId, AppLocalizations l10n) async {
+    try {
+      // #368: a refused or failed dismiss must not be announced as success
+      // (the same bug #367/#2842 report for the dismiss-all path).
+      final result = await _service.dismissMissed(sessionId);
+      if (result.isFailure) {
+        _logger.w('Failed to dismiss missed lesson', result.error);
+        state = state.copyWith(error: l10n.failedToDismissMissed);
+        return;
+      }
+      state = state.copyWith(successMessage: l10n.missedDismissed);
+      await loadMissedLessons();
+    } catch (e) {
+      _logger.w('Failed to dismiss missed lesson', e);
+      state = state.copyWith(error: l10n.failedToDismissMissed);
+    }
+  }
+
   Future<void> checkAdherence() async {
     try {
       final deviationResult = await _service.planOrchestrator.checkAdherence(_service.studentId);

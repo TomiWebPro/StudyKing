@@ -1204,6 +1204,97 @@ void main() {
     });
   });
 
+  group('dismissMissed', () {
+    /// Schedules one past lesson through the service and returns its id.
+    Future<String> scheduleMissed(String topicId, {int hoursAgo = 3}) async {
+      await service.scheduleLesson(
+        topicId: topicId,
+        topicTitle: 'Single $topicId',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().subtract(Duration(hours: hoursAgo)),
+        durationMinutes: 30,
+      );
+      final missed = (await service.getMissedLessons()).data!;
+      return missed.firstWhere((m) => m.topicId == topicId).id;
+    }
+
+    test('dismisses only the target and persists cancelled (#368)',
+        () async {
+      final targetId = await scheduleMissed('dismiss-one');
+      final otherId = await scheduleMissed('dismiss-other', hoursAgo: 6);
+
+      final result = await service.dismissMissed(targetId);
+      expect(result.isSuccess, isTrue);
+
+      final missed = (await service.getMissedLessons()).data!;
+      expect(missed.where((m) => m.id == targetId), isEmpty);
+      expect(missed.where((m) => m.id == otherId), isNotEmpty);
+
+      final stored = (await sessionRepo.getAll())
+          .data!
+          .firstWhere((s) => s.id == targetId);
+      expect(stored.status, SessionStatus.cancelled);
+      expect(stored.completed, isFalse,
+          reason: 'dismissing records a cancellation, never a completion');
+    });
+
+    test('refuses a lesson that is still running', () async {
+      final running = Session(
+        id: 'running-lesson',
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'running-topic',
+        startTime: DateTime.now().subtract(const Duration(minutes: 5)),
+        plannedDurationMinutes: 60,
+      );
+      await sessionRepo.save(running.id, running);
+
+      final result = await service.dismissMissed(running.id);
+      expect(result.isFailure, isTrue);
+
+      final stored = (await sessionRepo.getAll())
+          .data!
+          .firstWhere((s) => s.id == running.id);
+      expect(stored.status, isNot(SessionStatus.cancelled));
+    });
+
+    test('refuses a lesson that is not missed yet', () async {
+      final future = Session(
+        id: 'future-lesson',
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'future-topic',
+        startTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      await sessionRepo.save(future.id, future);
+
+      final result = await service.dismissMissed(future.id);
+      expect(result.isFailure, isTrue);
+    });
+
+    test('returns failure for an unknown session id', () async {
+      final result = await service.dismissMissed('does-not-exist');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('returns failure when the session read fails', () async {
+      sessionRepo.returnFailureOnGet = true;
+      final result = await service.dismissMissed('any-id');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('returns failure when the save fails, keeping it missed', () async {
+      final targetId = await scheduleMissed('dismiss-save-fail');
+      sessionRepo.returnFailureOnSave = true;
+
+      final result = await service.dismissMissed(targetId);
+      expect(result.isFailure, isTrue);
+
+      final missed = (await service.getMissedLessons()).data!;
+      expect(missed.where((m) => m.id == targetId), isNotEmpty);
+    });
+  });
+
   group('lesson reminder OS scheduling', () {
     late RecordingNotificationService notifService;
     late FakeSessionRepository sessionRepo;
