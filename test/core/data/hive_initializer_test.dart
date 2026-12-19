@@ -162,6 +162,45 @@ void main() {
         throwsA(isA<HiveKeyUnavailableException>()),
       );
     });
+
+    test('a downgrade migration error keeps its user-facing type', () async {
+      // The startup error screen explains a downgrade only when the typed
+      // exception survives (#2417), so it must not be buried in the
+      // aggregated StateError.
+      final opens = <String, Future<dynamic> Function()>{
+        'box_a': () async => 'a',
+      };
+      await expectLater(
+        HiveInitializer.openIsolatedlyAndMigrate(
+          opens,
+          migrate: (_) async => throw const UnsupportedDatabaseVersionException(
+            storedVersion: 99,
+            supportedVersion: 42,
+          ),
+        ),
+        throwsA(isA<UnsupportedDatabaseVersionException>()),
+      );
+    });
+
+    test(
+      'a downgrade error still wins over the aggregate when a box failed',
+      () async {
+        final opens = <String, Future<dynamic> Function()>{
+          'broken': () async => throw StateError('broken box'),
+        };
+        await expectLater(
+          HiveInitializer.openIsolatedlyAndMigrate(
+            opens,
+            migrate: (_) async =>
+                throw const UnsupportedDatabaseVersionException(
+                  storedVersion: 99,
+                  supportedVersion: 42,
+                ),
+          ),
+          throwsA(isA<UnsupportedDatabaseVersionException>()),
+        );
+      },
+    );
   });
 
   group('migrateOpenedBoxes (#976)', () {

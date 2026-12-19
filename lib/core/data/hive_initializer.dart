@@ -575,10 +575,14 @@ class HiveInitializer {
       }
     }));
     var migrationFailed = false;
+    Object? migrationError;
+    StackTrace? migrationStack;
     try {
       await migrate(failed);
     } catch (error, stack) {
       migrationFailed = true;
+      migrationError = error;
+      migrationStack = stack;
       _logger.w('Database migration failed', error, stack);
     }
     if (keyVaultError != null) {
@@ -588,6 +592,15 @@ class HiveInitializer {
       Error.throwWithStackTrace(
         keyVaultError!,
         keyVaultStack ?? StackTrace.current,
+      );
+    }
+    if (migrationError is UnsupportedDatabaseVersionException) {
+      // A downgrade explains itself on the startup error screen (#2417):
+      // keep the typed exception instead of burying its user-facing
+      // message in the aggregated StateError.
+      Error.throwWithStackTrace(
+        migrationError,
+        migrationStack ?? StackTrace.current,
       );
     }
     if (failed.isNotEmpty || migrationFailed) {
