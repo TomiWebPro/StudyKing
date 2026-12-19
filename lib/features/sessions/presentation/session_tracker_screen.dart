@@ -574,7 +574,9 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                     ),
                     const SizedBox(height: 8),
                     Semantics(
-                      liveRegion: true,
+                      // Readable on demand, but never a live region: the
+                      // label changes every tick and would interrupt all
+                      // other speech for the whole session (#3349, #1376).
                       label: _isTrackingSession
                           ? '${l10n.currentSession}: ${formatDurationFromContext(context, Duration(seconds: _elapsedSeconds))}'
                           : l10n.tapStartToBegin,
