@@ -89,7 +89,12 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key});
+  /// Opens the Backup & Restore import picker once after the first frame.
+  /// Used by the post-reset restore entry (#3403) so it reuses this
+  /// screen's existing import flow instead of reimplementing it.
+  final bool openBackupImport;
+
+  const SettingsScreen({super.key, this.openBackupImport = false});
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -104,6 +109,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.openBackupImport) {
+      // Route argument from the post-reset restore entry (#3403): the
+      // picker needs a mounted context and an inherited navigator, so
+      // start it after the first frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_importBackup());
+      });
+    }
+  }
 
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;

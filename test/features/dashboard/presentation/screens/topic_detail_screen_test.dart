@@ -119,8 +119,12 @@ class _FakeReadinessScorer extends ReadinessScorer {
   _FakeReadinessScorer() : super(masteryService: null, studentIdService: null);
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async =>
-      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList();
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async =>
+      Result.success(
+        questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+      );
 }
 
 class _FakeSessionRepo extends SessionRepository {
@@ -201,10 +205,14 @@ class _CountingScorer extends ReadinessScorer {
   Completer<void>? gate;
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
     calls++;
     if (gate != null) await gate!.future;
-    return questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList();
+    return Result.success(
+      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+    );
   }
 }
 
@@ -212,7 +220,9 @@ class _ThrowingScorer extends ReadinessScorer {
   _ThrowingScorer() : super(masteryService: null, studentIdService: null);
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
     throw Exception('scorer boom');
   }
 }

@@ -46,6 +46,11 @@ class WorkloadCard extends StatelessWidget {
     }
 
     final totalLessons = workload!.estimatedLessonsRemaining;
+    final hasRange =
+        workload!.estimatedLessonsMax > workload!.estimatedLessonsMin;
+    final singleLessons = workload!.estimatedLessonsMax > 0
+        ? workload!.estimatedLessonsMax
+        : totalLessons.toInt();
     final topicsNeedingAttention = workload!.topicWorkloads
         .where((t) => t.estimatedLessonsRemaining > 0)
         .toList();
@@ -63,7 +68,12 @@ class WorkloadCard extends StatelessWidget {
                 text: TextSpan(
                   style: AppTheme.kpiStyle(context),
                   children: [
-                    TextSpan(text: l10n.lessonsCount(totalLessons.toInt())),
+                    TextSpan(
+                      text: hasRange
+                          ? l10n.lessonsRange(workload!.estimatedLessonsMin,
+                              workload!.estimatedLessonsMax)
+                          : l10n.lessonsCount(singleLessons),
+                    ),
                   ],
                 ),
               ),
@@ -76,6 +86,15 @@ class WorkloadCard extends StatelessWidget {
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
+          if (workload!.paceIsAssumed) ...[
+            const SizedBox(height: 4),
+            Text(
+              l10n.lessonPaceAssumed,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           if (topicsNeedingAttention.isNotEmpty) ...[
             const SizedBox(height: 12),
             ...topicsNeedingAttention

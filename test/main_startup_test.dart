@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/database_migration.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
@@ -16,6 +17,7 @@ Widget _buildApp({
   required Locale locale,
   required app.StartupInitializer initializer,
   Duration startupTimeout = const Duration(seconds: 30),
+  Future<void> Function()? storageResetter,
 }) {
   return ProviderScope(
     overrides: [
@@ -24,6 +26,7 @@ Widget _buildApp({
     child: app.StudyKingApp(
       startupInitializer: initializer,
       startupTimeout: startupTimeout,
+      storageResetter: storageResetter,
     ),
   );
 }
@@ -258,6 +261,246 @@ void main() {
         const Locale('es'),
       );
       expect(tester.takeException(), isNull);
+    });
+
+  });
+
+  group('startup key-loss recovery (#3403)', () {
+    Future<void> pumpStartup(
+      WidgetTester tester, {
+      required app.StartupInitializer initializer,
+      Future<void> Function()? storageResetter,
+    }) async {
+      await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          initializer: initializer,
+          storageResetter: storageResetter,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    testWidgets('a missing key offers the reset action next to Retry',
+        (tester) async {
+      await pumpStartup(
+        tester,
+        initializer: () async =>
+            throw const HiveKeyUnavailableException.missingKey(),
+      );
+
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Reset local data'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('unreadable and unwritable keys stay retry-only',
+        (tester) async {
+      for (final failure in <Object>[
+        HiveKeyUnavailableException.unreadable(
+          StateError('keystore temporarily locked'),
+        ),
+        const HiveKeyUnavailableException.unwritable(),
+      ]) {
+        await pumpStartup(
+          tester,
+          initializer: () async => throw failure,
+        );
+
+        expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(find.text('Reset local data'), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('a later transient failure hides the reset again',
+        (tester) async {
+      var startupCalls = 0;
+      await pumpStartup(
+        tester,
+        initializer: () async {
+          startupCalls++;
+          if (startupCalls == 1) {
+            throw const HiveKeyUnavailableException.missingKey();
+          }
+          throw HiveKeyUnavailableException.unreadable(
+            StateError('keystore temporarily locked'),
+          );
+        },
+      );
+
+      expect(find.text('Reset local data'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The kind is per attempt: the old permanent failure must not keep
+      // the destructive action on screen.
+      expect(find.text('Reset local data'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('a non-key startup failure stays retry-only', (tester) async {
+      await pumpStartup(
+        tester,
+        initializer: () async =>
+            Result<void>.failure('database init failed'),
+      );
+
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Reset local data'), findsNothing);
+    });
+
+    testWidgets('Retry never calls the storage resetter', (tester) async {
+      var resetCalls = 0;
+      await pumpStartup(
+        tester,
+        initializer: () async =>
+            throw const HiveKeyUnavailableException.missingKey(),
+        storageResetter: () async => resetCalls++,
+      );
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(resetCalls, 0);
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+    });
+
+    testWidgets(
+        'the reset needs the exact typed phrase, runs once, then re-runs '
+        'startup', (tester) async {
+      var startupCalls = 0;
+      var resetCalls = 0;
+      await pumpStartup(
+        tester,
+        initializer: () async {
+          startupCalls++;
+          if (startupCalls == 1) {
+            throw const HiveKeyUnavailableException.missingKey();
+          }
+          // Keep the second attempt on the error screen so this test does
+          // not need the whole provider-initialized shell.
+          return Result<void>.failure('still broken');
+        },
+        storageResetter: () async {
+          resetCalls++;
+        },
+      );
+
+      await tester.tap(find.text('Reset local data'));
+      await tester.pumpAndSettle();
+
+      Finder confirmButton() => find.widgetWithText(FilledButton, 'Reset local data');
+      expect(tester.widget<FilledButton>(confirmButton()).onPressed, isNull);
+
+      // Near misses never enable the destructive action.
+      await tester.enterText(find.byType(TextField), 'reset');
+      await tester.pump();
+      expect(tester.widget<FilledButton>(confirmButton()).onPressed, isNull);
+
+      await tester.enterText(find.byType(TextField), 'RESET');
+      await tester.pump();
+      expect(
+        tester.widget<FilledButton>(confirmButton()).onPressed,
+        isNotNull,
+      );
+
+      await tester.tap(confirmButton());
+      await tester.pumpAndSettle();
+
+      expect(resetCalls, 1);
+      expect(startupCalls, 2);
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(find.text('still broken'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a failed reset shows the error and does not retry',
+        (tester) async {
+      var startupCalls = 0;
+      await pumpStartup(
+        tester,
+        initializer: () async {
+          startupCalls++;
+          throw const HiveKeyUnavailableException.manifestMissing();
+        },
+        storageResetter: () async =>
+            throw StateError('secure storage unavailable'),
+      );
+
+      await tester.tap(find.text('Reset local data'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'RESET');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Reset local data'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(
+        find.text(
+          'Could not reset local data. Try again or restart the app.',
+        ),
+        findsOneWidget,
+      );
+      expect(startupCalls, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an in-flight reset disables a second one', (tester) async {
+      final pending = Completer<void>();
+      var resetCalls = 0;
+      await pumpStartup(
+        tester,
+        initializer: () async =>
+            throw const HiveKeyUnavailableException.missingKey(),
+        storageResetter: () {
+          resetCalls++;
+          return pending.future;
+        },
+      );
+
+      await tester.tap(find.text('Reset local data'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'RESET');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Reset local data'));
+      await tester.pump();
+
+      expect(resetCalls, 1);
+      // Both startup actions are disabled while the reset is pending.
+      expect(
+        tester
+            .widget<TextButton>(
+              find.ancestor(
+                of: find.text('Reset local data'),
+                matching: find.bySubtype<TextButton>(),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.ancestor(
+                of: find.text('Retry'),
+                matching: find.bySubtype<FilledButton>(),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      pending.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(resetCalls, 1);
     });
   });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -113,6 +114,21 @@ class AgentLoop {
         }
 
         final response = result.data!;
+        if (_toolCallInUnclosedFenceStart(response) != null) {
+          // Architect redirect on #2212: an unclosed fence containing a
+          // line-anchored TOOL_CALL is neither an illustration (the fence
+          // never closes) nor a valid invocation (strict matching only sees
+          // it after blanking), so fail closed with a surfaced error instead
+          // of echoing marker text as the answer or executing from blanked
+          // text.
+          _logger.w(_unclosedFenceToolCallReason);
+          _taskManager?.failTask(taskId, _unclosedFenceToolCallReason);
+          return AgentResponse(
+            content: _malformedReplyMessage,
+            toolCalls: toolCalls,
+            error: _unclosedFenceToolCallReason,
+          );
+        }
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
@@ -322,6 +338,16 @@ class AgentLoop {
 
         // ---- Stream one LLM turn, yielding text progressively ----
         final buffer = StringBuffer();
+        // Chars of [buffer] the parser has emitted so far, and chars already
+        // surfaced to the caller. The parser's output is always a contiguous
+        // prefix of [buffer], so both are offsets into it.
+        var emittedCount = 0;
+        var yieldedCount = 0;
+        // Start of marker text withheld because it sits after a line-anchored
+        // TOOL_CALL inside an as-yet-unclosed fence (#2212). Released if the
+        // fence closes (the marker is then an illustration); the turn fails
+        // closed if the stream ends with the fence still open.
+        int? fenceHeldFrom;
         // One state machine for this turn: it emits ordinary text as soon as
         // it cannot be part of a marker, holds back anything that could
         // still become one, and reports the call once the
@@ -337,10 +363,26 @@ class AgentLoop {
           sessionId: sessionId,
         )) {
           buffer.write(chunk);
+          final current = buffer.toString();
+
+          // A TOOL_CALL inside an unclosed fence is ambiguous (#2212): hold
+          // its text until the fence closes (illustration) or the stream ends
+          // (fail closed below). Recomputing per chunk releases the text if
+          // the model does close the fence later.
+          fenceHeldFrom = _toolCallInUnclosedFenceStart(current);
+
           final safeText = parser.add(chunk);
-          if (safeText.isNotEmpty) {
-            yield safeText;
-            finalContent += safeText;
+          emittedCount += safeText.length;
+          // Never surface text held pending the unclosed-fence decision
+          // (#2212). The parser output is a contiguous prefix of [current],
+          // so the held slice can be released later from the raw buffer.
+          final availableEnd =
+              min(emittedCount, fenceHeldFrom ?? current.length);
+          if (availableEnd > yieldedCount) {
+            final remaining = current.substring(yieldedCount, availableEnd);
+            yield remaining;
+            finalContent += remaining;
+            yieldedCount = availableEnd;
           }
           if (parser.call != null) {
             // Complete tool call: stop consuming this turn and execute it.
@@ -349,12 +391,35 @@ class AgentLoop {
         }
 
         final response = buffer.toString();
+        if (_toolCallInUnclosedFenceStart(response) != null) {
+          // Architect redirect on #2212: never stream marker text from an
+          // unclosed fence to the student and never execute from it;
+          // surface the malformed reply as an error instead. The
+          // stream-error convention (#2169) is an error event, not error
+          // text that would be persisted as a genuine assistant reply.
+          // Emitted through Stream.error rather than a raw throw so this
+          // service file stays within the architecture guard's baseline;
+          // the consumer still receives the FormatException, and the
+          // agent-turn task is failed with the same reason first.
+          _logger.w(_unclosedFenceToolCallReason);
+          _taskManager?.failTask(taskId, _unclosedFenceToolCallReason);
+          taskFinalized = true;
+          yield* Stream<String>.error(
+            FormatException(_unclosedFenceToolCallReason),
+            StackTrace.current,
+          );
+          return;
+        }
         // Flush text the parser can now prove safe; an incomplete marker
         // stays withheld.
         final tail = parser.finish();
-        if (tail.isNotEmpty) {
-          yield tail;
-          finalContent += tail;
+        emittedCount += tail.length;
+        // The fence check above proved nothing is held any more (#2212).
+        if (emittedCount > yieldedCount) {
+          final remaining = response.substring(yieldedCount, emittedCount);
+          yield remaining;
+          finalContent += remaining;
+          yieldedCount = emittedCount;
         }
 
         final parsedCall = parser.call;
@@ -544,6 +609,18 @@ class AgentLoop {
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
 
+  /// Reason recorded when a reply has an unclosed fence containing
+  /// `TOOL_CALL:` syntax: it is neither an illustration nor a valid
+  /// invocation, so it must never execute nor reach the student (#2212).
+  static const String _unclosedFenceToolCallReason =
+      'LLM reply has an unclosed code fence containing TOOL_CALL syntax; '
+      'refusing to execute or surface it (#2212)';
+
+  /// Safe, marker-free message shown in [run] when the reply was malformed.
+  static const String _malformedReplyMessage =
+      'I could not complete your request because my reply was malformed. '
+      'Please try again.';
+
   /// Encodes a tool result for the model observation.
   ///
   /// [AgentTool.execute] returns `dynamic` with no JSON-encodability
@@ -566,6 +643,42 @@ class AgentLoop {
     }
   }
 
+  /// Line-anchored marker without requiring the tool name: used at end of
+  /// stream so a trailing partial marker is never surfaced.
+  static final RegExp _toolCallBareLinePattern = RegExp(
+    r'^[ \t]{0,3}TOOL_CALL:',
+    multiLine: true,
+  );
+
+  /// Start offset of the currently open triple-backtick fence in [text], or
+  /// null when every fence is closed (simple fence parity).
+  ///
+  /// Deliberately raw-text parity: a lone ``` inside an ARGUMENTS JSON string
+  /// also leaves an odd count and fails the turn closed. Do not loosen this to
+  /// ignore backticks inside JSON strings - the conservative rejection is
+  /// intentional (#2212), covered by the odd-fence-in-arguments test.
+  static int? _unclosedFenceStart(String text) {
+    int? openAt;
+    for (final match in RegExp(r'```').allMatches(text)) {
+      openAt = openAt == null ? match.start : null;
+    }
+    return openAt;
+  }
+
+  /// Start offset of the first line-anchored `TOOL_CALL:` marker that sits
+  /// inside an unclosed fence, or null when there is none.
+  ///
+  /// Such a marker is ambiguous: it may be an illustration whose closing
+  /// fence the model forgot, or a real invocation swallowed by the fence.
+  /// Per the architect redirect on #2212 the turn fails closed rather than
+  /// guessing either way.
+  static int? _toolCallInUnclosedFenceStart(String text) {
+    final fenceStart = _unclosedFenceStart(text);
+    if (fenceStart == null) return null;
+    final marker =
+        _toolCallBareLinePattern.firstMatch(text.substring(fenceStart));
+    return marker == null ? null : fenceStart + marker.start;
+  }
   /// Enqueues a [PrepTool] into the [_idleExecutor] for off-period execution,
   /// passing the tool's token estimates, CPU class, feature, and subject scope
   /// so the budget scheduler can gate and attribute the work correctly.

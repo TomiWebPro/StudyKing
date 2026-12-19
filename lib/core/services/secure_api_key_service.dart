@@ -93,6 +93,19 @@ class SecureApiKeyService {
 final class ApiCredential {
   final String _secret;
   const ApiCredential(this._secret);
+
+  /// Resolves a credential [read] against the [previous] credential.
+  ///
+  /// A failed read keeps [previous]: the credential may exist but be
+  /// unreadable (a locked keyring, a migration error), so a failure must never
+  /// be masked as an empty key. A successful read is authoritative, including
+  /// an intentionally empty one - absent is not unreadable.
+  static ApiCredential resolve(Result<String?> read, ApiCredential previous) =>
+      read.when(
+        success: (value) => ApiCredential(value ?? ''),
+        failure: (_) => previous,
+      );
+
   String reveal()=>_secret;
   bool get isEmpty=>_secret.isEmpty;
   bool get isNotEmpty=>_secret.isNotEmpty;

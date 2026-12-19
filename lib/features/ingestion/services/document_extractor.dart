@@ -9,6 +9,7 @@ import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/transcription_failure_message.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -408,6 +409,90 @@ class DocumentExtractor {
     return cleaned.trim();
   }
 
+  /// Lowercased extension of [filePath]'s basename, or `''` when it has none.
+  /// `split('.').last` would return the whole path for a dotless path.
+  static String _extensionOf(String filePath) {
+    final name = filePath.split(RegExp(r'[/\\]')).last;
+    final dot = name.lastIndexOf('.');
+    return dot <= 0 ? '' : name.substring(dot + 1).normalized;
+  }
+
+  /// Extensions that are genuinely plain text, so the UTF-8 fallback decode
+  /// below is safe for them. Binary containers (pdf/ZIP/office) must never
+  /// be decoded as text — that would persist raw binary as `extractedText`.
+  static const _plainTextExtensions = {
+    'txt',
+    'md',
+    'markdown',
+    'mdown',
+    'csv',
+    'tsv',
+    'json',
+    'jsonl',
+    'tex',
+    'log',
+    'srt',
+    'vtt',
+    'yaml',
+    'yml',
+    'rtf',
+  };
+
+  /// Extensions that are binary containers even when their bytes happen to
+  /// look printable: a scanned PDF's header and object dictionaries are
+  /// ASCII, so the printable-ratio heuristic must never override the
+  /// extension for these. ZIP-based office/epub containers are refused
+  /// earlier by the ZIP magic branch; this set also covers the non-ZIP ones.
+  static const _binaryContainerExtensions = {
+    'pdf',
+    'doc',
+    'dot',
+    'xls',
+    'xlt',
+    'ppt',
+    'pot',
+    'docx',
+    'docm',
+    'xlsx',
+    'xlsm',
+    'pptx',
+    'pptm',
+    'odt',
+    'ods',
+    'odp',
+    'epub',
+    'zip',
+    'rar',
+    '7z',
+    'gz',
+    'tgz',
+    'bz2',
+    'xz',
+    'zst',
+    'tar',
+  };
+
+  /// Heuristic: true when [bytes] look like human-readable text rather than
+  /// a binary container. Any NUL byte disqualifies; otherwise a high
+  /// printable ratio over a prefix sample is required.
+  static bool _looksLikeText(Uint8List bytes) {
+    final sampleLen = bytes.length < 4096 ? bytes.length : 4096;
+    if (sampleLen == 0) return false;
+    var printable = 0;
+    for (var i = 0; i < sampleLen; i++) {
+      final b = bytes[i];
+      if (b == 0) return false;
+      if (b == 0x09 ||
+          b == 0x0A ||
+          b == 0x0D ||
+          (b >= 0x20 && b <= 0x7E) ||
+          b >= 0x80) {
+        printable++;
+      }
+    }
+    return printable / sampleLen >= 0.85;
+  }
+
   Future<ExtractionResult> _extractPdfOrDocument(
     String rawContent,
     SourceType sourceType,
@@ -471,7 +556,7 @@ class DocumentExtractor {
               bytes[2] == 0x03 && bytes[3] == 0x04;
 
           if (isZip) {
-            final extension = filePath.split('.').last.normalized;
+            final extension = _extensionOf(filePath);
             try {
               final (text, figures) = _extractFromZip(bytes, extension);
               if (text.isNotEmpty || figures.isNotEmpty) {
@@ -509,7 +594,7 @@ class DocumentExtractor {
             );
           }
 
-          final extension = filePath.split('.').last.normalized;
+          final extension = _extensionOf(filePath);
           if (extension == 'rtf') {
             // RTF is byte-oriented (#1910): decode UTF-8 when valid, else
             // latin-1 so cp1252 accents survive instead of becoming U+FFFD.
@@ -576,6 +661,31 @@ class DocumentExtractor {
               (_) => null,
             );
             if (extracted != null) return extracted;
+          }
+
+          // Structured extraction (PDF text layer) yielded nothing. Never
+          // decode binary containers as text: for a scanned/image-only PDF
+          // that would persist raw binary as `extractedText` and feed it to
+          // every downstream LLM stage. The gate is extension-driven where
+          // the extension is known: a binary container always fails, and the
+          // printable-text heuristic only decides for unknown extensions
+          // (its 4 KB prefix sample cannot see a binary tail).
+          final isBinaryContainer =
+              _binaryContainerExtensions.contains(extension);
+          if (!_plainTextExtensions.contains(extension) &&
+              (isBinaryContainer || !_looksLikeText(bytes))) {
+            final label = extension.isEmpty ? 'file' : '$extension file';
+            _logger.w(
+              'No readable text in binary $label: ${redactPath(filePath)}',
+            );
+            return ExtractionResult(
+              text: '',
+              extractionMethod:
+                  '${extension.isEmpty ? 'file' : extension}_no_text',
+              errorMessage: 'No readable text could be extracted from this '
+                  '$label. It may be a scanned or image-only document. Try a '
+                  'text-based file or a clearer scan.',
+            );
           }
 
           final content = _decodeTextBytes(
@@ -793,7 +903,9 @@ class DocumentExtractor {
         durationSeconds: result.durationSeconds,
       );
     }
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
     if (isYouTubeUrl(effectiveUrl)) {
       return ExtractionResult(
         text: '',
@@ -849,7 +961,9 @@ class DocumentExtractor {
         durationSeconds: result.durationSeconds,
       );
     }
-    final effectiveUrl = sourceUrl ?? rawContent;
+    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+    final effectiveUrl =
+        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
     if (effectiveUrl.startsWith('http://') || effectiveUrl.startsWith('https://')) {
       return ExtractionResult(
         text: '',
