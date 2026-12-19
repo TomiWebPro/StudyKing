@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/color_utils.dart';
@@ -42,16 +44,35 @@ void main() {
       expect(selectedColor, '#4CAF50');
     });
 
-    testWidgets('highlights selected color with bold text', (tester) async {
-      await tester.pumpWidget(_buildTestApp(
-        SubjectColorSelector(
-          selectedColor: ColorUtils.defaultColorHex,
-          onColorSelected: (color) {},
-        ),
-      ));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Subject Color'), findsOneWidget);
+    testWidgets('swatches have readable labels, large targets and one selection',
+        (tester) async {
+      for (final selected in ColorUtils.availableColors) {
+        await tester.pumpWidget(_buildTestApp(
+          SubjectColorSelector(
+            selectedColor: selected,
+            onColorSelected: (_) {},
+          ),
+        ));
+        await tester.pumpAndSettle();
+        final selector = tester.element(find.byType(SubjectColorSelector));
+        final l10n = AppLocalizations.of(selector)!;
+        for (final color in ColorUtils.availableColors) {
+          final label = find.text(ColorUtils.getColorLabel(color, l10n: l10n));
+          final target = find.ancestor(of: label, matching: find.byType(InkWell));
+          expect(tester.getSize(target).height, greaterThanOrEqualTo(48));
+          final flags = tester.getSemantics(target).getSemanticsData().flagsCollection;
+          expect(flags.isSelected, color == selected ? Tristate.isTrue : Tristate.isFalse);
+          final box = tester.widget<InkWell>(target).child! as Container;
+          final background = Color.alphaBlend(
+            (box.decoration! as BoxDecoration).color!,
+            Theme.of(selector).scaffoldBackgroundColor,
+          );
+          final foreground = tester.widget<Text>(label).style!.color!;
+          final ratio = (foreground.computeLuminance() + 0.05) /
+              (background.computeLuminance() + 0.05);
+          expect(ratio < 1 ? 1 / ratio : ratio, greaterThanOrEqualTo(4.5));
+        }
+      }
     });
 
     testWidgets('displays all available color labels', (tester) async {
