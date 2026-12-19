@@ -68,7 +68,6 @@ test/core/services/engagement_scheduler_test.dart 3
 test/core/services/llm/llm_chat_service_test.dart 5
 test/core/services/llm_agent/agent_loop_test.dart 4
 test/core/services/llm_agent/llm_agent_test.dart 4
-test/core/services/llm_service_test.dart 5
 test/core/theme/app_theme_ui_test.dart 1
 test/core/widgets/shared_widgets_golden_test.dart 1
 test/features/ingestion/data/adapters/adapters_test.dart 1

@@ -463,6 +463,39 @@ void main() {
       expect(historyRoles, ['user', 'assistant']);
     });
 
+    test('current user turn reaches the LLM once when history already has it',
+        () async {
+      // #385: MentorService persists the user turn before building history,
+      // so history already ends with it. The loop owns the append-once
+      // contract and must not send it again as `message`.
+      final fakeLlm = _FakeLlmService(['Answer']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        history: [
+          {'role': 'user', 'content': 'Earlier question'},
+          {'role': 'assistant', 'content': 'Earlier answer'},
+          {'role': 'user', 'content': 'Hello'},
+        ],
+      );
+
+      final occurrences = [
+        ...fakeLlm.historyCalls.single.map((m) => m['content']),
+        fakeLlm.messageCalls.single,
+      ].where((content) => content == 'Hello');
+      expect(occurrences, hasLength(1),
+          reason: 'the current turn must be sent exactly once (#385)');
+      expect(fakeLlm.historyCalls.single, hasLength(2),
+          reason: 'only the older turns stay in history');
+    });
+
     test('unknown tool error names the requested tool', () async {
       final fakeLlm = _FakeLlmService([
         'TOOL_CALL: nonexistent\nARGUMENTS: {}',
@@ -1049,6 +1082,35 @@ void main() {
       expect(chunks, isNotEmpty);
       expect(chunks.length, greaterThan(1)); // progressive, not one chunk
       expect(chunks.join(), 'Sure I can help with that');
+    });
+
+    test('current user turn reaches the LLM once when history already has it',
+        () async {
+      // #385: streaming mentor path with a persisted-then-rebuilt history.
+      final fakeLlm = _StreamingFakeLlmService(['Answer']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      await loop.runStream(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        history: [
+          {'role': 'user', 'content': 'Earlier question'},
+          {'role': 'assistant', 'content': 'Earlier answer'},
+          {'role': 'user', 'content': 'Hello'},
+        ],
+      ).toList();
+
+      final occurrences = [
+        ...fakeLlm.historyCalls.single.map((m) => m['content']),
+        fakeLlm.messageCalls.single,
+      ].where((content) => content == 'Hello');
+      expect(occurrences, hasLength(1),
+          reason: 'the current turn must be sent exactly once (#385)');
     });
 
     test('does not yield tool-call text to the caller', () async {
