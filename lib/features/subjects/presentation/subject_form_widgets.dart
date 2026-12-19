@@ -259,9 +259,10 @@ class SubjectFormFields extends StatelessWidget {
         children: [
           Autocomplete<String>(
             optionsBuilder: (TextEditingValue value) {
-              if (value.text.isEmpty) return [];
+              final query = value.text.searchFold;
+              if (query.isEmpty) return [];
               final matches = _commonSyllabi.where((s) =>
-                  s.normalized.contains(value.text.normalized));
+                  s.searchFold.contains(query));
 
               return matches.take(10);
             },
@@ -313,9 +314,10 @@ class SubjectFormFields extends StatelessWidget {
           const SizedBox(height: 16),
           Autocomplete<String>(
             optionsBuilder: (TextEditingValue value) {
-              if (value.text.isEmpty) return [];
+              final query = value.text.searchFold;
+              if (query.isEmpty) return [];
               return _commonSyllabi.where((s) =>
-                  s.normalized.contains(value.text.normalized));
+                  s.searchFold.contains(query));
             },
             optionsViewBuilder: (context, onSelected, options) {
               return Align(

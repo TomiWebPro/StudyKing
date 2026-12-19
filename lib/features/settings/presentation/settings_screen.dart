@@ -2532,8 +2532,9 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       );
     }
 
+    final query = _searchController.text.searchFold;
     final filtered = _models!
-        .where((m) => m.name.normalized.contains(_searchController.text.normalized))
+        .where((m) => query.isEmpty || m.name.searchFold.contains(query))
         .take(100)
         .toList();
 
