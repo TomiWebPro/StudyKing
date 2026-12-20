@@ -1044,6 +1044,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _isCorrect = false;
       _currentConfidence = 3;
       _questionStartTime = _clock.now();
+      // The redo is a new practice period: reusing the completed session's
+      // draft id would overwrite its already recorded row (#3706).
+      _draftId = null;
     });
     _sessionService.startTimer();
   }
@@ -1070,6 +1073,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _isCorrect = false;
       _currentConfidence = 3;
       _questionStartTime = _clock.now();
+      // The redo is a new practice period: reusing the completed session's
+      // draft id would overwrite its already recorded row (#3706).
+      _draftId = null;
     });
     _sessionService.startTimer();
   }
