@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/widgets/status_icon.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
@@ -151,14 +152,14 @@ class _ReportedFeedbackTile extends StatelessWidget {
                       const SizedBox(width: 4),
                       Row(
                         children: List.generate(5, (i) {
-                          return Icon(
+                          return StatusIcon(
                             i < item.starRating
                                 ? Icons.star_rounded
                                 : Icons.star_outline_rounded,
                             size: AppIconSize.small,
-                            color: i < item.starRating
-                                ? Colors.amber
-                                : theme.colorScheme.onSurfaceVariant,
+                            tone: i < item.starRating
+                                ? StatusTone.warning
+                                : StatusTone.neutral,
                           );
                         }),
                       ),
