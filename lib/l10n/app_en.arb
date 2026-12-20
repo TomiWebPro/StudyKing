@@ -4034,6 +4034,18 @@
   "@resume": {
     "description": "Button label to resume a paused timer"
   },
+  "resumeSessionTitle": "Resume session?",
+  "@resumeSessionTitle": {
+    "description": "Title of the dialog offering to resume an interrupted practice or exam session"
+  },
+  "resumeSessionBody": "You have an unfinished session with {answered} of {total} questions answered. Resume where you left off?",
+  "@resumeSessionBody": {
+    "description": "Body of the dialog offering to resume an interrupted session",
+    "placeholders": {
+      "answered": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
   "pause": "Pause",
   "@pause": {
     "description": "Button label to pause a running timer"
