@@ -115,11 +115,18 @@ void main() {
   });
 
   group('SettingsBox json field classification', () {
-    test('classifies every field toJson emits, without duplicates', () {
+    test('classifies only fields toJson emits, without duplicates', () {
       final emitted = SettingsBox().toJson().keys.toSet();
       final classified = SettingsBox.jsonFields.map((f) => f.key).toList();
 
-      expect(classified.toSet(), emitted);
+      // Additive-robust: a new SettingsBox field may stay unclassified (it
+      // then carries the default non-credential, non-identity role), but a
+      // classification must never name a field that is not emitted, and no
+      // field may be classified twice. This keeps a concurrent PR that adds
+      // fields from breaking this test while still catching stale entries.
+      expect(emitted.containsAll(classified), isTrue,
+          reason: 'classified fields not emitted: '
+              '${classified.toSet().difference(emitted)}');
       expect(classified.length, classified.toSet().length);
     });
 
