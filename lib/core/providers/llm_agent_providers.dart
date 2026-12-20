@@ -32,6 +32,7 @@ import 'package:studyking/features/mentor/services/tools/refresh_mastery_tool.da
 import 'package:studyking/features/mentor/services/tools/schedule_lesson_tool.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_rest_day_tool.dart';
 import 'package:studyking/features/mentor/services/tools/wellbeing_adjust_schedule_tool.dart';
+import 'package:studyking/features/mentor/services/tools/remember_student_fact_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_syllabus_focus_tool.dart';
 import 'package:studyking/features/mentor/services/tools/search_questions_tool.dart';
 import 'package:studyking/features/mentor/services/tools/get_student_stats_tool.dart';
@@ -399,12 +400,31 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             : Result.failure('Failed to persist wellbeing reminder');
       },
     ),
+    // Issue #2436: the write side of long-term memory. The mentor agent
+    // records durable student facts (preferences, habits, self-reported
+    // fatigue) here; MentorContextBuilder reads them back on the next turn
+    // (the wellbeing line) and LongTermMemory.buildMemoryContext renders the
+    // merged profile.
+    RememberStudentFactTool(
+      memory: ref.watch(longTermMemoryProvider),
+      studentIdService: studentIdService,
+    ),
     SearchQuestionsTool(questionRepo: questionRepo),
     GetStudentStatsTool(
       progressTracker: progressTracker,
       studentIdService: studentIdService,
     ),
-    GenerateLessonBlocksTool(lessonAgentService: lessonAgentService, localeName: localeName),
+    // #3750: same prep-gated implementation as pre_generate_lesson below,
+    // under the mentor-facing name, so budget, per-subject opt-in and
+    // deferral apply to it too.
+    GenerateLessonBlocksTool(
+      lessonAgentService: lessonAgentService,
+      localeName: localeName,
+      taskManager: taskManager,
+      usageMeter: usageMeter,
+      budgetService: budgetService,
+      notificationService: notificationService,
+    ),
     // The proposal is persisted as a PendingAction the student confirms in the
     // Planner UI; sharing the planner's repository keeps it in the same box.
     CreatePlanTool(
@@ -712,6 +732,13 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   // (init/monitor/dispose); the agent must not dispose it.
   final agent = AgentFactory.create(
     llmService: llmService,
+    // #2168: a switch_provider tool call rebuilds llmServiceProvider and
+    // disposes the previous LlmService (closing its HTTP client) while this
+    // agent turn is still running. Resolve the live service from the container
+    // before every LLM call so the next loop iteration never uses the closed
+    // instance. The container is used instead of this ref because applying the
+    // switch invalidates this very provider mid-turn.
+    llmServiceResolver: () => ref.container.read(llmServiceProvider),
     modelId: modelId,
     studentId: studentId,
     taskManager: taskManager,
