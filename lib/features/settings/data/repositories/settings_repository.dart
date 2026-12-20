@@ -5,7 +5,8 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/utils/keyed_async_queue.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../../core/constants/app_api_config.dart';
 import '../models/settings_box.dart';
@@ -27,7 +28,7 @@ class SettingsRepository {
   /// auxiliary top-level keys) so overlapping read-modify-write calls cannot
   /// discard each other's fields (#2611). Static so all repository instances
   /// in the isolate share one queue.
-  static final KeyedAsyncQueue _settingsWriteQueue = KeyedAsyncQueue();
+  static final SerializedWriteQueue _settingsWriteQueue = SerializedWriteQueue();
   static const String _settingsQueueKey = 'settings_box';
 
   /// Replaces the Hive boxes used by this repository.
@@ -60,10 +61,31 @@ class SettingsRepository {
     try {
       _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       _profileBox = await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
-      return await _migrateCredentials(_settingsBox!);
+      final migrated = await _migrateCredentials(_settingsBox!);
+      if (migrated.isFailure) return migrated;
+      return await _dropLegacyProviderKey(_settingsBox!);
     } catch (e) {
       _logger.w('Failed to initialize settings repository', e);
       return Result.failure('Failed to initialize settings repository: $e');
+    }
+  }
+
+  /// Removes the legacy `llmProvider` key once the settings record exists.
+  ///
+  /// Older builds kept the LLM provider under a separate Hive key and every
+  /// reader picked its own fallback order (#977). The settings record is now
+  /// the single source of truth: when it is present the legacy key is stale
+  /// and deleted; when it is absent [getSettings] materializes the record
+  /// from the legacy keys (including the provider) and deletes the key then.
+  Future<Result<void>> _dropLegacyProviderKey(Box<dynamic> box) async {
+    try {
+      if (box.get(_settingsKey) != null && box.containsKey('llmProvider')) {
+        await box.delete('llmProvider');
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to remove the legacy LLM provider key', e);
+      return Result.failure('Failed to remove the legacy LLM provider key: $e');
     }
   }
 
@@ -128,6 +150,62 @@ class SettingsRepository {
         return Result.failure('Failed to save auxiliary settings value: $e');
       }
     });
+  }
+
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
+    try {
+      // The settings record is the single source of truth: startup and
+      // getProvider() both read llmProviderName from it (#977).
+      final currentResult = await getSettings();
+      if (currentResult.isFailure) {
+        return Result.failure(currentResult.error);
+      }
+      await box.put(
+        _settingsKey,
+        currentResult.data!.copyWith(llmProviderName: provider.name).toJson(),
+      );
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to save provider', e);
+      return Result.failure('Failed to save provider: $e');
+    }
+  }
+
+  Future<Result<LlmProvider>> getProvider() async {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    // Defensive only: _requireSettingsBox() succeeds only with an open box,
+    // so the null payload cannot be produced by the current helper.
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
+    try {
+      final settingsResult = await getSettings();
+      if (settingsResult.isFailure) return Result.failure(settingsResult.error);
+      final provider =
+          LlmProvider.tryParse(settingsResult.data!.llmProviderName);
+      if (provider == null) {
+        // Fail closed: an unknown stored name must not silently select the
+        // paid default (#977).
+        return Result.failure(
+          'Unknown stored LLM provider: '
+          '${settingsResult.data!.llmProviderName}',
+        );
+      }
+      return Result.success(provider);
+    } catch (e) {
+      _logger.w('Failed to get provider', e);
+      return Result.failure('Failed to get provider: $e');
+    }
   }
 
   Future<Result<void>> saveProfileData(UserProfile profile) async {
@@ -215,9 +293,14 @@ class SettingsRepository {
         dailyReminderMinute: box.get('dailyReminderMinute', defaultValue: 0),
         firstFocusVisit: box.get('firstFocusVisit', defaultValue: true),
         dailyReminderEnabled: box.get('dailyReminderEnabled', defaultValue: false),
+        // Older builds saved the provider only under 'llmProvider';
+        // migrate it into the settings record startup reads, then drop the
+        // legacy key so the record stays the single source (#977).
+        llmProviderName: box.get('llmProviderName', defaultValue: box.get('llmProvider', defaultValue: 'openRouter')).toString(),
         ocrMode: OcrMode.fromString(box.get('ocrMode', defaultValue: SettingsBox.defaultOcrMode)?.toString()).name,
       );
       await box.put(_settingsKey, legacy.toJson());
+      await box.delete('llmProvider');
       return Result.success(legacy);
     } catch (e) {
       _logger.w('Failed to get settings', e);

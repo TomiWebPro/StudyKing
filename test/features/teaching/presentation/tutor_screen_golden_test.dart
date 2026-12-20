@@ -94,6 +94,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield fixtureLocale.languageCode == 'es'
         ? r'''## Funciones lineales
@@ -303,6 +304,7 @@ class _FakeTutorService extends TutorService {
       topicId: topicId,
       exerciseEvaluator: _FakeExerciseEvaluator(),
       localeName: localeName,
+      intentResolver: FakeConversationIntentResolver(),
     );
     await manager.initialize();
     lastManager = manager;

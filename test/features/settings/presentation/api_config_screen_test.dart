@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/llm_agent_providers.dart'
+    show ProviderSwitchController;
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -27,6 +29,11 @@ class FakeSettingsRepository implements SettingsRepository {
 
   SettingsBox get settings => _settings;
 
+  /// When set, [updateSettings] routes key persistence through this service
+  /// first (mirroring the real repository), so secure-storage failures
+  /// propagate as `Result.failure` instead of thrown exceptions.
+  SecureApiKeyService? keysService;
+
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
@@ -43,6 +50,22 @@ class FakeSettingsRepository implements SettingsRepository {
       throw Exception('Simulated save failure');
     }
     if (failUpdateSettings) return Result.failure('Simulated update failure');
+    if (keysService != null) {
+      if (update.apiKey != null) {
+        final saved = await keysService!.saveApiKey(update.apiKey!);
+        if (saved.isFailure) {
+          return Result.failure(saved.error ?? 'Failed to save API key');
+        }
+      }
+      if (update.backupApiKey != null) {
+        final saved = await keysService!.saveBackupApiKey(update.backupApiKey!);
+        if (saved.isFailure) {
+          return Result.failure(
+            saved.error ?? 'Failed to save backup API key',
+          );
+        }
+      }
+    }
     _settings = SettingsBox(
       apiKey: update.apiKey ?? _settings.apiKey,
       apiBaseUrl: update.apiBaseUrl ?? _settings.apiBaseUrl,
@@ -106,8 +129,31 @@ final fakeApiRepo = FakeSettingsRepository();
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
   bool failSaves = false;
+  String? savedJevKey;
+
+  /// Per-provider credential slots (#417), keyed by service name.
+  final Map<String, String> serviceKeys = {};
+
+  @override
+  Future<Result<void>> saveForService(String service, String key) async {
+    if (service == 'jev') {
+      savedJevKey = key;
+      return Result.success(null);
+    }
+    if (failSaves) {
+      return Result.failure('Simulated secure service save failure');
+    }
+    serviceKeys[service] = key;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<String?>> getForService(String service) async =>
+      Result.success(serviceKeys[service]);
 
   FakeSecureApiKeyService() : super();
+  bool failSave = false;
+
   @override
   Future<Result<void>> saveApiKey(String key) async => failSaves
       ? Result.failure('Simulated secure save failure')
@@ -146,11 +192,17 @@ Widget buildApiConfigScreen({
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
 }) {
   return ProviderScope(
     overrides: [
-      settingsProvider.overrideWith((ref) => _TestSettingsNotifier()),
+      if (settingsRepository != null)
+        settingsProvider.overrideWith(
+          (ref) => SettingsController(settingsRepository),
+        )
+      else
+        settingsProvider.overrideWith((ref) => _TestSettingsNotifier()),
       apiKeyProvider.overrideWith((ref) => ApiCredential(initialApiKey)),
       apiBaseUrlProvider.overrideWith((ref) => initialBaseUrl),
       llmProviderProvider.overrideWith((ref) => initialProvider),
@@ -182,6 +234,8 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  SettingsRepository? settingsRepository,
+  FakeSecureApiKeyService? secureApiKeyService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -196,6 +250,8 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupModel: initialBackupModel,
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
+    settingsRepository: settingsRepository,
+    secureApiKeyService: secureApiKeyService,
   ));
   await tester.pumpAndSettle();
 }
@@ -617,6 +673,47 @@ class _CountingHttpClient extends _FakeHttpClient {
   }
 }
 
+/// Records each outgoing request's URL and headers so a test can prove which
+/// credential was sent to which host (#417).
+class _RecordingHttpOverride extends HttpOverrides {
+  final List<({Uri url, Map<String, String> headers})> requests = [];
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _RecordingHttpClient(this);
+}
+
+class _RecordingHttpClient extends _FakeHttpClient {
+  final _RecordingHttpOverride overrides;
+
+  _RecordingHttpClient(this.overrides);
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    final request = await super.openUrl(method, url) as _FakeHttpClientRequest;
+    final headers = <String, String>{};
+    overrides.requests.add((url: url, headers: headers));
+    request.headers = _RecordingHttpHeaders(headers);
+    return request;
+  }
+}
+
+class _RecordingHttpHeaders extends _FakeHttpHeaders {
+  final Map<String, String> recorded;
+
+  _RecordingHttpHeaders(this.recorded);
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = true}) {
+    recorded[name.toLowerCase()] = value.toString();
+  }
+
+  @override
+  void add(String name, Object value, {bool preserveHeaderCase = true}) {
+    recorded[name.toLowerCase()] = value.toString();
+  }
+}
+
 class _FakeNon200HttpOverride extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
@@ -839,6 +936,7 @@ void main() {
     fakeApiRepo._settings = SettingsBox();
     fakeApiRepo.setThrowOnSave(false);
     fakeApiRepo.failUpdateSettings = false;
+    fakeApiRepo.keysService = null;
   });
 
   group('ApiConfigScreen', () {
@@ -1239,6 +1337,31 @@ void main() {
     });
 
     group('State Updates', () {
+      testWidgets('saves an optional masked Jev key separately', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.reset);
+        final secure = FakeSecureApiKeyService();
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'primary',
+          secureApiKeyService: secure,
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Document preparation with Jev'));
+        await tester.pumpAndSettle();
+        final field = find.byType(TextField).last;
+        expect(tester.widget<TextField>(field).obscureText, isTrue);
+        await tester.enterText(field, ' jeV-Test ');
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)), listen: false,
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+        expect(secure.savedJevKey, 'jeV-Test');
+        expect(scope.read(jevApiKeyProvider).reveal(), 'jeV-Test');
+        expect(scope.read(apiKeyProvider).reveal(), 'primary');
+      });
+
       testWidgets('loads and saves both credentials without losing case', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);
@@ -1352,6 +1475,103 @@ void main() {
 
         expect(find.byType(SnackBar), findsOneWidget);
       });
+    });
+
+    group('Persistence Failures', () {
+      testWidgets(
+        'secure-storage save failure shows error, no pop, providers unchanged',
+        (tester) async {
+          final repo = FakeSettingsRepository();
+          repo.keysService = FakeSecureApiKeyService()..failSaves = true;
+          final navigatorObserver = TestNavigatorObserver();
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 3500);
+          addTearDown(tester.view.resetPhysicalSize);
+          await tester.pumpWidget(
+            buildApiConfigScreen(
+              initialApiKey: 'sk-initial',
+              initialBaseUrl: 'https://openrouter.ai/api/v1',
+              initialSelectedModel: 'gpt-4o-mini',
+              navigatorObserver: navigatorObserver,
+              settingsRepository: repo,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final apiKeyField = find.byType(TextField).first;
+          await tester.enterText(apiKeyField, 'sk-new-key');
+          await tester.pumpAndSettle();
+
+          await scrollToWidget(
+            tester,
+            find.widgetWithText(ElevatedButton, 'Save API Keys'),
+          );
+          await tester.tap(
+            find.widgetWithText(ElevatedButton, 'Save API Keys'),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            find.text('Unable to save API configuration. Please try again.'),
+            findsOneWidget,
+          );
+          expect(find.text('API keys saved successfully'), findsNothing);
+          expect(find.byType(ApiConfigScreen), findsOneWidget);
+          expect(navigatorObserver.poppedRoutes, isEmpty);
+
+          final scope = ProviderScope.containerOf(
+            tester.element(find.byType(ApiConfigScreen)),
+          );
+          expect(scope.read(apiKeyProvider).reveal(), 'sk-initial');
+        },
+      );
+
+      testWidgets(
+        'repository update failure shows error, no pop, providers unchanged',
+        (tester) async {
+          final repo = FakeSettingsRepository()..failUpdateSettings = true;
+          final navigatorObserver = TestNavigatorObserver();
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 3500);
+          addTearDown(tester.view.resetPhysicalSize);
+          await tester.pumpWidget(
+            buildApiConfigScreen(
+              initialApiKey: 'sk-initial',
+              initialBaseUrl: 'https://openrouter.ai/api/v1',
+              initialSelectedModel: 'gpt-4o-mini',
+              navigatorObserver: navigatorObserver,
+              settingsRepository: repo,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final apiKeyField = find.byType(TextField).first;
+          await tester.enterText(apiKeyField, 'sk-new-key');
+          await tester.pumpAndSettle();
+
+          await scrollToWidget(
+            tester,
+            find.widgetWithText(ElevatedButton, 'Save API Keys'),
+          );
+          await tester.tap(
+            find.widgetWithText(ElevatedButton, 'Save API Keys'),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            find.text('Unable to save API configuration. Please try again.'),
+            findsOneWidget,
+          );
+          expect(find.text('API keys saved successfully'), findsNothing);
+          expect(find.byType(ApiConfigScreen), findsOneWidget);
+          expect(navigatorObserver.poppedRoutes, isEmpty);
+
+          final scope = ProviderScope.containerOf(
+            tester.element(find.byType(ApiConfigScreen)),
+          );
+          expect(scope.read(apiKeyProvider).reveal(), 'sk-initial');
+        },
+      );
     });
 
     group('Widget Properties', () {
@@ -1493,6 +1713,65 @@ void main() {
         expect(
           tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
           'https://api.openai.com/v1',
+        );
+      });
+    });
+
+    group('Backup Provider Selection', () {
+      testWidgets('backup dropdown is headed by Backup Provider, not AI Model',
+          (tester) async {
+        await pumpApiConfigScreen(tester);
+
+        // Only the primary model selector keeps the "AI Model" heading.
+        expect(find.text('AI Model'), findsOneWidget);
+        // Page heading + the section heading above the backup dropdown.
+        expect(find.text('Backup Provider'), findsNWidgets(2));
+      });
+
+      testWidgets('switching backup provider clears the backup model and warns',
+          (tester) async {
+        await pumpApiConfigScreen(tester, initialBackupModel: 'gpt-4o-mini');
+
+        final backupProviderDropdown =
+            find.byType(DropdownButtonFormField<LlmProvider>).last;
+        final backupModelField = find.byType(TextField).at(4);
+        expect(
+          tester.widget<TextField>(backupModelField).controller!.text,
+          'gpt-4o-mini',
+        );
+
+        await scrollToWidget(tester, backupProviderDropdown);
+        await tester.tap(backupProviderDropdown);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Ollama').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Provider Changed'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(backupModelField).controller!.text,
+          isEmpty,
+        );
+      });
+
+      testWidgets('re-picking the current backup provider keeps the backup model',
+          (tester) async {
+        await pumpApiConfigScreen(tester, initialBackupModel: 'gpt-4o-mini');
+
+        final backupProviderDropdown =
+            find.byType(DropdownButtonFormField<LlmProvider>).last;
+        await scrollToWidget(tester, backupProviderDropdown);
+        await tester.tap(backupProviderDropdown);
+        await tester.pumpAndSettle();
+
+        // OpenRouter is already selected; picking it again must be a no-op.
+        await tester.tap(find.text('OpenRouter').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Provider Changed'), findsNothing);
+        expect(
+          tester.widget<TextField>(find.byType(TextField).at(4)).controller!.text,
+          'gpt-4o-mini',
         );
       });
     });
@@ -1673,33 +1952,6 @@ void main() {
         expect(find.byType(ApiConfigScreen), findsOneWidget);
       });
 
-      testWidgets(
-          'secure key save failure keeps the screen open and shows an error',
-          (tester) async {
-        final navigatorObserver = TestNavigatorObserver();
-        final secure = FakeSecureApiKeyService()..failSaves = true;
-
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 3500);
-        addTearDown(tester.view.resetPhysicalSize);
-        await tester.pumpWidget(buildApiConfigScreen(
-          initialApiKey: 'sk-test-key',
-          initialSelectedModel: 'gpt-4o-mini',
-          navigatorObserver: navigatorObserver,
-          secureApiKeyService: secure,
-        ));
-        await tester.pumpAndSettle();
-
-        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
-        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
-        await tester.pumpAndSettle();
-
-        expect(
-          find.text('Unable to save API configuration. Please try again.'),
-          findsOneWidget,
-        );
-        expect(navigatorObserver.poppedRoutes, isEmpty);
-      });
     });
 
     group('Provider Description', () {
@@ -1960,8 +2212,9 @@ void main() {
       testWidgets('shows backup provider section with all fields', (tester) async {
         await pumpApiConfigScreen(tester);
 
-        await scrollToWidget(tester, find.text('Backup Provider'));
-        expect(find.text('Backup Provider'), findsOneWidget);
+        await scrollToWidget(tester, find.byType(DropdownButtonFormField<LlmProvider>).last);
+        // Page heading + the section heading above the backup dropdown.
+        expect(find.text('Backup Provider'), findsNWidgets(2));
 
         await scrollToWidget(tester, find.text('Backup API Key'));
         expect(find.text('Backup API Key'), findsOneWidget);
@@ -1984,7 +2237,8 @@ void main() {
       testWidgets('renders backup provider section', (tester) async {
         await pumpApiConfigScreen(tester);
 
-        expect(find.text('Backup Provider'), findsOneWidget);
+        // Page heading + the section heading above the backup dropdown.
+        expect(find.text('Backup Provider'), findsNWidgets(2));
         expect(find.textContaining('Optional secondary AI provider'), findsAtLeastNWidgets(1));
       });
 
@@ -2266,4 +2520,356 @@ void main() {
       });
     });
   });
+
+  group('Model listing request identity (#595)', () {
+    Future<_ControlledHttpOverrides> pumpWithControlledHttp(
+      WidgetTester tester, {
+      String initialBaseUrl = 'https://openrouter.ai/api/v1',
+    }) async {
+      final overrides = _ControlledHttpOverrides();
+      HttpOverrides.global = overrides;
+      addTearDown(() => HttpOverrides.global = null);
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-test',
+        initialBaseUrl: initialBaseUrl,
+        initialSelectedModel: '',
+      );
+      return overrides;
+    }
+
+    Future<_ControlledRequest> tapRefreshAndCaptureRequest(
+      WidgetTester tester,
+      _ControlledHttpOverrides overrides,
+    ) async {
+      await tester.tap(find.byIcon(Icons.refresh));
+      for (var i = 0; i < 20 && overrides.requests.isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(overrides.requests, hasLength(1));
+      return overrides.requests.single;
+    }
+
+    Future<void> switchProviderToOllama(WidgetTester tester) async {
+      // Bounded pumps: pumpAndSettle cannot settle while the loading spinner
+      // animates and would advance fake time past the 15s API timeout.
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Ollama').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // #417: switching with an entered key shows the provider-changed
+      // dialog, which would otherwise block the next tap.
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await tester.tap(find.text('OK'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    testWidgets('discards a model list that completes after a provider switch',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+      expect(request.url.host, 'openrouter.ai');
+
+      await switchProviderToOllama(tester);
+
+      request.complete(body: '{"data":[{"id":"openrouter/stale-model"}]}');
+      await tester.pumpAndSettle();
+
+      // Open the menu so the assertion is not vacuous: items only exist then.
+      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Custom model…'), findsWidgets);
+      expect(find.text('openrouter/stale-model'), findsNothing);
+      expect(find.text('Something went wrong'), findsNothing);
+      // The completed stale request still releases its own spinner.
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+    });
+
+    testWidgets('discards a model list that completes after the base URL is edited',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+
+      await tester.enterText(
+          find.byType(TextField).at(1), 'https://edited.example.com/v1');
+      await tester.pump();
+
+      request.complete(body: '{"data":[{"id":"openrouter/stale-url-model"}]}');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Custom model…'), findsWidgets);
+      expect(find.text('openrouter/stale-url-model'), findsNothing);
+    });
+
+    testWidgets('discards a model list that completes after the API key is edited',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+
+      await tester.enterText(find.byType(TextField).first, 'sk-rotated-key');
+      await tester.pump();
+
+      request.complete(body: '{"data":[{"id":"openrouter/stale-key-model"}]}');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Custom model…'), findsWidgets);
+      expect(find.text('openrouter/stale-key-model'), findsNothing);
+    });
+
+    testWidgets('applies a model list that completes while inputs are unchanged',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+
+      request.complete(body: '{"data":[{"id":"openrouter/fresh-model"}]}');
+      await tester.pumpAndSettle();
+
+      // The model menu is only built when opened.
+      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('openrouter/fresh-model'), findsOneWidget);
+    });
+
+    testWidgets('a stale failure does not set the model load error',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+
+      await switchProviderToOllama(tester);
+
+      request.complete(statusCode: 500);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsNothing);
+    });
+
+    testWidgets('a current failure still sets the model load error',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+
+      request.complete(statusCode: 500);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+    });
+  });
+  group('Provider key isolation (#417)', () {
+    testWidgets(
+        'switching provider swaps the API key instead of leaking the previous one',
+        (tester) async {
+      final secure = FakeSecureApiKeyService();
+      secure.serviceKeys[ProviderSwitchController.serviceFor(
+          LlmProvider.openAI, backup: false)] = 'sk-openai-stored';
+      final recording = _RecordingHttpOverride();
+      HttpOverrides.global = recording;
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-or-secret',
+        initialBaseUrl: 'https://openrouter.ai/api/v1',
+        initialProvider: LlmProvider.openRouter,
+        initialSelectedModel: 'gpt-4o-mini',
+        secureApiKeyService: secure,
+      );
+
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenAI').last);
+      await tester.pumpAndSettle();
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text,
+        'sk-openai-stored',
+        reason: 'the key stored for the new provider replaces the old one',
+      );
+
+      await scrollToWidget(
+          tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+      await tester.pumpAndSettle();
+
+      expect(recording.requests, isNotEmpty);
+      for (final request in recording.requests) {
+        expect(request.url.host, 'api.openai.com');
+        expect(request.headers['authorization'], isNot(contains('sk-or-secret')),
+            reason: 'the previous provider key must never reach the new host');
+      }
+      expect(recording.requests.single.headers['authorization'],
+          contains('sk-openai-stored'));
+    });
+
+    testWidgets('switching back restores the remembered provider key',
+        (tester) async {
+      final secure = FakeSecureApiKeyService();
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-or-secret',
+        initialProvider: LlmProvider.openRouter,
+        initialSelectedModel: 'gpt-4o-mini',
+        secureApiKeyService: secure,
+      );
+
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenAI').last);
+      await tester.pumpAndSettle();
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text,
+        isEmpty,
+      );
+
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenRouter').last);
+      await tester.pumpAndSettle();
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text,
+        'sk-or-secret',
+        reason: 'the key remembered on the way out is restored on the way back',
+      );
+    });
+
+    testWidgets('backup provider switch resets the backup model and key',
+        (tester) async {
+      final secure = FakeSecureApiKeyService();
+      await pumpApiConfigScreen(
+        tester,
+        initialBackupProvider: LlmProvider.openRouter,
+        initialBackupApiKey: 'sk-backup-or',
+        initialBackupBaseUrl: 'https://openrouter.ai/api/v1',
+        initialBackupModel: 'gpt-4o-mini',
+        secureApiKeyService: secure,
+      );
+
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenAI').last);
+      await tester.pumpAndSettle();
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,
+        isEmpty,
+        reason: 'the backup key must not follow the backup provider switch',
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(4)).controller!.text,
+        isEmpty,
+        reason: 'the backup model must reset with the backup provider (#439)',
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(3)).controller!.text,
+        'https://api.openai.com/v1',
+      );
+
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenRouter').last);
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(2)).controller!.text,
+        'sk-backup-or',
+        reason: 'switching back restores the backup key',
+      );
+    });
+  });
+}
+
+/// HTTP fake for the model listing race (#595): requests are recorded and
+/// their responses are released explicitly by the test.
+class _ControlledHttpOverrides extends HttpOverrides {
+  final List<_ControlledRequest> requests = [];
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _ControlledHttpClient(this);
+}
+
+class _ControlledHttpClient extends _FakeHttpClient {
+  _ControlledHttpClient(this.overrides);
+
+  final _ControlledHttpOverrides overrides;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    final request = _ControlledRequest(url);
+    overrides.requests.add(request);
+    return request;
+  }
+}
+
+class _ControlledRequest extends _FakeHttpClientRequest {
+  _ControlledRequest(this.url) {
+    method = 'GET';
+    uri = url;
+  }
+
+  final Uri url;
+  final Completer<_ControlledResponseData> _response =
+      Completer<_ControlledResponseData>();
+
+  void complete({int statusCode = 200, String body = ''}) {
+    if (!_response.isCompleted) {
+      _response.complete(_ControlledResponseData(statusCode, body));
+    }
+  }
+
+  @override
+  Future<HttpClientResponse> close() async =>
+      _ControlledResponse(await _response.future);
+}
+
+class _ControlledResponseData {
+  _ControlledResponseData(this.statusCode, this.body);
+
+  final int statusCode;
+  final String body;
+}
+
+class _ControlledResponse extends _FakeHttpClientResponse {
+  _ControlledResponse(_ControlledResponseData data)
+      : _body = utf8.encode(data.body) {
+    statusCode = data.statusCode;
+    contentLength = _body.length;
+  }
+
+  final List<int> _body;
+
+  @override
+  StreamSubscription<List<int>> listen(void Function(List<int> event)? onData,
+      {Function? onError, void Function()? onDone, bool? cancelOnError}) {
+    return Stream<List<int>>.value(_body).listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+  }
 }

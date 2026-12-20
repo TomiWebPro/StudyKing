@@ -107,6 +107,7 @@ class _FakeReprocessPipeline extends ContentPipeline {
   bool shouldFail = false;
   int reprocessCalls = 0;
   int cancelCalls = 0;
+  final List<String> cancelForSourceCalls = <String>[];
   bool? lastGenerateQuestions;
   List<String>? lastOldQuestionIds;
   Completer<Result<Source>>? gate;
@@ -174,6 +175,12 @@ class _FakeReprocessPipeline extends ContentPipeline {
   void cancel() {
     cancelCalls++;
     super.cancel();
+  }
+
+  @override
+  void cancelForSource(String sourceId) {
+    cancelForSourceCalls.add(sourceId);
+    super.cancelForSource(sourceId);
   }
 }
 
@@ -569,6 +576,45 @@ void main() {
 
       expect(find.text('Thermodynamics'), findsOneWidget);
       expect(find.text('Mechanics'), findsNothing);
+    });
+
+    testWidgets(
+        'topic read failure keeps the source visible and offers inline retry (#2604)',
+        (tester) async {
+      final mechanics = Topic(
+        id: 't1',
+        subjectId: 'sub1',
+        title: 'Mechanics',
+        description: '',
+        syllabusText: '',
+      );
+      final sourceWithTopic = mockSource.copyWith(topicId: 't1');
+      final topicRepo = _FakeTopicRepo([mechanics])..failOnGetBySubject = true;
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': sourceWithTopic}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: topicRepo,
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      // The loaded source is not hidden by the auxiliary topic read.
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.textContaining('summary of physics'), findsOneWidget);
+      // The assigned topic id stays visible and the card reports the
+      // failure inline with a retry.
+      expect(find.text('t1'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      topicRepo.failOnGetBySubject = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mechanics'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsNothing);
     });
 
     // #945: the topic picker must scroll on a short screen instead of
@@ -1536,8 +1582,10 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
     });
 
-    testWidgets('topics read Result.failure shows an error with retry',
-        (tester) async {
+    // #2604: the topic list is auxiliary - a failed read is reported inline
+    // in the topic card, never as a full-screen error over a loaded source.
+    testWidgets('topics read Result.failure keeps the source and shows inline '
+        'error with retry', (tester) async {
       final topicRepo = _FakeTopicRepo()..failOnGetBySubject = true;
 
       await tester.pumpWidget(_buildWidget(
@@ -1549,8 +1597,11 @@ void main() {
       ));
       await tester.pump(const Duration(seconds: 1));
 
-      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
       expect(find.text('Source not found'), findsNothing);
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.textContaining('summary of physics'), findsOneWidget);
+      expect(find.text('Failed to load topics'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
     });
 
@@ -1797,7 +1848,8 @@ void main() {
       expect(store.containsKey('src1'), isTrue);
     });
 
-    testWidgets('delete cancels the pipeline before deleting', (tester) async {
+    testWidgets('delete cancels only this source\'s pipeline runs, never the global cancel',
+        (tester) async {
       final store = {'src1': mockSource};
       final sourceRepo = _FakeSourceRepo(store);
       final pipeline = _FakeReprocessPipeline(store);
@@ -1806,7 +1858,8 @@ void main() {
 
       await _deleteSourceViaMenu(tester);
 
-      expect(pipeline.cancelCalls, 1);
+      expect(pipeline.cancelForSourceCalls, ['src1']);
+      expect(pipeline.cancelCalls, 0);
       expect(store.containsKey('src1'), isFalse);
     });
   });

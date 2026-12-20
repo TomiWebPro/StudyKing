@@ -20,6 +20,19 @@ class _FakeLlmService extends LlmService {
           ),
         );
 
+  String? mediaFormat;
+
+  @override
+  Future<Result<String>> transcribeMedia({
+    required String modelId,
+    required String format,
+    required List<int> bytes,
+  }) async {
+    mediaFormat = format;
+    if (_onChat != null) return _onChat();
+    return Result.success('transcribed text');
+  }
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -47,6 +60,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'stream response';
   }
@@ -101,16 +115,16 @@ class _TrackingWhisperEngine extends WhisperApiAsrEngine {
 
 void main() {
   group('TranscriptionResult', () {
-    test('isError returns true when errorMessage is set', () {
+    test('isError returns true when a failure is set', () {
       const result = TranscriptionResult(
         text: '',
         extractionMethod: 'test',
-        errorMessage: 'error',
+        failure: TranscriptionFailure(TranscriptionErrorCode.llmFailed),
       );
       expect(result.isError, isTrue);
     });
 
-    test('isError returns false when errorMessage is null', () {
+    test('isError returns false when failure is null', () {
       const result = TranscriptionResult(
         text: 'hello',
         extractionMethod: 'test',
@@ -123,12 +137,11 @@ void main() {
         text: 'transcript',
         durationSeconds: 120,
         extractionMethod: 'youtube',
-        errorMessage: null,
       );
       expect(result.text, 'transcript');
       expect(result.durationSeconds, 120);
       expect(result.extractionMethod, 'youtube');
-      expect(result.errorMessage, isNull);
+      expect(result.failure, isNull);
     });
   });
 
@@ -280,7 +293,8 @@ void main() {
 
         expect(result.text, '');
         expect(result.extractionMethod, 'transcription_llm_failed');
-        expect(result.errorMessage, contains('Network error'));
+        expect(result.failure?.code, TranscriptionErrorCode.extractorException);
+        expect(result.failure?.technicalDetail, contains('Network error'));
         extractor.dispose();
       });
 
@@ -304,7 +318,7 @@ void main() {
         extractor.dispose();
       });
 
-      test('transcribes audio URL via LLM', () async {
+      test('does not ask a text model to transcribe a bare audio URL', () async {
         final llm = _FakeLlmService(
           onChat: () async => Result.success('url transcription'),
         );
@@ -319,8 +333,8 @@ void main() {
           sourceUrl: null,
         );
 
-        expect(result.text, 'url transcription');
-        expect(result.extractionMethod, 'transcribed_llm');
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'audio_url_requires_download');
         extractor.dispose();
       });
     });
@@ -764,7 +778,7 @@ void main() {
         // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         extractor.dispose();
       });
 
@@ -788,7 +802,7 @@ void main() {
         // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         extractor.dispose();
       });
 
@@ -866,7 +880,7 @@ void main() {
 
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         // Three bounded GETs at 50ms each — far under the 3x500ms stall.
         expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
       });
@@ -895,7 +909,7 @@ void main() {
     });
 
     group('transcribeVideo with http URL and LLM', () {
-      test('transcribes via LLM for non-YouTube URL', () async {
+      test('requires a guarded download for non-YouTube video URLs', () async {
         final llm = _FakeLlmService(
           onChat: () async => Result.success('video transcript'),
         );
@@ -910,8 +924,8 @@ void main() {
           sourceUrl: null,
         );
 
-        expect(result.text, 'video transcript');
-        expect(result.extractionMethod, 'transcribed_llm');
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'video_url_requires_download');
         extractor.dispose();
       });
     });
@@ -935,7 +949,7 @@ void main() {
         // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         extractor.dispose();
       });
 
@@ -957,7 +971,7 @@ void main() {
         // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         extractor.dispose();
       });
 
@@ -979,7 +993,7 @@ void main() {
         // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         extractor.dispose();
       });
 
@@ -1139,6 +1153,46 @@ void main() {
     });
 
     group('transcribeAudio with ASR engine', () {
+      test('empty sourceUrl does not shadow file:// content (#1082)', () async {
+        final dir = Directory.systemTemp.createTempSync('asr_empty_url_test_');
+        try {
+          final file = File('${dir.path}/test.mp3');
+          await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+          var asrCalls = 0;
+          final extractor = TranscriptionExtractor(
+            modelId: 'test-model',
+            localeName: 'en',
+            asrEngine: _FakeAsrEngine(
+              isAvailable: true,
+              onTranscribeFile: (_) async {
+                asrCalls++;
+                return const TranscriptionResult(
+                  text: 'asr transcribed text',
+                  extractionMethod: 'whisper_api',
+                );
+              },
+            ),
+          );
+          addTearDown(extractor.dispose);
+
+          final emptyResult = await extractor.transcribeAudio(
+            rawContent: 'file://${file.path}',
+            sourceUrl: '',
+          );
+          final nullResult = await extractor.transcribeAudio(
+            rawContent: 'file://${file.path}',
+            sourceUrl: null,
+          );
+
+          expect(emptyResult.text, 'asr transcribed text');
+          expect(nullResult.text, 'asr transcribed text');
+          expect(asrCalls, 2);
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+
       test('uses ASR engine when available for file transcription', () async {
         final dir = Directory.systemTemp.createTempSync('asr_audio_test_');
         try {
@@ -1239,7 +1293,10 @@ void main() {
               return const TranscriptionResult(
                 text: '',
                 extractionMethod: 'whisper_api_error',
-                errorMessage: 'Whisper API error: 429',
+                failure: TranscriptionFailure(
+                  TranscriptionErrorCode.asrHttpError,
+                  params: {'statusCode': 429},
+                ),
               );
             },
           ),
@@ -1256,7 +1313,8 @@ void main() {
         expect(result.text, '');
         expect(result.isError, isTrue);
         expect(result.extractionMethod, 'whisper_api_error');
-        expect(result.errorMessage, contains('429'));
+        expect(result.failure?.code, TranscriptionErrorCode.asrHttpError);
+        expect(result.failure?.params['statusCode'], 429);
         expect(asrCalls, 1);
         expect(chatCalls, 0);
       });

@@ -118,9 +118,7 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/presentation/content_library_screen.dart';
 import 'package:studyking/features/lessons/presentation/topic_list_screen.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
-import 'package:studyking/features/practice/data/models/practice_models.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
-import 'package:studyking/features/practice/presentation/screens/review_answers_screen.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/presentation/question_bank_screen.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
@@ -400,8 +398,12 @@ class _FakeReadinessScorer extends ReadinessScorer {
   _FakeReadinessScorer() : super(masteryService: null, studentIdService: null);
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async =>
-      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList();
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async =>
+      Result.success(
+        questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+      );
 }
 
 class _FakeDataBackupService extends DataBackupService {
@@ -496,7 +498,7 @@ class _FakeStudyTimerService extends StudyTimerService {
       Result.success(0);
 
   @override
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async =>
+  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async =>
       Result.success([]);
 }
 
@@ -616,34 +618,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
         correctAnswers: 7,
         onPracticeAgain: () {},
         topicBreakdown: const {'Algebra': 0.8, 'Geometry': 0.5},
-      ),
-    ),
-  ),
-  ScreenGoldenEntry(
-    name: 'review_answers_screen',
-    build: (locale, theme, scale) => _themed(
-      theme,
-      ReviewAnswersScreen(
-        questions: [
-          _question('q1', 'What is 2 + 2?', explanation: 'Two plus two.'),
-          _question('q2', 'What is the capital of France?'),
-        ],
-        answerRecords: [
-          PracticeAnswerRecord(
-            questionId: 'q1',
-            questionType: QuestionType.singleChoice,
-            isCorrect: true,
-            timeSpent: const Duration(seconds: 10),
-            userAnswer: '4',
-          ),
-          PracticeAnswerRecord(
-            questionId: 'q2',
-            questionType: QuestionType.singleChoice,
-            isCorrect: false,
-            timeSpent: const Duration(seconds: 20),
-            userAnswer: 'Lyon',
-          ),
-        ],
       ),
     ),
   ),

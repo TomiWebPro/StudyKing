@@ -3,40 +3,87 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
+import 'package:file_picker/file_picker.dart';
+import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
+
+import 'csv_utils_test.dart' show parseCsvRow;
 
 /// Captures the [ShareParams] the export utilities hand to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
   Object? error;
+  ShareResultStatus status = ShareResultStatus.success;
 
   @override
   Future<ShareResult> share(ShareParams params) async {
     if (error != null) throw error!;
     calls.add(params);
-    return const ShareResult('shared', ShareResultStatus.success);
+    return ShareResult('shared', status);
+  }
+}
+
+/// Hand-written fake for the file_picker platform interface: mirrors the
+/// Linux implementation by writing the offered bytes to
+/// `<saveDirectory>/<fileName>` and returning that path.
+class _SavingFilePickerPlatform extends FilePickerPlatform {
+  Directory? saveDirectory;
+  String? savedFileName;
+  Uint8List? savedBytes;
+
+  @override
+  Future<String?> saveFile({
+    String? dialogTitle,
+    String? fileName,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Uint8List? bytes,
+    bool lockParentWindow = false,
+  }) async {
+    savedFileName = fileName;
+    savedBytes = bytes;
+    final dir = saveDirectory;
+    if (dir == null || fileName == null || bytes == null) return null;
+    final file = File('${dir.path}/$fileName');
+    await file.writeAsBytes(bytes);
+    return file.path;
   }
 }
 
 void main() {
   late Directory tmpDir;
   late _CapturingSharePlatform sharePlatform;
+  late _SavingFilePickerPlatform filePicker;
+  late FilePickerPlatform previousFilePicker;
 
   setUpAll(() {
     // SharePlus.instance is a singleton bound on first use, so install the
     // fake platform before any test shares anything.
     sharePlatform = _CapturingSharePlatform();
     SharePlatform.instance = sharePlatform;
+    previousFilePicker = FilePickerPlatform.instance;
+    filePicker = _SavingFilePickerPlatform();
+    FilePickerPlatform.instance = filePicker;
+  });
+
+  tearDownAll(() {
+    FilePickerPlatform.instance = previousFilePicker;
   });
 
   setUp(() {
     sharePlatform.calls.clear();
     sharePlatform.error = null;
+    sharePlatform.status = ShareResultStatus.success;
+    filePicker.saveDirectory = null;
+    filePicker.savedFileName = null;
+    filePicker.savedBytes = null;
     tmpDir = Directory.systemTemp.createTempSync('q_export_test_');
   });
 
@@ -203,6 +250,38 @@ void main() {
       expect(content, contains('"Hello, world"'));
     });
 
+    test('exportAsCsv neutralizes formula injection in text cells', () async {
+      final q = Question(
+        id: 'q_evil',
+        text: '=HYPERLINK("http://evil","x")',
+        type: QuestionType.typedAnswer,
+        subjectId: '',
+        topicId: '',
+        tags: ['=evil', '+plus', '-minus', '@at'],
+        explanation: '+cmd|\'/C calc\'!A0',
+        model: '@malicious',
+        difficultyText: '-hard',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+      );
+      final result = await QuestionExportUtils.exportAsCsv([q], directory: tmpDir);
+      expect(result.isSuccess, true);
+      final content = await File(result.data!.path!).readAsString();
+      final row = content.trim().split('\n')[1];
+      final cells = parseCsvRow(row);
+      // text(1), explanation(11), tags(12), model(13), difficultyText(14)
+      // parse back to the original text with a leading quote only.
+      expect(cells[1], "'=HYPERLINK(\"http://evil\",\"x\")");
+      expect(cells[11], "'+cmd|'/C calc'!A0");
+      expect(cells[12], "'=evil;+plus;-minus;@at");
+      expect(cells[13], "'@malicious");
+      expect(cells[14], "'-hard");
+      // No raw cell still starts with a formula trigger.
+      for (final c in [cells[1], cells[11], cells[12], cells[13], cells[14]]) {
+        expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
+      }
+    });
+
     test('exportAsCsv returns failure for a nonexistent directory', () async {
       final result = await QuestionExportUtils.exportAsCsv(
         [sampleQuestion],
@@ -253,11 +332,25 @@ void main() {
         expect(result.isSuccess, true);
         final params = sharePlatform.calls.single;
         expect(params.files!.single.path, export.path);
-        expect(
-          params.sharePositionOrigin,
-          const Rect.fromLTWH(10, 20, 30, 40),
-        );
+        expect(params.sharePositionOrigin, const Rect.fromLTWH(10, 20, 30, 40));
       });
+
+      test(
+        'reports the platform outcome instead of assuming success',
+        () async {
+          sharePlatform.status = ShareResultStatus.dismissed;
+          final export = QuestionExportFile(
+            fileName: QuestionExportUtils.csvFileName,
+            mimeType: QuestionExportUtils.csvMimeType,
+            bytes: Uint8List.fromList(utf8.encode('id')),
+          );
+
+          final result = await QuestionExportUtils.shareFile(export);
+
+          expect(result.isSuccess, true);
+          expect(result.data, ShareOutcome.dismissed);
+        },
+      );
 
       test('returns failure when the share platform throws', () async {
         sharePlatform.error = StateError('share platform unavailable');
@@ -271,6 +364,88 @@ void main() {
 
         expect(result.isFailure, true);
         expect(result.error, isNotEmpty);
+      });
+
+      Future<QuestionExportFile> writeExport() async {
+        final result = await QuestionExportUtils.exportAsJson([
+          sampleQuestion,
+        ], directory: tmpDir);
+        expect(result.isSuccess, true);
+        return result.data!;
+      }
+
+      test(
+        'deletes the written temp file after a successful share (#3397)',
+        () async {
+          final export = await writeExport();
+          expect(File(export.path!).existsSync(), isTrue);
+
+          final result = await QuestionExportUtils.shareFile(export);
+
+          expect(result.data, ShareOutcome.shared);
+          expect(
+            File(export.path!).existsSync(),
+            isFalse,
+            reason: 'the export carries answer-key data and must not linger',
+          );
+        },
+      );
+
+      test('deletes the written temp file after a dismissed share', () async {
+        sharePlatform.status = ShareResultStatus.dismissed;
+        final export = await writeExport();
+
+        await QuestionExportUtils.shareFile(export);
+
+        expect(File(export.path!).existsSync(), isFalse);
+      });
+
+      test('deletes the written temp file when the share fails', () async {
+        sharePlatform.error = StateError('share platform unavailable');
+        final export = await writeExport();
+
+        final result = await QuestionExportUtils.shareFile(export);
+
+        expect(result.isFailure, true);
+        expect(File(export.path!).existsSync(), isFalse);
+      });
+
+      test(
+        'saves to disk when the platform cannot share files (#3337)',
+        () async {
+          sharePlatform.error = UnimplementedError(
+            'Sharing files not supported on Linux',
+          );
+          final export = await writeExport();
+          final saveDir = Directory.systemTemp.createTempSync('q_export_save_');
+          addTearDown(() => saveDir.deleteSync(recursive: true));
+          filePicker.saveDirectory = saveDir;
+
+          final result = await QuestionExportUtils.shareFile(export);
+
+          expect(result.isSuccess, true);
+          expect(result.data, ShareOutcome.shared);
+          expect(
+            File(export.path!).existsSync(),
+            isFalse,
+            reason: 'temp file removed after the fallback save',
+          );
+          final saved = File('${saveDir.path}/${export.fileName}');
+          expect(saved.existsSync(), isTrue);
+          expect(saved.readAsBytesSync(), export.bytes);
+        },
+      );
+
+      test('no filesystem write when there is no path (web share)', () async {
+        final export = QuestionExportFile(
+          fileName: QuestionExportUtils.csvFileName,
+          mimeType: QuestionExportUtils.csvMimeType,
+          bytes: Uint8List.fromList(utf8.encode('id')),
+        );
+
+        await QuestionExportUtils.shareFile(export);
+
+        expect(filePicker.savedFileName, isNull);
       });
     });
   });

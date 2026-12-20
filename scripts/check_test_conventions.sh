@@ -77,6 +77,25 @@ fi
 echo "--- 4. Checking source files have corresponding test files ---"
 MISSING=0
 
+# Marker-only interfaces have no behaviour to test, so a mirror test for them
+# could never fail when the named behaviour breaks (AGENTS.md). They are
+# excluded explicitly and reviewed: delete an entry as soon as the type gains
+# behaviour, and test that behaviour (e.g. an adapter round-trip on real data)
+# instead of asserting construction.
+MARKER_ONLY_EXCLUDED=(
+  "lib/core/data/legacy_type_30.dart"
+)
+
+_is_marker_only() {
+  local excluded
+  for excluded in "${MARKER_ONLY_EXCLUDED[@]}"; do
+    if [ "$excluded" = "$1" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 _check_file() {
   local src="$1"
   local expected="$2"
@@ -87,6 +106,10 @@ _check_file() {
 }
 
 while IFS= read -r src; do
+  if _is_marker_only "$src"; then
+    echo "  EXCLUDED (marker-only interface, reviewed): $src"
+    continue
+  fi
   case "$src" in
     lib/features/*/services/*.dart)
       base="test/${src#lib/}"
@@ -138,11 +161,11 @@ while IFS= read -r src; do
       expected="${base%.dart}_test.dart"
       _check_file "$src" "$expected"
       ;;
-    # `lib/core/data/**/*.dart` alone never matches direct children when
-    # globstar is off (`**/` requires a subdirectory), so include the direct
-    # `lib/core/data/*.dart` arm as well. In a bash case pattern `*` also
-    # matches `/`, so the direct arm covers nested files too.
-    lib/core/data/*.dart|lib/core/data/**/*.dart)
+    # `*` in a case pattern also matches `/`, so this arm covers direct
+    # children and every nested path under lib/core/data/. The previous
+    # `lib/core/data/**/*.dart` pattern required a literal slash (globstar is
+    # off) and silently skipped files directly under lib/core/data/.
+    lib/core/data/*.dart)
       base="test/${src#lib/}"
       expected="${base%.dart}_test.dart"
       _check_file "$src" "$expected"

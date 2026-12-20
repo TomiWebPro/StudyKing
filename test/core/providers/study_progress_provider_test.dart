@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -127,6 +129,48 @@ void main() {
         final stats = await tracker.getOverallStats('stu1');
         expect(stats.isFailure, isTrue);
       });
+    });
+  });
+
+  group('createStudyProgressTracker (single construction point)', () {
+    test('builds a working tracker with the English l10n fallback', () async {
+      final tracker = createStudyProgressTracker(
+        attemptRepo: _FakeAttemptRepository(const []),
+        debugName: 'test',
+      );
+
+      final stats = await tracker.getOverallStats('stu1');
+      expect(stats.isSuccess, isTrue);
+      expect(stats.data!['totalAttempts'], 0);
+    });
+
+    test('is the only place in lib/ that constructs StudyProgressTracker', () {
+      // Guard for the #833/#1743 rework: every consumer must go through
+      // createStudyProgressTracker so a new dependency is added once and
+      // cannot be silently forgotten in one hand-wired copy.
+      // Constructor calls only: `createStudyProgressTracker(` is the factory.
+      final constructorCall = RegExp(r'(^|[^a-zA-Z])StudyProgressTracker\(');
+      final offenders = <String>[];
+      for (final entity in Directory('lib').listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        if (entity.path.endsWith('core/services/study_progress_tracker.dart') ||
+            entity.path.endsWith('core/providers/study_progress_provider.dart')) {
+          continue;
+        }
+        final lines = entity.readAsLinesSync();
+        for (var i = 0; i < lines.length; i++) {
+          if (constructorCall.hasMatch(lines[i])) {
+            offenders.add('${entity.path}:${i + 1}');
+          }
+        }
+      }
+      expect(
+        offenders,
+        isEmpty,
+        reason: 'Construct StudyProgressTracker via createStudyProgressTracker '
+            '(lib/core/providers/study_progress_provider.dart) instead of '
+            'hand-wiring another copy.',
+      );
     });
   });
 }

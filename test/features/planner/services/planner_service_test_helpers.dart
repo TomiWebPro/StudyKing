@@ -272,6 +272,20 @@ class FakePendingActionRepository extends PendingActionRepository {
   }
 
   @override
+  Future<Result<void>> markExecutedUnconfirmed(String id) async {
+    final action = _actions[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _actions[id] = action.copyWith(status: 'executed-unconfirmed');
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     if (throwOnMarkRejected) throw Exception('mark rejected error');
     if (failOnMarkRejected) {
@@ -400,6 +414,7 @@ class StubLessonAgentService implements LessonAgentService {
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};
   bool failOnGetActive = false;
+  bool failOnSetActive = false;
   bool failOnClear = false;
 
   @override
@@ -413,6 +428,7 @@ class FakePlanContextRepository extends PlanContextRepository {
 
   @override
   Future<Result<void>> setActivePlanId(String studentId, String planId) async {
+    if (failOnSetActive) return Result.failure('set active plan failed');
     _active[studentId] = planId;
     return Result.success(null);
   }

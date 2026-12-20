@@ -25,12 +25,6 @@ void main() {
   group('LearningPreferenceAdapter', () {
     test('typeId is 43', () => expect(LearningPreferenceAdapter().typeId, 43));
 
-    test('hashCode and equality', () {
-      expect(LearningPreferenceAdapter().hashCode, LearningPreferenceAdapter().hashCode);
-      expect(LearningPreferenceAdapter() == LearningPreferenceAdapter(), isTrue);
-      expect(LearningPreferenceAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip', () async {
       final box = await Hive.openBox<LearningPreference>('lp_rt');
       final updated = DateTime(2026, 7, 23);

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
@@ -67,6 +68,28 @@ void main() {
       expect(find.text('API Key Required'), findsOneWidget);
       expect(find.text('Please configure your API key first.'), findsOneWidget);
       expect(find.text('OK'), findsOneWidget);
+    });
+
+    testWidgets('tapping AI model with keyless Ollama and empty key opens the sheet',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: '{"data": []}',
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(
+        tester,
+        apiKey: '',
+        selectedModel: '',
+        provider: LlmProvider.ollama,
+      );
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('API Key Required'), findsNothing);
     });
   });
 

@@ -9,6 +9,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/shared_providers.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -19,17 +20,40 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 
 class _FakeSettingsRepository extends SettingsRepository {
-  final SettingsBox _settings = SettingsBox();
+  SettingsBox _settings = SettingsBox();
   int getSettingsCallCount = 0;
+  bool failUpdate = false;
+  bool failGet = false;
+  bool failProvider = false;
+  bool failSaveKey = false;
 
   @override
   Future<Result<SettingsBox>> getSettings() async {
     getSettingsCallCount++;
+    if (failGet) return Result.failure('Simulated load failure');
     return Result.success(_settings);
   }
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (failUpdate) return Result.failure('Simulated update failure');
+    _settings = _settings.copyWith(
+      apiKey: update.apiKey,
+      apiBaseUrl: update.apiBaseUrl,
+      selectedModel: update.selectedModel,
+    );
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    if (failProvider) return Result.failure('Simulated provider failure');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> saveApiKey({required String service, required String key}) async {
+    if (failSaveKey) return Result.failure('Simulated key failure');
     return Result.success(null);
   }
 }
@@ -80,6 +104,9 @@ class _ControlledSettingsRepository extends SettingsRepository {
 void main() {
   group('shared_providers', () {
     group('localeProvider', () {
+      setUp(() => setInitialLanguageCode(''));
+      tearDown(() => setInitialLanguageCode(''));
+
       test('falls back to en locale when no language code is set', () {
         final container = ProviderContainer();
         addTearDown(() => container.dispose());
@@ -87,13 +114,30 @@ void main() {
         expect(locale, const Locale('en'));
       });
 
-      test('respects initial language code when set', () {
-        setInitialLanguageCode('fr');
-        addTearDown(() => setInitialLanguageCode(''));
+      test('respects a supported initial language code', () {
+        setInitialLanguageCode('es');
         final container = ProviderContainer();
         addTearDown(() => container.dispose());
         final locale = container.read(localeProvider);
-        expect(locale, const Locale('fr'));
+        expect(locale, const Locale('es'));
+      });
+
+      test(
+          'persisted unsupported language resolves to a supported locale (#1921)',
+          () {
+        // main.dart feeds localeProvider from the persisted profile language.
+        setInitialLanguageCode('fr');
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+        expect(container.read(localeProvider), const Locale('en'));
+      });
+
+      test('persisted region variant resolves to its base language (#1921)',
+          () {
+        setInitialLanguageCode('es-MX');
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+        expect(container.read(localeProvider), const Locale('es'));
       });
     });
 
@@ -125,6 +169,59 @@ void main() {
         final a = container.read(settingsProvider);
         final b = container.read(settingsProvider);
         expect(a, same(b));
+      });
+
+      test('updateSettings returns success and applies state on happy path', () async {
+        final repo = _FakeSettingsRepository();
+        final controller = SettingsController(repo);
+        final result = await controller.updateSettings(
+          SettingsUpdate(apiKey: 'new-key'),
+        );
+        expect(result.isSuccess, isTrue);
+        expect(controller.currentState.apiKey, 'new-key');
+      });
+
+      test('updateSettings propagates repository failure', () async {
+        final repo = _FakeSettingsRepository()..failUpdate = true;
+        final controller = SettingsController(repo);
+        final result = await controller.updateSettings(
+          SettingsUpdate(apiKey: 'key'),
+        );
+        expect(result.isFailure, isTrue);
+      });
+
+      test('updateSettings propagates provider-save failure', () async {
+        final repo = _FakeSettingsRepository()..failProvider = true;
+        final controller = SettingsController(repo);
+        final result = await controller.updateSettings(
+          SettingsUpdate(apiKey: 'key'),
+          llmProvider: LlmProvider.openAI,
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('provider failure'));
+      });
+
+      test('saveApiKey propagates secure-storage failure', () async {
+        final repo = _FakeSettingsRepository()..failSaveKey = true;
+        final controller = SettingsController(repo);
+        final result = await controller.saveApiKey('key');
+        expect(result.isFailure, isTrue);
+      });
+
+      test('saveApiKey returns success and applies state when reload succeeds', () async {
+        final repo = _FakeSettingsRepository();
+        final controller = SettingsController(repo);
+        final result = await controller.saveApiKey('key');
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('saveApiKey propagates settings reload failure', () async {
+        final repo = _FakeSettingsRepository();
+        final controller = SettingsController(repo);
+        repo.failGet = true;
+        final result = await controller.saveApiKey('key');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Simulated load failure'));
       });
     });
 

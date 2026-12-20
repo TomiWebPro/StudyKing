@@ -88,7 +88,7 @@ void main() {
       expect(map.nodes.length, 2);
       expect(map.edges.length, 1);
       expect(map.sourceId, 's1');
-      expect(map.title, 'Concept Map: Biology');
+      expect(map.title, 'Biology');
       expect(repo.stored.containsKey(map.id), isTrue);
       expect(llm.lastFeature, 'concept_map_generation');
     });

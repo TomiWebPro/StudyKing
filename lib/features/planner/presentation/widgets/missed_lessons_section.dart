@@ -1,3 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,7 +34,7 @@ class MissedLessonsSection extends ConsumerWidget {
             ),
             TextButton(
               onPressed: () {
-                ref.read(plannerProvider.notifier).loadMissedLessons();
+                unawaited(ref.read(plannerProvider.notifier).loadMissedLessons());
               },
               child: Text(l10n.retry),
             ),

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 // ignore_for_file: override_on_non_overriding_member
 
 import 'dart:async';
@@ -38,6 +39,10 @@ class FakeSettingsRepository implements SettingsRepository {
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
 
+  /// Counts [getSettings] calls so tests can observe a provider invalidation
+  /// (a new controller instance loads the settings again).
+  int getSettingsCalls = 0;
+
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
@@ -45,8 +50,13 @@ class FakeSettingsRepository implements SettingsRepository {
     _shouldThrow = shouldThrow;
   }
 
+  void setFailUpdateSettings(bool shouldFail) {
+    failUpdateSettings = shouldFail;
+  }
+
   @override
   Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCalls++;
     if (_shouldThrow) return Result.failure('Simulated error');
     return Result.success(settings);
   }
@@ -349,6 +359,7 @@ Widget buildSettingsScreen({
   SettingsBox? initialSettings,
   String apiKey = '',
   String selectedModel = '',
+  LlmProvider provider = LlmProvider.openRouter,
   LlmTaskManager? taskManager,
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
@@ -360,6 +371,7 @@ Widget buildSettingsScreen({
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
+  bool openBackupImport = false,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -383,6 +395,7 @@ Widget buildSettingsScreen({
         settingsProvider.overrideWith((ref) => _TestSettingsNotifier(fakeRepo.settings, fakeRepo)),
       apiKeyProvider.overrideWith((ref) => ApiCredential(apiKey)),
       selectedModelProvider.overrideWith((ref) => selectedModel),
+      llmProviderProvider.overrideWith((ref) => provider),
       llmTaskManagerProvider.overrideWith((ref) => effectiveTaskManager),
       llmUsageMeterProvider.overrideWith((ref) => effectiveUsageMeter),
       prepBudgetRepositoryProvider.overrideWith((ref) => effectivePrepBudgetRepository),
@@ -408,7 +421,7 @@ Widget buildSettingsScreen({
         builder: (_) => Scaffold(body: Text('Route: ${settings.name}')),
         settings: settings,
       ),
-      home: const SettingsScreen(),
+      home: SettingsScreen(openBackupImport: openBackupImport),
     ),
   );
 }
@@ -417,6 +430,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   SettingsBox? initialSettings,
   String apiKey = '',
   String selectedModel = '',
+  LlmProvider provider = LlmProvider.openRouter,
   LlmTaskManager? taskManager,
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
@@ -428,6 +442,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
+  bool openBackupImport = false,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -436,6 +451,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     initialSettings: initialSettings,
     apiKey: apiKey,
     selectedModel: selectedModel,
+    provider: provider,
     taskManager: taskManager,
     usageMeter: usageMeter,
     secureApiKeyService: secureApiKeyService,
@@ -447,6 +463,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     prepBudgetRepository: prepBudgetRepository,
     subjects: subjects,
     engagementScheduler: engagementScheduler,
+    openBackupImport: openBackupImport,
   ));
   await tester.pumpAndSettle();
 }
