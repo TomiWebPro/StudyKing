@@ -380,6 +380,38 @@ void main() {
   });
 
   group('toggleMilestoneCompletion', () {
+    test('completion timestamp comes from the injected clock (#365)', () async {
+      final fixed = DateTime(2026, 5, 4, 12, 34, 56);
+      final clocked = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        adherenceRepo: adherenceRepo,
+        clock: _FixedClock(fixed),
+      );
+      final roadmap = await clocked.createRoadmap(
+        goal: 'Learn Physics',
+        days: 7,
+        l10n: l10n,
+      );
+      final milestoneId = roadmap.data!.milestones.first.id;
+
+      final updated = await clocked.toggleMilestoneCompletion(
+        roadmapId: roadmap.data!.id,
+        milestoneId: milestoneId,
+        isCompleted: true,
+      );
+
+      expect(
+        updated.data!.plannedVsActual?[milestoneId],
+        fixed.millisecondsSinceEpoch.toDouble(),
+      );
+    });
+
     test('toggles milestone completion status', () async {
       final roadmap = await service.createRoadmap(
         goal: 'Learn Physics',

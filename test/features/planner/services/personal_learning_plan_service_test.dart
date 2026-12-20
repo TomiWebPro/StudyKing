@@ -3426,6 +3426,127 @@ void main() {
       });
     });
   });
+
+  group('wall-clock reads use the injected clock (#365)', () {
+    late FakeMasteryGraphRepository masteryRepo;
+    late FakeTopicRepository topicRepo;
+    late _FakePlanRepository planRepo;
+    late _FakePlanAdherenceRepository adherenceRepo;
+    late _FakeRoadmapRepository roadmapRepo;
+
+    setUp(() {
+      masteryRepo = FakeMasteryGraphRepository();
+      topicRepo = FakeTopicRepository();
+      planRepo = _FakePlanRepository();
+      adherenceRepo = _FakePlanAdherenceRepository();
+      roadmapRepo = _FakeRoadmapRepository();
+    });
+
+    PersonalLearningPlanService clockedService(DateTime fixed) =>
+        PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(masteryRepo),
+          repository: masteryRepo,
+          topicRepository: topicRepo,
+          planRepository: planRepo,
+          adherenceRepository: adherenceRepo,
+          roadmapRepository: roadmapRepo,
+          l10n: AppLocalizationsEn(),
+          config: PlanGenerationConfig(planDurationDays: 3),
+          clock: _FixedClock(fixed),
+        );
+
+    test('generatePlan stamps generatedAt from the injected clock', () async {
+      final fixed = DateTime(2026, 5, 4, 23, 59, 30);
+
+      final result = await clockedService(fixed).generatePlan('student1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.generatedAt, fixed);
+    });
+
+    test('recordDailyAdherence attributes the record to the injected clock day',
+        () async {
+      // 00:01 - the session belongs to the new day, not the real wall day.
+      final fixed = DateTime(2026, 1, 6, 0, 1);
+      final plan = PersonalLearningPlan(
+        studentId: 'student1',
+        generatedAt: fixed.subtract(const Duration(days: 1)),
+        dailyPlans: [
+          DailyPlan(
+            date: fixed,
+            dayNumber: 1,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 15,
+            targetMinutes: 30,
+            focus: 'Study',
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 15, totalMinutes: 30,
+          newTopics: 1, reviewTopics: 0,
+          estimatedCoverage: 0.5, focusAreas: [],
+        ),
+        recommendations: [],
+      );
+      await planRepo.savePlan(plan);
+
+      final result = await clockedService(fixed).recordDailyAdherence(
+        studentId: 'student1',
+        actualQuestions: 15,
+        actualMinutes: 30,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(adherenceRepo.records, hasLength(1));
+      expect(adherenceRepo.records.single.date, fixed);
+    });
+
+    test('redistributeMissedWorkload falls back to the injected clock', () async {
+      // Plan is in the future relative to the fixed clock; the metadata stamp
+      // is old for the fixed clock but "recent" for the real wall clock.
+      final fixed = DateTime(2027, 1, 10, 12);
+      final plan = PersonalLearningPlan(
+        studentId: 'student1',
+        generatedAt: fixed.subtract(const Duration(days: 1)),
+        dailyPlans: [
+          for (var i = 1; i <= 3; i++)
+            DailyPlan(
+              date: DateTime(2027, 1, 10 + i),
+              dayNumber: i,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 15,
+              targetMinutes: 30,
+              focus: 'Study',
+            ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 45, totalMinutes: 90,
+          newTopics: 1, reviewTopics: 0,
+          estimatedCoverage: 0.5, focusAreas: [],
+        ),
+        recommendations: [],
+        planDurationDays: 3,
+        metadata: {
+          'lastRedistributionDate':
+              DateTime(2026, 12, 30).toIso8601String(),
+        },
+      );
+      await planRepo.savePlan(plan);
+
+      final result = await clockedService(fixed)
+          .redistributeMissedWorkload('student1', 30, plan);
+
+      expect(result.isSuccess, isTrue);
+      final stored = planRepo.storedPlan!;
+      final totalMinutes = stored.dailyPlans
+          .fold<int>(0, (sum, d) => sum + d.targetMinutes);
+      expect(totalMinutes, greaterThan(90));
+    });
+  });
 }
 
 /// Creates a [StudentIdService] whose last recorded activity was

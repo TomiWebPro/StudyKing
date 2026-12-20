@@ -1268,6 +1268,37 @@ void main() {
       expect(saved.first.reminderScheduled, isFalse);
     });
 
+    test('arms the reminder when the lesson is future for the injected clock (#365)',
+        () async {
+      // The lesson is past for the real wall clock but future for the
+      // injected one: the clock decides, not DateTime.now().
+      final fixed = DateTime(2026, 1, 1, 9, 0);
+      final clocked = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        notificationService: notifService,
+        clock: _FixedClock(fixed),
+      );
+      final lessonTime = fixed.add(const Duration(hours: 2));
+
+      final result = await clocked.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: lessonTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.data, isTrue);
+      expect(notifService.scheduled, hasLength(1));
+      expect(notifService.scheduled.single.startTime, lessonTime);
+    });
+
     test('cancelLesson cancels the armed OS reminder', () async {
       final futureTime = DateTime.now().add(const Duration(days: 1));
       await svc.scheduleLesson(

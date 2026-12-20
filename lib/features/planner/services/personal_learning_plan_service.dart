@@ -350,7 +350,7 @@ class PersonalLearningPlanService {
 
     final plan = PersonalLearningPlan(
       studentId: studentId,
-      generatedAt: DateTime.now(),
+      generatedAt: _clock.now(),
       dailyPlans: linkedPlans,
       summary: summary,
       recommendations: recommendations,
@@ -620,7 +620,7 @@ class PersonalLearningPlanService {
     try {
       await _questionRepository.init();
       final allQuestions = await _questionRepository.getAll();
-      final now = DateTime.now();
+      final now = _clock.now();
 
       return dailyPlans.map((plan) {
         if (plan.isRestDay) return plan;
@@ -706,7 +706,7 @@ class PersonalLearningPlanService {
       final plan = planResult.data;
       if (plan == null) return Result.success(null);
 
-      final today = DateTime.now();
+      final today = _clock.now();
       final dayNumber = _getPlanDayNumber(plan, today);
       DailyPlan? todayPlan;
       if (dayNumber != null && dayNumber >= 1 && dayNumber <= plan.dailyPlans.length) {
@@ -1020,7 +1020,7 @@ class PersonalLearningPlanService {
     DateTime? now,
   }) async {
     try {
-      final todayStart = (now ?? DateTime.now()).dateOnly;
+      final todayStart = (now ?? _clock.now()).dateOnly;
 
       final metadata = plan.metadata ?? {};
       // Calendar-day comparison (DST-safe): skip when a redistribution
