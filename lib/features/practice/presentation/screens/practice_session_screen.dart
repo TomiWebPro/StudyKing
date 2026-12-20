@@ -1518,9 +1518,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                             ],
                           );
                           if (reduceMotion) return child;
-                          return Semantics(
-                            liveRegion: true,
-                            child: AnimatedSwitcher(
+                          return AnimatedSwitcher(
               duration: Timeouts.ms100,
               switchInCurve: Curves.easeIn,
               switchOutCurve: Curves.easeOut,
@@ -1536,8 +1534,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                                 );
                               },
                               child: child,
-                            ),
-                          );
+                            );
                         },
                       ),
                     ],
