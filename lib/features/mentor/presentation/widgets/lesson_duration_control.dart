@@ -34,8 +34,8 @@ class LessonDurationControl extends StatelessWidget {
                   child: Slider(
                     value: minutes.toDouble(),
                     min: 5,
-                    max: 180,
-                    divisions: 35,
+                    max: 480,
+                    divisions: 95,
                     semanticFormatterCallback: (v) =>
                         l10n.minutesValue(v.round()),
                     onChanged: (v) => onChanged(v.round()),
@@ -46,7 +46,7 @@ class LessonDurationControl extends StatelessWidget {
             IconButton(
               icon: const Icon(Icons.add_circle_outline),
               tooltip: l10n.increaseDuration,
-              onPressed: minutes < 180 ? () => onChanged(minutes + 5) : null,
+              onPressed: minutes < 480 ? () => onChanged(minutes + 5) : null,
             ),
           ],
         ),
