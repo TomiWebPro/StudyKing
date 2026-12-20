@@ -184,6 +184,7 @@ class HiveInitializer {
     visit<RoadmapModel>(HiveBoxNames.roadmaps);
     visit<String>(HiveBoxNames.sessions);
     visit<Session>(HiveBoxNames.sessionsTyped);
+    visit<dynamic>(HiveBoxNames.sessionDrafts);
     visit<dynamic>(HiveBoxNames.settings);
     visit<dynamic>(HiveBoxNames.profile);
     visit<Source>(HiveBoxNames.sources);

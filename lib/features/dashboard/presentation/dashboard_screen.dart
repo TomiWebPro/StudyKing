@@ -58,6 +58,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   final _exportSectionKey = GlobalKey();
   final _scrollController = ScrollController();
 
+  // Session-scoped: set only when the checklist transitions from incomplete
+  // to complete while the dashboard is mounted, cleared on dismissal. A
+  // completed checklist at first build (app restart) never celebrates.
+  bool _showChecklistCelebration = false;
+
   @override
   void dispose() {
     _scrollController.dispose();
@@ -108,6 +113,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final dueReviewsAsync = ref.watch(dashboardDueReviewsProvider(studentId));
     final checklistProgressAsync = ref.watch(
       dashboardChecklistProgressProvider(studentId),
+    );
+    // #538: the checklist card only renders while incomplete, so the
+    // celebration needs this transition listener to ever be reachable.
+    ref.listen<AsyncValue<ChecklistProgress>>(
+      dashboardChecklistProgressProvider(studentId),
+      (previous, next) {
+        final before = previous?.valueOrNull;
+        final after = next.valueOrNull;
+        if (before != null &&
+            !before.isComplete &&
+            after != null &&
+            after.isComplete &&
+            mounted) {
+          setState(() => _showChecklistCelebration = true);
+        }
+      },
     );
     final lastFocusSessionAsync = ref.watch(
       dashboardLastFocusSessionProvider(studentId),
@@ -211,8 +232,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               NextUpCard(studentId: studentId),
               SizedBox(height: vs),
               if (checklistProgress != null &&
-                  !checklistProgress.isComplete) ...[
-                EmptyDashboardChecklist(progress: checklistProgress),
+                  (!checklistProgress.isComplete ||
+                      _showChecklistCelebration)) ...[
+                EmptyDashboardChecklist(
+                  progress: checklistProgress,
+                  onCelebrationDismissed: () =>
+                      setState(() => _showChecklistCelebration = false),
+                ),
                 SizedBox(height: vs),
               ],
               _buildPlannerCard(context),

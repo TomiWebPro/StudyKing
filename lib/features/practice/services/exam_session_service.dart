@@ -289,8 +289,10 @@ class ExamSessionService {
     ];
   }
 
-  void startExam(ExamConfig config) {
-    _examStartTime = _clock.now();
+  void startExam(ExamConfig config, {DateTime? startedAt}) {
+    // A resumed exam keeps its original start so the countdown reflects the
+    // time already spent instead of restarting the full duration (#3482).
+    _examStartTime = startedAt ?? _clock.now();
     _isActive = true;
     examActiveNotifier.value = true;
     timeRemainingNotifier.value = Duration(minutes: config.durationMinutes);

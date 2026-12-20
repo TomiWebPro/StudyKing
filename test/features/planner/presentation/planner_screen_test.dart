@@ -11,6 +11,7 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
@@ -318,6 +319,19 @@ class _FakePendingActionRepository extends PendingActionRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FakePlanContextRepository extends PlanContextRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<String?>> getActivePlanId(String studentId) async =>
+      Result.success(null);
+
+  @override
+  Future<Result<void>> setActivePlanId(String studentId, String planId) async =>
+      Result.success(null);
+}
+
 class _FakeAdherenceRepo extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records = [];
 
@@ -440,6 +454,7 @@ Widget _buildTestApp({
     pendingActionRepo: pendingActionRepository ?? _FakePendingActionRepository(),
     planOrchestrator: planOrchestrator ?? _FakePlanAdherenceOrchestrator(),
     adherenceRepo: planAdherenceRepository ?? _FakeAdherenceRepo(),
+    planContextRepo: _FakePlanContextRepository(),
     planService: fakePlanService,
     fixedStudentId: id,
   );
@@ -1095,6 +1110,41 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.pumpAndSettle();
 
         expect(find.byIcon(Icons.smart_toy_outlined).evaluate().length, greaterThanOrEqualTo(0));
+      });
+    });
+
+    group('initial load', () {
+      testWidgets('serializes loadInitialData before loadAdditionalData (#2052)',
+          (tester) async {
+        final roadmapRepo = _FakeRoadmapRepository();
+        roadmapRepo.loadCompleter = Completer<void>();
+        final pendingRepo = _FakePendingActionRepository();
+        pendingRepo.addAction(PendingActionModel(
+          id: 'pa-serial',
+          studentId: 'test-student',
+          actionType: 'review',
+          status: 'pending',
+        ));
+
+        await tester.pumpWidget(_buildTestApp(
+          roadmapRepository: roadmapRepo,
+          pendingActionRepository: pendingRepo,
+          fixedStudentId: 'test-student',
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(PlannerScreen)),
+        );
+        expect(container.read(plannerProvider).pendingActions, isEmpty,
+            reason: 'additional data must wait for the initial load');
+
+        roadmapRepo.loadCompleter!.complete();
+        await tester.pumpAndSettle();
+
+        expect(container.read(plannerProvider).pendingActions, hasLength(1),
+            reason: 'additional data loads once the initial load finishes');
       });
     });
 

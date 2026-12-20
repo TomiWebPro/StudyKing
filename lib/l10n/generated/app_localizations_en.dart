@@ -3119,6 +3119,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get resume => 'Resume';
 
   @override
+  String get resumeSessionTitle => 'Resume session?';
+
+  @override
+  String resumeSessionBody(int answered, int total) {
+    return 'You have an unfinished session with $answered of $total questions answered. Resume where you left off?';
+  }
+
+  @override
   String get pause => 'Pause';
 
   @override
