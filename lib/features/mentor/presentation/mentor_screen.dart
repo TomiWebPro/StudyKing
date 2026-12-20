@@ -58,6 +58,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   late final FocusNode _inputFocusNode;
   final List<ChatMessageData> _messages = [];
   StreamSubscription<String>? _voiceSubscription;
+  StreamIterator<String>? _streamIterator;
   bool _isSending = false;
   bool _isLoadingReport = false;
   bool _voiceOutputEnabled = false;
@@ -402,8 +403,14 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     }
 
     final buffer = StringBuffer();
+    // Iterate explicitly so the composer's stop action can cancel the
+    // in-flight reply (#3385); a cancelled iterator ends the loop, keeps the
+    // partial text and re-enables the input below.
+    final iterator = StreamIterator<String>(_mentorService.chat(text));
+    _streamIterator = iterator;
     try {
-      await for (final chunk in _mentorService.chat(text)) {
+      while (await iterator.moveNext()) {
+        final chunk = iterator.current;
         buffer.write(chunk);
         if (!mounted) return;
         setState(() {
@@ -444,6 +451,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         );
         _isSending = false;
       });
+    } finally {
+      if (identical(_streamIterator, iterator)) _streamIterator = null;
+      _cancelStreamIterator(iterator);
     }
     if (mounted) {
       setState(() {
@@ -459,6 +469,23 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     _scrollToBottom();
     _inputFocusNode.requestFocus();
     await _handlePostChatIntents();
+  }
+
+  /// Cancel the active mentor reply stream (#3385). The send loop drains the
+  /// cancelled iterator, keeps the partial text and re-enables the composer.
+  void _stopStreaming() {
+    final iterator = _streamIterator;
+    if (iterator == null) return;
+    _cancelStreamIterator(iterator);
+  }
+
+  /// Cancel the iterator and log errors that surface after cancellation
+  /// (e.g. a delayed provider connection drop), so they never become
+  /// unhandled async errors.
+  void _cancelStreamIterator(StreamIterator<String> iterator) {
+    unawaited(iterator.cancel().catchError((Object error) {
+      _logger.w('Mentor stream error after cancellation', error);
+    }));
   }
 
   Future<void> _retryLastMessage() async {
@@ -925,6 +952,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   void dispose() {
     _throttleTimer?.cancel();
     _voiceSubscription?.cancel();
+    final iterator = _streamIterator;
+    if (iterator != null) _cancelStreamIterator(iterator);
     _textController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -1068,6 +1097,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         : l10n.askMentorAnything,
                     sendTooltip: l10n.send,
                     onSend: _sendMessage,
+                    onStop: _isSending ? _stopStreaming : null,
                     leading: _buildVoiceButton(),
                   ),
                 ),
