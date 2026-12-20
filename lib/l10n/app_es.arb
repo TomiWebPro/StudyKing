@@ -3998,6 +3998,8 @@
   "@resume": {
     "description": "Button label to resume a paused timer"
   },
+  "resumeSessionTitle": "¿Reanudar la sesión?",
+  "resumeSessionBody": "Tiene una sesión sin terminar con {answered} de {total} preguntas respondidas. ¿Desea continuar donde la dejó?",
   "sessionCompleted": "Sesión completada: {minutes}m",
   "@sessionCompleted": {
     "description": "Label showing completed session duration in minutes",
