@@ -42,16 +42,17 @@ class SecureApiKeyService {
   }) : _storage = storage ?? apiKeyStorage,
        _legacy = legacyStorage ?? _legacyStorage;
 
-  Future<String?> _read(String name) async {
-    if (kIsWeb) return _session[name];
-    final String? current;
-    try {
-      current = await _storage.read(key: name);
-    } catch (e) {
-      _logger.w('API-key vault is unreadable; stored keys were not modified', e);
-      rethrow;
+  Future<Result<String?>> _read(String name) async {
+    if (kIsWeb) return Result.success(_session[name]);
+    final current = await Result.capture(() => _storage.read(key: name));
+    if (current.isFailure) {
+      _logger.w(
+        'API-key vault is unreadable; stored keys were not modified',
+        current.error,
+      );
+      return Result.failure(current.error, errorKind: current.errorKind);
     }
-    if (current != null) return current;
+    if (current.data != null) return current;
     return _migrateFromLegacy(name);
   }
 
@@ -60,33 +61,49 @@ class SecureApiKeyService {
   /// The legacy copy is deleted only after the new copy is read back, so a
   /// failed migration never loses the key. A failing legacy read is
   /// surfaced instead of being treated as an empty vault.
-  Future<String?> _migrateFromLegacy(String name) async {
-    final legacy = await _legacy.read(key: name);
-    if (legacy == null) return null;
-    try {
-      await _storage.write(key: name, value: legacy);
-      if (await _storage.read(key: name) != legacy) {
-        throw StateError('Secure storage verification failed');
-      }
-      await _legacy.delete(key: name);
-    } catch (e) {
-      _logger.w('Failed to migrate an API key into the isolated vault', e);
-      rethrow;
+  Future<Result<String?>> _migrateFromLegacy(String name) async {
+    final legacyResult = await Result.capture(() => _legacy.read(key: name));
+    if (legacyResult.isFailure) {
+      _logger.w(
+        'Legacy API-key vault is unreadable; no key was migrated',
+        legacyResult.error,
+      );
+      return Result.failure(
+        legacyResult.error,
+        errorKind: legacyResult.errorKind,
+      );
     }
-    return legacy;
+    final legacy = legacyResult.data;
+    if (legacy == null) return Result.success(null);
+    final migrated = await Result.capture(() async {
+      await _storage.write(key: name, value: legacy);
+      final readBack = await _storage.read(key: name);
+      if (readBack != legacy) return false;
+      await _legacy.delete(key: name);
+      return true;
+    });
+    if (migrated.isFailure || migrated.data != true) {
+      final error = migrated.error ?? 'Secure storage verification failed';
+      _logger.w('Failed to migrate an API key into the isolated vault', error);
+      return Result.failure(error, errorKind: migrated.errorKind);
+    }
+    return Result.success(legacy);
   }
 
-  Future<List<String>> _allNames() async {
+  Future<Result<List<String>>> _allNames() async {
     final names = <String>{};
     for (final storage in [_storage, _legacy]) {
-      try {
-        names.addAll((await storage.readAll()).keys);
-      } catch (e) {
-        _logger.w('API-key vault is unreadable; stored keys were not modified', e);
-        rethrow;
+      final all = await Result.capture(() => storage.readAll());
+      if (all.isFailure) {
+        _logger.w(
+          'API-key vault is unreadable; stored keys were not modified',
+          all.error,
+        );
+        return Result.failure(all.error, errorKind: all.errorKind);
       }
+      names.addAll(all.data!.keys);
     }
-    return names.toList();
+    return Result.success(names.toList());
   }
 
   Future<void> _write(String name, String value) async {
@@ -106,16 +123,12 @@ class SecureApiKeyService {
 
   Future<Result<void>> saveApiKey(String key) =>
       Result.capture(() => _write(_primary, key), context: 'saveApiKey');
-  Future<Result<String>> getApiKey() => Result.capture(
-    () async => await _read(_primary) ?? '',
-    context: 'getApiKey',
-  );
+  Future<Result<String>> getApiKey() async =>
+      (await _read(_primary)).map((value) => value ?? '');
   Future<Result<void>> saveBackupApiKey(String key) =>
       Result.capture(() => _write(_backup, key), context: 'saveBackupApiKey');
-  Future<Result<String>> getBackupApiKey() => Result.capture(
-    () async => await _read(_backup) ?? '',
-    context: 'getBackupApiKey',
-  );
+  Future<Result<String>> getBackupApiKey() async =>
+      (await _read(_backup)).map((value) => value ?? '');
 
   Future<Result<void>> saveForService(String service, String key) =>
       Result.capture(() async {
@@ -128,40 +141,65 @@ class SecureApiKeyService {
         }
       }, context: 'saveForService');
 
-  Future<Result<String?>> getForService(String service) => Result.capture(
-    () async => service == 'default'
-        ? await _read(_primary) ?? ''
-        : await _read('$_prefix$service'),
-    context: 'getForService',
-  );
+  Future<Result<String?>> getForService(String service) async =>
+      service == 'default'
+      ? (await _read(_primary)).map((value) => value ?? '')
+      : await _read('$_prefix$service');
 
-  Future<Result<void>> clearAll() => Result.capture(() async {
+  Future<Result<void>> clearAll() async {
     // Enumerate before deleting so an unreadable vault fails without
     // partially clearing anything.
-    final names = kIsWeb ? _session.keys.toList() : await _allNames();
-    await _write(_primary, '');
-    await _write(_backup, '');
-    for (final name in names.where((n) => n.startsWith(_prefix)).toList()) {
-      await _write(name, '');
+    final List<String> names;
+    if (kIsWeb) {
+      names = _session.keys.toList();
+    } else {
+      final all = await _allNames();
+      if (all.isFailure) {
+        return Result.failure(all.error, errorKind: all.errorKind);
+      }
+      names = all.data!;
     }
-  }, context: 'clearApiKeys');
+    return Result.capture(() async {
+      await _write(_primary, '');
+      await _write(_backup, '');
+      for (final name in names.where((n) => n.startsWith(_prefix)).toList()) {
+        await _write(name, '');
+      }
+    }, context: 'clearApiKeys');
+  }
 
   Future<Result<void>> migrateFromHive(
     String primary,
     String backup, {
     Map<String, String> services = const {},
-  }) => Result.capture(() async {
+  }) async {
     final keys = {
       _primary: primary,
       _backup: backup,
       for (final e in services.entries) '$_prefix${e.key}': e.value,
     };
     for (final entry in keys.entries) {
-      if (entry.value.isEmpty || (await _read(entry.key) ?? '').isNotEmpty) {continue;}
-      await _write(entry.key, entry.value);
-      if (await _read(entry.key) != entry.value) {throw StateError('Secure storage verification failed');}
+      if (entry.value.isEmpty) continue;
+      final existing = await _read(entry.key);
+      if (existing.isFailure) {
+        return Result.failure(existing.error, errorKind: existing.errorKind);
+      }
+      if ((existing.data ?? '').isNotEmpty) continue;
+      final written = await Result.capture(
+        () => _write(entry.key, entry.value),
+        context: 'migrateApiKeys',
+      );
+      if (written.isFailure) return written;
+      final readBack = await _read(entry.key);
+      if (readBack.isFailure) {
+        return Result.failure(readBack.error, errorKind: readBack.errorKind);
+      }
+      if (readBack.data != entry.value) {
+        return Result.failure('Secure storage verification failed');
+      }
     }
-  }, context: 'migrateApiKeys');
+    return Result.success(null);
+  }
 }
 
 
