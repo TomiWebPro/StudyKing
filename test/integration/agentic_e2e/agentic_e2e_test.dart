@@ -654,13 +654,15 @@ void main() {
         expect(args['durationMinutes'], 45);
 
         // Vision §Mentor: the first agent scheduling attempt must be a
-        // proposal, never a silent booking. The tool returns a one-time token
-        // that must be echoed in a later turn after explicit confirmation.
+        // proposal, never a silent booking. The proposal is persisted as a
+        // pending action the student confirms in the Planner UI; the tool
+        // result never carries a consumable token (issue #166).
         final toolResult = jsonDecode(response.toolCalls.first.result!)
             as Map<String, dynamic>;
         expect(toolResult['success'], isFalse);
         expect(toolResult['requiresConfirmation'], isTrue);
-        expect(toolResult['confirmationToken'], isA<String>());
+        expect(toolResult['confirmationToken'], isNull);
+        expect(toolResult['pendingActionId'], isA<String>());
       });
 
       test('complete plan→schedule→stats scenario trace', () async {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -165,6 +166,88 @@ class ThrowingQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Hand-written fake of [LlmService] that holds the chat call open until
+/// [gate] completes, so two service calls can overlap deterministically.
+class GatedLlmService extends LlmService {
+  final Completer<void> gate = Completer<void>();
+  final String response;
+  int callCount = 0;
+
+  GatedLlmService({required this.response})
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'k',
+            model: 'm',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    callCount++;
+    await gate.future;
+    return Result.success(response);
+  }
+}
+
+/// Hand-written fake that simulates a second writer linking a variant to the
+/// source while a generation is in flight (after the pre-LLM snapshot but
+/// before the final source save), used to prove the source update merges
+/// instead of overwriting (#2892).
+class InterleavingQuestionRepository extends FakeQuestionRepository {
+  final String sourceId;
+  final String externalVariantId;
+  bool _interleaved = false;
+
+  InterleavingQuestionRepository({
+    required this.sourceId,
+    required this.externalVariantId,
+  });
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    final result = await super.create(question);
+    if (!_interleaved) {
+      _interleaved = true;
+      final current = store[sourceId];
+      if (current != null) {
+        store[sourceId] = current.copyWith(
+          variantGroupId: 'vq-external',
+          variantIds: [...current.variantIds, externalVariantId],
+        );
+      }
+    }
+    return result;
+  }
+}
+
+/// Hand-written fake of [QuestionRepository] that deletes the source question
+/// while the LLM round is running - the real race is the student deleting the
+/// question from the bank during variant generation. The post-LLM re-read then
+/// answers `success(null)` exactly like the Hive-backed repository (#3441).
+class DeletingSourceRepository extends FakeQuestionRepository {
+  final String sourceId;
+
+  DeletingSourceRepository({required this.sourceId});
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    final result = await super.create(question);
+    store.remove(sourceId);
+    return result;
+  }
+}
+
 Question buildSourceQuestion({
   String id = 'q1',
   QuestionType type = QuestionType.singleChoice,
@@ -186,6 +269,22 @@ Question buildSourceQuestion({
     createdAt: DateTime(2026, 1, 1),
     updatedAt: DateTime(2026, 1, 1),
   );
+}
+
+/// Seeds [source] into [repo] and starts a generation.
+///
+/// In production the source question exists in storage while variants are
+/// generated; a fake that answers `get` with `success(null)` models a
+/// deletion instead (#3441). Tests that are not about deletion use this
+/// helper so the real pre-condition holds.
+Future<Result<List<Question>>> generateForExistingSource(
+  QuestionVariantService service,
+  FakeQuestionRepository repo,
+  Question source, {
+  int count = 3,
+}) {
+  repo.store[source.id] = source;
+  return service.generateVariants(source, count: count);
 }
 
 const String validVariantJson = '''
@@ -216,7 +315,11 @@ void main() {
         modelId: '',
       );
 
-      final result = await service.generateVariants(buildSourceQuestion());
+      final result = await generateForExistingSource(
+        service,
+        repo,
+        buildSourceQuestion(),
+      );
 
       expect(result.isFailure, isTrue);
       expect(llm.callCount, 0);
@@ -233,7 +336,11 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(buildSourceQuestion());
+      final result = await generateForExistingSource(
+        service,
+        repo,
+        buildSourceQuestion(),
+      );
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('network error'));
@@ -250,7 +357,11 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(buildSourceQuestion());
+      final result = await generateForExistingSource(
+        service,
+        repo,
+        buildSourceQuestion(),
+      );
 
       expect(result.isFailure, isTrue);
     });
@@ -267,7 +378,12 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(source, count: 2);
+      final result = await generateForExistingSource(
+        service,
+        repo,
+        source,
+        count: 2,
+      );
 
       expect(result.isSuccess, isTrue);
       final variants = result.data!;
@@ -298,7 +414,12 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(source, count: 2);
+      final result = await generateForExistingSource(
+        service,
+        repo,
+        source,
+        count: 2,
+      );
 
       for (final v in result.data!) {
         expect(v.type, source.type);
@@ -331,7 +452,7 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(
+      final result = await generateForExistingSource(service, repo, 
         buildSourceQuestion(type: QuestionType.typedAnswer, options: const []),
         count: 1,
       );
@@ -368,7 +489,7 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(
+      final result = await generateForExistingSource(service, repo, 
         buildSourceQuestion(type: QuestionType.stepByStep, options: const []),
         count: 1,
       );
@@ -404,7 +525,7 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(
+      final result = await generateForExistingSource(service, repo, 
         buildSourceQuestion(type: QuestionType.stepByStep, options: const []),
         count: 1,
       );
@@ -453,7 +574,12 @@ void main() {
       );
 
       final result =
-          await service.generateVariants(buildSourceQuestion(), count: 4);
+          await generateForExistingSource(
+            service,
+            repo,
+            buildSourceQuestion(),
+            count: 4,
+          );
 
       expect(result.isSuccess, isTrue);
       // Only the fully valid variant is persisted; the empty-answer,
@@ -481,7 +607,12 @@ void main() {
       );
 
       final result =
-          await service.generateVariants(buildSourceQuestion(), count: 2);
+          await generateForExistingSource(
+            service,
+            repo,
+            buildSourceQuestion(),
+            count: 2,
+          );
 
       expect(result.isFailure, isTrue);
       expect(repo.created, isEmpty);
@@ -511,7 +642,12 @@ void main() {
         );
 
         final result =
-            await service.generateVariants(buildSourceQuestion(), count: 1);
+            await generateForExistingSource(
+              service,
+              repo,
+              buildSourceQuestion(),
+              count: 1,
+            );
 
         expect(result.isSuccess, isTrue);
         final variant = result.data!.single;
@@ -549,7 +685,12 @@ void main() {
         );
 
         final result =
-            await service.generateVariants(buildSourceQuestion(), count: 1);
+            await generateForExistingSource(
+              service,
+              repo,
+              buildSourceQuestion(),
+              count: 1,
+            );
 
         expect(result.isSuccess, isTrue);
         expect(result.data!.single.markscheme!.correctAnswer, '7');
@@ -586,7 +727,12 @@ void main() {
         );
 
         final result =
-            await service.generateVariants(buildSourceQuestion(), count: 2);
+            await generateForExistingSource(
+              service,
+              repo,
+              buildSourceQuestion(),
+              count: 2,
+            );
 
         expect(result.isSuccess, isTrue);
         expect(result.data!.length, 1);
@@ -619,7 +765,12 @@ void main() {
         );
 
         final result =
-            await service.generateVariants(buildSourceQuestion(), count: 1);
+            await generateForExistingSource(
+              service,
+              repo,
+              buildSourceQuestion(),
+              count: 1,
+            );
 
         expect(result.isFailure, isTrue);
         expect(repo.created, isEmpty);
@@ -649,7 +800,12 @@ void main() {
         final source =
             buildSourceQuestion().copyWith(type: QuestionType.multiChoice);
 
-        final result = await service.generateVariants(source, count: 1);
+        final result = await generateForExistingSource(
+          service,
+          repo,
+          source,
+          count: 1,
+        );
 
         expect(result.isSuccess, isTrue);
         final variant = result.data!.single;
@@ -686,7 +842,12 @@ void main() {
         final source =
             buildSourceQuestion().copyWith(type: QuestionType.multiChoice);
 
-        final result = await service.generateVariants(source, count: 1);
+        final result = await generateForExistingSource(
+          service,
+          repo,
+          source,
+          count: 1,
+        );
 
         expect(result.isFailure, isTrue);
         expect(repo.created, isEmpty);
@@ -705,7 +866,12 @@ void main() {
       );
 
       final result =
-          await service.generateVariants(buildSourceQuestion(), count: 2);
+          await generateForExistingSource(
+            service,
+            repo,
+            buildSourceQuestion(),
+            count: 2,
+          );
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('Source save failed'));
@@ -723,7 +889,12 @@ void main() {
       );
 
       final result =
-          await service.generateVariants(buildSourceQuestion(), count: 2);
+          await generateForExistingSource(
+            service,
+            repo,
+            buildSourceQuestion(),
+            count: 2,
+          );
 
       expect(result.isSuccess, isTrue);
       // The source itself is saved exactly once; sibling cross-link
@@ -770,7 +941,12 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(source, count: 3);
+      final result = await generateForExistingSource(
+        service,
+        repo,
+        source,
+        count: 3,
+      );
 
       expect(result.isSuccess, isTrue);
       final variants = result.data!;
@@ -797,6 +973,159 @@ void main() {
       );
       expect(retry.isSuccess, isTrue);
       expect(retry.data!.id, ids[2]);
+    });
+
+    test(
+        'concurrent generations for one source run exactly once (#2770, #2892)',
+        () async {
+      final repo = FakeQuestionRepository();
+      final llm = GatedLlmService(response: validVariantJson);
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+
+      // Both calls overlap while the single LLM call is held open.
+      final first = generateForExistingSource(service, repo, source, count: 2);
+      final second = generateForExistingSource(service, repo, source, count: 2);
+      llm.gate.complete();
+      final results = await Future.wait([first, second]);
+
+      // One LLM call, one variant family, both callers get the same result.
+      expect(llm.callCount, 1);
+      expect(results[0].isSuccess, isTrue);
+      expect(results[1].isSuccess, isTrue);
+      expect(identical(results[0], results[1]), isTrue);
+      expect(repo.created, hasLength(2));
+      final generatedIds = results[0].data!.map((v) => v.id).toSet();
+      final savedSource = repo.store['q1']!;
+      expect(savedSource.variantIds.toSet().length,
+          savedSource.variantIds.length);
+      expect(savedSource.variantIds, containsAll(generatedIds));
+    });
+
+    test('guard is released once a generation finishes', () async {
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [
+          Result.success(validVariantJson),
+          Result.success(validVariantJson),
+        ],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final first =
+          await generateForExistingSource(
+            service,
+            repo,
+            buildSourceQuestion(),
+            count: 2,
+          );
+      final second =
+          await generateForExistingSource(
+            service,
+            repo,
+            buildSourceQuestion(),
+            count: 2,
+          );
+
+      expect(first.isSuccess, isTrue);
+      expect(second.isSuccess, isTrue);
+      expect(llm.callCount, 2);
+    });
+
+    test(
+        'merges into a concurrently updated source instead of overwriting it '
+        '(#2892)', () async {
+      final repo = InterleavingQuestionRepository(
+        sourceId: 'q1',
+        externalVariantId: 'qv-external',
+      );
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+      await repo.create(source);
+
+      final result = await service.generateVariants(source, count: 2);
+
+      expect(result.isSuccess, isTrue);
+      final saved = repo.store['q1']!;
+      // The concurrent writer's ids and group id survive the final save.
+      expect(saved.variantGroupId, 'vq-external');
+      expect(saved.variantIds, contains('qv-external'));
+      expect(saved.variantIds, containsAll(result.data!.map((v) => v.id)));
+      expect(saved.variantIds.toSet().length, saved.variantIds.length);
+    });
+
+    test(
+        'keeps the whole variant family in one group after a concurrent '
+        'source update (#3417)', () async {
+      final repo = InterleavingQuestionRepository(
+        sourceId: 'q1',
+        externalVariantId: 'qv-external',
+      );
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+      await repo.create(source);
+
+      final result = await service.generateVariants(source, count: 2);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotEmpty);
+      final savedSource = repo.store['q1']!;
+      expect(savedSource.variantGroupId, isNotEmpty);
+      for (final variant in result.data!) {
+        expect(
+          repo.store[variant.id]!.variantGroupId,
+          savedSource.variantGroupId,
+          reason: 'family member ${variant.id} must share the family group',
+        );
+      }
+    });
+
+    test(
+        'does not resurrect a source deleted during generation (#3441)',
+        () async {
+      final repo = DeletingSourceRepository(sourceId: 'q1');
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+      repo.store[source.id] = source;
+
+      final result = await service.generateVariants(source, count: 2);
+
+      // Deletion wins: no failure-masked success and no stale-snapshot save.
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('deleted'));
+      expect(repo.store.containsKey('q1'), isFalse);
+      expect(repo.savedSourceIds, isNot(contains('q1')));
+      // Variants were still generated; only the source link-back is skipped.
+      expect(repo.created, hasLength(2));
     });
   });
 
@@ -907,7 +1236,12 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(source, count: 2);
+      final result = await generateForExistingSource(
+        service,
+        repo,
+        source,
+        count: 2,
+      );
 
       expect(result.isSuccess, isTrue);
       final variants = result.data!;
@@ -932,7 +1266,12 @@ void main() {
         modelId: 'model-x',
       );
 
-      final result = await service.generateVariants(source, count: 2);
+      final result = await generateForExistingSource(
+        service,
+        repo,
+        source,
+        count: 2,
+      );
 
       expect(result.isSuccess, isTrue);
       for (final v in result.data!) {
@@ -952,7 +1291,7 @@ void main() {
         modelId: 'model-x',
       );
 
-      await service.generateVariants(source, count: 2);
+      await generateForExistingSource(service, repo, source, count: 2);
       final familyResult = await service.getVariantFamily(source);
 
       expect(familyResult.isSuccess, isTrue);
@@ -983,7 +1322,12 @@ void main() {
         modelId: 'model-x',
       );
 
-      await service.generateVariants(buildSourceQuestion(), count: 1);
+      await generateForExistingSource(
+        service,
+        repo,
+        buildSourceQuestion(),
+        count: 1,
+      );
 
       expect(llm.requestedFeatures, isNotEmpty);
       expect(llm.requestedFeatures, everyElement('question_variants'));

@@ -748,7 +748,13 @@ class PlannerService {
       );
 
       await roadmapRepo.init();
-      await roadmapRepo.saveRoadmap(roadmap);
+      final saveResult = await roadmapRepo.saveRoadmap(roadmap);
+      if (saveResult.isFailure) {
+        // A failed write is not a created roadmap (#517): the UI would
+        // claim success while the roadmap was never persisted.
+        _logger.w('Failed to save created roadmap', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(roadmap);
     } catch (e) {
       _logger.w('createRoadmap failed', e);
@@ -921,7 +927,13 @@ class PlannerService {
         plannedVsActual: plannedVsActual.isNotEmpty ? plannedVsActual : null,
       );
 
-      await roadmapRepo.saveRoadmap(updated);
+      final saveResult = await roadmapRepo.saveRoadmap(updated);
+      if (saveResult.isFailure) {
+        // A failed write must not look like a completed milestone toggle
+        // (#517).
+        _logger.w('Failed to save milestone completion', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(updated);
     } catch (e) {
       _logger.w('toggleMilestoneCompletion failed', e);
@@ -976,6 +988,15 @@ class PlannerService {
     required DateTime scheduledTime,
     int durationMinutes = defaultSessionDurationMinutes,
   }) async {
+    if (topicId.isEmpty || subjectId.isEmpty) {
+      _logger.w(
+        'Refusing to schedule lesson with empty ids: '
+        'topicId="$topicId" subjectId="$subjectId"',
+      );
+      return Result.failure(
+        'topicId and subjectId are required to schedule a lesson',
+      );
+    }
     // Set once the primary session save lands (#1861): from that point the
     // booking has happened, so no later secondary failure (lesson-state
     // write, reminder arming, prep enqueue) may report the booking as
@@ -1428,6 +1449,8 @@ class PlannerService {
       // Persist as cancelled, not completed (#2288): completed sessions
       // are credited in today's stats/history, so a cancelled lesson
       // must record completed:false with SessionStatus.cancelled.
+      // The canonical streak rule (#351) excludes cancelled sessions
+      // by status, so it does not rely on the legacy `completed` flag.
       final cancelled = result.data!.copyWith(
         completed: false,
         status: SessionStatus.cancelled,
@@ -1650,7 +1673,8 @@ class PlannerService {
           continue;
         }
         // Dismissed lessons did not happen (#2288): persist cancelled
-        // with completed:false, never completed:true.
+        // with completed:false, never completed:true. The canonical
+        // streak rule (#351) excludes cancelled sessions by status.
         final dismissed = session.copyWith(
           completed: false,
           status: SessionStatus.cancelled,
@@ -1776,13 +1800,30 @@ class PlannerService {
       }
       final executed = executedResult.data ?? false;
       if (executed) {
-        final completedResult = await pendingActionRepo.markCompleted(actionId);
+        final completedResult =
+            await pendingActionRepo.markCompleted(actionId);
         if (completedResult.isFailure) {
+          // The side effects already happened, so the claim must never be
+          // handed back (a retry would execute the action twice). Move it
+          // to the terminal `executed-unconfirmed` state instead and
+          // surface the error for manual resolution.
+          final unconfirmedResult =
+              await pendingActionRepo.markExecutedUnconfirmed(actionId);
+          if (unconfirmedResult.isFailure) {
+            _logger.w(
+              'Pending action $actionId was executed but neither marked completed '
+              'nor executed-unconfirmed; it stays executing: ${unconfirmedResult.error}',
+            );
+          }
           _logger.w(
             'Pending action $actionId was executed but failed to mark completed '
             '(left non-pending so it cannot be executed again): ${completedResult.error}',
           );
-          return Result.failure(completedResult.error);
+          return Result.failure(
+            'Pending action $actionId was executed but its completion could not '
+            'be saved; it is left non-pending for manual review: '
+            '${completedResult.error}',
+          );
         }
       } else {
         // Executor ran but reported no booking; restore pending so a

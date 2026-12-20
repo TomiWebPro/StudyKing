@@ -33,6 +33,14 @@ void main() {
       expect(SettingsService.getMentorCheckinFrequency(), 1);
     });
 
+    test('mentor check-in accessors degrade gracefully when Hive is not open',
+        () async {
+      expect(SettingsService.getMentorLastCheckin(), isNull);
+      expect(await SettingsService.setMentorLastCheckin(DateTime(2026, 6, 1)),
+          isFalse);
+      expect(await SettingsService.setMentorCheckinFrequency(7), isFalse);
+    });
+
     test('getScheduleDurationMinutes returns default when Hive is not open', () {
       final result = SettingsService.getScheduleDurationMinutes();
       expect(result, greaterThan(0));
@@ -148,12 +156,75 @@ void main() {
         await SettingsService.saveWellbeingReminder({
           'reminderType': 'bedtime',
           'time': '23:00',
-          'enabled': false,
+          'enabled': true,
         });
 
         final reminders = SettingsService.getWellbeingReminders();
         expect(reminders, hasLength(1));
         expect(reminders.first['time'], '23:00');
+        expect(reminders.first['enabled'], isTrue);
+
+        await box.deleteFromDisk();
+      });
+
+      test('disabling with an empty time keeps the stored time (#2022)',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('wellbeing_reminders');
+
+        await SettingsService.saveWellbeingReminder({
+          'reminderType': 'bedtime',
+          'time': '22:00',
+          'enabled': true,
+          'note': 'wind down',
+        });
+        await SettingsService.saveWellbeingReminder({
+          'reminderType': 'bedtime',
+          'time': '',
+          'enabled': false,
+        });
+
+        final reminders = SettingsService.getWellbeingReminders();
+        expect(reminders, hasLength(1));
+        expect(reminders.first['time'], '22:00',
+            reason: 'a disable must not destroy the stored time');
+        expect(reminders.first['enabled'], isFalse);
+        expect(reminders.first['note'], 'wind down',
+            reason: 'a disable without a note must keep the stored note');
+
+        // Re-enabling (with the LLM emitting no usable time) can still
+        // restore the original schedule.
+        await SettingsService.saveWellbeingReminder({
+          'reminderType': 'bedtime',
+          'time': '22:00',
+          'enabled': true,
+        });
+        final restored = SettingsService.getWellbeingReminders().first;
+        expect(restored['time'], '22:00');
+        expect(restored['enabled'], isTrue);
+
+        await box.deleteFromDisk();
+      });
+
+      test('disabling with a garbage time keeps the stored time (#2022)',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('wellbeing_reminders');
+
+        await SettingsService.saveWellbeingReminder({
+          'reminderType': 'break',
+          'time': '15:30',
+          'enabled': true,
+        });
+        await SettingsService.saveWellbeingReminder({
+          'reminderType': 'break',
+          'time': 'off',
+          'enabled': false,
+        });
+
+        final reminders = SettingsService.getWellbeingReminders();
+        expect(reminders, hasLength(1));
+        expect(reminders.first['time'], '15:30');
         expect(reminders.first['enabled'], isFalse);
 
         await box.deleteFromDisk();
@@ -285,6 +356,43 @@ void main() {
         final box = await Hive.openBox(HiveBoxNames.settings);
         await box.delete('dailyCapMinutes');
         expect(SettingsService.getDailyCapMinutes(), 0);
+        await box.deleteFromDisk();
+      });
+    });
+
+    group('mentor check-in persistence (#317)', () {
+      test('frequency setter round-trips through the settings box', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+
+        expect(await SettingsService.setMentorCheckinFrequency(7), isTrue);
+        expect(SettingsService.getMentorCheckinFrequency(), 7);
+
+        await box.deleteFromDisk();
+      });
+
+      test('last check-in setter round-trips an ISO timestamp', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        final at = DateTime(2026, 6, 1, 9, 30);
+
+        expect(await SettingsService.setMentorLastCheckin(at), isTrue);
+        expect(SettingsService.getMentorLastCheckin(), at);
+
+        await box.deleteFromDisk();
+      });
+
+      test('unparsable last check-in reads as null and logs', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put(SettingsService.mentorLastCheckinKey, 'not-a-date');
+
+        expect(SettingsService.getMentorLastCheckin(), isNull);
+        expect(
+          _capturedLogs
+              .any((l) => l.contains('[W]') && l.contains('mentor_last_checkin')),
+          isTrue,
+        );
+
         await box.deleteFromDisk();
       });
     });

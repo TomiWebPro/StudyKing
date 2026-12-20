@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart' show Box;
@@ -101,6 +102,19 @@ class _GatedSaveSessionRepository extends _FakeSessionRepository {
     final gate = saveGate;
     if (gate != null) await gate.future;
     return super.save(key, session);
+  }
+}
+
+/// Lets the initial screen load read sessions, then fails the streak
+/// read that [SessionRepository.getConsecutiveStudyDays] performs.
+class _FailSecondGetAllSessionRepository extends _FakeSessionRepository {
+  int getAllCalls = 0;
+
+  @override
+  Future<Result<List<Session>>> getAll() async {
+    getAllCalls++;
+    if (getAllCalls > 1) return Result.failure('streak read failed');
+    return super.getAll();
   }
 }
 
@@ -385,6 +399,18 @@ void main() {
       expect(find.text('No sessions yet'), findsOneWidget);
     });
 
+    testWidgets('streak read failure shows error/retry, not a 0-day streak '
+        '(architect-marker: failure-as-empty)', (tester) async {
+      final repo = _FailSecondGetAllSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      // The initial session load succeeded; only the streak read failed.
+      // It must surface the retry state instead of rendering streak 0.
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+    });
+
     testWidgets('failed subject read shows retry message instead of hiding the picker (#1664)', (tester) async {
       final repo = _FakeSessionRepository();
       final subjectRepo = _FailingSubjectRepository();
@@ -455,6 +481,49 @@ void main() {
 
       expect(find.text('Current Session'), findsOneWidget);
       expect(find.widgetWithText(ElevatedButton, 'End'), findsOneWidget);
+    });
+
+    testWidgets('tracked elapsed label is readable but not a live region (#3349)', (tester) async {
+      final handle = tester.ensureSemantics();
+
+      List<String> liveLabels() {
+        final labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.flagsCollection.isLiveRegion) labels.add(node.label);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+        visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+        return labels;
+      }
+
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+
+      final initialLive = liveLabels();
+      final elapsedFinder = find.bySemanticsLabel(RegExp('Current Session: '));
+      expect(elapsedFinder, findsOneWidget);
+      expect(tester.getSemantics(elapsedFinder).flagsCollection.isLiveRegion, isFalse);
+      final before = tester.getSemantics(elapsedFinder).label;
+
+      // Real time has to pass: the elapsed seconds come from DateTime.now(),
+      // not from the fake tick count.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));
+      await tester.pump(const Duration(seconds: 1));
+
+      final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Current Session: ')));
+      expect(after.label, isNot(before), reason: 'the visible elapsed value still updates');
+      expect(after.label, isNot(contains('\n')), reason: 'the elapsed value is read once, not duplicated');
+      expect(after.flagsCollection.isLiveRegion, isFalse);
+      expect(liveLabels(), initialLive, reason: 'no per-tick live-region announcement');
+
+      handle.dispose();
     });
 
     testWidgets('end button shows session complete dialog', (tester) async {
@@ -778,7 +847,8 @@ void main() {
       expect(find.text('1 day'), findsOneWidget);
     });
 
-    testWidgets('only a planned session today yields a zero streak',
+    testWidgets('only a planned session today preserves yesterday\'s '
+        'streak (#351 canonical today-or-yesterday anchor)',
         (tester) async {
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day, 10);
@@ -799,7 +869,9 @@ void main() {
       await tester.pumpWidget(_buildTestApp(repo));
       await tester.pumpAndSettle();
 
-      expect(find.text('0 days'), findsOneWidget);
+      // The planned lesson today is not study, but yesterday's real
+      // session still anchors a live 1-day streak under the grace rule.
+      expect(find.text('1 day'), findsOneWidget);
     });
 
     testWidgets('streak survives the DST spring-forward transition',
