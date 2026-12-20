@@ -191,6 +191,13 @@ class ConversationManager {
   EvaluationResult? lastEvaluationResult;
   String _lastExerciseQuestion = '';
 
+  /// When the pending exercise question was posed, or when the previous
+  /// answer in the same exercise block was recorded. Used to measure the
+  /// active exercise interval per attempt (#3312): each attempt owns a
+  /// disjoint slice of the exercise block, so overlapping retries cannot
+  /// double-count time. Null means no interval is being measured.
+  DateTime? _exerciseIntervalStart;
+
   /// Every exercise answered this lesson, oldest first, bounded by
   /// [_maxRecordedExercises]. Lesson end persists one question + one
   /// `StudentAttempt` per entry so in-class mistakes feed mastery, spaced
@@ -525,6 +532,7 @@ class ConversationManager {
         } else {
           if (isUnderstandingSignal && !isConfusionSignal) {
             _lastExerciseQuestion = '';
+            _exerciseIntervalStart = null;
           }
           if (_consecutiveIncorrect >= 2) {
             // #1452: a fresh adaptive-review block starts here. Resetting on
@@ -697,6 +705,7 @@ class ConversationManager {
 
     if (_pendingExerciseQuestionCapture) {
       _lastExerciseQuestion = assistantContent;
+      _exerciseIntervalStart = _clock.now();
       _pendingExerciseQuestionCapture = false;
     } else if (phase != ConversationPhase.closing) {
       final replyIntent = await _classifyAssistantReply(assistantContent);
@@ -721,6 +730,7 @@ class ConversationManager {
           );
           phase = ConversationPhase.exercise;
           _lastExerciseQuestion = assistantContent;
+          _exerciseIntervalStart = _clock.now();
         }
       }
     } else {
@@ -1138,11 +1148,21 @@ class ConversationManager {
     EvaluationResult result, {
     bool evaluable = true,
   }) {
+    final now = _clock.now();
+    final intervalStart = _exerciseIntervalStart;
+    // Active interval for this attempt, then restart the lap: a retry of the
+    // same pending question measures from this answer, not from the pose, so
+    // intervals stay disjoint instead of overlapping (#3312).
+    final activeMs =
+        intervalStart == null ? null : now.difference(intervalStart).inMilliseconds;
+    _exerciseIntervalStart = now;
     _evaluatedExercises.add(EvaluatedExercise(
       questionText: _lastExerciseQuestion,
       studentAnswer: studentAnswer,
       result: result,
-      evaluatedAt: _clock.now(),
+      evaluatedAt: now,
+      activeDurationMs:
+          activeMs == null || activeMs < 0 ? null : activeMs,
       evaluable: evaluable,
       // Capture the scope at answer time: the lesson may switch syllabus
       // later, and attribution must follow the answer, not the final scope
@@ -1242,6 +1262,7 @@ class ConversationManager {
       );
       phase = ConversationPhase.exercise;
       _lastExerciseQuestion = reply;
+      _exerciseIntervalStart = _clock.now();
     }
   }
 

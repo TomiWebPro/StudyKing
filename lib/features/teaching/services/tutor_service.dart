@@ -1542,10 +1542,6 @@ class TutorService {
       return false;
     }
 
-    final elapsedMs = _elapsedMinutes(session).clamp(1, 480) * msPerMinute;
-    final perExerciseMs =
-        (elapsedMs ~/ gradable.length).clamp(msPerMinute ~/ 10, 60 * msPerMinute).toInt();
-
     var recorded = 0;
     for (final exercise in gradable) {
       // Attribute each answer to the syllabus/topic scope it was answered in,
@@ -1580,14 +1576,29 @@ class TutorService {
         continue;
       }
 
-      final confidence = (exercise.result.score * 5).round().clamp(1, 5).toInt();
+      // Time on the exercise itself, measured by the conversation manager
+      // (#3312), not an equal share of the class hour: a two-minute answer
+      // next to a ten-minute one must not both be recorded as six minutes.
+      // An unmeasured interval (question restored without a start time) is
+      // recorded as an explicit 0 - a missing observation, not a guess.
+      final activeMs = exercise.activeDurationMs;
+      final timeSpentMs = activeMs == null
+          ? 0
+          : activeMs.clamp(msPerMinute ~/ 60, 60 * msPerMinute).toInt();
+      // Confidence is self-reported, never derived from the correctness
+      // score: a confidently wrong answer must keep its high confidence and
+      // an unrated answer must be recorded as missing (0), not as a neutral
+      // 3 or as `score * 5` (#3312). Teaching collects no per-attempt
+      // self-report, so attempts carry 0; the lesson-level rating stays a
+      // separate observation on the session and its recap.
+      const confidence = 0;
       final attemptResult = await recorder.recordAttempt(
         studentId: session.studentId,
         questionId: question.id,
         subjectId: exerciseSubjectId,
         topicId: exerciseTopicId,
         isCorrect: exercise.isCorrect,
-        timeSpentMs: perExerciseMs,
+        timeSpentMs: timeSpentMs,
         confidence: confidence,
         userAnswer: exercise.studentAnswer,
         timestamp: exercise.evaluatedAt,

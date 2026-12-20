@@ -120,8 +120,15 @@ class QuestionMasteryState extends HiveObject {
       newLastIncorrect = now;
     }
 
-    final newConfidenceHistory = [...confidenceHistory, confidence];
-    if (newConfidenceHistory.length > 20) newConfidenceHistory.removeAt(0);
+    // Confidence is a self-reported observation on a 1-5 scale; 0 means it
+    // was not observed (e.g. an in-class answer nobody rated). Missing
+    // observations stay out of the history so they cannot drag the average
+    // down as if the student had reported zero confidence (#3312).
+    var newConfidenceHistory = confidenceHistory;
+    if (confidence > 0) {
+      newConfidenceHistory = [...confidenceHistory, confidence];
+      if (newConfidenceHistory.length > 20) newConfidenceHistory.removeAt(0);
+    }
 
     final newMasteryLevel = _updateMasteryLevel(
       accuracy: newCorrectCount / newTotalAttempts,

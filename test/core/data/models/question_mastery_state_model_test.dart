@@ -108,6 +108,53 @@ void main() {
         expect(updated.currentStreak, 0);
       });
 
+      test('keeps an unrated confidence out of the history', () {
+        final state = QuestionMasteryState.initial(
+          studentId: 'stu1',
+          questionId: 'q1',
+          now: baseTime,
+        );
+        final rated = state.recordAttempt(
+          isCorrect: true,
+          confidence: 4,
+          timeSpentMs: 30000,
+          now: baseTime.add(const Duration(minutes: 5)),
+        );
+        expect(rated.confidenceHistory, equals([4]));
+
+        // 0 = no self-report was observed: it must not enter the history as
+        // if the student had rated themselves zero.
+        final unrated = rated.recordAttempt(
+          isCorrect: false,
+          confidence: 0,
+          timeSpentMs: 30000,
+          now: baseTime.add(const Duration(minutes: 6)),
+        );
+        expect(unrated.confidenceHistory, equals([4]));
+        expect(unrated.incorrectCount, 1);
+      });
+
+      test('keeps a confidently wrong answer rated high but incorrect', () {
+        final state = QuestionMasteryState.initial(
+          studentId: 'stu1',
+          questionId: 'q1',
+          now: baseTime,
+        );
+        final updated = state.recordAttempt(
+          isCorrect: false,
+          confidence: 5,
+          timeSpentMs: 30000,
+          now: baseTime.add(const Duration(minutes: 5)),
+        );
+
+        // Confidence is the student's self-report, not a function of the
+        // score: a wrong answer stays confidently rated while correctness is
+        // counted separately.
+        expect(updated.confidenceHistory, equals([5]));
+        expect(updated.incorrectCount, 1);
+        expect(updated.correctCount, 0);
+      });
+
       test('resets streak on incorrect', () {
         final state = QuestionMasteryState(
           studentId: 'stu1',
