@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/foundation.dart';
@@ -612,6 +613,85 @@ void main() {
       graph.onDrawingComplete(Uint8List(0));
 
       expect(captured, equals(''));
+    });
+
+    testWidgets('graph question offers the non-pointer alternatives (#3738)', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.graphDrawing),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'Upload a photo of your work'), findsOneWidget);
+    });
+
+    testWidgets('graph typed description reaches onAnswerSelected (#3738)', (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.graphDrawing),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'a line through the origin');
+      await tester.pump();
+
+      expect(captured, equals('a line through the origin'));
+    });
+
+    testWidgets('clearing the graph description reports a null answer (#3738)', (tester) async {
+      String? captured = 'stale';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.graphDrawing),
+          currentAnswer: 'x',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+
+      expect(captured, isNull);
+    });
+
+    testWidgets('graph photo of work reaches onAnswerSelected as base64 image (#3738)', (tester) async {
+      final previousPlatform = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = _FakeImageFilePickerPlatform();
+      addTearDown(() => FilePickerPlatform.instance = previousPlatform);
+
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.graphDrawing),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final button = find.widgetWithText(OutlinedButton, 'Upload a photo of your work');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+
+      expect(captured, equals(base64Encode(Uint8List(16))));
     });
 
     testWidgets('renders step by step input', (tester) async {

@@ -423,6 +423,28 @@ void main() {
 
         expect(find.widgetWithText(ElevatedButton, 'Save Drawing'), findsOneWidget);
       });
+
+      testWidgets('offers text and photo alternatives (#3738)', (tester) async {
+        final question = _defaultQuestion().copyWith(type: QuestionType.graphDrawing);
+        await tester.pumpWidget(buildWidget(question: question));
+
+        expect(find.byType(TextField), findsOneWidget);
+        expect(find.widgetWithText(OutlinedButton, 'Upload a photo of your work'), findsOneWidget);
+      });
+
+      testWidgets('typed description reaches onAnswerChanged (#3738)', (tester) async {
+        String? changed;
+        final question = _defaultQuestion().copyWith(type: QuestionType.graphDrawing);
+        await tester.pumpWidget(buildWidget(
+          question: question,
+          onAnswerChanged: (answer) => changed = answer,
+        ));
+
+        await tester.enterText(find.byType(TextField), 'horizontal line at y = 3');
+        await tester.pump();
+
+        expect(changed, 'horizontal line at y = 3');
+      });
     });
 
     group('step by step question', () {

@@ -9,7 +9,6 @@ import 'package:studyking/features/practice/services/spaced_repetition_engine.da
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/variant_mastery_rules.dart';
 import 'package:studyking/core/data/enums.dart';
-import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -98,7 +97,7 @@ class MasteryRecorder {
 
     EvaluationResult evaluation;
     if (_evaluator != null) {
-      final evalResult = await _evaluateRich(type, userAnswer, question.markscheme);
+      final evalResult = await _evaluateRich(question, userAnswer);
       if (evalResult.isSuccess) {
         evaluation = evalResult.data!;
       } else {
@@ -165,19 +164,45 @@ class MasteryRecorder {
       type == QuestionType.audioRecording;
 
   Future<Result<EvaluationResult>> _evaluateRich(
-    QuestionType type,
+    Question question,
     String userAnswer,
-    Markscheme? markscheme,
   ) {
-    switch (type) {
+    switch (question.type) {
       case QuestionType.graphDrawing:
-        return _evaluator!.evaluateGraphDrawing(userAnswer, markscheme);
+        // Typed graph descriptions (keyboard path) must not be sent to the
+        // multimodal image client as base64: grade them as text instead.
+        if (LlmAnswerEvaluator.imageMimeType(userAnswer) == null) {
+          final markscheme = question.markscheme;
+          if (markscheme == null) {
+            return Future.value(
+              Result<EvaluationResult>.failure(
+                'No markscheme for graph text answer',
+              ),
+            );
+          }
+          return _evaluator!.evaluateTextAnswer(
+            question: question.text,
+            options: question.options,
+            kind: question.type.name,
+            answer: userAnswer,
+            markscheme: markscheme,
+          );
+        }
+        return _evaluator!.evaluateGraphDrawing(
+          userAnswer,
+          question.markscheme,
+        );
       case QuestionType.fileUpload:
-        return _evaluator!.evaluateFileUpload(userAnswer, markscheme);
+        return _evaluator!.evaluateFileUpload(userAnswer, question.markscheme);
       case QuestionType.audioRecording:
-        return _evaluator!.evaluateAudioRecording(userAnswer, markscheme);
+        return _evaluator!.evaluateAudioRecording(
+          userAnswer,
+          question.markscheme,
+        );
       default:
-        return Future.value(Result<EvaluationResult>.failure('Not a rich question type'));
+        return Future.value(
+          Result<EvaluationResult>.failure('Not a rich question type'),
+        );
     }
   }
 

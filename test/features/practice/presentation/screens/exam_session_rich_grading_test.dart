@@ -286,7 +286,7 @@ void main() {
 
       tester
           .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
-          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+          .onDrawingComplete(Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]));
       await tester.pump();
       await _submit(tester);
 
@@ -309,7 +309,7 @@ void main() {
 
       tester
           .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
-          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+          .onDrawingComplete(Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]));
       await tester.pump();
       await _submit(tester);
 
@@ -336,7 +336,7 @@ void main() {
 
       tester
           .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
-          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+          .onDrawingComplete(Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]));
       await tester.pump();
       await _submit(tester);
 
@@ -371,7 +371,7 @@ void main() {
 
       tester
           .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
-          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+          .onDrawingComplete(Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]));
       await tester.pump();
       await _submit(tester);
 
@@ -399,7 +399,7 @@ void main() {
 
       tester
           .widget<GraphDrawingWidget>(find.byType(GraphDrawingWidget))
-          .onDrawingComplete(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]));
+          .onDrawingComplete(Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]));
       await tester.pump();
       await _submit(tester);
 

@@ -331,11 +331,17 @@ class ExamSessionService {
   /// mode using the injected [LlmAnswerEvaluator]. When no evaluator is
   /// configured the answer is flagged for manual review rather than silently
   /// graded correct. Returns a [Result] wrapping an [EvaluationResult].
+  ///
+  /// Graph answers may also be a typed description instead of image data
+  /// (keyboard path); those are routed to the text evaluator. [questionText]
+  /// and [options] improve that text grading when the caller has them.
   Future<Result<EvaluationResult>> evaluateRichAnswer(
     QuestionType questionType,
     String userAnswer,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? questionText,
+    List<String> options = const [],
+  }) async {
     if (!_isRichType(questionType)) {
       return Result.failure('Question type ${questionType.name} is not a rich evaluation type');
     }
@@ -351,7 +357,22 @@ class ExamSessionService {
     Result<EvaluationResult> evalResult;
     switch (questionType) {
       case QuestionType.graphDrawing:
-        evalResult = await _evaluator.evaluateGraphDrawing(userAnswer, markscheme);
+        // Typed descriptions are not images: never send them to the
+        // multimodal client as base64.
+        if (LlmAnswerEvaluator.imageMimeType(userAnswer) == null) {
+          if (markscheme == null) {
+            return Result.failure('No markscheme for graph text answer');
+          }
+          evalResult = await _evaluator.evaluateTextAnswer(
+            question: questionText ?? 'Graph drawing answer',
+            options: options,
+            kind: questionType.name,
+            answer: userAnswer,
+            markscheme: markscheme,
+          );
+        } else {
+          evalResult = await _evaluator.evaluateGraphDrawing(userAnswer, markscheme);
+        }
       case QuestionType.fileUpload:
         evalResult = await _evaluator.evaluateFileUpload(userAnswer, markscheme);
       case QuestionType.audioRecording:

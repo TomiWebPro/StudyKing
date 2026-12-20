@@ -446,6 +446,10 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
       onDrawingComplete: (data) {
         _updateAnswer(base64Encode(data));
       },
+      onAlternativeAnswer: (answer) {
+        _updateAnswer(answer.trim().isEmpty ? null : answer);
+      },
+      isSubmitted: widget.isSubmitted,
       largeTouchTargets: widget.largeTouchTargets,
     );
   }

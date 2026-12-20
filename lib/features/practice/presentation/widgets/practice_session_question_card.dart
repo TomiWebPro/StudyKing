@@ -226,6 +226,9 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
         return GraphDrawingWidget(
           instruction: question.text,
           onDrawingComplete: (data) => onAnswerSelected(base64Encode(data)),
+          onAlternativeAnswer: (answer) =>
+              onAnswerSelected(answer.trim().isEmpty ? null : answer),
+          isSubmitted: isSubmitted,
           largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
         );
 

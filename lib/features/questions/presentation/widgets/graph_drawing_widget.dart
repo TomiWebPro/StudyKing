@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -11,6 +14,14 @@ import 'drawing_capture.dart';
 class GraphDrawingWidget extends StatefulWidget {
   final String? instruction;
   final ValueChanged<Uint8List> onDrawingComplete;
+
+  /// Reports a non-pointer answer: a typed graph description, or a picked
+  /// photo of the student's work encoded as base64 image data.
+  final ValueChanged<String>? onAlternativeAnswer;
+
+  /// Disables the non-pointer inputs once the answer was submitted.
+  final bool isSubmitted;
+
   final bool largeTouchTargets;
 
   /// Test seam: replaces the repaint-boundary capture so widget tests can
@@ -22,6 +33,8 @@ class GraphDrawingWidget extends StatefulWidget {
     super.key,
     this.instruction,
     required this.onDrawingComplete,
+    this.onAlternativeAnswer,
+    this.isSubmitted = false,
     this.largeTouchTargets = false,
     this.captureOverride,
   });
@@ -39,6 +52,8 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
   bool _isDrawing = false;
   bool _isSaving = false;
   bool? _saveSucceeded;
+  bool _isPickingPhoto = false;
+  final TextEditingController _descriptionController = TextEditingController();
 
   DrawingTool _currentTool = DrawingTool.freehand;
   Color _currentColor = Colors.black;
@@ -182,6 +197,34 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
             ],
           ],
         ),
+        if (widget.onAlternativeAnswer != null) ...[
+          const SizedBox(height: 16),
+          TextField(
+            controller: _descriptionController,
+            enabled: !widget.isSubmitted,
+            minLines: 1,
+            maxLines: 3,
+            decoration: InputDecoration(
+              labelText: l10n.describeYourGraphAnswer,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (value) => widget.onAlternativeAnswer!(value),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: (widget.isSubmitted || _isPickingPhoto)
+                ? null
+                : _pickPhotoOfWork,
+            icon: _isPickingPhoto
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.photo_camera),
+            label: Text(l10n.uploadPhotoOfWork),
+          ),
+        ],
       ],
     );
   }
@@ -458,5 +501,35 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     final override = widget.captureOverride;
     if (override != null) return override();
     return captureDrawingPng(_paintKey);
+  }
+
+  /// Non-pointer alternative for students who cannot pan-draw: attach a
+  /// photo of their graph work. The image itself is the answer so the
+  /// vision evaluator can grade it, exactly like a captured drawing.
+  Future<void> _pickPhotoOfWork() async {
+    if (_isPickingPhoto) return;
+    setState(() => _isPickingPhoto = true);
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.image,
+        withData: true,
+      );
+      if (!mounted) return;
+      final bytes = picked?.files.first.bytes;
+      if (bytes == null || bytes.isEmpty) return;
+      widget.onAlternativeAnswer!(base64Encode(bytes));
+    } catch (e) {
+      _logger.w('Photo of work picking failed', e);
+    } finally {
+      if (mounted) {
+        setState(() => _isPickingPhoto = false);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _descriptionController.dispose();
+    super.dispose();
   }
 }

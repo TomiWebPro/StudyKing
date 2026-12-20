@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
+import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
@@ -7,19 +10,55 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 final _l10n = AppLocalizationsEn();
 
+/// Minimal picker fake: returns fixed image bytes through the real
+/// `FilePicker.pickFiles` facade so the widget's own code is exercised.
+class _FakeImageFilePickerPlatform extends FilePickerPlatform {
+  _FakeImageFilePickerPlatform(this.bytes);
+
+  final Uint8List? bytes;
+
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+    bool cancelUploadOnWindowBlur = true,
+  }) async {
+    if (bytes == null) return null;
+    return FilePickerResult([
+      PlatformFile(name: 'work.png', bytes: bytes, size: bytes!.length),
+    ]);
+  }
+}
+
 Widget buildWidget({
   String? instruction,
   ValueChanged<Uint8List>? onDrawingComplete,
+  ValueChanged<String>? onAlternativeAnswer,
+  bool isSubmitted = false,
   Future<Uint8List?> Function()? captureOverride,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
+    locale: const Locale('en'),
     home: Scaffold(
-      body: GraphDrawingWidget(
-        instruction: instruction,
-        onDrawingComplete: onDrawingComplete ?? ((_) {}),
-        captureOverride: captureOverride,
+      body: SingleChildScrollView(
+        child: GraphDrawingWidget(
+          instruction: instruction,
+          onDrawingComplete: onDrawingComplete ?? ((_) {}),
+          onAlternativeAnswer: onAlternativeAnswer,
+          isSubmitted: isSubmitted,
+          captureOverride: captureOverride,
+        ),
       ),
     ),
   );
@@ -109,6 +148,97 @@ void main() {
 
         expect(captured, isNull);
         expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
+      });
+    });
+
+    group('non-pointer answer path (#3738)', () {
+      testWidgets('offers no alternatives when no callback is provided',
+          (tester) async {
+        await tester.pumpWidget(buildWidget());
+
+        expect(find.byType(TextField), findsNothing);
+        expect(find.text(_l10n.uploadPhotoOfWork), findsNothing);
+      });
+
+      testWidgets('renders the description field and photo button',
+          (tester) async {
+        await tester.pumpWidget(buildWidget(onAlternativeAnswer: (_) {}));
+
+        expect(find.byType(TextField), findsOneWidget);
+        expect(find.text(_l10n.uploadPhotoOfWork), findsOneWidget);
+        expect(
+          find.widgetWithText(OutlinedButton, _l10n.uploadPhotoOfWork),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('typing a description reports the text', (tester) async {
+        String? reported;
+        await tester.pumpWidget(
+          buildWidget(onAlternativeAnswer: (answer) => reported = answer),
+        );
+
+        await tester.enterText(find.byType(TextField), 'a line rising left to right');
+        await tester.pump();
+
+        expect(reported, 'a line rising left to right');
+      });
+
+      testWidgets('picking a photo reports base64 image bytes', (tester) async {
+        final previous = FilePickerPlatform.instance;
+        final bytes = Uint8List.fromList([1, 2, 3, 4]);
+        FilePickerPlatform.instance = _FakeImageFilePickerPlatform(bytes);
+        addTearDown(() => FilePickerPlatform.instance = previous);
+
+        String? reported;
+        await tester.pumpWidget(
+          buildWidget(onAlternativeAnswer: (answer) => reported = answer),
+        );
+
+        final button = find.widgetWithText(
+          OutlinedButton,
+          _l10n.uploadPhotoOfWork,
+        );
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+
+        expect(reported, base64Encode(bytes));
+      });
+
+      testWidgets('a cancelled pick reports nothing', (tester) async {
+        final previous = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeImageFilePickerPlatform(null);
+        addTearDown(() => FilePickerPlatform.instance = previous);
+
+        String? reported;
+        await tester.pumpWidget(
+          buildWidget(onAlternativeAnswer: (answer) => reported = answer),
+        );
+
+        final button = find.widgetWithText(
+          OutlinedButton,
+          _l10n.uploadPhotoOfWork,
+        );
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+
+        expect(reported, isNull);
+      });
+
+      testWidgets('submitted answers disable both alternatives',
+          (tester) async {
+        await tester.pumpWidget(
+          buildWidget(onAlternativeAnswer: (_) {}, isSubmitted: true),
+        );
+
+        final field = tester.widget<TextField>(find.byType(TextField));
+        expect(field.enabled, isFalse);
+        final button = tester.widget<OutlinedButton>(
+          find.widgetWithText(OutlinedButton, _l10n.uploadPhotoOfWork),
+        );
+        expect(button.onPressed, isNull);
       });
     });
   });

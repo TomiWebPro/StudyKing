@@ -601,6 +601,32 @@ void main() {
         expect(button.onPressed, isNotNull);
       });
 
+      testWidgets('submit is enabled for graphDrawing after typing a description (#3738)', (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q1',
+              text: 'Sketch y = 2x + 1',
+              type: QuestionType.graphDrawing,
+              markschemeText: 'a line with slope 2 through (0,1)',
+            ),
+          ]),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        var button = tester.widget<FilledButton>(find.byType(FilledButton));
+        expect(button.onPressed, isNull);
+
+        final field = find.byType(TextField);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, 'a rising line crossing the y axis at 1');
+        await tester.pump();
+
+        button = tester.widget<FilledButton>(find.byType(FilledButton));
+        expect(button.onPressed, isNotNull);
+      });
+
       testWidgets('shows correct feedback after submitting correct singleChoice', (tester) async {
         await tester.pumpWidget(sessionApp(
           result: Result.success([

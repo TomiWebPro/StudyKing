@@ -678,11 +678,12 @@ void main() {
         score: 0.9,
         feedback: 'Looks good',
       );
+      final imageAnswer = base64Encode([137, 80, 78, 71, 13, 10, 26, 10]);
 
       final result = await recorder.recordRichAttempt(
         studentId: 's1',
         question: buildRichQuestion(QuestionType.graphDrawing),
-        userAnswer: 'data',
+        userAnswer: imageAnswer,
         timeSpentMs: 1000,
         confidence: 4,
       );
@@ -693,6 +694,30 @@ void main() {
       expect(fakeAttemptRepo.attempts.first.isCorrect, isTrue);
       expect(fakeMasteryGraph.lastIsCorrect, isTrue);
       expect(fakeEvaluator.graphCallCount, 1);
+      expect(fakeEvaluator.textCallCount, 0);
+    });
+
+    test('recordRichAttempt routes graph text answers to the text evaluator (#3738)', () async {
+      final question = buildRichQuestion(QuestionType.graphDrawing);
+      await fakeQuestionRepo.save('q-rich', question);
+      fakeEvaluator.nextResult = const EvaluationResult(
+        isCorrect: true,
+        score: 0.8,
+        feedback: 'Description matches',
+      );
+
+      final result = await recorder.recordRichAttempt(
+        studentId: 's1',
+        question: question,
+        userAnswer: 'a line rising from left to right',
+        timeSpentMs: 1000,
+        confidence: 4,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(fakeEvaluator.textCallCount, 1);
+      expect(fakeEvaluator.lastTextAnswer, 'a line rising from left to right');
+      expect(fakeEvaluator.graphCallCount, 0);
     });
 
     test('recordRichAttempt flags manual review without persisting when evaluator has low confidence (#863)', () async {
@@ -917,7 +942,7 @@ void main() {
       final result = await recorder.recordRichAttempt(
         studentId: 's1',
         question: buildRichQuestion(QuestionType.graphDrawing),
-        userAnswer: 'data',
+        userAnswer: base64Encode([137, 80, 78, 71, 13, 10, 26, 10]),
         timeSpentMs: 1000,
         confidence: 4,
       );
@@ -1179,6 +1204,8 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   EvaluationResult? nextResult;
   bool shouldFail = false;
   int graphCallCount = 0;
+  int textCallCount = 0;
+  String? lastTextAnswer;
 
   _FakeLlmAnswerEvaluator()
       : super(
@@ -1186,6 +1213,21 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
           transcriptionService: UnavailableTranscriptionService(),
           messages: ValidationMessagesForEvaluator.english,
         );
+
+  @override
+  Future<Result<EvaluationResult>> evaluateTextAnswer({
+    required String question,
+    required String answer,
+    required Markscheme markscheme,
+    List<String> options = const [],
+    String kind = 'written answer',
+  }) async {
+    textCallCount++;
+    lastTextAnswer = answer;
+    if (shouldFail) return Result.failure('eval failed');
+    return Result.success(nextResult ??
+        const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
+  }
 
   @override
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
