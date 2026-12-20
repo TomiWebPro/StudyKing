@@ -1,19 +1,93 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class SecureApiKeyService {
   static const _primary = 'sk_api_key';
   static const _backup = 'sk_backup_api_key';
   static const _prefix = 'sk_provider_';
+  static const _namespace = 'studyking_api_keys';
   static final _session = <String, String>{};
+  static final Logger _logger = const Logger('SecureApiKeyService');
+
+  /// Dedicated vault for the provider API keys.
+  ///
+  /// `resetOnError: false` stops the Android plugin from permanently
+  /// erasing every stored key when a Keystore read/decrypt fails: the
+  /// default wipes the whole storage on any error (#3804). The dedicated
+  /// namespace additionally isolates these keys from other secure stores
+  /// (the Hive data key has its own, see `hive_initializer.dart`).
+  @visibleForTesting
+  static const apiKeyStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      resetOnError: false,
+      storageNamespace: _namespace,
+    ),
+  );
+
+  /// Where builds before the isolation stored the API keys. Only read to
+  /// migrate a key into [apiKeyStorage]; `resetOnError` is disabled so the
+  /// migration read cannot wipe it either.
+  static const _legacyStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false),
+  );
+
   final FlutterSecureStorage _storage;
+  final FlutterSecureStorage _legacy;
 
-  SecureApiKeyService({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+  SecureApiKeyService({
+    FlutterSecureStorage? storage,
+    FlutterSecureStorage? legacyStorage,
+  }) : _storage = storage ?? apiKeyStorage,
+       _legacy = legacyStorage ?? _legacyStorage;
 
-  Future<String?> _read(String name) async =>
-      kIsWeb ? _session[name] : await _storage.read(key: name);
+  Future<String?> _read(String name) async {
+    if (kIsWeb) return _session[name];
+    final String? current;
+    try {
+      current = await _storage.read(key: name);
+    } catch (e) {
+      _logger.w('API-key vault is unreadable; stored keys were not modified', e);
+      rethrow;
+    }
+    if (current != null) return current;
+    return _migrateFromLegacy(name);
+  }
+
+  /// Moves a key written by an older build into the isolated vault.
+  ///
+  /// The legacy copy is deleted only after the new copy is read back, so a
+  /// failed migration never loses the key. A failing legacy read is
+  /// surfaced instead of being treated as an empty vault.
+  Future<String?> _migrateFromLegacy(String name) async {
+    final legacy = await _legacy.read(key: name);
+    if (legacy == null) return null;
+    try {
+      await _storage.write(key: name, value: legacy);
+      if (await _storage.read(key: name) != legacy) {
+        throw StateError('Secure storage verification failed');
+      }
+      await _legacy.delete(key: name);
+    } catch (e) {
+      _logger.w('Failed to migrate an API key into the isolated vault', e);
+      rethrow;
+    }
+    return legacy;
+  }
+
+  Future<List<String>> _allNames() async {
+    final names = <String>{};
+    for (final storage in [_storage, _legacy]) {
+      try {
+        names.addAll((await storage.readAll()).keys);
+      } catch (e) {
+        _logger.w('API-key vault is unreadable; stored keys were not modified', e);
+        rethrow;
+      }
+    }
+    return names.toList();
+  }
 
   Future<void> _write(String name, String value) async {
     if (kIsWeb) {
@@ -24,6 +98,7 @@ class SecureApiKeyService {
       }
     } else if (value.isEmpty) {
       await _storage.delete(key: name);
+      await _legacy.delete(key: name);
     } else {
       await _storage.write(key: name, value: value);
     }
@@ -61,9 +136,11 @@ class SecureApiKeyService {
   );
 
   Future<Result<void>> clearAll() => Result.capture(() async {
+    // Enumerate before deleting so an unreadable vault fails without
+    // partially clearing anything.
+    final names = kIsWeb ? _session.keys.toList() : await _allNames();
     await _write(_primary, '');
     await _write(_backup, '');
-    final names = kIsWeb ? _session.keys : (await _storage.readAll()).keys;
     for (final name in names.where((n) => n.startsWith(_prefix)).toList()) {
       await _write(name, '');
     }

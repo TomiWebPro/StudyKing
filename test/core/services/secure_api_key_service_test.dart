@@ -76,6 +76,115 @@ class InMemoryFlutterSecureStorage extends FlutterSecureStorage {
   }
 }
 
+class RecordingFlutterSecureStorage extends InMemoryFlutterSecureStorage {
+  int writes = 0;
+  int deletes = 0;
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) {
+    writes++;
+    return super.write(
+      key: key,
+      value: value,
+      iOptions: iOptions,
+      aOptions: aOptions,
+      lOptions: lOptions,
+      webOptions: webOptions,
+      mOptions: mOptions,
+      wOptions: wOptions,
+    );
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) {
+    deletes++;
+    return super.delete(
+      key: key,
+      iOptions: iOptions,
+      aOptions: aOptions,
+      lOptions: lOptions,
+      webOptions: webOptions,
+      mOptions: mOptions,
+      wOptions: wOptions,
+    );
+  }
+}
+
+/// Fails every read like a Keystore that cannot decrypt anymore (#3804).
+class UnreadableFlutterSecureStorage extends InMemoryFlutterSecureStorage {
+  int writes = 0;
+  int deletes = 0;
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    throw StateError('Keystore is unreadable');
+  }
+
+  @override
+  Future<Map<String, String>> readAll({
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    throw StateError('Keystore is unreadable');
+  }
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    writes++;
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    deletes++;
+  }
+}
+
 void main() {
   group('SecureApiKeyService', () {
     late InMemoryFlutterSecureStorage storage;
@@ -197,6 +306,85 @@ void main() {
         await service.migrateFromHive('', '');
         expect((await service.getApiKey()).data, '');
         expect((await service.getBackupApiKey()).data, '');
+      });
+    });
+
+    group('vault configuration', () {
+      test('keeps stored keys on error and uses a dedicated namespace', () {
+        final options = SecureApiKeyService.apiKeyStorage.aOptions.toMap();
+        expect(options['resetOnError'], 'false');
+        expect(options['storageNamespace'], 'studyking_api_keys');
+      });
+    });
+
+    group('unreadable vault', () {
+      late UnreadableFlutterSecureStorage unreadable;
+      late SecureApiKeyService unreadableService;
+
+      setUp(() {
+        unreadable = UnreadableFlutterSecureStorage();
+        unreadableService = SecureApiKeyService(
+          storage: unreadable,
+          legacyStorage: InMemoryFlutterSecureStorage(),
+        );
+      });
+
+      test('reads return Result.failure without deleting or overwriting keys', () async {
+        final result = await unreadableService.getApiKey();
+        expect(result.isFailure, isTrue);
+        expect(unreadable.writes, 0);
+        expect(unreadable.deletes, 0);
+      });
+
+      test('clearAll fails before issuing any delete or empty write', () async {
+        final result = await unreadableService.clearAll();
+        expect(result.isFailure, isTrue);
+        expect(unreadable.writes, 0);
+        expect(unreadable.deletes, 0);
+      });
+    });
+
+    group('legacy namespace migration', () {
+      late RecordingFlutterSecureStorage primary;
+      late RecordingFlutterSecureStorage legacy;
+      late SecureApiKeyService migratingService;
+
+      setUp(() {
+        primary = RecordingFlutterSecureStorage();
+        legacy = RecordingFlutterSecureStorage();
+        migratingService = SecureApiKeyService(
+          storage: primary,
+          legacyStorage: legacy,
+        );
+      });
+
+      test('moves a legacy key into the isolated vault after verifying it', () async {
+        await legacy.write(key: 'sk_api_key', value: 'legacy-key');
+        final result = await migratingService.getApiKey();
+        expect(result.data, 'legacy-key');
+        expect(await primary.read(key: 'sk_api_key'), 'legacy-key');
+        expect(await legacy.read(key: 'sk_api_key'), isNull);
+      });
+
+      test('clearAll removes provider keys still in the legacy namespace', () async {
+        await legacy.write(key: 'sk_provider_openai', value: 'legacy-provider-key');
+        final result = await migratingService.clearAll();
+        expect(result.isSuccess, isTrue);
+        expect(await legacy.read(key: 'sk_provider_openai'), isNull);
+        expect(await primary.read(key: 'sk_provider_openai'), isNull);
+      });
+
+      test('a failing legacy read is surfaced instead of treated as empty', () async {
+        final unreadableLegacy = UnreadableFlutterSecureStorage();
+        final service = SecureApiKeyService(
+          storage: primary,
+          legacyStorage: unreadableLegacy,
+        );
+        final result = await service.getApiKey();
+        expect(result.isFailure, isTrue);
+        expect(primary.writes, 0);
+        expect(unreadableLegacy.writes, 0);
+        expect(unreadableLegacy.deletes, 0);
       });
     });
   });
