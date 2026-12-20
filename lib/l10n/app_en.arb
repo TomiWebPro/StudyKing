@@ -1,4 +1,19 @@
 {
+  "lessonByCall": "Lesson by call",
+  "callConsent": "Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.",
+  "liveMute": "Mute",
+  "liveUnmute": "Unmute",
+  "liveMuted": "Muted · Call time is still billed.",
+  "liveVoice": "Live voice",
+  "liveUnavailable": "Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.",
+  "liveConsent": "Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.",
+  "liveConnecting": "Connecting microphone…",
+  "liveActive": "Microphone on · Speak whenever you’re ready.",
+  "liveFailed": "Live voice stopped. Check microphone permissions, connection and API limits.",
+  "liveDenied": "Check your API key and model access.",
+  "liveEnd": "End call",
+  "liveEnded": "Call ended",
+  "liveBusy": "Stop recording before starting live voice.",
   "lessonsLoadFailed": "Could not load lessons.",
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."

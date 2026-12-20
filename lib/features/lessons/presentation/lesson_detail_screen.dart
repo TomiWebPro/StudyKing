@@ -244,7 +244,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
   static const int _defaultDurationMinutes = Timeouts.defaultLessonDurationMinutes;
 
-  Future<void> _openTutorMode() async {
+  Future<void> _openTutorMode({bool byCall = false}) async {
     if (!mounted) return;
     final argsSubjectId = widget.args.subjectId ?? '';
     // #1853: carry the opened lesson id into the tutor so it reuses this
@@ -257,6 +257,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       context,
       AppRoutes.tutor,
       arguments: TutorArgs(
+        byCall: byCall,
         topicId: widget.args.topicId,
         topicTitle: widget.args.topicTitle,
         subjectId: argsSubjectId.isNotEmpty
@@ -419,6 +420,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       appBar: AppBar(
         title: Text(lesson.title),
         actions: [
+          IconButton(
+            tooltip: l10n.lessonByCall,
+            icon: const Icon(Icons.call_outlined),
+            onPressed: () => _openTutorMode(byCall: true),
+          ),
           Semantics(
             button: true,
             label: l10n.aiTutor,

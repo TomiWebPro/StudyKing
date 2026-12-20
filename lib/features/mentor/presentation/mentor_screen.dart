@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
@@ -954,6 +955,23 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             _isLoadingReport ? null : _showProgressReport,
             primary: true,
           ),
+          if (_isInitialized)
+            AppBarAction(
+              Icons.graphic_eq,
+              l10n.liveVoice,
+              _isSending
+                  ? null
+                  : () => showLiveVoice(
+                      context,
+                      ref,
+                      _messages
+                          .where((m) => m.isComplete)
+                          .map((m) => m.message)
+                          .where((m) => m.isLiveVoiceContext)
+                          .map((m) => m.liveVoiceTurn),
+                      clock: ref.read(clockProvider),
+                    ),
+            ),
           if (_isInitialized)
             AppBarAction(
               _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
