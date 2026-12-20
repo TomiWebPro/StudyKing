@@ -20,8 +20,17 @@ class _FakeMeter extends LlmUsageMeter {
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;
 
+  // Timeless fake: injected spend counts as inside any rolling window.
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeTokens;
+
   @override
   Map<String, double> getTotalCostPerTaskType() =>
+      {for (final k in _perTaskTypeTokens.keys) k: 0.0};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
       {for (final k in _perTaskTypeTokens.keys) k: 0.0};
 }
 
@@ -47,6 +56,7 @@ class _FakeTaskManager extends LlmTaskManager {
     String? description,
     String? sessionId,
     String? taskType,
+    String? sourceId,
   }) {
     final id = 'task_${_tasks.length + 1}';
     _tasks.add(LlmTask(
@@ -56,6 +66,7 @@ class _FakeTaskManager extends LlmTaskManager {
       startTime: DateTime.now(),
       description: description,
       taskType: taskType,
+      sourceId: sourceId,
     ));
     _notify();
     return id;
@@ -247,7 +258,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final budgetBarsFinder = find.text('Preparation budget');
-      final taskListFinder = find.byType(ListView);
+      final taskListFinder = find.byType(CustomScrollView);
       expect(budgetBarsFinder, findsOneWidget);
       expect(taskListFinder, findsOneWidget);
     });

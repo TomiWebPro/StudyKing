@@ -159,5 +159,83 @@ void main() {
 
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'subject goal card inset and stack gap follow the responsive token',
+      (tester) async {
+        tester.view.physicalSize = const Size(375, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final plan = PersonalLearningPlan(
+          studentId: 'student',
+          generatedAt: DateTime(2026),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 1,
+            totalMinutes: 10,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 1,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(
+                subjectId: 'math',
+                subjectTitle: 'Math',
+                targetDays: 30,
+              ).toJson(),
+            ],
+          },
+        );
+        await tester.pumpWidget(
+          buildApp(
+            const SubjectProgressTabs(fixedStudentId: 'student'),
+            plan: plan,
+          ),
+        );
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(SubjectProgressTabs)),
+          listen: false,
+        );
+        await scope.read(plannerProvider.notifier).loadExistingPlan();
+        await tester.pumpAndSettle();
+
+        var card = tester.widget<Card>(
+          find
+              .ancestor(of: find.text('Math'), matching: find.byType(Card))
+              .first,
+        );
+        expect((card.child! as Padding).padding, const EdgeInsets.all(12));
+        expect(card.margin, const EdgeInsets.only(bottom: 8));
+
+        for (final (width, inset, gap) in [
+          (700.0, 16.0, 12.0),
+          (1000.0, 20.0, 16.0),
+          (1200.0, 20.0, 20.0),
+        ]) {
+          tester.view.physicalSize = Size(width, 800);
+          await tester.pumpAndSettle();
+
+          card = tester.widget<Card>(
+            find
+                .ancestor(of: find.text('Math'), matching: find.byType(Card))
+                .first,
+          );
+          expect(
+            (card.child! as Padding).padding,
+            EdgeInsets.all(inset),
+            reason: 'card inset at ${width}px',
+          );
+          expect(
+            card.margin,
+            EdgeInsets.only(bottom: gap),
+            reason: 'stack gap at ${width}px',
+          );
+        }
+      },
+    );
   });
 }
