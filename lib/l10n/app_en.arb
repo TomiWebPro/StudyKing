@@ -505,6 +505,10 @@
   "@submitAnswer": {
     "description": "Button label to submit answer"
   },
+  "gradingAnswer": "Grading your answer…",
+  "@gradingAnswer": {
+    "description": "Announced while a submitted answer is being graded"
+  },
   "correctFeedback": "Correct!",
   "@correctFeedback": {
     "description": "Feedback message for correct answer"
@@ -2222,6 +2226,18 @@
   "@mastered": {
     "description": "Label for mastered count"
   },
+  "masteredOfTotal": "Mastered {mastered} / {total}",
+  "@masteredOfTotal": {
+    "description": "Mastered topics out of the total; both counts are preformatted for the locale",
+    "placeholders": {
+      "mastered": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
   "topics": "Topics",
   "@topics": {
     "description": "Label for topics count"
@@ -2367,6 +2383,15 @@
     "placeholders": {
       "error": {
         "type": "String"
+      }
+    }
+  },
+  "selectedFilesCount": "{count, plural, =1{1 file selected} other{{count} files selected}}",
+  "@selectedFilesCount": {
+    "description": "Number of files picked for upload",
+    "placeholders": {
+      "count": {
+        "type": "int"
       }
     }
   },
@@ -4058,6 +4083,23 @@
       "answered": { "type": "int" },
       "total": { "type": "int" }
     }
+  },
+  "examDraftExpiredTitle": "Exam draft expired",
+  "@examDraftExpiredTitle": {
+    "description": "Title of the dialog shown when an interrupted exam draft is older than the exam time limit"
+  },
+  "examDraftExpiredBody": "This unfinished exam is older than its {minutes}-minute time limit, so it cannot be resumed. {answered} of {total} questions were answered. View the result, or discard the draft?",
+  "@examDraftExpiredBody": {
+    "description": "Body of the dialog shown when an interrupted exam draft has expired",
+    "placeholders": {
+      "answered": { "type": "int" },
+      "total": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "viewResults": "View results",
+  "@viewResults": {
+    "description": "Button label to open the result report of an expired exam draft"
   },
   "pause": "Pause",
   "@pause": {

@@ -106,13 +106,22 @@ class QuestionVariantService {
       );
 
       if (llmResult.isFailure) {
-        _logger.w('LLM variant generation failed for ${source.id}');
-        return Result.failure(
-          llmResult.error ?? 'LLM variant generation failed',
+        _logger.w(
+          'LLM variant generation failed for ${source.id}',
+          llmResult.error,
         );
+        return Result.failure(llmResult.error ?? 'LLM variant generation failed');
+      }
+      // Defensive: Result.success always carries a non-null payload today.
+      final llmData = llmResult.data;
+      if (llmData == null) {
+        _logger.w(
+          'LLM variant generation returned null payload for ${source.id}',
+        );
+        return Result.failure('LLM variant generation failed');
       }
 
-      final containerResult = _decoder.decodeContainer(llmResult.data!);
+      final containerResult = _decoder.decodeContainer(llmData);
       if (containerResult.isFailure) {
         _logger.w(
           'LLM returned no usable variants for ${source.id}: ${containerResult.error}',
@@ -310,6 +319,13 @@ class QuestionVariantService {
   }
 
   /// Builds a persistable variant from an already validated draft.
+  ///
+  /// The draft comes from [QuestionVariantDecoder], which rejects ungradable
+  /// payloads (empty answer, missing options, answer not matching an option)
+  /// before this builder runs - so invalid variants are skipped with a warning
+  /// in the caller and never persisted: practice and exam grading refuse
+  /// empty markschemes, so persisting one would create a question that can
+  /// never be answered correctly.
   Question _buildVariant(
     Question source,
     QuestionVariantDraft draft, {
