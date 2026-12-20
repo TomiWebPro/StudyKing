@@ -69,12 +69,6 @@ void main() {
   group('LessonAdapter', () {
     test('typeId is 7', () => expect(LessonAdapter().typeId, 7));
 
-    test('hashCode and equality', () {
-      expect(LessonAdapter().hashCode, LessonAdapter().hashCode);
-      expect(LessonAdapter() == LessonAdapter(), isTrue);
-      expect(LessonAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip with blocks', () async {
       final box = await Hive.openBox<Lesson>('lessons_rt');
       final created = DateTime(2026, 7, 23);

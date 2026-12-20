@@ -2530,19 +2530,22 @@ void main() {
 
     group('daily check catch-up after 09:00', () {
       const dailyKey = 'daily_check_last_run';
+      const eveningKey = 'daily_evening_check_last_run';
 
-      Future<void> clearDailyCheckKey() async {
+      Future<void> clearCheckKeys() async {
         if (Hive.isBoxOpen(HiveBoxNames.settings)) {
-          await Hive.box(HiveBoxNames.settings).delete(dailyKey);
+          final box = Hive.box(HiveBoxNames.settings);
+          await box.delete(dailyKey);
+          await box.delete(eveningKey);
         }
       }
 
       setUp(() async {
-        await clearDailyCheckKey();
+        await clearCheckKeys();
       });
 
       tearDown(() async {
-        await clearDailyCheckKey();
+        await clearCheckKeys();
       });
 
       EngagementScheduler catchUpScheduler({
@@ -2587,7 +2590,7 @@ void main() {
         expect(notif.overworkHoursStudied, isEmpty);
       });
 
-      test('runs the batch exactly once on first launch after the check time',
+      test('runs the morning batch after the check time and leaves the evening check for its own time',
           () async {
         final notif = _FakeNotificationService();
         final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
@@ -2600,10 +2603,14 @@ void main() {
         catchUp.dispose();
 
         expect(result.isSuccess, true);
-        expect(notif.overworkHoursStudied, hasLength(1));
+        // The morning batch ran...
+        final box = Hive.box(HiveBoxNames.settings);
+        expect(box.get(dailyKey), clock.now().toIso8601String());
+        // ...but the overwork signal waits for the evening check time.
+        expect(notif.overworkHoursStudied, isEmpty);
       });
 
-      test('does not duplicate the batch on a same-day relaunch', () async {
+      test('does not duplicate the morning batch on a same-day relaunch', () async {
         final firstNotif = _FakeNotificationService();
         final clock = _MutableClock(DateTime(2026, 9, 15, 10, 15));
         final first = catchUpScheduler(
@@ -2613,7 +2620,7 @@ void main() {
 
         await first.init();
         first.dispose();
-        expect(firstNotif.overworkHoursStudied, hasLength(1));
+        expect(firstNotif.overworkHoursStudied, isEmpty);
 
         // A fresh instance (new process-equivalent launch) reads the
         // persisted per-day guard from the settings box and skips.
@@ -2642,7 +2649,7 @@ void main() {
         await catchUp.init();
         expect(notif.overworkHoursStudied, isEmpty);
 
-        clock.advance(const Duration(hours: 2));
+        clock.advance(const Duration(hours: 14));
         final resumeResult = await catchUp.runDailyCheckCatchUpIfDue();
         catchUp.dispose();
 
@@ -2664,7 +2671,7 @@ void main() {
       test('the manual/timer path still runs after a catch-up ran the same day',
           () async {
         final notif = _FakeNotificationService();
-        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final clock = _MutableClock(DateTime(2026, 9, 15, 22, 0));
         final catchUp = catchUpScheduler(
           notificationService: notif,
           clock: clock,
@@ -2712,7 +2719,7 @@ void main() {
       test('a corrupt persisted guard does not block the batch and is rewritten',
           () async {
         final notif = _FakeNotificationService();
-        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final clock = _MutableClock(DateTime(2026, 9, 15, 22, 0));
         final box = Hive.isBoxOpen(HiveBoxNames.settings)
             ? Hive.box(HiveBoxNames.settings)
             : await Hive.openBox(HiveBoxNames.settings);
@@ -2734,7 +2741,7 @@ void main() {
 
       test('guard access works when the settings box is not open', () async {
         final notif = _FakeNotificationService();
-        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final clock = _MutableClock(DateTime(2026, 9, 15, 22, 0));
         final box = Hive.isBoxOpen(HiveBoxNames.settings)
             ? Hive.box(HiveBoxNames.settings)
             : await Hive.openBox(HiveBoxNames.settings);
@@ -2748,6 +2755,163 @@ void main() {
         catchUp.dispose();
 
         expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+      });
+    });
+
+    group('evening check catch-up after 21:00', () {
+      const morningKey = 'daily_check_last_run';
+      const eveningKey = 'daily_evening_check_last_run';
+
+      Future<Box<dynamic>> settingsBox() async =>
+          Hive.isBoxOpen(HiveBoxNames.settings)
+              ? Hive.box(HiveBoxNames.settings)
+              : await Hive.openBox(HiveBoxNames.settings);
+
+      Future<void> clearCheckKeys() async {
+        if (Hive.isBoxOpen(HiveBoxNames.settings)) {
+          final box = Hive.box(HiveBoxNames.settings);
+          await box.delete(morningKey);
+          await box.delete(eveningKey);
+        }
+      }
+
+      setUp(() async {
+        await clearCheckKeys();
+      });
+
+      tearDown(() async {
+        await clearCheckKeys();
+      });
+
+      EngagementScheduler eveningScheduler({
+        required NotificationService notificationService,
+        required Clock clock,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          // 5h of study time today trips the overwork signal, making the
+          // evening check observable without repository/Hive involvement.
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+      }
+
+      test(
+          'a morning run does not mask the evening overwork check on a later launch',
+          () async {
+        final box = await settingsBox();
+        // The morning check already ran today...
+        await box.put(
+          morningKey,
+          DateTime(2026, 9, 15, 10, 0).toIso8601String(),
+        );
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 22, 30));
+        final scheduler = eveningScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        // ...and the app is reopened after the evening check time.
+        final result = await scheduler.runDailyCheckCatchUpIfDue();
+        scheduler.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+        expect(box.get(eveningKey), clock.now().toIso8601String());
+      });
+
+      test('the evening check does not run before its time', () async {
+        final box = await settingsBox();
+        await box.put(
+          morningKey,
+          DateTime(2026, 9, 15, 10, 0).toIso8601String(),
+        );
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 20, 30));
+        final scheduler = eveningScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        final result = await scheduler.runDailyCheckCatchUpIfDue();
+        scheduler.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, isEmpty);
+        expect(box.get(eveningKey), isNull);
+      });
+
+      test('a same-day relaunch after the evening check does not duplicate it',
+          () async {
+        final box = await settingsBox();
+        await box.put(
+          morningKey,
+          DateTime(2026, 9, 15, 10, 0).toIso8601String(),
+        );
+        final clock = _MutableClock(DateTime(2026, 9, 15, 22, 30));
+        final firstNotif = _FakeNotificationService();
+        final first = eveningScheduler(
+          notificationService: firstNotif,
+          clock: clock,
+        );
+
+        await first.runDailyCheckCatchUpIfDue();
+        first.dispose();
+        expect(firstNotif.overworkHoursStudied, hasLength(1));
+
+        final secondNotif = _FakeNotificationService();
+        final second = eveningScheduler(
+          notificationService: secondNotif,
+          clock: clock,
+        );
+        await second.runDailyCheckCatchUpIfDue();
+        second.dispose();
+
+        expect(secondNotif.overworkHoursStudied, isEmpty);
+        expect(box.get(eveningKey), clock.now().toIso8601String());
+      });
+
+      test('the evening timer records its marker so a resume does not re-evaluate',
+          () async {
+        final box = await settingsBox();
+        final notif = _FakeNotificationService();
+        // One second before the evening check time, so the armed timer
+        // fires promptly in real time instead of waiting a day.
+        final clock = _MutableClock(DateTime(2026, 9, 15, 20, 59, 59));
+        final scheduler = eveningScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        await scheduler.init();
+        // Move past 21:00 before the one-second timer fires, so its
+        // reschedule already targets tomorrow and it cannot run twice.
+        clock.advance(const Duration(hours: 1, minutes: 30));
+        // Wait (bounded) for the timer path to persist its marker.
+        for (var i = 0; i < 100 && box.get(eveningKey) == null; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(box.get(eveningKey), isNotNull);
+        expect(notif.overworkHoursStudied, hasLength(1));
+
+        // A resume later the same evening must not evaluate it again.
+        await scheduler.runDailyCheckCatchUpIfDue();
+        scheduler.dispose();
         expect(notif.overworkHoursStudied, hasLength(1));
       });
     });
