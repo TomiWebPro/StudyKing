@@ -1166,6 +1166,15 @@
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
   },
+  "importRestoredWithMigrationError": "Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.",
+  "@importRestoredWithMigrationError": {
+    "description": "Shown when the restore wrote data but the follow-up legacy session migration failed",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "clearStudyDataFailed": "Could not clear study data: {error}",
   "@clearStudyDataFailed": {
     "description": "Shown when clearing study data failed, with the boxes that could not be recovered",
@@ -2999,18 +3008,6 @@
   "@semanticsMessageInput": {
     "description": "Semantic label for message input field"
   },
-  "fallbackExplainResponse": "Sure! I can help explain concepts. What topic would you like me to explain?",
-  "@fallbackExplainResponse": {
-    "description": "Fallback AI response when user asks for explanation"
-  },
-  "fallbackQuizResponse": "I can help with questions! Ask away and I'll do my best.",
-  "@fallbackQuizResponse": {
-    "description": "Fallback AI response when user asks for quiz"
-  },
-  "fallbackMathResponse": "I'd be happy to help with math! What specific problem or topic would you like to work on?",
-  "@fallbackMathResponse": {
-    "description": "Fallback AI response when user asks for math help"
-  },
   "fallbackGeneralResponse": "That's an interesting question! Let me help you understand it better.",
   "@fallbackGeneralResponse": {
     "description": "Fallback AI response for general questions"
@@ -4045,6 +4042,18 @@
   "resume": "Resume",
   "@resume": {
     "description": "Button label to resume a paused timer"
+  },
+  "resumeSessionTitle": "Resume session?",
+  "@resumeSessionTitle": {
+    "description": "Title of the dialog offering to resume an interrupted practice or exam session"
+  },
+  "resumeSessionBody": "You have an unfinished session with {answered} of {total} questions answered. Resume where you left off?",
+  "@resumeSessionBody": {
+    "description": "Body of the dialog offering to resume an interrupted session",
+    "placeholders": {
+      "answered": { "type": "int" },
+      "total": { "type": "int" }
+    }
   },
   "pause": "Pause",
   "@pause": {
@@ -5443,6 +5452,10 @@
   "@failedToLoadSubjects": {
     "description": "Error message when subjects fail to load"
   },
+  "loadingSubjects": "Loading subjects...",
+  "@loadingSubjects": {
+    "description": "Hint shown in the subject selector slot while the subjects list is still loading"
+  },
   "insufficientAttemptsForWeakAreas": "Need at least {minAttempts} attempted questions for {subjectName} to identify weak areas",
   "@insufficientAttemptsForWeakAreas": {
     "description": "Message shown when user has too few attempts to determine weak areas",
@@ -6283,6 +6296,15 @@
     "description": "Warning shown before exporting a backup that skipped unopened data boxes",
     "placeholders": {
       "boxes": {
+        "type": "String"
+      }
+    }
+  },
+  "backupUnreadableRecordsWarning": "These records could not be read and will be missing from this backup: {records}. Export anyway?",
+  "@backupUnreadableRecordsWarning": {
+    "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
+    "placeholders": {
+      "records": {
         "type": "String"
       }
     }
@@ -8877,6 +8899,22 @@
   "@masteryProgress": {
     "description": "Label for the mastery progress percentage"
   },
+  "lessonsRange": "~{min}-{max} lessons",
+  "@lessonsRange": {
+    "description": "Estimated lessons remaining as a range from pace uncertainty",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "lessonPaceAssumed": "Assuming a typical pace - practice more for a personal estimate",
+  "@lessonPaceAssumed": {
+    "description": "Label shown when the question pace is an assumption (new learner or sparse data)"
+  },
   "activeStudyPlan": "Active study plan",
   "@activeStudyPlan": {
     "description": "Label for the active study plan switcher"
@@ -9135,6 +9173,10 @@
   "pipelineErrorCancelled": "Processing was cancelled.",
   "@pipelineErrorCancelled": {
     "description": "Content pipeline error: the student cancelled the run"
+  },
+  "pipelineErrorSyllabusTopicExtractionFailed": "Topic extraction from the syllabus failed; no topics were created.",
+  "@pipelineErrorSyllabusTopicExtractionFailed": {
+    "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
   },
   "cancelling": "Cancelling...",
   "@cancelling": {
@@ -9560,5 +9602,42 @@
         "type": "int"
       }
     }
+  },
+  "resetLocalData": "Reset local data",
+  "@resetLocalData": {
+    "description": "Button on the startup error screen that deletes unusable local data after confirmation"
+  },
+  "resetLocalDataTitle": "Reset local data?",
+  "@resetLocalDataTitle": {
+    "description": "Title of the destructive confirmation dialog shown when the storage key is permanently unusable"
+  },
+  "resetLocalDataBody": "This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.",
+  "@resetLocalDataBody": {
+    "description": "Explanation in the destructive reset confirmation dialog"
+  },
+  "resetLocalDataTypeToConfirm": "Type {word} to confirm.",
+  "@resetLocalDataTypeToConfirm": {
+    "description": "Instruction above the confirmation text field",
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
+  "resetLocalDataConfirmWord": "RESET",
+  "@resetLocalDataConfirmWord": {
+    "description": "Exact word the user must type to enable the destructive reset action"
+  },
+  "resetLocalDataFailed": "Could not reset local data. Try again or restart the app.",
+  "@resetLocalDataFailed": {
+    "description": "Shown on the startup error screen when the confirmed local-data reset fails or times out"
+  },
+  "localDataResetRestoreHint": "Local data was reset. You can restore a backup if you have one.",
+  "@localDataResetRestoreHint": {
+    "description": "Snackbar shown after a reset-initiated startup succeeds"
+  },
+  "restoreBackup": "Restore backup",
+  "@restoreBackup": {
+    "description": "Action label that opens the backup import"
   }
 }

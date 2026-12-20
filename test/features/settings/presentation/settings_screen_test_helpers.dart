@@ -37,6 +37,10 @@ class FakeSettingsRepository implements SettingsRepository {
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
 
+  /// Counts [getSettings] calls so tests can observe a provider invalidation
+  /// (a new controller instance loads the settings again).
+  int getSettingsCalls = 0;
+
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
@@ -44,8 +48,13 @@ class FakeSettingsRepository implements SettingsRepository {
     _shouldThrow = shouldThrow;
   }
 
+  void setFailUpdateSettings(bool shouldFail) {
+    failUpdateSettings = shouldFail;
+  }
+
   @override
   Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCalls++;
     if (_shouldThrow) return Result.failure('Simulated error');
     return Result.success(settings);
   }
@@ -346,6 +355,7 @@ Widget buildSettingsScreen({
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
+  bool openBackupImport = false,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -394,7 +404,7 @@ Widget buildSettingsScreen({
         builder: (_) => Scaffold(body: Text('Route: ${settings.name}')),
         settings: settings,
       ),
-      home: const SettingsScreen(),
+      home: SettingsScreen(openBackupImport: openBackupImport),
     ),
   );
 }
@@ -415,6 +425,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
+  bool openBackupImport = false,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -435,6 +446,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     prepBudgetRepository: prepBudgetRepository,
     subjects: subjects,
     engagementScheduler: engagementScheduler,
+    openBackupImport: openBackupImport,
   ));
   await tester.pumpAndSettle();
 }

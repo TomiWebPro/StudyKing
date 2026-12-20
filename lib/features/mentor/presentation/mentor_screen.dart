@@ -611,14 +611,14 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         : topics.where((t) => t.topicId == proposalTopic.topicId).firstOrNull;
     if (!mounted) return;
 
-    // Proposals can carry up to 480 minutes (see
-    // MentorService._extractDurationMinutes), but the slider spans
-    // 5-180 in 5-minute divisions. Clamp and snap the initial value
-    // onto that grid so the Slider's value>=min && value<=max assert
-    // cannot fire, and reuse the same snap for every later change so
-    // the confirmed duration is always the booked duration.
+    // Proposals can carry up to 480 minutes (the planning-intent
+    // resolver bounds the student's stated duration to 1-480), so the
+    // slider spans that same 5-480 range in 5-minute steps. Snap onto
+    // that grid so the Slider's value>=min && value<=max assert cannot
+    // fire, and reuse the same snap for every later change so the
+    // confirmed duration is always the booked duration (#3565).
     int snapDuration(int value) =>
-        (((value.clamp(5, 180) / 5).round()) * 5).clamp(5, 180).toInt();
+        (((value.clamp(5, 480) / 5).round()) * 5).clamp(5, 480).toInt();
     var editableDuration = snapDuration(proposal.durationMinutes);
 
     final resultDuration = await showDialog<int>(
@@ -659,8 +659,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           child: Slider(
                             value: editableDuration.toDouble(),
                             min: 5,
-                            max: 180,
-                            divisions: 35,
+                            max: 480,
+                            divisions: 95,
                             label: l10n.minutesValue(editableDuration),
                             onChanged: (v) => setDialogState(
                               () => editableDuration = snapDuration(v.round()),
@@ -670,7 +670,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         IconButton(
                           icon: const Icon(Icons.add_circle_outline),
                           tooltip: l10n.increaseDuration,
-                          onPressed: editableDuration < 180
+                          onPressed: editableDuration < 480
                               ? () => setDialogState(
                                     () => editableDuration = snapDuration(
                                       editableDuration + 5,
@@ -734,7 +734,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         subjectId:
             confirmedTopic.subjectId.isEmpty ? null : confirmedTopic.subjectId,
         proposedTime: proposal.proposedTime,
-        durationMinutes: resultDuration.clamp(5, 180).toInt(),
+        durationMinutes: resultDuration,
       );
       final result = await _mentorService.confirmSchedule(updatedProposal);
       final content = result.isSuccess
@@ -1591,13 +1591,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Semantics(
-                      headingLevel: 3,
-                      child: _reportSectionHeader(
-                        ctx,
-                        Icons.track_changes,
-                        l10n.mentorAccuracy,
-                      ),
+                    _reportSectionHeader(
+                      ctx,
+                      Icons.track_changes,
+                      l10n.mentorAccuracy,
                     ),
                     if (report.totalAttempts == 0)
                       Padding(
@@ -1696,13 +1693,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ),
                     if (report.weakTopics.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.warning_amber_rounded,
-                          l10n.weakAreas,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.warning_amber_rounded,
+                        l10n.weakAreas,
                       ),
                       ...report.weakTopics
                           .take(3)
@@ -1775,13 +1769,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.badges.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.emoji_events,
-                          l10n.mentorBadges,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.emoji_events,
+                        l10n.mentorBadges,
                       ),
                       Wrap(
                         spacing: 8,
@@ -1808,13 +1799,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.recommendations.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.lightbulb_outline,
-                          l10n.mentorRecommendationsSection,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.lightbulb_outline,
+                        l10n.mentorRecommendationsSection,
                       ),
                       ...report.recommendations
                           .take(3)

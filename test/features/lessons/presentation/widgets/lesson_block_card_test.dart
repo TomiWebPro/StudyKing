@@ -1,3 +1,6 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
+import '../../../../helpers/model_grader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -12,7 +15,7 @@ void main() {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
-      home: Scaffold(body: widget),
+      home: ProviderScope(overrides: [llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader())], child: Scaffold(body: widget)),
     );
   }
 
@@ -718,7 +721,7 @@ void main() {
       expect(find.text('Your Answer'), findsOneWidget);
     });
 
-    testWidgets('shows AI tutor button with onStartTutor', (tester) async {
+    testWidgets('AI tutor button appears only after submission', (tester) async {
       bool tutorTapped = false;
       await tester.pumpWidget(buildApp(
         LessonBlockCard(
@@ -727,10 +730,68 @@ void main() {
         ),
       ));
 
+      expect(find.text('AI Tutor'), findsNothing);
       await tester.enterText(find.byType(TextField), 'My answer');
       await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('AI Tutor'));
       expect(tutorTapped, isTrue);
+    });
+
+    testWidgets('wrong exercise answer shows the verdict and the answer key', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.exercise,
+          content: 'What is 6 x 7?',
+          answerKey: '42',
+        )),
+      ));
+
+      await tester.enterText(find.byType(TextField), '41');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Incorrect answer'), findsOneWidget);
+      expect(find.byIcon(Icons.cancel), findsOneWidget);
+      expect(find.text('The correct answer is: 42'), findsOneWidget);
+    });
+
+    testWidgets('correct exercise answer shows the correct verdict', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.exercise,
+          content: 'What is 6 x 7?',
+          answerKey: '42',
+        )),
+      ));
+
+      await tester.enterText(find.byType(TextField), '42');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Correct'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    });
+
+    testWidgets('keyless exercise shows the manual-review state without a key line', (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.exercise,
+          content: 'Explain your reasoning.',
+        )),
+      ));
+
+      await tester.enterText(find.byType(TextField), 'Because it follows.');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Answer submitted for review'), findsOneWidget);
+      expect(find.text('Incorrect answer'), findsNothing);
+      expect(find.textContaining('The correct answer is'), findsNothing);
     });
 
     testWidgets('submit without AI tutor still shows submitted answer', (tester) async {
@@ -1125,6 +1186,27 @@ void main() {
       await tester.pump();
 
       expect(reported, [true]);
+    });
+
+    testWidgets('wrong exercise answer reports false', (tester) async {
+      final reported = <bool?>[];
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: block(
+            type: LessonBlockType.exercise,
+            content: 'What is 6 x 7?',
+            answerKey: '42',
+          ),
+          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), '41');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      expect(reported, [false]);
     });
 
     testWidgets('ungraded exercise reports a null correctness', (tester) async {

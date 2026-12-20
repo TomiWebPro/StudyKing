@@ -39,6 +39,7 @@ void main() {
     setUp(() async {
       final dir = await Directory.systemTemp.createTemp('pa_repo_test_');
       Hive.init(dir.path);
+      PendingActionRepository.clearInProcessClaims();
       repository = PendingActionRepository();
       await repository.init();
     });
@@ -227,6 +228,39 @@ void main() {
       test('returns false for student with no actions', () async {
         expect((await repository.hasPending('none')).data, isFalse);
       });
+    });
+    test('init resets a stale executing action to pending (crash recovery)',
+        () async {
+      await repository.create(
+          createTestAction(id: 'stuck-1', studentId: 's1', status: 'executing'));
+      expect((await repository.getPending('s1')).data, isEmpty);
+      // Simulate a restart: opening the box again sweeps stale claims.
+      final restart = await repository.init();
+      expect(restart.isSuccess, isTrue);
+      final pending = await repository.getPending('s1');
+      expect(pending.isSuccess, isTrue);
+      expect(pending.data!.map((a) => a.id), contains('stuck-1'));
+    });
+
+    test('init does not reset a claim held by this process', () async {
+      await repository.create(createTestAction(id: 'live-1', studentId: 's1'));
+      expect((await repository.markExecuting('live-1')).isSuccess, isTrue);
+      // Every planner load, accept and dismiss calls init(); a concurrent
+      // init must not resurrect the in-flight claim as retryable.
+      final concurrent = await repository.init();
+      expect(concurrent.isSuccess, isTrue);
+      expect((await repository.get('live-1')).data?.status, 'executing');
+      expect((await repository.getPending('s1')).data, isEmpty);
+      expect((await repository.markPending('live-1')).isSuccess, isTrue);
+    });
+
+    test('resetStaleExecutingActions leaves completed rows untouched', () async {
+      await repository.create(
+          createTestAction(id: 'done-1', studentId: 's1', status: 'completed'));
+      final result = await repository.resetStaleExecutingActions();
+      expect(result.isSuccess, isTrue);
+      expect((await repository.get('done-1')).data?.status, 'completed');
+      expect((await repository.getPending('s1')).data, isEmpty);
     });
   });
 

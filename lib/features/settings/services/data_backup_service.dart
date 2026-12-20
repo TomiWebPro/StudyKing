@@ -159,11 +159,18 @@ class DataBackupService {
   ///
   /// Boxes that are not open are reported in [BackupSnapshot.skippedBoxes]
   /// instead of being dropped silently, so callers can warn before sharing an
-  /// incomplete backup (#2210). A box that is open but cannot be read fails
-  /// the collection with a [Result] failure naming it.
+  /// incomplete backup (#2210).
+  ///
+  /// Individual records that cannot be read or converted no longer abort the
+  /// whole collection: they are reported per box in
+  /// [BackupSnapshot.unreadableRecords] and every readable record is kept
+  /// (#3326). A box whose keys cannot be enumerated joins [skippedBoxes], and
+  /// a box that cannot be opened at all still fails the collection with a
+  /// [Result] failure naming it.
   Result<BackupSnapshot> collectAllBoxData() {
     final data = <String, List<Map<String, dynamic>>>{};
     final skipped = <String>[];
+    final unreadable = <String, List<String>>{};
     final boxNames = HiveBoxNames.allBackupBoxes;
     for (final boxName in boxNames) {
       if (!Hive.isBoxOpen(boxName)) {
@@ -171,59 +178,103 @@ class DataBackupService {
         skipped.add(boxName);
         continue;
       }
+      final Box<dynamic> box;
       try {
-        final box = _openBackupBox(boxName).box;
-        final records = <Map<String, dynamic>>[];
-        for (final entry in box.toMap().entries) {
-          final value = entry.value;
-          final Map<String, dynamic> record;
-          if (value is SettingsBox) {
-            // Tagged so restore normalises only this payload and leaves
-            // unrelated raw settings values (prepBudgetCaps, quiet hours, ...)
-            // untouched.
-            record = {
-              ...value.toJson(),
-              backupRecordTypeKey: settingsBoxRecordType,
-            };
-          } else if (value is MasteryImprovementMetric) {
-            // The metrics box is typed; restore must rebuild the object from
-            // this map instead of storing the map itself.
-            record = {
-              ...value.toJson(),
-              backupRecordTypeKey: masteryMetricRecordType,
-            };
-          } else if (value is Map) {
-            record = Map<String, dynamic>.from(value);
-          } else if (value is LearningPreference) {
-            record = value.toMap();
-          } else if (value is DateTime) {
-            // Hive stores DateTime natively, but JSON does not. Keep the type
-            // marker so restoring a box does not silently turn timestamps into
-            // strings.
-            record = {
-              '_backupValue': value.toIso8601String(),
-              '_backupValueType': 'DateTime',
-            };
-          } else if (value is String ||
-              value is num ||
-              value is bool ||
-              value == null ||
-              value is List) {
-            record = {'_backupValue': value};
-          } else {
-            record = value.toJson() as Map<String, dynamic>;
-          }
-          records.add({...record, '_backupKey': entry.key});
-        }
-        if (records.isNotEmpty) data[boxName] = records;
+        box = _openBackupBox(boxName).box;
       } catch (e, stackTrace) {
         _logger.w('Could not read backup box $boxName', e, stackTrace);
         return Result.failure('Could not read backup box $boxName: $e');
       }
+      final List<dynamic> keys;
+      try {
+        keys = box.keys.toList();
+      } catch (e, stackTrace) {
+        // The box is open but its keys cannot even be listed: treat it like
+        // an unavailable box so the caller never replaces a good backup with
+        // one silently missing a whole box.
+        _logger.w('Backup skipped unreadable box $boxName', e, stackTrace);
+        skipped.add(boxName);
+        continue;
+      }
+      final records = <Map<String, dynamic>>[];
+      for (final key in keys) {
+        Object? value;
+        try {
+          value = box.get(key);
+        } catch (e, stackTrace) {
+          _logger.w(
+            'Backup skipped unreadable record $boxName/$key',
+            e,
+            stackTrace,
+          );
+          (unreadable[boxName] ??= []).add('$key');
+          continue;
+        }
+        try {
+          records.add(_serializeBackupRecord(key, value));
+        } catch (e, stackTrace) {
+          _logger.w(
+            'Backup skipped unconvertible record $boxName/$key',
+            e,
+            stackTrace,
+          );
+          (unreadable[boxName] ??= []).add('$key');
+        }
+      }
+      if (records.isNotEmpty) data[boxName] = records;
     }
     return Result.success(
-      BackupSnapshot(boxData: data, skippedBoxes: skipped),
+      BackupSnapshot(
+        boxData: data,
+        skippedBoxes: skipped,
+        unreadableRecords: unreadable,
+      ),
     );
+  }
+
+  /// Converts one stored Hive [value] into its JSON backup record, tagged
+  /// with [_backupKey] = [key]. Throws when the value cannot be represented;
+  /// [collectAllBoxData] then reports the key as unreadable instead of
+  /// dropping the rest of the backup.
+  Map<String, dynamic> _serializeBackupRecord(dynamic key, dynamic value) {
+    final Map<String, dynamic> record;
+    if (value is SettingsBox) {
+      // Tagged so restore normalises only this payload and leaves
+      // unrelated raw settings values (prepBudgetCaps, quiet hours, ...)
+      // untouched.
+      record = {
+        ...value.toJson(),
+        backupRecordTypeKey: settingsBoxRecordType,
+      };
+    } else if (value is MasteryImprovementMetric) {
+      // The metrics box is typed; restore must rebuild the object from
+      // this map instead of storing the map itself.
+      record = {
+        ...value.toJson(),
+        backupRecordTypeKey: masteryMetricRecordType,
+      };
+    } else if (value is Map) {
+      record = Map<String, dynamic>.from(value);
+    } else if (value is LearningPreference) {
+      record = value.toMap();
+    } else if (value is DateTime) {
+      // Hive stores DateTime natively, but JSON does not. Keep the type
+      // marker so restoring a box does not silently turn timestamps into
+      // strings.
+      record = {
+        '_backupValue': value.toIso8601String(),
+        '_backupValueType': 'DateTime',
+      };
+    } else if (value is String ||
+        value is num ||
+        value is bool ||
+        value == null ||
+        value is List) {
+      record = {'_backupValue': value};
+    } else {
+      record = value.toJson() as Map<String, dynamic>;
+    }
+    return {...record, '_backupKey': key};
   }
 
   /// Resolves the writable box surface for [name].
@@ -359,12 +410,6 @@ class DataBackupService {
       }
       await _applyRestoreWrites(writes, merge: merge);
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
-      if (migrated.isFailure) {
-        return Result.failure(
-          'Backup restored, but legacy data could not be migrated: '
-          '${migrated.error}',
-        );
-      }
       return Result.success(
         RestoreOutcome(
           appliedBoxes:
@@ -374,6 +419,9 @@ class DataBackupService {
             (int total, write) => total + write.records.length,
           ),
           skippedRecords: skippedRecords,
+          // The restore itself is applied; report the migration failure as a
+          // partial success so the caller can still refresh its state.
+          migrationError: migrated.isFailure ? migrated.error : null,
         ),
       );
     } catch (e, stackTrace) {
@@ -1233,11 +1281,17 @@ class _RestoreWrite {
 
 /// What [DataBackupService.collectAllBoxData] read from Hive.
 ///
-/// [skippedBoxes] lists backup boxes that were not open at collection time,
-/// so an export flow can warn before sharing an incomplete backup instead of
-/// treating a partial snapshot as complete (#2210).
+/// [skippedBoxes] lists backup boxes that were not open (or whose keys could
+/// not be listed) at collection time, so an export flow can warn before
+/// sharing an incomplete backup instead of treating a partial snapshot as
+/// complete (#2210). [unreadableRecords] lists, per box, the individual
+/// records that could not be read or converted and were left out (#3326).
 class BackupSnapshot {
-  const BackupSnapshot({required this.boxData, required this.skippedBoxes});
+  const BackupSnapshot({
+    required this.boxData,
+    required this.skippedBoxes,
+    this.unreadableRecords = const {},
+  });
 
   /// Box name → serialized records for every box that was read.
   final Map<String, List<Map<String, dynamic>>> boxData;
@@ -1245,8 +1299,17 @@ class BackupSnapshot {
   /// Backup boxes that could not be read and are missing from [boxData].
   final List<String> skippedBoxes;
 
-  /// True when every backup box was read.
+  /// Box name → storage keys of records that could not be read or converted.
+  /// The boxes themselves are still present in [boxData] with their readable
+  /// records.
+  final Map<String, List<String>> unreadableRecords;
+
+  /// True when every backup box was read. Record-level completeness is
+  /// separate: see [hasUnreadableRecords].
   bool get isComplete => skippedBoxes.isEmpty;
+
+  /// True when at least one record was dropped from the snapshot.
+  bool get hasUnreadableRecords => unreadableRecords.isNotEmpty;
 
   /// Total number of records in [boxData].
   int get recordCount =>
@@ -1263,6 +1326,7 @@ class RestoreOutcome {
     required this.appliedBoxes,
     required this.appliedRecords,
     required this.skippedRecords,
+    this.migrationError,
   });
 
   /// Boxes that received at least one record.
@@ -1273,6 +1337,11 @@ class RestoreOutcome {
 
   /// Records left untouched because merge mode already had their key.
   final int skippedRecords;
+
+  /// Set when the restore writes succeeded but the follow-up legacy session
+  /// migration failed. The data is in place, so this is not a failed restore:
+  /// callers must still refresh their state, but word it as partial success.
+  final String? migrationError;
 
   /// True when merge mode left every record untouched: nothing was written
   /// and something was skipped, so reporting a full success would hide it.

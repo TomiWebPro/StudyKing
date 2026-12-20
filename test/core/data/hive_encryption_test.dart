@@ -269,4 +269,45 @@ void main() {
       });
     });
   });
+
+  group('HiveKeyUnavailableException kinds (#3403)', () {
+    test('every constructor carries its kind', () {
+      expect(
+        const HiveKeyUnavailableException.missingKey().kind,
+        HiveKeyFailureKind.missingKey,
+      );
+      expect(
+        HiveKeyUnavailableException.unreadable(StateError('keystore')).kind,
+        HiveKeyFailureKind.unreadable,
+      );
+      expect(
+        const HiveKeyUnavailableException.unwritable().kind,
+        HiveKeyFailureKind.unwritable,
+      );
+      expect(
+        const HiveKeyUnavailableException.manifestMissing().kind,
+        HiveKeyFailureKind.manifestMissing,
+      );
+      expect(
+        HiveKeyUnavailableException.keyMismatch(StateError('bad key')).kind,
+        HiveKeyFailureKind.keyMismatch,
+      );
+    });
+
+    test('only unrecoverable kinds are permanent', () {
+      const permanent = {
+        HiveKeyFailureKind.missingKey,
+        HiveKeyFailureKind.manifestMissing,
+        HiveKeyFailureKind.keyMismatch,
+      };
+      for (final kind in HiveKeyFailureKind.values) {
+        expect(
+          kind.isPermanent,
+          permanent.contains(kind),
+          reason: '$kind must ${permanent.contains(kind) ? '' : 'not '}'
+              'offer a destructive reset',
+        );
+      }
+    });
+  });
 }

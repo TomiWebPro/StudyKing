@@ -32,14 +32,13 @@ lib/features/lessons/presentation/lesson_detail_screen.dart 4
 lib/features/lessons/presentation/lesson_list_screen.dart 2
 lib/features/lessons/presentation/topic_list_screen.dart 1
 lib/features/mentor/presentation/mentor_screen.dart 17
-lib/features/planner/presentation/planner_screen.dart 3
+lib/features/planner/presentation/planner_screen.dart 1
 lib/features/planner/presentation/widgets/catch_up_sheet.dart 1
 lib/features/planner/presentation/widgets/lesson_booking_sheet.dart 5
 lib/features/planner/presentation/widgets/missed_lessons_section.dart 1
 lib/features/planner/presentation/widgets/pace_adjustment_card.dart 3
 lib/features/planner/presentation/widgets/roadmaps_tab.dart 1
 lib/features/planner/presentation/widgets/scheduled_lessons_section.dart 2
-lib/features/planner/presentation/widgets/study_plan_tab.dart 1
 lib/features/practice/presentation/screens/exam_session_screen.dart 6
 lib/features/practice/presentation/screens/practice_results_screen.dart 1
 lib/features/practice/presentation/screens/practice_screen.dart 22
@@ -84,7 +83,6 @@ test/features/practice/presentation/widgets/weak_areas_sheet_test.dart 1
 test/features/practice/services/additional_practice_service_coverage_test.dart 2
 test/features/sessions/data/adapters/adapters_test.dart 1
 test/features/sessions/providers/session_providers_test.dart 1
-test/features/sessions/services/session_migration_service_test.dart 10
 test/features/sessions/services/study_timer_service_test.dart 2
 test/features/settings/presentation/settings_screen_test_helpers.dart 1
 test/features/teaching/presentation/widgets/voice_bar_test.dart 1
