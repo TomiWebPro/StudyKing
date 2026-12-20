@@ -44,6 +44,10 @@ class FakeSettingsRepository implements SettingsRepository {
     _shouldThrow = shouldThrow;
   }
 
+  void setFailUpdateSettings(bool shouldFail) {
+    failUpdateSettings = shouldFail;
+  }
+
   @override
   Future<Result<SettingsBox>> getSettings() async {
     if (_shouldThrow) return Result.failure('Simulated error');

@@ -1147,6 +1147,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       if (liveStudentId.isNotEmpty) {
         scheduler.updateMentorService(schedulerMentor);
       }
+      // Arm the periodic proactive-trigger evaluation (streak/revision/
+      // pre-lesson) so nudges fire while the app runs without opening chat.
+      // Idempotent: an existing timer is replaced, and a disposed scheduler
+      // is a no-op.
+      await scheduler.startProactiveTriggerChecks();
       if (!_providersInited) {
         _providersInited = true;
         ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
