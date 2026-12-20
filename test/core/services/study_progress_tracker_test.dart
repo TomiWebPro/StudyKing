@@ -1499,6 +1499,10 @@ void main() {
         expect(csv.data, contains('math'));
         expect(csv.data, contains('focus'));
         expect(csv.data, contains('1500000'));
+        // Timestamps leave the device: they must carry an explicit UTC
+        // offset instead of the device-local offsetless form.
+        expect(csv.data, contains(formatExportTimestamp(now)));
+        expect(csv.data, isNot(contains('"${now.toIso8601String()}"')));
         expect(csv.data, isNot(contains('sess-other')));
         expect(csv.data, isNot(contains('Topic ID')));
       });

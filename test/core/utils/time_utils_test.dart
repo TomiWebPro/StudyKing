@@ -196,6 +196,32 @@ void main() {
   });
 
 
+  group('formatExportTimestamp', () {
+    test('keeps UTC timestamps as ISO-8601 with an explicit Z', () {
+      expect(
+        formatExportTimestamp(DateTime.utc(2026, 1, 2, 3, 4, 5)),
+        '2026-01-02T03:04:05.000Z',
+      );
+    });
+
+    test('converts local timestamps to UTC and always marks them with Z', () {
+      final local = DateTime(2026, 1, 2, 3, 4, 5);
+      expect(formatExportTimestamp(local), local.toUtc().toIso8601String());
+      // Dart only appends `Z` to UTC values, so a local value must be
+      // converted: an export carrying no offset is ambiguous off-device.
+      expect(formatExportTimestamp(local), endsWith('Z'));
+    });
+
+    test('preserves the instant', () {
+      final local = DateTime(2026, 6, 1, 12, 30);
+      expect(
+        DateTime.parse(formatExportTimestamp(local)).isAtSameMomentAs(local),
+        isTrue,
+      );
+    });
+  });
+
+
   group('calendarDaysBetween', () {
     test('counts whole calendar days', () {
       expect(calendarDaysBetween(DateTime(2026, 1, 5), DateTime(2026, 1, 1)), 4);

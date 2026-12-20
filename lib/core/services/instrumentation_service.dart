@@ -4,6 +4,7 @@ import '../errors/result.dart';
 import '../utils/study_utils.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import '../utils/logger.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -308,7 +309,7 @@ class InstrumentationService {
 
       final data = {
         'studentId': studentId,
-        'exportedAt': DateTime.now().toUtc().toIso8601String(),
+        'exportedAt': formatExportTimestamp(DateTime.now()),
         'adherenceMetrics': adherenceData,
         'improvementMetrics': improvements.map((m) => m.toJson()).toList(),
       };

@@ -914,9 +914,9 @@ void main() {
       await sessionTracker.init();
       var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
       state = state.copyWith(accuracy: 0.5);
-      sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
       state = state.copyWith(accuracy: 0.7);
-      sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
 
       // Direct read on the long-lived instance sees the new metric.
       expect(dashboardTracker.getImprovements('student1'), hasLength(1));
@@ -940,9 +940,9 @@ void main() {
       await sessionTracker.init();
       var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
       state = state.copyWith(accuracy: 0.5);
-      sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
       state = state.copyWith(accuracy: 0.7);
-      sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
 
       final after = await svc.getInstrumentationDashboard('student1');
       expect(after.isSuccess, isTrue);

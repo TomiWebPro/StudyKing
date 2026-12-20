@@ -689,7 +689,7 @@ class StudyProgressTracker {
 
       csvLines.add('${_csvField(studentId)},${_csvField('totalAttempts')},${_csvField(stats['totalAttempts'])},""');
       csvLines.add('${_csvField(studentId)},${_csvField('correctAttempts')},${_csvField(stats['correctAttempts'])},""');
-      csvLines.add('${_csvField(studentId)},${_csvField('accuracy')},${_csvField('${stats['accuracy']}%')},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('accuracy')},${_csvField(stats['accuracy'])},""');
       csvLines.add('${_csvField(studentId)},${_csvField('avgTimePerQuestion')},${_csvField(stats['avgTimePerQuestion'])},""');
       csvLines.add('${_csvField(studentId)},${_csvField('totalStudyTimeHours')},${_csvField((stats['totalStudyTimeHours'] as num).toStringAsFixed(1))},""');
       csvLines.add('${_csvField(studentId)},${_csvField('weeklyActivity')},${_csvField(stats['weeklyActivity'])},""');
@@ -727,7 +727,7 @@ class StudyProgressTracker {
       csvLines.add('"Question ID","Student ID","Correct","Time (s)","Timestamp"');
 
       for (final attempt in attempts) {
-        csvLines.add('"${attempt.questionId}","$studentId","${attempt.isCorrect}","${attempt.timeSpentMs ~/ msPerSecond}","${attempt.timestamp.toIso8601String()}"');
+        csvLines.add('"${attempt.questionId}","$studentId","${attempt.isCorrect}","${attempt.timeSpentMs ~/ msPerSecond}","${formatExportTimestamp(attempt.timestamp)}"');
       }
 
       return Result.success(csvLines.join('\n'));
@@ -766,8 +766,8 @@ class StudyProgressTracker {
           _csvField(session.studentId),
           _csvField(session.subjectId ?? ''),
           _csvField(session.type.toString().split('.').last),
-          _csvField(session.startTime.toIso8601String()),
-          _csvField(session.endTime?.toIso8601String() ?? ''),
+          _csvField(formatExportTimestamp(session.startTime)),
+          _csvField(session.endTime == null ? '' : formatExportTimestamp(session.endTime!)),
           _csvField(session.actualDurationMs),
           _csvField(session.questionsAnswered),
           _csvField(session.correctAnswers),

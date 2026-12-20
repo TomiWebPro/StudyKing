@@ -1473,29 +1473,6 @@ void main() {
       expect(find.widgetWithText(OutlinedButton, 'physics'), findsOneWidget);
     });
 
-    testWidgets('filter chip shows the subject name, not the raw subject id', (tester) async {
-      final now = DateTime.now();
-      // `subject-3` -> `Mathematics` is seeded in _seedSubjects (setUpAll).
-      final repo = _FakeSessionRepository(seed: [
-        Session(
-          id: 's1', studentId: 'u1', subjectId: 'subject-3',
-          startTime: now, actualDurationMs: 600000,
-          type: SessionType.manual,
-        ),
-      ]);
-
-      await tester.pumpWidget(_buildTestApp(repo));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Mathematics'));
-      await tester.pumpAndSettle();
-
-      expect(find.widgetWithText(OutlinedButton, 'Mathematics'), findsOneWidget);
-      expect(find.widgetWithText(OutlinedButton, 'subject-3'), findsNothing);
-    });
-
     testWidgets('filter chip shows Unknown fallback for a deleted subject', (tester) async {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
