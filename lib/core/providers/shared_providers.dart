@@ -168,6 +168,9 @@ class SettingsController extends StateNotifier<SettingsBox> {
     final generation = _loadGeneration;
     final result = await _repository.getSettings();
     if (generation != _loadGeneration) return;
+    // The provider may have been invalidated while the load was in flight;
+    // assigning state on a disposed notifier throws (#624).
+    if (!mounted) return;
     if (result.isSuccess && result.data != null) {
       _hasLoadedOnce = true;
       state = result.data!;
@@ -198,7 +201,8 @@ class SettingsController extends StateNotifier<SettingsBox> {
     state = update.applyTo(state);
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
-      state = settingsResult.data!;
+      if (mounted) state = settingsResult.data!;
+      return Result.success(null);
     } else {
       _logger.w('Error loading settings after update (kept the saved values): ${settingsResult.error}');
     }
@@ -213,7 +217,7 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
-      state = settingsResult.data!;
+      if (mounted) state = settingsResult.data!;
       return Result.success(null);
     }
     _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
@@ -237,7 +241,7 @@ class SettingsController extends StateNotifier<SettingsBox> {
       return;
     }
     final settingsResult = await _repository.getSettings();
-    if (settingsResult.isSuccess) {
+    if (settingsResult.isSuccess && mounted) {
       state = settingsResult.data!;
     }
   }

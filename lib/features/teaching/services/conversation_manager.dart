@@ -1137,9 +1137,10 @@ class ConversationManager {
     String studentAnswer,
     EvaluationResult result, {
     bool evaluable = true,
+    String? questionText,
   }) {
     _evaluatedExercises.add(EvaluatedExercise(
-      questionText: _lastExerciseQuestion,
+      questionText: questionText ?? _lastExerciseQuestion,
       studentAnswer: studentAnswer,
       result: result,
       evaluatedAt: _clock.now(),
@@ -1352,6 +1353,45 @@ class ConversationManager {
     exerciseCount++;
     _consecutiveIncorrect++;
     adaptivePace = max(adaptivePace - _paceIncrement, _minPace);
+  }
+
+  /// Records an answer submitted from the slides deck as an in-lesson
+  /// exercise.
+  ///
+  /// The slides deck renders the same lesson blocks as the chat, but its
+  /// submissions bypassed the evaluation pipeline: the card showed a verdict
+  /// while no attempt, mastery or session outcome was written (#3775). The
+  /// answer key is local, so the grade is deterministic. [isCorrect] null
+  /// means the answer could not be graded; it is recorded as a non-evaluable
+  /// exercise, exactly like a failed LLM evaluation, so it counts as an
+  /// answer for pacing but never reaches the mastery pipeline.
+  void recordSlideAnswer({
+    required String questionText,
+    required String studentAnswer,
+    required bool? isCorrect,
+  }) {
+    final l10n = lookupAppLocalizations(Locale(localeName));
+    final result = isCorrect == null
+        ? EvaluationResult(score: 0.5, explanation: l10n.slideAnswerUngraded)
+        : EvaluationResult(
+            score: isCorrect ? 1.0 : 0.0,
+            explanation: isCorrect
+                ? l10n.slideAnswerCorrect
+                : l10n.slideAnswerIncorrect,
+          );
+    _recordEvaluatedExercise(
+      studentAnswer,
+      result,
+      evaluable: isCorrect != null,
+      questionText: questionText,
+    );
+    if (isCorrect == null) {
+      exerciseCount++;
+    } else if (isCorrect) {
+      recordCorrectAnswer();
+    } else {
+      recordIncorrectAnswer();
+    }
   }
 
   double get confidenceRating {

@@ -455,12 +455,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get yourAnswer => 'Your Answer';
 
   @override
+  String get binaryAnswerPlaceholder => 'Drawing or image answer';
+
+  @override
   String yourAnswerCharacters(int count) {
     return 'Your Answer ($count characters)';
   }
 
   @override
   String get submitAnswer => 'Submit Answer';
+
+  @override
+  String get gradingAnswer => 'Grading your answer…';
 
   @override
   String get correctFeedback => 'Correct!';
@@ -1772,6 +1778,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mastered => 'Mastered';
 
   @override
+  String masteredOfTotal(String mastered, String total) {
+    return 'Mastered $mastered / $total';
+  }
+
+  @override
   String get topics => 'Topics';
 
   @override
@@ -1880,6 +1891,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String uploadFailed(String error) {
     return 'Upload failed: $error';
+  }
+
+  @override
+  String selectedFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files selected',
+      one: '1 file selected',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -7003,6 +7025,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get fullScreenTooltip => 'Full screen';
 
   @override
+  String get slideAnswerCorrect => 'Correct answer from the slide deck';
+
+  @override
+  String get slideAnswerIncorrect => 'Incorrect answer from the slide deck';
+
+  @override
+  String get slideAnswerUngraded => 'The slide answer could not be graded';
+
+  @override
   String get slideGridTooltip => 'Slide grid';
 
   @override
@@ -7396,6 +7427,12 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get questionTextRequired => 'Question text is required';
+
+  @override
+  String get optionCannotBeEmpty => 'Option cannot be empty';
 
   @override
   String get transcriptionUnavailable =>
