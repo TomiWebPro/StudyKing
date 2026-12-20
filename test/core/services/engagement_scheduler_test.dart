@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:fake_async/fake_async.dart';
@@ -4771,8 +4773,13 @@ void main() {
     test('the periodic tick arms before it sends', () {
       fakeAsync((async) {
         final scheduler = buildScheduler();
-        scheduler.startProactiveTriggerChecks(
-          interval: const Duration(minutes: 15),
+        // The periodic timer keeps running after this call; the test drives
+        // it through fakeAsync, so the returned Future is intentionally not
+        // awaited (it only completes after the timer is set up).
+        unawaited(
+          scheduler.startProactiveTriggerChecks(
+            interval: const Duration(minutes: 15),
+          ),
         );
         async.flushMicrotasks();
         async.elapse(const Duration(minutes: 15));
