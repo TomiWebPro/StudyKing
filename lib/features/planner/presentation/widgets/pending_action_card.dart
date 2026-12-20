@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 
@@ -9,7 +10,6 @@ class PendingActionCard extends StatelessWidget {
   final PendingActionModel action;
   final VoidCallback onAccept;
   final VoidCallback onDismiss;
-
   /// True while this action's accept call is in flight; both buttons
   /// are disabled (null onPressed) so a double tap cannot execute the
   /// same action twice.
@@ -56,6 +56,16 @@ class PendingActionCard extends StatelessWidget {
                       _createPlanDetail(l10n),
                       style: theme.textTheme.bodySmall,
                     ),
+                  ] else if (action.actionType == 'reschedule') ...[
+                    if (action.topicTitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(action.topicTitle, style: theme.textTheme.bodySmall),
+                    ],
+                    const SizedBox(height: 2),
+                    Text(
+                      _rescheduleDetail(l10n),
+                      style: theme.textTheme.bodySmall,
+                    ),
                   ] else if (action.topicTitle.isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Text(
@@ -71,8 +81,17 @@ class PendingActionCard extends StatelessWidget {
               button: true,
               label: l10n.accept,
               child: IconButton(
-                icon: Icon(Icons.check_circle,
-                    color: theme.colorScheme.primary),
+                icon: isAccepting
+                    ? SizedBox(
+                        width: AppIconSize.action,
+                        height: AppIconSize.action,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: theme.colorScheme.primary,
+                        ),
+                      )
+                    : Icon(Icons.check_circle,
+                        color: theme.colorScheme.primary),
                 tooltip: l10n.accept,
                 onPressed: isAccepting ? null : onAccept,
               ),
@@ -136,5 +155,17 @@ class PendingActionCard extends StatelessWidget {
       }
     }
     return action.topicTitle;
+  }
+
+  /// Proposed date/time and duration of a reschedule (#363): the student must
+  /// see what they are confirming, not just "Reschedule lesson".
+  String _rescheduleDetail(AppLocalizations l10n) {
+    final timeStr = action.payload['scheduledTime'] as String?;
+    final time = timeStr == null ? null : DateTime.tryParse(timeStr);
+    final duration = (action.payload['durationMinutes'] as num?)?.toInt();
+    final when = time == null ? '' : localizedDateTime(time, l10n.localeName);
+    if (duration == null) return when;
+    final durationLabel = l10n.minutesValue(duration);
+    return when.isEmpty ? durationLabel : '$when · $durationLabel';
   }
 }

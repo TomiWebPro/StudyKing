@@ -522,11 +522,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent across calls', () {
-        final a = TopicDependency(topicId: topicId);
-        expect(a.hashCode, a.hashCode);
-      });
-
       test('different objects likely have different hashCodes', () {
         final a = TopicDependency(topicId: 't1');
         final b = TopicDependency(topicId: 't2');

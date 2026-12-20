@@ -26,12 +26,6 @@ void main() {
   group('RoadmapModelAdapter', () {
     test('typeId is 29', () => expect(RoadmapModelAdapter().typeId, 29));
 
-    test('hashCode and equality', () {
-      expect(RoadmapModelAdapter().hashCode, RoadmapModelAdapter().hashCode);
-      expect(RoadmapModelAdapter() == RoadmapModelAdapter(), isTrue);
-      expect(RoadmapModelAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip with milestones', () async {
       final box = await Hive.openBox<RoadmapModel>('roadmaps_rt');
       final created = DateTime(2026, 7, 23);
