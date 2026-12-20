@@ -9520,6 +9520,8 @@
       "failed": { "type": "int" }
     }
   },
+  "questionTextRequired": "El texto de la pregunta es obligatorio",
+  "optionCannotBeEmpty": "La opción no puede estar vacía",
   "transcriptionUnavailable": "La transcripción no está disponible. Configure un modelo de reconocimiento de voz o de IA en Ajustes.",
   "transcriptionFileUnreadable": "No se pudo leer el archivo de audio.",
   "transcriptionServiceFailed": "El servicio de transcripción falló. Inténtelo de nuevo más tarde.",
