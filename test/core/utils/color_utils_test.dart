@@ -17,6 +17,39 @@ void main() {
       expect(ColorUtils.availableColors.length, 9);
     });
 
+    group('contrastingTextColor', () {
+      double contrastRatio(Color a, Color b) {
+        final la = a.computeLuminance();
+        final lb = b.computeLuminance();
+        final lighter = la > lb ? la : lb;
+        final darker = la > lb ? lb : la;
+        return (lighter + 0.05) / (darker + 0.05);
+      }
+
+      test('picks higher-contrast ink for mid-tone colours', () {
+        expect(
+          ColorUtils.contrastingTextColor(ColorUtils.stringToColor('#4CAF50')),
+          Colors.black,
+        );
+        expect(
+          ColorUtils.contrastingTextColor(ColorUtils.stringToColor('#FF9800')),
+          Colors.black,
+        );
+      });
+
+      test('every availableColor gets ink with contrast >= 4.5:1', () {
+        for (final hex in ColorUtils.availableColors) {
+          final background = ColorUtils.stringToColor(hex);
+          final ink = ColorUtils.contrastingTextColor(background);
+          expect(
+            contrastRatio(background, ink),
+            greaterThanOrEqualTo(4.5),
+            reason: '$hex with ink $ink',
+          );
+        }
+      });
+    });
+
     group('stringToColor', () {
       test('parses valid hex color', () {
         final color = ColorUtils.stringToColor('#2196F3');
@@ -40,12 +73,17 @@ void main() {
 
       test('parses 3-char hex shorthand', () {
         final color = ColorUtils.stringToColor('#FFF');
-        expect(color.toARGB32(), 0xFF000FFF);
+        expect(color.toARGB32(), 0xFFFFFFFF);
+      });
+
+      test('expands 3-char hex shorthand per nibble', () {
+        final color = ColorUtils.stringToColor('#F08');
+        expect(color.toARGB32(), 0xFFFF0088);
       });
 
       test('parses hex with alpha channel', () {
         final color = ColorUtils.stringToColor('#FF2196F3');
-        expect(color.toARGB32(), equals(0xFE2196F3));
+        expect(color.toARGB32(), equals(0xFF2196F3));
       });
 
       test('parses boundary value black', () {
@@ -58,13 +96,14 @@ void main() {
         expect(color.toARGB32(), 0xFFFFFFFF);
       });
 
-      test('parses very long string as raw hex', () {
-        final color =
-            ColorUtils.stringToColor('#1234567890ABCDEF');
-        expect(
-          color,
-          Color(int.parse('1234567890ABCDEF', radix: 16) + 0xFF000000),
-        );
+      test('returns default color for overlong hex', () {
+        final color = ColorUtils.stringToColor('#1234567890ABCDEF');
+        expect(color, ColorUtils.defaultColor);
+      });
+
+      test('returns default color for unsupported length', () {
+        expect(ColorUtils.stringToColor('#FFFFF'), ColorUtils.defaultColor);
+        expect(ColorUtils.stringToColor('#FFFFFFF'), ColorUtils.defaultColor);
       });
 
       test('returns default for null-like empty after hash', () {

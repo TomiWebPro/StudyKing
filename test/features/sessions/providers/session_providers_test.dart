@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -21,10 +22,10 @@ class _FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async {
     if (throwOnGetTodayStats) return Result.failure('getTodayStats failed');
     final now = DateTime.now();
-    final todayResult = await getByDate(now);
+    final todayResult = await getByDate(studentId, now);
     if (todayResult.isFailure) return Result.failure(todayResult.error);
     final todaySessions = todayResult.data!;
     final totalMs = todaySessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
@@ -41,7 +42,7 @@ class _FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     final allResult = await getAll();
     if (allResult.isFailure) return Result.failure(allResult.error);
     final start = DateTime(date.year, date.month, date.day);
@@ -277,11 +278,12 @@ void main() {
   group('todayStatsProvider', () {
     test('returns today stats from repository', () async {
       final now = DateTime.now();
+      final middayToday = DateTime(now.year, now.month, now.day, 12);
       final session = Session(
         id: 's1',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: now,
+        startTime: middayToday,
         actualDurationMs: 3600000,
         completed: true,
         plannedDurationMinutes: 60,
@@ -328,13 +330,12 @@ void main() {
       // and midday yesterday fall on the intended calendar days at
       // any wall-clock time the suite runs.
       final now = DateTime.now();
-      final todayMidday = DateTime(now.year, now.month, now.day, 12);
-      final yesterdayMidday = DateTime(now.year, now.month, now.day - 1, 12);
+      final middayToday = DateTime(now.year, now.month, now.day, 12);
       final session1 = Session(
         id: 's1',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: todayMidday.subtract(const Duration(minutes: 30)),
+        startTime: middayToday,
         actualDurationMs: 1800000,
         completed: true,
         plannedDurationMinutes: 30,
@@ -343,7 +344,7 @@ void main() {
         id: 's2',
         studentId: 'stu1',
         type: SessionType.practice,
-        startTime: todayMidday.subtract(const Duration(minutes: 10)),
+        startTime: middayToday.add(const Duration(hours: 1)),
         actualDurationMs: 900000,
         completed: true,
         plannedDurationMinutes: 15,
@@ -352,7 +353,7 @@ void main() {
         id: 's3',
         studentId: 'stu1',
         type: SessionType.focus,
-        startTime: yesterdayMidday,
+        startTime: DateTime(now.year, now.month, now.day - 1, 12),
         actualDurationMs: 3600000,
       );
       final fakeRepo = _FakeSessionRepository(seed: [session1, session2, session3]);
@@ -389,12 +390,13 @@ void main() {
 
     test('dependency wiring: fake repo injected through override is used', () async {
       final now = DateTime.now();
+      final middayToday = DateTime(now.year, now.month, now.day, 12);
       final fakeRepo = _FakeSessionRepository(seed: [
         Session(
           id: 'stats-wired',
           studentId: 'stu1',
           type: SessionType.focus,
-          startTime: now,
+          startTime: middayToday,
           actualDurationMs: 60000,
         ),
       ]);

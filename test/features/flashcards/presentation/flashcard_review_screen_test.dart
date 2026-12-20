@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -80,6 +81,48 @@ Widget _buildApp(_FakeFlashcardRepository repo) {
   );
 }
 
+/// Mirrors the dashboard: it watches [flashcardDueCountProvider] and stays in
+/// the tree (kept alive under the pushed route) while a review is in progress.
+class _DueCountHost extends ConsumerWidget {
+  const _DueCountHost();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final due = ref.watch(flashcardDueCountProvider).valueOrNull;
+    return Scaffold(
+      body: Column(
+        children: [
+          Text('due:${due ?? 'loading'}'),
+          ElevatedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const FlashcardReviewScreen(),
+              ),
+            ),
+            child: const Text('Review'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Widget _buildHostApp(_FakeFlashcardRepository repo) {
+  return ProviderScope(
+    overrides: [flashcardRepoProvider.overrideWithValue(repo)],
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      home: const _DueCountHost(),
+    ),
+  );
+}
+
+/// Number of (non-overlapping) occurrences of [needle] in [haystack].
+int _occurrences(String haystack, String needle) =>
+    haystack.split(needle).length - 1;
+
 void main() {
   group('FlashcardReviewScreen', () {
     testWidgets('shows the first due card and reveals the answer on tap', (
@@ -96,7 +139,7 @@ void main() {
       expect(find.text('Capital of France?'), findsOneWidget);
       expect(find.text('Paris'), findsNothing);
 
-      await tester.tap(find.text('Capital of France?'));
+      await tester.tap(find.text('Show answer'));
       await tester.pumpAndSettle();
 
       expect(find.text('Paris'), findsOneWidget);
@@ -268,6 +311,132 @@ void main() {
 
       expect(find.textContaining('you reviewed 1 card'), findsOneWidget);
       expect(find.text('Close'), findsOneWidget);
+    });
+
+    testWidgets(
+      'the card semantics announce front and back exactly once each',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final repo = _FakeFlashcardRepository();
+        await repo.create(
+          _card(id: 'fc1', front: 'Capital of France?', back: 'Paris'),
+        );
+
+        await tester.pumpWidget(_buildApp(repo));
+        await tester.pumpAndSettle();
+
+        // A screen reader reads the whole subtree, not just the node label:
+        // collect every label the card exposes, in traversal order.
+        String cardSpokenText() {
+          final finder = find.byWidgetPredicate(
+            (w) => w is Semantics && w.child is Card,
+          );
+          expect(finder, findsOneWidget);
+          final labels = <String>[];
+          void collect(SemanticsNode node) {
+            labels.add(node.label);
+            node.visitChildren((child) {
+              collect(child);
+              return true;
+            });
+          }
+
+          collect(tester.getSemantics(finder));
+          return labels.join('\n');
+        }
+
+        var spoken = cardSpokenText();
+        expect(
+          _occurrences(spoken, 'Capital of France?'),
+          1,
+          reason: 'the unrevealed front must be read once, got: $spoken',
+        );
+
+        await tester.tap(find.text('Show answer'));
+        await tester.pumpAndSettle();
+
+        spoken = cardSpokenText();
+        expect(
+          _occurrences(spoken, 'Capital of France?'),
+          1,
+          reason: 'the revealed front must be read once, got: $spoken',
+        );
+        expect(
+          _occurrences(spoken, 'Paris'),
+          1,
+          reason: 'the revealed back must be read once, got: $spoken',
+        );
+
+        handle.dispose();
+      },
+    );
+
+    testWidgets('revealing the answer is announced through a live region', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final repo = _FakeFlashcardRepository();
+      await repo.create(
+        _card(id: 'fc1', front: 'Capital of France?', back: 'Paris'),
+      );
+
+      await tester.pumpWidget(_buildApp(repo));
+      await tester.pumpAndSettle();
+
+      final liveRegion = find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.liveRegion == true,
+      );
+      expect(
+        liveRegion,
+        findsNothing,
+        reason: 'nothing new has been shown yet, so nothing must be announced',
+      );
+
+      await tester.tap(find.text('Show answer'));
+      await tester.pumpAndSettle();
+
+      expect(
+        liveRegion,
+        findsOneWidget,
+        reason: 'the revealed answer must be announced to screen readers',
+      );
+      expect(tester.getSemantics(liveRegion).label, contains('Paris'));
+
+      handle.dispose();
+    });
+
+    testWidgets('the watched due count refreshes after a review is saved', (
+      tester,
+    ) async {
+      final repo = _FakeFlashcardRepository();
+      await repo.create(_card(id: 'fc1', front: 'Front', back: 'Back'));
+
+      await tester.pumpWidget(_buildHostApp(repo));
+      await tester.pumpAndSettle();
+      expect(find.text('due:1'), findsOneWidget);
+      final getAllCallsBeforeReview = repo.getAllCalls;
+
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Show answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Good'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      expect(
+        repo.getAllCalls,
+        greaterThan(getAllCallsBeforeReview),
+        reason: 'a saved review must invalidate the cached due count',
+      );
+      expect(
+        find.text('due:0'),
+        findsOneWidget,
+        reason: 'the reviewed card is no longer due',
+      );
     });
   });
 }

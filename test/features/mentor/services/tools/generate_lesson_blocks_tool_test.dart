@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -41,7 +42,7 @@ class FakeLessonAgentService extends LessonAgentService {
         );
 
   @override
-  Future<Lesson?> generateLesson({
+  Future<Result<Lesson>> generateLesson({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -49,16 +50,18 @@ class FakeLessonAgentService extends LessonAgentService {
     String feature = 'lesson_agent',
     String? taskType,
   }) async {
-    if (onGenerateLesson != null) {
-      return onGenerateLesson!(
-        subjectId: subjectId,
-        topicId: topicId,
-        topicTitle: topicTitle,
-        localeName: localeName,
-        feature: feature,
-      );
-    }
-    return null;
+    final lesson = onGenerateLesson != null
+        ? await onGenerateLesson!(
+            subjectId: subjectId,
+            topicId: topicId,
+            topicTitle: topicTitle,
+            localeName: localeName,
+            feature: feature,
+          )
+        : null;
+    return lesson == null
+        ? Result.failure('Failed to generate lesson')
+        : Result.success(lesson);
   }
 }
 
@@ -145,6 +148,7 @@ void main() {
       expect(result, {
         'success': false,
         'message': 'Failed to generate lesson blocks',
+        'error': 'Failed to generate lesson',
       });
     });
 

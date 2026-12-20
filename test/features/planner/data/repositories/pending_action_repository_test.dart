@@ -370,6 +370,13 @@ void main() {
       final result = await repo.hasPending('test');
       expect(result.isFailure, isTrue);
     });
+
+    test('resetStaleExecutingActions returns failure when box throws', () async {
+      final repo = PendingActionRepository();
+      repo.attachBox(_ThrowingPendingActionBox());
+      final result = await repo.resetStaleExecutingActions();
+      expect(result.isFailure, isTrue);
+    });
   });
 
   group('write failure propagation', () {
@@ -400,6 +407,36 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
+    test('clearAll restores records when the bulk delete fails midway',
+        () async {
+      final box = _PartiallyFailingPendingActionBox()
+        ..seed(createTestAction(id: 'a1', studentId: 's1'))
+        ..seed(createTestAction(id: 'a2', studentId: 's1'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+
+      final result = await repo.clearAll('s1');
+
+      expect(result.isFailure, isTrue);
+      expect(
+        box.keysInStorage,
+        containsAll(<String>['a1', 'a2']),
+        reason: 'a mid-way delete failure must not leave a partial clear',
+      );
+    });
+
+    test('clearAll flushes the box before reporting success', () async {
+      final box = _PartiallyFailingPendingActionBox(failDeleteAll: false)
+        ..seed(createTestAction(id: 'a1', studentId: 's1'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+
+      final result = await repo.clearAll('s1');
+
+      expect(result.isSuccess, isTrue);
+      expect(box.flushCount, 1);
+    });
+
     test('markExecuting returns failure when the write fails', () async {
       final box = _WriteFailingPendingActionBox();
       box.seed(createTestAction(id: 'a1', studentId: 's1'));
@@ -413,6 +450,32 @@ void main() {
       final repo = PendingActionRepository();
       final result = await repo.markCompleted('a1');
       expect(result.isFailure, isTrue);
+    });
+
+    test('resetStaleExecutingActions returns failure when a reset write fails',
+        () async {
+      final box = _WriteFailingPendingActionBox();
+      box.seed(createTestAction(id: 'a1', studentId: 's1', status: 'executing'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+      final result = await repo.resetStaleExecutingActions();
+      expect(result.isFailure, isTrue);
+    });
+
+    test('init returns failure when opening the box fails', () async {
+      final repo = _FailingOpenPendingActionRepository();
+      final result = await repo.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated open failure'));
+    });
+
+    test('resetStaleExecutingActions succeeds when nothing is stale', () async {
+      final box = _WriteFailingPendingActionBox();
+      box.seed(createTestAction(id: 'a1', studentId: 's1'));
+      final repo = PendingActionRepository();
+      repo.attachBox(box);
+      final result = await repo.resetStaleExecutingActions();
+      expect(result.isSuccess, isTrue);
     });
   });
 
@@ -428,6 +491,7 @@ void main() {
       final dir = await Directory.systemTemp.createTemp('pa_repo_test_');
       hivePath = dir.path;
       Hive.init(hivePath);
+      PendingActionRepository.clearInProcessClaims();
       repository = PendingActionRepository();
       await repository.init();
     });
@@ -493,7 +557,47 @@ void main() {
       await repository.create(createTestAction(id: 'hp2', studentId: 's1', status: 'completed'));
       expect((await repository.hasPending('s1')).data, isFalse);
     });
+
+    test('init resets a stale executing action to pending (crash recovery)',
+        () async {
+      await repository.create(
+          createTestAction(id: 'stuck-1', studentId: 's1', status: 'executing'));
+      expect((await repository.getPending('s1')).data, isEmpty);
+      // Simulate a restart: opening the box again sweeps stale claims.
+      final restart = await repository.init();
+      expect(restart.isSuccess, isTrue);
+      final pending = await repository.getPending('s1');
+      expect(pending.isSuccess, isTrue);
+      expect(pending.data!.map((a) => a.id), contains('stuck-1'));
+    });
+
+    test('init does not reset a claim held by this process', () async {
+      await repository.create(createTestAction(id: 'live-1', studentId: 's1'));
+      expect((await repository.markExecuting('live-1')).isSuccess, isTrue);
+      // Every planner load, accept and dismiss calls init(); a concurrent
+      // init must not resurrect the in-flight claim as retryable.
+      final concurrent = await repository.init();
+      expect(concurrent.isSuccess, isTrue);
+      expect((await repository.get('live-1')).data?.status, 'executing');
+      expect((await repository.getPending('s1')).data, isEmpty);
+      expect((await repository.markPending('live-1')).isSuccess, isTrue);
+    });
+
+    test('resetStaleExecutingActions leaves completed rows untouched', () async {
+      await repository.create(
+          createTestAction(id: 'done-1', studentId: 's1', status: 'completed'));
+      final result = await repository.resetStaleExecutingActions();
+      expect(result.isSuccess, isTrue);
+      expect((await repository.get('done-1')).data?.status, 'completed');
+      expect((await repository.getPending('s1')).data, isEmpty);
+    });
   });
+}
+
+class _FailingOpenPendingActionRepository extends PendingActionRepository {
+  @override
+  Future<void> openBox(String boxName) async =>
+      throw Exception('simulated open failure');
 }
 
 class _ThrowingPendingActionBox implements Box<PendingActionModel> {
@@ -510,6 +614,9 @@ class _WriteFailingPendingActionBox implements Box<PendingActionModel> {
   final Map<String, PendingActionModel> _storage = {};
 
   void seed(PendingActionModel action) => _storage[action.id] = action;
+
+  @override
+  bool get isOpen => true;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
@@ -532,6 +639,57 @@ class _WriteFailingPendingActionBox implements Box<PendingActionModel> {
 
   @override
   Iterable<PendingActionModel> get values => _storage.values;
+}
+
+/// In-memory box whose [deleteAll] removes one record and then fails, to
+/// verify that `clearAll` rolls back a partial clear instead of leaving the
+/// box half-empty. With [failDeleteAll] false it behaves like a healthy box
+/// and counts flushes.
+class _PartiallyFailingPendingActionBox implements Box<PendingActionModel> {
+  _PartiallyFailingPendingActionBox({this.failDeleteAll = true});
+
+  final bool failDeleteAll;
+  final Map<String, PendingActionModel> _storage = {};
+  int flushCount = 0;
+
+  Iterable<String> get keysInStorage => _storage.keys;
+
+  @override
+  bool get isOpen => true;
+
+  void seed(PendingActionModel action) => _storage[action.id] = action;
+
+  @override
+  Iterable<PendingActionModel> get values => _storage.values;
+
+  @override
+  PendingActionModel? get(dynamic key, {PendingActionModel? defaultValue}) =>
+      _storage[key.toString()] ?? defaultValue;
+
+  @override
+  Future<void> put(dynamic key, PendingActionModel value) async {
+    _storage[key.toString()] = value;
+  }
+
+  @override
+  Future<void> deleteAll(Iterable<dynamic> keys) async {
+    for (final key in keys) {
+      _storage.remove(key.toString());
+      if (failDeleteAll) {
+        throw Exception('Simulated mid-way delete failure');
+      }
+    }
+  }
+
+  @override
+  bool containsKey(dynamic key) => _storage.containsKey(key.toString());
+
+  @override
+  Future<void> flush() async => flushCount++;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw Exception('Unexpected box call: ${invocation.memberName}');
 }
 
 class _TestPendingActionAdapter extends TypeAdapter<PendingActionModel> {

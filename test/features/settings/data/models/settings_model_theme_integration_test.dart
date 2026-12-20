@@ -11,16 +11,24 @@ void main() {
         MaterialApp(
           home: AnimatedBuilder(
             animation: model,
-            builder: (context, _) => Text(model.hasApiKey ? 'configured' : 'missing'),
+            builder: (context, _) => Text(model.usageHistory.isEmpty ? 'no usage' : 'has usage'),
           ),
         ),
       );
 
-      expect(find.text('missing'), findsOneWidget);
-      model.addApiKey('openrouter', 'live-key');
+      expect(find.text('no usage'), findsOneWidget);
+      model.addUsageRecord(UsageRecord(
+        id: 'widget-record',
+        timestamp: DateTime.now(),
+        provider: 'openrouter',
+        modelId: 'm',
+        inputTokens: 10,
+        outputTokens: 5,
+        totalCost: 0.001,
+      ));
       await tester.pump();
 
-      expect(find.text('configured'), findsOneWidget);
+      expect(find.text('has usage'), findsOneWidget);
     });
   });
 }
