@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:intl/intl.dart';
@@ -16,6 +17,9 @@ class LessonBookingSheet extends StatefulWidget {
   final Future<void> Function(DateTime scheduledTime, int durationMinutes)
       onSchedule;
   final PlannerService? plannerService;
+  /// Test hook: injects the availability repository. Production builds use
+  /// the Hive-backed [StudentAvailabilityRepository] when this is null.
+  final StudentAvailabilityRepository? availabilityRepository;
   final DateTime? initialDate;
   final int? initialDuration;
   final String? excludeSessionId;
@@ -28,6 +32,7 @@ class LessonBookingSheet extends StatefulWidget {
     required this.subjectId,
     required this.onSchedule,
     this.plannerService,
+    this.availabilityRepository,
     this.initialDate,
     this.initialDuration,
     this.excludeSessionId,
@@ -43,10 +48,14 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   // Mutable: availability defaults (new bookings) and the time picker
   // both update it after initState, so it cannot be `late final`.
   late TimeOfDay _selectedTime;
-  late final DateTime _selectedDate;
+  // Not final: the date picker callback reassigns it after initState
+  // (like _selectedTime above), and a second assignment to a
+  // `late final` field throws LateInitializationError.
+  late DateTime _selectedDate;
   int _durationMinutes = 30;
   bool _isScheduling = false;
   bool _hasConflict = false;
+  bool _conflictCheckFailed = false;
   bool _isCheckingConflict = false;
 
   @override
@@ -76,11 +85,33 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
 
   Future<void> _loadAvailability() async {
     try {
-      final repo = StudentAvailabilityRepository();
-      await repo.init();
+      final repo =
+          widget.availabilityRepository ?? StudentAvailabilityRepository();
+      final initResult = await repo.init();
+      if (initResult.isFailure) {
+        // The sheet keeps its initial time/duration; never pretend the
+        // saved availability was read.
+        _logger.w(
+          'Failed to initialize availability repository',
+          initResult.error,
+        );
+        return;
+      }
       final availabilityResult = await repo.getByStudent(
         widget.plannerService?.studentId ?? '',
       );
+      if (availabilityResult.isFailure) {
+        _logger.w('Failed to load availability', availabilityResult.error);
+        if (mounted) {
+          final l10n = AppLocalizations.of(context)!;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.errorOccurred)),
+          );
+        }
+        // Skip applying defaults: they would silently book on invented
+        // availability (#2552).
+        return;
+      }
       final availability = availabilityResult.data;
       if (availability != null && mounted) {
         setState(() {
@@ -114,6 +145,20 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
+
+    // One clock anchor for the picker bounds: _selectedDate comes from the
+    // injected clock (or initialDate), so firstDate/lastDate must come from
+    // that same clock instead of wall time, or showDatePicker asserts when
+    // the two disagree (pinned clock, past reschedule, sheet open across
+    // midnight) (#1587).
+    final now = (widget.clock ?? SystemClock()).now();
+    final firstDate = DateTime(now.year, now.month, now.day);
+    final lastDate = firstDate.add(Timeouts.bookingHorizon);
+    // Clamp only the picker's starting date into the valid range; the
+    // scheduled time itself is not silently changed.
+    final pickerInitialDate = _selectedDate.isBefore(firstDate)
+        ? firstDate
+        : (_selectedDate.isAfter(lastDate) ? lastDate : _selectedDate);
 
     return Padding(
       padding: EdgeInsets.only(
@@ -155,10 +200,13 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               onPressed: () async {
                 final picked = await showDatePicker(
                   context: context,
-                  initialDate: _selectedDate,
-                  firstDate: DateTime.now(),
-                  lastDate: DateTime.now().add(Timeouts.bookingHorizon),
+                  initialDate: pickerInitialDate,
+                  firstDate: firstDate,
+                  lastDate: lastDate,
                 );
+                // The sheet route can be removed while the picker is open;
+                // resuming after that must not setState on a disposed State.
+                if (!mounted) return;
                 if (picked != null) {
                   setState(() => _selectedDate = picked);
                   _checkConflicts(_buildScheduledTime());
@@ -177,6 +225,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                   context: context,
                   initialTime: _selectedTime,
                 );
+                if (!mounted) return;
                 if (picked != null) {
                   setState(() => _selectedTime = picked);
                   _checkConflicts(_buildScheduledTime());
@@ -223,7 +272,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               ],
             ),
           ),
-          if (_hasConflict)
+          if (_hasConflict || _conflictCheckFailed)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Container(
@@ -239,7 +288,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        l10n.timeConflict,
+                        _conflictCheckFailed
+                            ? l10n.errorOccurred
+                            : l10n.timeConflict,
                         style: theme.textTheme.labelMedium?.copyWith(
                             color: theme.colorScheme.onErrorContainer),
                       ),
@@ -278,6 +329,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   }
 
   Future<void> _checkConflicts(DateTime time) async {
+    if (!mounted) return;
     final service = widget.plannerService;
     if (service == null) return;
     setState(() => _isCheckingConflict = true);
@@ -287,12 +339,31 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         durationMinutes: _durationMinutes,
         excludeSessionId: widget.excludeSessionId,
       );
+      // Fail closed (#2033/#2048): a failed conflict read is not "no
+      // conflict" — block booking until a check succeeds.
+      if (conflictResult.isFailure) {
+        _logger.w(
+          'Failed to check scheduling conflict; blocking booking',
+          conflictResult.error,
+        );
+        if (mounted) {
+          setState(() {
+            _conflictCheckFailed = true;
+            _hasConflict = false;
+          });
+        }
+        return;
+      }
       if (mounted) {
-        setState(() => _hasConflict = conflictResult.data ?? false);
+        setState(() {
+          _conflictCheckFailed = false;
+          _hasConflict = conflictResult.data ?? false;
+        });
       }
     } catch (e) {
       _logger.w('Failed to check scheduling conflict', e);
       if (mounted) {
+        setState(() => _conflictCheckFailed = true);
         final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.errorOccurred)),
@@ -315,6 +386,16 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         _selectedTime.hour,
         _selectedTime.minute,
       );
+      if (_conflictCheckFailed || _isCheckingConflict) {
+        if (mounted) {
+          final l10n = AppLocalizations.of(context)!;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.errorOccurred)),
+          );
+        }
+        setState(() => _isScheduling = false);
+        return;
+      }
       if (_hasConflict) {
         if (mounted) {
           final l10n = AppLocalizations.of(context)!;

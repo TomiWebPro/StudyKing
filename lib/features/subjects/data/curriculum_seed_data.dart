@@ -1,6 +1,5 @@
 
 import 'package:studyking/core/utils/answer_comparator.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 
 class CurriculumSeedEntry {
   final String curriculumName;
@@ -620,33 +619,21 @@ const curriculumSeedData = <CurriculumSeedEntry>[
   ),
 ];
 
-CurriculumSeedEntry? findSeedEntry(String curriculumName) {
-  for (final entry in curriculumSeedData) {
-    if (AnswerComparator.areEquivalent(entry.curriculumName, curriculumName)) {
-      return entry;
-    }
-  }
-  return null;
-}
-
-/// Fuzzy lookup: returns the first seed entry whose [curriculumName]
-/// *contains* any token of [keyword] (case-insensitive, trimmed).
+/// Exact lookup: returns the seed entry whose [curriculumName] equals
+/// [curriculumName] after normalization, or `null` when none matches.
 ///
-/// This lets an empty-start student type "Chemistry" or "biology" and
-/// receive a real curriculum (e.g. "IB Chemistry", "A-Level Biology")
-/// instead of placeholder topics.  Returns `null` when no seed
-/// curriculum is a match.
-CurriculumSeedEntry? findSeedEntryByKeyword(String keyword) {
-  final normalized = keyword.normalized;
-  if (normalized.isEmpty) return null;
-  final tokens = normalized.split(RegExp(r'\s+'));
-  for (final entry in curriculumSeedData) {
-    final entryNormalized = entry.curriculumName.normalized;
-    for (final token in tokens) {
-      if (token.length >= 3 && entryNormalized.contains(token)) {
-        return entry;
-      }
-    }
-  }
-  return null;
+/// Deliberately exact (#1694, architect marker
+/// `keyword-intent-curriculum-match`): free text must never be
+/// keyword-scored into a curriculum guess (AGENTS.md: no regex/keyword
+/// matching for user intent). "Math AA" does not select a curriculum
+/// here; on no match (or an ambiguous one) the caller falls back to
+/// placeholder topics and the student picks a curriculum explicitly.
+CurriculumSeedEntry? findSeedEntry(String curriculumName) {
+  final matches = curriculumSeedData
+      .where(
+        (entry) =>
+            AnswerComparator.areEquivalent(entry.curriculumName, curriculumName),
+      )
+      .toList();
+  return matches.length == 1 ? matches.single : null;
 }

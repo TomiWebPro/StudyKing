@@ -43,6 +43,21 @@ void main() {
       expect(section.type, LessonSectionType.explanation);
     });
 
+    test('fromJson accepts an integral double duration (#2618)', () {
+      final section = LessonSection.fromJson({'duration': 10.0});
+      expect(section.durationMinutes, 10);
+    });
+
+    test('fromJson accepts padded and stringified numeric durations', () {
+      expect(LessonSection.fromJson({'duration': ' 45 '}).durationMinutes, 45);
+      expect(LessonSection.fromJson({'duration': '30.0'}).durationMinutes, 30);
+    });
+
+    test('fromJson falls back to 10 for non-numeric durations', () {
+      expect(LessonSection.fromJson({'duration': 'abc'}).durationMinutes, 10);
+      expect(LessonSection.fromJson({'duration': double.nan}).durationMinutes, 10);
+    });
+
     test('supports all LessonSectionType values', () {
       for (final type in LessonSectionType.values) {
         final section = LessonSection(
@@ -196,8 +211,42 @@ void main() {
         checkpointCovered: 'Topic covered',
         checkpointCompleted: 'Practice completed',
       );
-      expect(plan.totalDurationMinutes, 20);
+      // #1027: 1 minute per section floor; no fixed 5+10 frame overflow.
+      expect(plan.totalDurationMinutes, 3);
       expect(plan.sections.length, 3);
+      expect(plan.sections.every((s) => s.durationMinutes >= 1), isTrue);
+    });
+
+    test('defaultPlan sums to 15 for a 15-minute session (#1027)', () {
+      final plan = LessonPlan.defaultPlan(
+        15,
+        goal: 'Understand the topic',
+        introTitle: 'Introduction',
+        mainTitle: 'Main Content',
+        practiceTitle: 'Practice',
+        checkpointStarted: 'Lesson started',
+        checkpointCovered: 'Topic covered',
+        checkpointCompleted: 'Practice completed',
+      );
+      expect(plan.totalDurationMinutes, 15);
+      expect(plan.sections.fold<int>(0, (sum, s) => sum + s.durationMinutes), 15);
+    });
+
+    test('defaultPlan sums to the requested duration for longer sessions', () {
+      LessonPlan planFor(int minutes) => LessonPlan.defaultPlan(
+        minutes,
+        goal: 'Understand the topic',
+        introTitle: 'Introduction',
+        mainTitle: 'Main Content',
+        practiceTitle: 'Practice',
+        checkpointStarted: 'Lesson started',
+        checkpointCovered: 'Topic covered',
+        checkpointCompleted: 'Practice completed',
+      );
+      for (final minutes in [20, 30, 45, 60, 90, 120]) {
+        expect(planFor(minutes).totalDurationMinutes, minutes,
+            reason: '$minutes-minute plan must sum to $minutes');
+      }
     });
 
     test('defaultPlan clamps to minimum when duration is very small', () {
@@ -211,7 +260,8 @@ void main() {
         checkpointCovered: 'Topic covered',
         checkpointCompleted: 'Practice completed',
       );
-      expect(plan.sections[1].durationMinutes, 5);
+      expect(plan.sections[1].durationMinutes, 1);
+      expect(plan.totalDurationMinutes, 3);
     });
 
     test('defaultPlan clamps to maximum when duration is very large', () {
@@ -239,7 +289,8 @@ void main() {
         checkpointCovered: 'Topic covered',
         checkpointCompleted: 'Practice completed',
       );
-      expect(plan.sections[1].durationMinutes, 5);
+      expect(plan.sections[1].durationMinutes, 1);
+      expect(plan.sections.every((s) => s.durationMinutes >= 1), isTrue);
     });
 
     test('defaultPlan accepts all custom parameters', () {

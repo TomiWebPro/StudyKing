@@ -42,12 +42,13 @@ class SourceAdapter extends TypeAdapter<Source> {
       generatedConceptMapId: fields[22] as String? ?? '',
       figuresJson: fields[23] as String? ?? '',
       topicConfidence: fields[24] as String? ?? '',
+      topicClassifier: fields[25] as String? ?? '',
     );
   }
 
   @override
   void write(BinaryWriter writer, Source obj) {
-    writer.writeByte(25);
+    writer.writeByte(26);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -98,5 +99,7 @@ class SourceAdapter extends TypeAdapter<Source> {
     writer.write(obj.figuresJson);
     writer.writeByte(24);
     writer.write(obj.topicConfidence);
+    writer.writeByte(25);
+    writer.write(obj.topicClassifier);
   }
 }

@@ -8,14 +8,15 @@ import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
-import 'package:hive/hive.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/seed_topic_creator.dart';
-import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_form_widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+enum _TopicsCreatedChoice { ok, review }
 
 class SubjectSelectionScreen extends ConsumerStatefulWidget {
   final Subject? editingSubject;
@@ -113,32 +114,69 @@ class _SubjectSelectionScreenState
         return;
       }
 
+      // #2352: drop the cached subject list and its session counts. The
+      // list screen re-reads Hive itself, but the counts map would keep
+      // the pre-create entries and render the new subject card as an
+      // error ("Something went wrong") instead of its real count.
+      if (mounted) {
+        ref.invalidate(subjectListProvider);
+        ref.invalidate(subjectSessionCountsProvider);
+      }
+
       final seedEntry = !widget.isEditing
           ? findSeedEntry(_nameController.text.trim())
           : null;
+      if (seedEntry == null && !widget.isEditing && mounted) {
+        // Do not leave the student guessing why the new subject is empty:
+        // suggestions are broader than the seeded curricula (#2601).
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.noCurriculumTopicsFor(subject.name))),
+        );
+      }
       if (seedEntry != null && mounted) {
         try {
-          if (!Hive.isBoxOpen(HiveBoxNames.topics)) {
-            _logger.w('Skipping seed topic creation: topics box not open', null);
-            throw Exception('Hive topics box not open');
-          }
-          final topicRepo = TopicRepository();
-          await topicRepo.init();
-          final createdTopicsResult =
-              await createSeedTopics(topicRepo, subject.id, seedEntry);
-          if (createdTopicsResult.isFailure) {
-            _showSaveError('Failed to auto-create seed topics', createdTopicsResult.error);
-            return;
-          }
-          final createdTopicIds = createdTopicsResult.data ?? [];
-          final updatedSubject = subject.copyWith(topicIds: createdTopicIds);
-          final putResult = await repo.put(updatedSubject.id, updatedSubject);
-          if (putResult.isFailure) {
-            _showSaveError('Failed to attach seed topics to subject', putResult.error);
-            return;
-          }
-          if (mounted) {
-            await _showTopicsCreatedDialog(context, l10n, seedEntry.topics, subject.id, subjectName: subject.name);
+          final topicRepo = ref.read(topicRepositoryProvider);
+          final topicInit = await topicRepo.init();
+          if (topicInit.isFailure) {
+            // Skip seeding (but keep the saved subject) when the topics
+            // repository cannot be opened.
+            _logger.w(
+              'Skipping seed topic creation: topics repository unavailable',
+              topicInit.error,
+            );
+          } else {
+            final createdTopicsResult =
+                await createSeedTopics(topicRepo, subject.id, seedEntry);
+            if (createdTopicsResult.isFailure) {
+              _showSaveError('Failed to auto-create seed topics', createdTopicsResult.error);
+              return;
+            }
+            final createdTopicIds = createdTopicsResult.data ?? [];
+            final updatedSubject = subject.copyWith(topicIds: createdTopicIds);
+            final putResult = await repo.put(updatedSubject.id, updatedSubject);
+            if (putResult.isFailure) {
+              _showSaveError('Failed to attach seed topics to subject', putResult.error);
+              return;
+            }
+            if (mounted) {
+              final choice = await _showTopicsCreatedDialog(
+                  context, l10n, seedEntry.topics);
+              if (choice == _TopicsCreatedChoice.review) {
+                if (!mounted) return;
+                // Pop this (selection) route first, then push detail on
+                // the captured Navigator, and return: continuing into
+                // the upload/API-key flow below would unconditionally
+                // pop whatever is on top — i.e. the detail screen the
+                // user just opened.
+                final navigator = Navigator.of(context);
+                navigator.pop(true);
+                navigator.pushNamed(
+                  AppRoutes.subjectDetail,
+                  arguments: Subject(id: subject.id, name: subject.name),
+                );
+                return;
+              }
+            }
           }
         } catch (e) {
           _logger.w('Failed to auto-create seed topics', e);
@@ -182,9 +220,10 @@ class _SubjectSelectionScreenState
         );
 
         if (mounted) {
-          Navigator.pop(context, true);
+          final navigator = Navigator.of(context);
+          navigator.pop(true);
           if (goToConfig == true) {
-            Navigator.pushNamed(context, AppRoutes.apiConfig);
+            navigator.pushNamed(AppRoutes.apiConfig);
           }
         }
         return;
@@ -210,10 +249,10 @@ class _SubjectSelectionScreenState
       );
 
       if (mounted) {
-        Navigator.pop(context, true);
+        final navigator = Navigator.of(context);
+        navigator.pop(true);
         if (shouldUpload == true) {
-          Navigator.pushNamed(
-            context,
+          navigator.pushNamed(
             AppRoutes.upload,
             arguments: subject.id,
           );
@@ -233,8 +272,8 @@ class _SubjectSelectionScreenState
     }
   }
 
-  Future<void> _showTopicsCreatedDialog(BuildContext context, AppLocalizations l10n, List<SeedTopic> topics, String subjectId, {String? subjectName}) async {
-    await showDialog(
+  Future<_TopicsCreatedChoice> _showTopicsCreatedDialog(BuildContext context, AppLocalizations l10n, List<SeedTopic> topics) async {
+    final choice = await showDialog<_TopicsCreatedChoice>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Row(
@@ -290,23 +329,17 @@ class _SubjectSelectionScreenState
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, _TopicsCreatedChoice.ok),
             child: Text(l10n.ok),
           ),
           FilledButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              Navigator.pushNamed(
-                context,
-                AppRoutes.subjectDetail,
-                arguments: Subject(id: subjectId, name: subjectName ?? ''),
-              );
-            },
+            onPressed: () => Navigator.pop(ctx, _TopicsCreatedChoice.review),
             child: Text(l10n.reviewAndEdit),
           ),
         ],
       ),
     );
+    return choice ?? _TopicsCreatedChoice.ok;
   }
 
   @override
