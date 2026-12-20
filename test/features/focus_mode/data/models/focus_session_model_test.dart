@@ -154,7 +154,7 @@ void main() {
         expect(restored.masteryChanges, {'t1': 1.0, 't2': 0.5});
       });
 
-      test('defaults missing accuracyPercent in topicBreakdown to 0.0 instead of dropping the session (#1061)', () {
+      test('derives missing accuracyPercent in topicBreakdown from counters instead of fabricating 0 (#1061)', () {
         final json = jsonDecode(
           '{"id":"$id","studentId":"$studentId",'
           '"startTime":"${now.toIso8601String()}",'
@@ -162,9 +162,46 @@ void main() {
         ) as Map<String, dynamic>;
         final restored = FocusSession.fromJson(json);
         expect(restored.id, id);
-        expect(restored.topicBreakdown['t1']!.accuracyPercent, 0.0);
+        // 3/4 = 75%, never a fabricated 0% on a session with answers.
+        expect(restored.topicBreakdown['t1']!.accuracyPercent, 75.0);
         expect(restored.topicBreakdown['t1']!.correct, 3);
         expect(restored.topicBreakdown['t1']!.total, 4);
+      });
+
+      test('keeps legacy topicBreakdown without counters and documents the 0.0 default (#1061)', () {
+        final json = jsonDecode(
+          '{"id":"$id","studentId":"$studentId",'
+          '"startTime":"${now.toIso8601String()}",'
+          '"topicBreakdown":{"t1":{"topicId":"t1"}}}',
+        ) as Map<String, dynamic>;
+        final restored = FocusSession.fromJson(json);
+        expect(restored.id, id);
+        expect(restored.topicBreakdown['t1']!.topicId, 't1');
+        expect(restored.topicBreakdown['t1']!.accuracyPercent, 0.0);
+      });
+
+      test('throws FormatException for a present-but-malformed accuracyPercent (#1061)', () {
+        final json = jsonDecode(
+          '{"id":"$id","studentId":"$studentId",'
+          '"startTime":"${now.toIso8601String()}",'
+          '"topicBreakdown":{"t1":{"topicId":"t1","correct":3,"total":4,"accuracyPercent":"high"}}}',
+        ) as Map<String, dynamic>;
+        expect(
+          () => FocusSession.fromJson(json),
+          throwsA(isA<FormatException>()),
+        );
+      });
+
+      test('throws FormatException for a present-but-malformed counter (#1061)', () {
+        final json = jsonDecode(
+          '{"id":"$id","studentId":"$studentId",'
+          '"startTime":"${now.toIso8601String()}",'
+          '"topicBreakdown":{"t1":{"topicId":"t1","correct":"three","total":4}}}',
+        ) as Map<String, dynamic>;
+        expect(
+          () => FocusSession.fromJson(json),
+          throwsA(isA<FormatException>()),
+        );
       });
 
       test('decodes int-valued accuracyPercent in topicBreakdown (#1061)', () {
@@ -196,6 +233,18 @@ void main() {
         final restored = FocusSession.fromJson(json);
         expect(restored.subjectIds, ['a', 'b']);
         expect(restored.masteryChanges, {'a': 0.1, 'b': -0.05});
+      });
+
+      test('coerces integer masteryChanges values to double', () {
+        final json = {
+          'id': id,
+          'studentId': studentId,
+          'startTime': now.toIso8601String(),
+          'masteryChanges': {'math': 1, 'physics': 2.5},
+        };
+        final restored = FocusSession.fromJson(json);
+        expect(restored.masteryChanges, {'math': 1.0, 'physics': 2.5});
+        expect(restored.masteryChanges['math'], isA<double>());
       });
 
       test('handles round-trip serialization and deserialization', () {

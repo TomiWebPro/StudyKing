@@ -60,7 +60,7 @@ class FocusSession {
     masteryChanges: (json['masteryChanges'] as Map?)?.map(
           (k, v) => MapEntry(k.toString(), (v as num).toDouble()),
         ) ??
-        {},
+        const {},
     sessionType: FocusSessionType.values.firstWhere(
       (t) => t.name == json['sessionType'],
       orElse: () => FocusSessionType.spacedRepetition,
@@ -128,13 +128,47 @@ class TopicPerformance {
     'masteryDelta': masteryDelta,
   };
 
-  factory TopicPerformance.fromJson(Map<String, dynamic> json) => TopicPerformance(
-    topicId: json['topicId'] as String? ?? '',
-    correct: (json['correct'] as num?)?.toInt() ?? 0,
-    total: (json['total'] as num?)?.toInt() ?? 0,
-    // Legacy/partial records may omit accuracyPercent; default to 0.0
-    // instead of throwing and losing the whole session.
-    accuracyPercent: (json['accuracyPercent'] as num?)?.toDouble() ?? 0.0,
-    masteryDelta: (json['masteryDelta'] as num?)?.toDouble() ?? 0.0,
-  );
+  /// Reads a persisted counter.
+  ///
+  /// Returns null when [key] is absent: that is a legacy frame written
+  /// before the field existed. A present-but-non-numeric value is corrupt
+  /// data, not a legacy frame: throw so the repository's per-record `.w`
+  /// skip surfaces it instead of persisting a fabricated zero.
+  static int? _readCount(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    if (value == null) return null;
+    if (value is num) return value.toInt();
+    throw FormatException('TopicPerformance.$key is not a number: $value');
+  }
+
+  factory TopicPerformance.fromJson(Map<String, dynamic> json) {
+    final correct = _readCount(json, 'correct');
+    final total = _readCount(json, 'total');
+    final rawAccuracy = json['accuracyPercent'];
+    final double accuracyPercent;
+    if (rawAccuracy != null) {
+      if (rawAccuracy is! num) {
+        throw FormatException(
+          'TopicPerformance.accuracyPercent is not a number: $rawAccuracy',
+        );
+      }
+      accuracyPercent = rawAccuracy.toDouble();
+    } else if (correct != null && total != null) {
+      // Legacy-missing but derivable: derive from the recorded counters
+      // instead of fabricating 0% for a session that actually has answers.
+      accuracyPercent = total > 0 ? correct / total * 100 : 0.0;
+    } else {
+      // Genuinely absent counters with no derivable source: keep the
+      // legacy frame (identity preserved) with this documented legacy
+      // default rather than dropping the whole session.
+      accuracyPercent = 0.0;
+    }
+    return TopicPerformance(
+      topicId: json['topicId'] as String? ?? '',
+      correct: correct ?? 0,
+      total: total ?? 0,
+      accuracyPercent: accuracyPercent,
+      masteryDelta: (json['masteryDelta'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
 }
