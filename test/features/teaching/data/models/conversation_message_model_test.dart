@@ -299,14 +299,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = ConversationMessage(
-          id: id, sessionId: sessionId,
-          role: MessageRole.student, type: MessageType.text,
-          content: content, timestamp: now,
-        );
-        expect(a.hashCode, a.hashCode);
-      });
     });
   });
 

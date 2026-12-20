@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -28,48 +29,67 @@ class SessionMigrationService {
 
   static const flag = 'focus_migrated_v1';
 
-  static Future<Result<SessionMigrationReport>> migrateIfNeeded() =>
-      Result.capture(() async {
-        final versions = await HiveInitializer.box<int>(HiveBoxNames.dbVersion);
-        if (versions.get(flag) == 1) {
-          return const SessionMigrationReport();
-        }
-        HiveInitializer.registerAdapters();
-        final target = await HiveInitializer.box<Session>(
-          HiveBoxNames.sessionsTyped,
-        );
-        var moved = 0;
-        var skippedInvalid = 0;
-        final collisions = <String>[];
-        for (final source
-            in [HiveBoxNames.sessions, HiveBoxNames.focusSessions]) {
-          final box = await HiveInitializer.box<String>(source);
-          final partial = await _move(
-            box,
-            target,
-            focus: source == HiveBoxNames.focusSessions,
-          );
-          moved += partial.moved;
-          skippedInvalid += partial.skippedInvalid;
-          collisions.addAll(partial.collisions);
-        }
-        await versions.put(flag, 1);
-        if (collisions.isNotEmpty) {
-          _logger.w(
-            'Session migration collisions: ${collisions.length} '
-            'key(s) already present [${collisions.join(', ')}]; '
-            'existing records preserved, sources retained for review',
-          );
-        }
-        if (skippedInvalid > 0) {
-          _logger.w('Kept $skippedInvalid invalid session row(s)');
-        }
-        return SessionMigrationReport(
-          moved: moved,
-          skippedInvalid: skippedInvalid,
-          collisions: List.unmodifiable(collisions),
-        );
-      }, context: 'migrate sessions');
+  static Future<Result<SessionMigrationReport>> migrateIfNeeded({
+    @visibleForTesting Box<int>? versionsBox,
+  }) => Result.capture(() async {
+    final versions =
+        versionsBox ?? await HiveInitializer.box<int>(HiveBoxNames.dbVersion);
+    if (versions.get(flag) == 1) return const SessionMigrationReport();
+    HiveInitializer.registerAdapters();
+    final target = await HiveInitializer.box<Session>(
+      HiveBoxNames.sessionsTyped,
+    );
+    var moved = 0;
+    var skippedInvalid = 0;
+    final collisions = <String>[];
+    for (final source in [HiveBoxNames.sessions, HiveBoxNames.focusSessions]) {
+      final box = await HiveInitializer.box<String>(source);
+      final partial = await _move(
+        box,
+        target,
+        focus: source == HiveBoxNames.focusSessions,
+      );
+      moved += partial.moved;
+      skippedInvalid += partial.skippedInvalid;
+      collisions.addAll(partial.collisions);
+    }
+    await versions.put(flag, 1);
+    // put() only hands the frame to the OS: flush so a crash cannot bring
+    // back the drained legacy rows while the flag is already on disk (#1384).
+    await versions.flush();
+    if (collisions.isNotEmpty) {
+      _logger.w(
+        'Session migration collisions: ${collisions.length} '
+        'key(s) already present [${collisions.join(', ')}]; '
+        'existing records preserved, sources retained for review',
+      );
+    }
+    if (skippedInvalid > 0) {
+      _logger.w('Kept $skippedInvalid invalid session row(s)');
+    }
+    return SessionMigrationReport(
+      moved: moved,
+      skippedInvalid: skippedInvalid,
+      collisions: List.unmodifiable(collisions),
+    );
+  }, context: 'migrate sessions');
+
+  /// Moves one legacy [source] box's rows into [target].
+  ///
+  /// Exposed for tests that need to observe the flush-before-delete ordering
+  /// with box spies (#1384); production goes through [migrateIfNeeded].
+  @visibleForTesting
+  static Future<Result<void>> moveLegacyRows(
+    Box<String> source,
+    Box<Session> target, {
+    bool focus = true,
+  }) async {
+    final result = await Result.capture(
+      () => _move(source, target, focus: focus),
+      context: 'move legacy sessions',
+    );
+    return result.map<void>((_) {});
+  }
 
   static Future<SessionMigrationReport> _move(
     Box<String> source,
@@ -79,32 +99,56 @@ class SessionMigrationService {
     var moved = 0;
     var skippedInvalid = 0;
     final collisions = <String>[];
-    for (final entry in source.toMap().entries) {
+    // Source rows are deleted only after the target box is flushed: Hive's
+    // put() just hands the frame to the OS, so deleting first could lose a
+    // session permanently if the process dies before writeback (#1384).
+    final migratedKeys = <dynamic>[];
+    // Iterate keys instead of source.toMap(): Hive's toMap() casts every
+    // value to E up front, so one mistyped legacy frame would abort the whole
+    // migration before the per-entry guard below could skip it.
+    for (final key in source.keys) {
       late final Session session;
       late final bool keepDetails;
       try {
-        final row = jsonDecode(entry.value) as Map<String, dynamic>;
+        final raw = source.get(key);
+        if (raw is! String) {
+          _logger.w(
+            'Skipping legacy session $key with unexpected value type '
+            '${raw.runtimeType}',
+          );
+          skippedInvalid++;
+          continue;
+        }
+        final row = jsonDecode(raw) as Map<String, dynamic>;
         final id = row['id'];
         final start = row['startTime'];
         if (id is! String ||
             id.trim().isEmpty ||
             start is! String ||
             DateTime.tryParse(start) == null) {
-          _logger.w('Skipping invalid legacy session row ${entry.key}: missing id/startTime');
+          _logger.w(
+            'Skipping invalid legacy session row $key: missing id/startTime',
+          );
           skippedInvalid++;
           continue;
         }
         // The live focus store also has per-topic statistics that the
-        // unified Session cannot represent. Retain those original records.
-        keepDetails =
-            focus &&
-            (row.containsKey('topicBreakdown') ||
-                row.containsKey('masteryChanges'));
+        // unified Session cannot represent. Retain those original records
+        // only when they actually carry per-topic data: FocusSession.toJson
+        // always emits both keys, even for empty maps.
+        bool hasNonEmptyMap(String key) {
+          final value = row[key];
+          return value is Map && value.isNotEmpty;
+        }
+
+        final hasTopicBreakdown = hasNonEmptyMap('topicBreakdown');
+        final hasMasteryChanges = hasNonEmptyMap('masteryChanges');
+        keepDetails = focus && (hasTopicBreakdown || hasMasteryChanges);
         session = focus
             ? _focus(row, id, DateTime.parse(start))
             : Session.fromJson(row);
       } catch (e) {
-        _logger.w('Skipping invalid legacy session ${entry.key}', e);
+        _logger.w('Skipping invalid legacy session $key', e);
         skippedInvalid++;
         continue;
       }
@@ -112,26 +156,18 @@ class SessionMigrationService {
       if (target.containsKey(session.id)) {
         _logger.w(
           'Session migration collision: ${session.id} already present; '
-          'preserving target and retaining source ${entry.key}',
+          'preserving target and retaining source $key',
         );
         collisions.add(session.id);
         continue;
       }
-      try {
-        await target.put(session.id, session);
-      } catch (e) {
-        _logger.w('Failed to migrate session ${session.id}', e);
-        skippedInvalid++;
-        continue;
-      }
-      if (!keepDetails) {
-        try {
-          await source.delete(entry.key);
-        } catch (e) {
-          _logger.w('Failed to clean migrated source ${entry.key}', e);
-        }
-      }
+      await target.put(session.id, session);
       moved++;
+      if (!keepDetails) migratedKeys.add(key);
+    }
+    await target.flush();
+    for (final key in migratedKeys) {
+      await source.delete(key);
     }
     return SessionMigrationReport(
       moved: moved,
@@ -140,24 +176,35 @@ class SessionMigrationService {
     );
   }
 
+  /// Maps a production focus row (`FocusSession.toJson`) onto a [Session].
+  ///
+  /// The focus store keeps subjects as a list and topics inside
+  /// `topicBreakdown`; the recorded elapsed time is `durationMinutes`. The
+  /// schema has no planned duration, so none is fabricated (#789).
   static Session _focus(Map<String, dynamic> row, String id, DateTime start) {
     DateTime? date(dynamic value) =>
         value is String ? DateTime.tryParse(value) : null;
     final end = date(row['endTime']);
-    final seconds = row['actualDurationSeconds'];
-    final minutes = row['plannedDurationMinutes'] ?? row['durationMinutes'];
-    final completed = row['completed'] as bool? ?? end != null;
+    final subjectIds = row['subjectIds'];
+    final subjectId = subjectIds is List && subjectIds.isNotEmpty
+        ? subjectIds.first?.toString()
+        : null;
+    final breakdown = row['topicBreakdown'];
+    final topicId = breakdown is Map && breakdown.isNotEmpty
+        ? breakdown.keys.first.toString()
+        : null;
+    final minutes = row['durationMinutes'];
+    final completed = end != null;
     return Session(
       id: id,
       studentId: row['studentId'] as String? ?? '',
-      subjectId: row['subjectId'] as String?,
-      topicId: row['topicId'] as String?,
+      subjectId: subjectId,
+      topicId: topicId,
       type: SessionType.focus,
       startTime: start,
       endTime: end,
-      plannedDurationMinutes: minutes is int && minutes >= 0 ? minutes : 25,
-      actualDurationMs: seconds is int && seconds >= 0
-          ? seconds * msPerSecond
+      actualDurationMs: minutes is int && minutes >= 0
+          ? minutes * msPerMinute
           : end != null && end.isAfter(start)
           ? end.difference(start).inMilliseconds
           : 0,

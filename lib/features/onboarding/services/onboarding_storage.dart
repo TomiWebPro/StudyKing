@@ -8,31 +8,41 @@ abstract class OnboardingStorage {
 }
 
 class HiveOnboardingStorage implements OnboardingStorage {
-  static final Logger _logger = const Logger('HiveOnboardingStorage');
+  static final _logger = const Logger('HiveOnboardingStorage');
 
   @override
   Future<bool> getBool(String key, {bool defaultValue = false}) async {
-    final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
-    final value = box.get(key, defaultValue: defaultValue);
-    if (value is bool) return value;
-    if (value != null) {
-      _logger.w('Non-boolean value for key $key: $value');
+    try {
+      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      final value = box.get(key, defaultValue: defaultValue);
+      if (value is bool) return value;
+      if (value != null) {
+        _logger.w('Non-boolean value for key $key: $value');
+      }
+      return defaultValue;
+    } catch (e) {
+      _logger.w('Failed to read onboarding key', e);
+      return defaultValue;
     }
-    return defaultValue;
   }
 
   @override
   Future<void> setBool(String key, bool value) async {
-    final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
-    // Awaited and flushed: fire-and-forget puts lose onboarding state on
-    // process kill. Let failures throw so OnboardingService surfaces them
-    // as Result.failure instead of a silent success.
-    await box.put(key, value);
+    try {
+      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      await box.put(key, value);
+    } catch (e, stackTrace) {
+      // Propagate so OnboardingService can return Result.failure;
+      // swallowing here made a failed write look like success and
+      // the dialog navigated away although nothing was persisted.
+      _logger.w('Failed to write onboarding key', e, stackTrace);
+      rethrow;
+    }
   }
 }
 
 class InMemoryOnboardingStorage implements OnboardingStorage {
-  static final Logger _logger = const Logger('InMemoryOnboardingStorage');
+  static final _logger = const Logger('InMemoryOnboardingStorage');
 
   final Map<String, dynamic> _store;
 

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/section_header.dart';
@@ -27,15 +28,21 @@ class ScheduledLessonsSection extends ConsumerWidget {
         children: [
           SectionHeader(icon: Icons.schedule, title: l10n.scheduledLessons),
           ...lessons.take(3).map((lesson) {
+            final date = DateFormat.MMMd(
+              l10n.localeName,
+            ).format(lesson.startTime);
             final time = DateFormat.jm(
               l10n.localeName,
             ).format(lesson.startTime);
             final title =
                 lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? '';
             // Cancelled is distinct from completed: a cancelled lesson must
-            // never render as done/strikethrough nor inflate completion UI.
+            // never render as done/strikethrough nor inflate completion UI,
+            // while an explicit completed status still renders as done.
             final isCompleted =
-                lesson.completed && lesson.status != SessionStatus.cancelled;
+                lesson.status == SessionStatus.completed ||
+                (lesson.completed &&
+                    lesson.status != SessionStatus.cancelled);
             return Card(
               margin: const EdgeInsets.only(bottom: 4),
               child: ListTile(
@@ -56,7 +63,7 @@ class ScheduledLessonsSection extends ConsumerWidget {
                 subtitle: Text(
                   l10n.lessonTimeStatus(
                     lesson.topicId ?? '',
-                    time,
+                    l10n.lessonDateTime(date, time),
                     isCompleted ? ', ${l10n.completed}' : '',
                   ),
                   style: Theme.of(context).textTheme.bodySmall,

@@ -1,19 +1,75 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/shared_providers.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _settings = SettingsBox();
+  int getSettingsCallCount = 0;
 
   @override
   Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCallCount++;
     return Result.success(_settings);
   }
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    return Result.success(null);
+  }
+}
+
+/// Repository whose first [getSettings] call fails and whose later calls
+/// succeed, so a memoized failure can be told apart from a retried load.
+class _FlakySettingsRepository extends SettingsRepository {
+  _FlakySettingsRepository(this._settings);
+
+  final SettingsBox _settings;
+  int getSettingsCallCount = 0;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCallCount++;
+    if (getSettingsCallCount == 1) {
+      return Result.failure('settings box not open');
+    }
+    return Result.success(_settings);
+  }
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    return Result.success(null);
+  }
+}
+
+/// Repository whose [getSettings] only completes when the test completes
+/// it, so a controller's initial load can be held in flight.
+class _ControlledSettingsRepository extends SettingsRepository {
+  final Completer<SettingsBox> _completer = Completer<SettingsBox>();
+  int getSettingsCallCount = 0;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCallCount++;
+    return Result.success(await _completer.future);
+  }
+
+  void complete(SettingsBox settings) => _completer.complete(settings);
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
@@ -24,6 +80,9 @@ class _FakeSettingsRepository extends SettingsRepository {
 void main() {
   group('shared_providers', () {
     group('localeProvider', () {
+      setUp(() => setInitialLanguageCode(''));
+      tearDown(() => setInitialLanguageCode(''));
+
       test('falls back to en locale when no language code is set', () {
         final container = ProviderContainer();
         addTearDown(() => container.dispose());
@@ -31,13 +90,30 @@ void main() {
         expect(locale, const Locale('en'));
       });
 
-      test('respects initial language code when set', () {
-        setInitialLanguageCode('fr');
-        addTearDown(() => setInitialLanguageCode(''));
+      test('respects a supported initial language code', () {
+        setInitialLanguageCode('es');
         final container = ProviderContainer();
         addTearDown(() => container.dispose());
         final locale = container.read(localeProvider);
-        expect(locale, const Locale('fr'));
+        expect(locale, const Locale('es'));
+      });
+
+      test(
+          'persisted unsupported language resolves to a supported locale (#1921)',
+          () {
+        // main.dart feeds localeProvider from the persisted profile language.
+        setInitialLanguageCode('fr');
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+        expect(container.read(localeProvider), const Locale('en'));
+      });
+
+      test('persisted region variant resolves to its base language (#1921)',
+          () {
+        setInitialLanguageCode('es-MX');
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+        expect(container.read(localeProvider), const Locale('es'));
       });
     });
 
@@ -69,6 +145,145 @@ void main() {
         final a = container.read(settingsProvider);
         final b = container.read(settingsProvider);
         expect(a, same(b));
+      });
+    });
+
+    group('SettingsController preloaded settings (#1790)', () {
+      test('explicit initialSettings apply synchronously without loading',
+          () async {
+        final repo = _ControlledSettingsRepository();
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(selectedModel: 'preloaded-model'),
+        );
+
+        expect(controller.state.selectedModel, 'preloaded-model');
+        expect(repo.getSettingsCallCount, 0);
+
+        await controller.loadSettings();
+        expect(repo.getSettingsCallCount, 0);
+        expect(controller.state.selectedModel, 'preloaded-model');
+      });
+
+      test('applyPreloadedSettings wins when the controller was created first',
+          () async {
+        final repo = _ControlledSettingsRepository();
+        // Controller created before the preloaded settings exist: its
+        // constructor starts the asynchronous load, which stays in flight.
+        final controller = SettingsController(repo);
+        expect(repo.getSettingsCallCount, 1);
+        expect(controller.state.selectedModel, '');
+
+        controller.applyPreloadedSettings(
+          SettingsBox(selectedModel: 'preloaded-model'),
+        );
+        expect(controller.state.selectedModel, 'preloaded-model');
+
+        // The in-flight load completing later must not overwrite the
+        // explicitly applied settings.
+        repo.complete(SettingsBox(selectedModel: 'repo-model'));
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(controller.state.selectedModel, 'preloaded-model');
+      });
+    });
+
+    group('SettingsController load retry (#2017)', () {
+      test('a failed initial load is retried by the next loadSettings()',
+          () async {
+        final repo =
+            _FlakySettingsRepository(SettingsBox(selectedModel: 'recovered'));
+        final controller = SettingsController(repo);
+
+        // Joins the in-flight load started by the constructor; it fails.
+        await controller.loadSettings();
+        expect(repo.getSettingsCallCount, 1);
+        expect(controller.state.selectedModel, '');
+
+        // The failure must not be memoized: the next call retries.
+        await controller.loadSettings();
+        expect(repo.getSettingsCallCount, 2);
+        expect(controller.state.selectedModel, 'recovered');
+      });
+
+      test('concurrent callers still share a single in-flight load', () async {
+        final repo = _ControlledSettingsRepository();
+        final controller = SettingsController(repo);
+
+        final first = controller.loadSettings();
+        final second = controller.loadSettings();
+        expect(repo.getSettingsCallCount, 1);
+
+        repo.complete(SettingsBox(selectedModel: 'loaded'));
+        await Future.wait([first, second]);
+        expect(controller.state.selectedModel, 'loaded');
+        expect(repo.getSettingsCallCount, 1);
+      });
+
+      test('a successful load is not repeated', () async {
+        final repo = _FakeSettingsRepository();
+        final controller = SettingsController(repo);
+
+        await controller.loadSettings();
+        await controller.loadSettings();
+        expect(repo.getSettingsCallCount, 1);
+      });
+    });
+
+    group('init ordering (#2283)', () {
+      DatabaseService buildDatabase() {
+        return DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: TutorSessionRepository(),
+        );
+      }
+
+      test(
+          'databaseProvider: reading before init then initializing '
+          'yields the initialized instance in the same container', () {
+        final initialized = buildDatabase();
+        addTearDown(() => initDatabaseService(buildDatabase()));
+
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+
+        // Pre-init read: one shared fallback, identical across containers.
+        final before = container.read(databaseProvider);
+        expect(identical(before, initialized), isFalse);
+        final otherContainer = ProviderContainer();
+        addTearDown(() => otherContainer.dispose());
+        expect(otherContainer.read(databaseProvider), same(before));
+
+        initDatabaseService(initialized);
+
+        // Behavioural assertion: the SAME container that read the
+        // fallback now yields the initialized instance.
+        expect(container.read(databaseProvider), same(initialized));
+        expect(otherContainer.read(databaseProvider), same(initialized));
+      });
+
+      test(
+          'settingsRepositoryProvider: reading before init then '
+          'initializing yields the initialized instance', () {
+        final initialized = _FakeSettingsRepository();
+        addTearDown(() => initSettingsRepository(_FakeSettingsRepository()));
+
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+
+        final before = container.read(settingsRepositoryProvider);
+        expect(identical(before, initialized), isFalse);
+
+        initSettingsRepository(initialized);
+
+        expect(container.read(settingsRepositoryProvider), same(initialized));
       });
     });
   });

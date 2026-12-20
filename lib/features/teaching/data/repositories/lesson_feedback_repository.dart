@@ -43,6 +43,25 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
     String? comment,
     bool reportedIncorrect = false,
   }) async {
+    // One rating per message: if this message was already rated, return
+    // the existing row instead of storing a duplicate (or a contradictory
+    // thumbs-up followed by thumbs-down) (#1749).
+    if (messageId != null && messageId.isNotEmpty) {
+      final existing = await getByMessage(messageId);
+      if (existing.isSuccess &&
+          existing.data != null &&
+          existing.data!.isNotEmpty) {
+        _logger.i(
+          'Feedback already recorded for message $messageId; ignoring duplicate',
+        );
+        return Result.success(existing.data!.first.id);
+      }
+      if (existing.isFailure) {
+        _logger.w(
+          'Failed to check existing feedback for message $messageId: ${existing.error}',
+        );
+      }
+    }
     final id = _uuid.v4();
     final feedback = LessonFeedbackModel(
       id: id,

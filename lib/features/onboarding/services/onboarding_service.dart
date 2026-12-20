@@ -58,7 +58,7 @@ class OnboardingService {
     try {
       await _storage.setBool(onboardingKey, false);
       await _storage.setBool(dontShowAgainKey, false);
-      _logger.w('Onboarding has been reset');
+      _logger.i('Onboarding has been reset');
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to reset onboarding: $e');
