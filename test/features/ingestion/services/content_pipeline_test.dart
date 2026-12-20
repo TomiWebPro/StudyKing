@@ -575,6 +575,19 @@ class FailingCreateTopicRepository extends FakeTopicRepository {
       Result.failure('simulated topic create failure');
 }
 
+/// Failing topic store that needs no Hive box, for the syllabus extraction
+/// tests: every create fails, so a listed topic can never be persisted.
+class FailingSyllabusTopicRepository extends FakeTopicRepository {
+  FailingSyllabusTopicRepository() : super([]);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(Topic topic) async =>
+      Result.failure('simulated topic create failure');
+}
+
 class FakeQuestionRepository extends QuestionRepository {
   FakeQuestionRepository() : super();
   @override
@@ -3430,7 +3443,7 @@ void main() {
   group('ContentPipeline syllabus topic extraction (#2234)', () {
     Future<Result<Source>> runSyllabusPipeline(
       String llmReply, {
-      required StoringTopicRepository topicRepo,
+      required TopicRepository topicRepo,
     }) {
       final pipeline = ContentPipeline(
         llmService: FakeLlmService(llmReply),
@@ -3517,6 +3530,29 @@ void main() {
 
       expect(topicRepo.stored, isEmpty);
       expectSurfacedExtractionFailure(result);
+    });
+
+    test('a listed topic that cannot be persisted records a stage problem',
+        () async {
+      // #3714: valid names were listed, but every create failed - the
+      // source must not finish as a clean success with zero topics.
+      final topicRepo = FailingSyllabusTopicRepository();
+      final result = await runSyllabusPipeline(
+        '["Algebra", "Geometry"]',
+        topicRepo: topicRepo,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isEmpty);
+      expect(
+        result.data!.extractionMeta,
+        contains('syllabusTopicExtractionFailed'),
+      );
+      expect(
+        result.data!.errorMessage,
+        contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorSyllabusTopicExtractionFailed),
+      );
     });
 
     test('an empty JSON array is a clean no-topics result', () async {
