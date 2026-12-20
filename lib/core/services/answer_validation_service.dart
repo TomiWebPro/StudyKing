@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../data/enums.dart';
 import '../data/models/question_model.dart';
 import '../utils/logger.dart';
@@ -42,7 +44,44 @@ extension QuestionGrading on LlmAnswerEvaluator {
 }
 
 /// Keep attachment bytes out of attempt records, history and follow-up prompts.
-String answerForHistory(Question question, String answer) =>
-    question.type == QuestionType.fileUpload
-    ? answer.split('||').first
-    : answer;
+///
+/// Binary answers (canvas / graph drawing PNGs) are reduced to a compact
+/// descriptor: the bytes are only needed while grading, never in persisted
+/// history, drafts, review text or mentor prompts (#3798).
+String answerForHistory(Question question, String answer) {
+  if (question.type == QuestionType.fileUpload) {
+    return answer.split('||').first;
+  }
+  switch (question.type) {
+    case QuestionType.canvas:
+    case QuestionType.graphDrawing:
+      return _binaryAnswerForHistory(answer);
+    default:
+      return answer;
+  }
+}
+
+/// Prefix of the compact descriptor written in place of a binary answer.
+const String binaryAnswerDescriptorPrefix = '[binary-answer ';
+
+/// Whether [answer] is a descriptor produced by [answerForHistory].
+bool isBinaryAnswerDescriptor(String answer) =>
+    answer.startsWith(binaryAnswerDescriptorPrefix);
+
+/// Compact, non-replayable stand-in for a binary answer.
+String binaryAnswerDescriptor(String mimeType, int byteCount) =>
+    '$binaryAnswerDescriptorPrefix$mimeType $byteCount bytes]';
+
+/// Whether [answer] carries binary image content: a descriptor or a raw
+/// base64 PNG/JPEG payload (legacy rows persisted before #3798).
+bool isBinaryAnswer(String answer) =>
+    isBinaryAnswerDescriptor(answer) ||
+    LlmAnswerEvaluator.imageMimeType(answer) != null;
+
+String _binaryAnswerForHistory(String answer) {
+  // A canvas answer may also be recognized text - only actual image
+  // payloads are reduced, text answers stay readable.
+  final mimeType = LlmAnswerEvaluator.imageMimeType(answer);
+  if (mimeType == null) return answer;
+  return binaryAnswerDescriptor(mimeType, base64Decode(answer).length);
+}

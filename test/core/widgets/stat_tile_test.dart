@@ -114,6 +114,37 @@ void main() {
     );
   });
 
+  testWidgets('valueScale shrinks the value text, null keeps it at full size', (
+    tester,
+  ) async {
+    Future<Size> valueSize(double? scale) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          theme: AppTheme.lightTheme(),
+          home: Scaffold(
+            body: SizedBox(
+              width: 320,
+              child: StatTile(
+                icon: Icons.school,
+                label: 'Questions',
+                value: '25 questions',
+                valueScale: scale,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return tester.getSize(find.text('25 questions'));
+    }
+
+    final full = await valueSize(null);
+    final scaled = await valueSize(0.5);
+    expect(scaled.height, lessThan(full.height));
+    expect(scaled.width, lessThan(full.width));
+  });
+
   group('unit suffix', () {
     setUpAll(loadScreenshotFonts);
 
