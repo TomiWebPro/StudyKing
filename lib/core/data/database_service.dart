@@ -35,30 +35,25 @@ class DatabaseService {
 
   Future<Result<void>> init() async {
     try {
-      // Result-returning repositories report failures as values, so
-      // check each one; discarding them (or the old capture-only flow)
-      // reported success for a box that never opened. The void-init
-      // repositories signal failure by throwing, caught below.
-      final topicResult = await topicRepository.init();
-      if (topicResult.isFailure) {
-        _logger.w('TopicRepository.init failed', topicResult.error);
-        return Result.failure(topicResult.error);
+      // Every repository reports open failures as a Result value; check
+      // each one so a box that never opened is never reported as success.
+      final repositories = <String, Future<Result<void>> Function()>{
+        'TopicRepository': topicRepository.init,
+        'QuestionRepository': questionRepository.init,
+        'AttemptRepository': attemptRepository.init,
+        'LessonRepository': lessonRepository.init,
+        'SessionRepository': sessionRepository.init,
+        'SubjectRepository': subjectRepository.init,
+        'ConversationRepository': conversationRepository.init,
+        'TutorSessionRepository': tutorSessionRepository.init,
+      };
+      for (final entry in repositories.entries) {
+        final result = await entry.value();
+        if (result.isFailure) {
+          _logger.w('${entry.key}.init failed', result.error);
+          return Result.failure(result.error);
+        }
       }
-      await questionRepository.init();
-      final attemptResult = await attemptRepository.init();
-      if (attemptResult.isFailure) {
-        _logger.w('AttemptRepository.init failed', attemptResult.error);
-        return Result.failure(attemptResult.error);
-      }
-      await lessonRepository.init();
-      final sessionResult = await sessionRepository.init();
-      if (sessionResult.isFailure) {
-        _logger.w('SessionRepository.init failed', sessionResult.error);
-        return Result.failure(sessionResult.error);
-      }
-      await subjectRepository.init();
-      await conversationRepository.init();
-      await tutorSessionRepository.init();
       _logger.i('All repositories initialized successfully');
       return Result.success(null);
     } catch (e, st) {

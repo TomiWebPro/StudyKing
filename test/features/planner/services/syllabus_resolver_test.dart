@@ -75,8 +75,9 @@ class _FakeQuestionRepository extends QuestionRepository {
   void addQuestion(Question q) => _questions.add(q);
 
   @override
-  Future<void> init() async {
-    if (throwOnInit) throw Exception('init error');
+  Future<Result<void>> init() async {
+    if (throwOnInit) return Result.failure('init error');
+    return Result.success(null);
   }
 
   @override
@@ -675,7 +676,7 @@ void main() {
     });
 
     group('getQuestionsForTopic edge cases', () {
-      test('returns failure when questionRepo init throws', () async {
+      test('returns failure when questionRepo init fails', () async {
         questionRepo.throwOnInit = true;
         final result = await resolver.getQuestionsForTopic('topic-1');
         expect(result.isFailure, true);
@@ -683,7 +684,7 @@ void main() {
     });
 
     group('getQuestionsForTopics edge cases', () {
-      test('returns failure when questionRepo init throws', () async {
+      test('returns failure when questionRepo init fails', () async {
         questionRepo.throwOnInit = true;
         final result = await resolver.getQuestionsForTopics(['topic-1']);
         expect(result.isFailure, true);
@@ -807,7 +808,7 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
-      test('getQuestionsForTopics returns failure when init throws', () async {
+      test('getQuestionsForTopics returns failure when init fails', () async {
         questionRepo.throwOnInit = true;
         final result = await resolver.getQuestionsForTopics(['topic-1']);
         expect(result.isFailure, isTrue);

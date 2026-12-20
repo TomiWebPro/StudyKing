@@ -17,10 +17,8 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       : _clock = clock ?? SystemClock(),
         super(boxName: HiveBoxNames.planAdherence);
 
-  Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.planAdherence);
-    }, context: 'init');
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.planAdherence);
   }
 
   Future<Result<void>> create(PlanAdherenceModel model) async {

@@ -153,8 +153,9 @@ class _FakeQuestionRepository extends QuestionRepository {
   final bool throwOnInit;
 
   @override
-  Future<void> init() async {
-    if (throwOnInit) throw Exception('question init failed');
+  Future<Result<void>> init() async {
+    if (throwOnInit) return Result.failure('question init failed');
+    return Result.success(null);
   }
 }
 
@@ -185,7 +186,7 @@ class _FakeSubjectRepository extends SubjectRepository {
   final Map<String, Subject> _subjects;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Subject?>> get(String id) async =>
@@ -2449,7 +2450,7 @@ void main() {
       expect(find.text('Export failed: Something went wrong'), findsAtLeastNWidgets(1));
     });
 
-    testWidgets('throwing question repository init aborts the export with an error snackbar',
+    testWidgets('failing question repository init aborts the export with an error snackbar',
         (tester) async {
       final repo = _FakeSessionRepository(seed: [seedSession()]);
       await tester.pumpWidget(_buildTestApp(

@@ -24,7 +24,7 @@ class _FakeBadgeRepository implements BadgeRepository {
   bool get isOpen => true;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<BadgeModel>>> getByStudent(String studentId) async {
@@ -59,7 +59,7 @@ class _FakeBadgeRepository implements BadgeRepository {
   }
 
   @override
-  Future<void> openBox(String boxName) async {}
+  Future<Result<void>> openBox(String boxName) async => Result.success(null);
 
   @override
   void attachBox(Box<BadgeModel> box) {}

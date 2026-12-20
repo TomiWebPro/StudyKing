@@ -16,8 +16,9 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
   bool get isOpen => _open;
 
   @override
-  Future<void> openBox(String boxName) async {
+  Future<Result<void>> openBox(String boxName) async {
     _open = true;
+    return Result.success(null);
   }
 
   @override

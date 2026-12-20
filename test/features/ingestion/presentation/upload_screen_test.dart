@@ -32,7 +32,7 @@ class _Subjects extends SubjectRepository {
   final response = Completer<Result<List<Subject>>>();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() => response.future;
@@ -63,7 +63,7 @@ class _FakeLlmService extends LlmService {
 
 class _FakeSourceRepo extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async => Result.success(null);
@@ -81,7 +81,7 @@ class _FakeTopicRepo extends TopicRepository {
 
 class _FakeQuestionRepo extends QuestionRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 class _FakeContentPipeline extends ContentPipeline {

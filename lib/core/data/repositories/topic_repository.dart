@@ -13,13 +13,11 @@ class TopicRepository extends Repository<Topic> {
   TopicRepository() : super(boxName: HiveBoxNames.topics);
 
   Future<Result<void>> init() async {
-    try {
-      await openBox(HiveBoxNames.topics);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to initialize topics box', e);
-      return Result.failure(e.toString());
+    final result = await openBox(HiveBoxNames.topics);
+    if (result.isFailure) {
+      _logger.w('Failed to initialize topics box', result.error);
     }
+    return result;
   }
 
   Future<Result<void>> create(Topic topic) async {

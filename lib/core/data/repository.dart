@@ -34,12 +34,24 @@ class Repository<T> {
     throw StateError('Repository not initialized. Call openBox(boxName) or attachBox() first.');
   }
 
-  Future<void> openBox(String boxName) async {
-    // A type mismatch is a configuration error. Never invalidate another
-    // repository's live handle to try to recover.
-    final box = await HiveInitializer.box<T>(boxName);
-    _boxName = boxName;
-    _box = box;
+  /// Opens [boxName] and attaches it to this repository.
+  ///
+  /// A type mismatch is a configuration error. Never invalidate another
+  /// repository's live handle to try to recover; report the failure instead
+  /// so every caller can handle it without an escaping Hive exception.
+  Future<Result<void>> openBox(String boxName) async {
+    try {
+      final box = await HiveInitializer.box<T>(boxName);
+      _boxName = boxName;
+      _box = box;
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to open box "$boxName"', e);
+      return Result.failure(
+        'Failed to open box "$boxName": $e',
+        errorKind: classifyResultError(e),
+      );
+    }
   }
 
   void attachBox(Box<T> box) {

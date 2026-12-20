@@ -12,8 +12,8 @@ class SourceRepository extends Repository<Source> {
 
   static final Logger _logger = const Logger('SourceRepository');
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.sources);
+  Future<Result<void>> init() async {
+    return openBox(HiveBoxNames.sources);
   }
 
   Future<void> _ensureReady() async {

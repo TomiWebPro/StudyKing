@@ -6,11 +6,8 @@ import 'package:studyking/features/planner/data/models/student_availability_mode
 class StudentAvailabilityRepository extends Repository<StudentAvailabilityModel> {
   StudentAvailabilityRepository() : super(boxName: HiveBoxNames.studentAvailability);
 
-  Future<Result<void>> init() async {
-    return Result.capture(
-      () async => openBox(HiveBoxNames.studentAvailability),
-      context: 'StudentAvailabilityRepository.init',
-    );
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.studentAvailability);
   }
 
   Future<Result<void>> saveAvailability(StudentAvailabilityModel model) async {

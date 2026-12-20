@@ -69,7 +69,7 @@ class _StubLlmService extends LlmService {
 
 class _FakeLessonRecapRepository extends LessonRecapRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 class _FakeLessonRecapService extends LessonRecapService {
@@ -106,7 +106,7 @@ class _FakeLessonRepository extends LessonRepository {
   Future<Result<List<Lesson>>> getAll() async => Result.success(_lessons);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Lesson lesson) async => Result.success(null);

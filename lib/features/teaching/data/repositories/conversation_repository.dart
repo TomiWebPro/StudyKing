@@ -6,8 +6,8 @@ import 'package:studyking/core/data/repository.dart';
 class ConversationRepository extends Repository<ConversationMessage> {
   ConversationRepository() : super(boxName: HiveBoxNames.conversations);
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.conversations);
+  Future<Result<void>> init() async {
+    return openBox(HiveBoxNames.conversations);
   }
 
   Future<Result<void>> create(ConversationMessage message) async {

@@ -306,10 +306,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
               return;
             }
             final questionRepo = widget.questionRepository ?? QuestionRepository();
-            try {
-              await questionRepo.init();
-            } catch (e) {
-              _logger.w('Question repository init failed for comprehensive export', e);
+            final questionInit = await questionRepo.init();
+            if (questionInit.isFailure) {
+              _logger.w('Question repository init failed for comprehensive export', questionInit.error);
               _showExportFailure(l10n);
               return;
             }

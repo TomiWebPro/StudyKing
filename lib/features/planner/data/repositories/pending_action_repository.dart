@@ -8,10 +8,8 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   static final Logger _logger = const Logger('PendingActionRepository');
   PendingActionRepository() : super(boxName: HiveBoxNames.pendingActions);
 
-  Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.pendingActions);
-    }, context: 'PendingActionRepository.init');
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.pendingActions);
   }
 
   Future<Result<void>> create(PendingActionModel action) async {

@@ -40,7 +40,7 @@ class _FakeSourceRepo extends SourceRepository {
   set createShouldFail(bool v) => _createShouldFail = v;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Source?>> get(String key) async {
@@ -188,7 +188,7 @@ class _FakeSubjectRepo extends SubjectRepository {
   bool failOnGet = false;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success([]);
@@ -231,7 +231,7 @@ class _FakeQuestionRepo extends QuestionRepository {
       : _questions = {for (final q in questions) q.id: q};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async {

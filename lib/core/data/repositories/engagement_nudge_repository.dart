@@ -17,8 +17,8 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
 
   EngagementNudgeRepository() : super(boxName: HiveBoxNames.engagementNudges);
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.engagementNudges);
+  Future<Result<void>> init() async {
+    return openBox(HiveBoxNames.engagementNudges);
   }
 
   /// Canonical idempotency key for one calendar day (#1865): the same

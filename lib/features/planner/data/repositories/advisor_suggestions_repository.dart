@@ -9,11 +9,8 @@ class AdvisorSuggestionsRepository extends Repository<PlanAdvisorSuggestionModel
 
   AdvisorSuggestionsRepository() : super(boxName: HiveBoxNames.planAdvisorSuggestions);
 
-  Future<Result<void>> init() async {
-    return Result.capture(
-      () async => openBox(HiveBoxNames.planAdvisorSuggestions),
-      context: 'AdvisorSuggestionsRepository.init',
-    );
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.planAdvisorSuggestions);
   }
 
   Future<Result<void>> create(PlanAdvisorSuggestionModel suggestion) async {

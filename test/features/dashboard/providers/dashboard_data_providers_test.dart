@@ -420,7 +420,7 @@ class _FakeSourceRepo extends SourceRepository {
 
 class _FakeNudgeRepo extends EngagementNudgeRepository {
   @override
-  Future<void> init() async => Future.value();
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 class _FakeFocusSessionRepo extends FocusSessionRepository {

@@ -8,10 +8,8 @@ class AttemptRepository extends Repository<StudentAttempt> {
   static final Logger _logger = const Logger('AttemptRepository');
   AttemptRepository() : super(boxName: HiveBoxNames.attempts);
 
-  Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.attempts);
-    }, context: 'AttemptRepository.init');
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.attempts);
   }
 
   Future<Result<void>> create(StudentAttempt attempt) async {

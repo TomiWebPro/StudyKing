@@ -11,8 +11,8 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   QuestionRepository() : super(boxName: HiveBoxNames.questions);
   static final Logger _logger = const Logger('QuestionRepository');
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.questions);
+  Future<Result<void>> init() async {
+    return openBox(HiveBoxNames.questions);
   }
 
   Future<Result<void>> create(Question question) async {

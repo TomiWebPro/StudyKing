@@ -47,7 +47,10 @@ class SyllabusResolver {
     AppLocalizations? l10n,
   }) async {
     try {
-      await _topicRepository.init();
+      final topicInit = await _topicRepository.init();
+      if (topicInit.isFailure) {
+        return Result.failure(topicInit.error, errorKind: topicInit.errorKind);
+      }
       final topicsResult = await _topicRepository.getBySubject(subjectId);
       final topics = topicsResult.data ?? [];
       if (topics.isEmpty) {
@@ -129,7 +132,10 @@ class SyllabusResolver {
     AppLocalizations? l10n,
   }) async {
     try {
-      await _questionRepository.init();
+      final initResult = await _questionRepository.init();
+      if (initResult.isFailure) {
+        return Result.failure(initResult.error, errorKind: initResult.errorKind);
+      }
       final allQuestionsResult = await _questionRepository.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
       final questions = allQuestions
@@ -149,7 +155,10 @@ class SyllabusResolver {
     AppLocalizations? l10n,
   }) async {
     try {
-      await _questionRepository.init();
+      final initResult = await _questionRepository.init();
+      if (initResult.isFailure) {
+        return Result.failure(initResult.error, errorKind: initResult.errorKind);
+      }
       final allQuestionsResult = await _questionRepository.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
       final result = <String, List<Question>>{};

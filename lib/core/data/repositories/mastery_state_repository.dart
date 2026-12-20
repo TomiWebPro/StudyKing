@@ -15,10 +15,8 @@ class MasteryStateRepository extends Repository<MasteryState> {
   static const double weakTopicAccuracyThreshold = 0.7;
   static final Logger _logger = const Logger('MasteryStateRepository');
 
-  Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.masteryStates);
-    }, context: 'MasteryStateRepository.init');
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.masteryStates);
   }
 
   Future<Result<MasteryState>> getMasteryState(

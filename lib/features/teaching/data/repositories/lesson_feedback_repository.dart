@@ -13,15 +13,18 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
       : _uuid = uuid ?? const Uuid(),
         super(boxName: HiveBoxNames.lessonFeedback);
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.lessonFeedback);
+  Future<Result<void>> init() async {
+    return openBox(HiveBoxNames.lessonFeedback);
   }
 
   Future<Result<void>> saveFeedback(LessonFeedbackModel feedback) async {
     try {
       if (!isOpen) {
         _logger.w('lessonFeedback box not open; attempting lazy open');
-        await openBox(HiveBoxNames.lessonFeedback);
+        final openResult = await openBox(HiveBoxNames.lessonFeedback);
+        if (openResult.isFailure) {
+          return openResult;
+        }
       }
       if (!isOpen) {
         return Result.failure('Lesson feedback box unavailable');

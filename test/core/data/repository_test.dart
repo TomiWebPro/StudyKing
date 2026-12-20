@@ -182,7 +182,8 @@ void main() {
       final existing = await Hive.openBox(name);
       addTearDown(() => Hive.deleteBoxFromDisk(name));
       final other = _TestRepository();
-      await expectLater(other.openBox(name), throwsA(isA<HiveError>()));
+      final result = await other.openBox(name);
+      expect(result.isFailure, isTrue);
       expect(other.isOpen, isFalse);
       expect(existing.isOpen, isTrue);
       expect(Hive.box(name), same(existing));
