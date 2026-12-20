@@ -1,3 +1,4 @@
+import '../../../../helpers/model_grader.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,9 +23,12 @@ import 'package:studyking/features/questions/presentation/widgets/canvas_drawing
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
+import 'package:studyking/features/practice/data/models/session_draft.dart';
+import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/clock.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
+import '../shared_test_helpers.dart' show FakeSessionDraftRepository;
 
 class _FakeClock implements Clock {
   final DateTime fixed;
@@ -429,9 +433,9 @@ class _StartCapturingExamSessionService extends _DeterministicExamSessionService
   });
 
   @override
-  void startExam(ExamConfig config) {
+  void startExam(ExamConfig config, {DateTime? startedAt}) {
     capturedStartConfig = config;
-    super.startExam(config);
+    super.startExam(config, startedAt: startedAt);
   }
 }
 
@@ -444,6 +448,7 @@ Widget _buildStartCaptureApp({
 
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
@@ -474,6 +479,7 @@ Widget _buildTestApp({
   NavigatorObserver? observer,
   QuestionRepository? questionRepository,
   MasteryRecorder? masteryRecorder,
+  SessionDraftRepository? draftRepo,
 }) {
   final fakeQuestionRepo = questionRepository ?? _FakeQuestionRepository(questions);
   final fakeSessionRepo = _FakeSessionRepository();
@@ -487,11 +493,14 @@ Widget _buildTestApp({
 
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
       masteryRecorderProvider.overrideWith((ref) => masteryRecorder ?? _FakeMasteryRecorder()),
       studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
+      sessionDraftRepositoryProvider
+          .overrideWithValue(draftRepo ?? FakeSessionDraftRepository()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -685,6 +694,52 @@ void main() {
       expect(find.text('Submit Answer'), findsOneWidget);
     });
 
+    testWidgets('offers to resume an interrupted exam and restores its position',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      final startedAt = DateTime(2024, 6, 15, 11, 50);
+      draftRepo.drafts.add(SessionDraft(
+        id: 'exam_${startedAt.millisecondsSinceEpoch}',
+        studentId: 'test-student-id',
+        subjectId: 'sub1',
+        kind: SessionDraftKind.exam,
+        startedAt: startedAt,
+        updatedAt: DateTime(2024, 6, 15, 11, 55),
+        currentIndex: 1,
+        questionIds: const ['q1', 'q2', 'q3'],
+        answers: const [
+          SessionDraftAnswer(
+            questionId: 'q1',
+            isCorrect: true,
+            userAnswer: 'Answer q1',
+            timeSpentMs: 1000,
+          ),
+        ],
+        examConfig: const {'durationMinutes': 30, 'questionCount': 3},
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        questions: [
+          _typedQuestion(id: 'q1'),
+          _typedQuestion(id: 'q2'),
+          _typedQuestion(id: 'q3'),
+        ],
+        draftRepo: draftRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Resume session?'), findsOneWidget);
+      await tester.tap(find.text('Resume'));
+      await tester.pump();
+      // Let the dialog finish its exit animation; pumpAndSettle would never
+      // settle once the exam countdown timer is running.
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // Continuing at the second question, not from zero.
+      expect(find.bySemanticsLabel('Exam progress: 2 of 3'), findsOneWidget);
+      expect(find.text('Submit Answer'), findsOneWidget);
+    });
+
     testWidgets('shows timer display during exam', (tester) async {
       await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion(id: 'q1')]));
       await tester.pumpAndSettle();
@@ -812,6 +867,7 @@ void main() {
     ) {
       return ProviderScope(
         overrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
           questionRepositoryProvider.overrideWithValue(
             _FakeQuestionRepository(questions),
           ),
@@ -867,6 +923,7 @@ void main() {
     }) {
       return ProviderScope(
         overrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
           questionRepositoryProvider.overrideWithValue(
             _FakeQuestionRepository(questions),
           ),
@@ -1058,6 +1115,7 @@ void main() {
     ) {
       return ProviderScope(
         overrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
           questionRepositoryProvider.overrideWithValue(
             _FakeQuestionRepository(questions),
           ),
@@ -1378,6 +1436,7 @@ void main() {
           try {
             await tester.pumpWidget(ProviderScope(
               overrides: [
+                llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
                 questionRepositoryProvider.overrideWithValue(_FailingQuestionRepository()),
                 sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
               ],
@@ -1454,7 +1513,7 @@ void main() {
       });
 
       group('null markscheme', () {
-        testWidgets('answer with null markscheme shows Incorrect', (tester) async {
+        testWidgets('answer with null markscheme does not show Incorrect', (tester) async {
           final now = DateTime(2024, 1, 1);
           final q = Question(
             id: 'q-no', text: 'No markscheme?', type: QuestionType.typedAnswer,
@@ -1467,7 +1526,7 @@ void main() {
           await _startExam(tester);
           await _answerQuestion(tester, 'any answer');
 
-          expect(find.text('Incorrect'), findsOneWidget);
+          expect(find.text('Incorrect'), findsNothing);
         });
 
         testWidgets('answer with null markscheme records no mastery attempt (#2787)',
@@ -1490,7 +1549,7 @@ void main() {
 
           // Feedback shows, no mastery/SM-2 attempt was recorded, and the
           // student can move on to the next question.
-          expect(find.text('Incorrect'), findsOneWidget);
+          expect(find.text('Incorrect'), findsNothing);
           expect(recorder.attempts, 0);
           await _goNext(tester);
           expect(find.text('Text question q2?'), findsOneWidget);

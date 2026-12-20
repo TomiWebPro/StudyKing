@@ -298,8 +298,12 @@ class ExamSessionService {
     ];
   }
 
-  void startExam(ExamConfig config) {
-    _examStartTime = _clock.now();
+  void startExam(ExamConfig config, {DateTime? startedAt}) {
+    // A resumed exam keeps its original start so the countdown reflects the
+    // time already spent instead of restarting the full duration (#3482).
+    _examStartTime = startedAt ?? _clock.now();
+    // A resumed exam is a new exam as far as adherence is concerned: the
+    // once-per-exam guard must not leak from the previous exam (singleton).
     _hasRecordedAdherence = false;
     _isActive = true;
     examActiveNotifier.value = true;

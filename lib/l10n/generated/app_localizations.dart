@@ -5194,6 +5194,18 @@ abstract class AppLocalizations {
   /// **'Resume'**
   String get resume;
 
+  /// Title of the dialog offering to resume an interrupted practice or exam session
+  ///
+  /// In en, this message translates to:
+  /// **'Resume session?'**
+  String get resumeSessionTitle;
+
+  /// Body of the dialog offering to resume an interrupted session
+  ///
+  /// In en, this message translates to:
+  /// **'You have an unfinished session with {answered} of {total} questions answered. Resume where you left off?'**
+  String resumeSessionBody(int answered, int total);
+
   /// Button label to pause a running timer
   ///
   /// In en, this message translates to:
