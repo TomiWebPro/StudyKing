@@ -8,6 +8,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/speech_text.dart';
 
 class VoiceService {
   static final Logger _logger = const Logger('VoiceService');
@@ -255,6 +256,10 @@ class VoiceService {
   Future<void> speak(String text, {String? localeName}) async {
     if (_tts == null) return;
     if (text.isEmpty) return;
+    // One choke point for every voice path (tutor replies, mentor chat and
+    // future callers): never read markdown, LaTeX, code or tables aloud.
+    final spokenText = speechPlainText(text);
+    if (spokenText.isEmpty) return;
 
     if (_isListening) {
       _logger.w('TTS blocked: voice input is active');
@@ -273,7 +278,7 @@ class VoiceService {
       _tts!.setErrorHandler((_) {
         _isSpeaking = false;
       });
-      await _tts!.speak(text);
+      await _tts!.speak(spokenText);
     } catch (e) {
       _logger.w('Failed to speak text', e);
       _isSpeaking = false;
