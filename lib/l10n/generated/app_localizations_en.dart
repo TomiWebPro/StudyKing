@@ -432,6 +432,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'No questions available for your weak areas.';
 
   @override
+  String get selectSyllabusToPracticeWeakAreas =>
+      'Select a syllabus to practice all your weak areas together.';
+
+  @override
   String get noQuestionsAvailable => 'No Questions Available';
 
   @override
