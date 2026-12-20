@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -58,12 +59,15 @@ class GetAdherenceTrendsTool extends AgentTool {
 
   final PlanAdherenceOrchestrator _orchestrator;
   final StudentIdService _studentIdService;
+  final Clock _clock;
 
   GetAdherenceTrendsTool({
     required PlanAdherenceOrchestrator orchestrator,
     required StudentIdService studentIdService,
+    Clock? clock,
   })  : _orchestrator = orchestrator,
-        _studentIdService = studentIdService;
+        _studentIdService = studentIdService,
+        _clock = clock ?? SystemClock();
 
   @override
   String get name => 'get_adherence_trends';
@@ -100,8 +104,12 @@ class GetAdherenceTrendsTool extends AgentTool {
     final repo = _orchestrator.adherenceRepository;
     await repo.init();
 
-    final now = DateTime.now();
-    final start = now.subtract(Duration(days: days));
+    // Calendar-day window start: `now - days * 24h` shifts by an hour across
+    // a DST transition, so a record at the window's first midnight could fall
+    // outside it. Midnight `days` ago keeps the half-open [start, now)
+    // contract of getByDateRange while spanning whole calendar days.
+    final now = _clock.now();
+    final start = addCalendarDays(now.dateOnly, -days);
     final recordsResult = await repo.getByDateRange(studentId, start, now);
     if (recordsResult.isFailure) {
       // A read failure is not "the student did nothing": report it as an
@@ -248,7 +256,10 @@ class GetAdherenceTrendsTool extends AgentTool {
     var count = 0;
 
     for (final day in sorted) {
-      final weekStart = _startOfWeek(day.date);
+      // Canonical calendar-week owner (time_utils.dart): subtracting a
+      // 7x24h-style duration from midnight lands on 23:00/01:00 across a DST
+      // transition, splitting one calendar week into two buckets.
+      final weekStart = startOfWeek(day.date);
       if (currentWeekStart == null) {
         currentWeekStart = weekStart;
       } else if (!weekStart.isAtSameMomentAs(currentWeekStart)) {
@@ -264,11 +275,6 @@ class GetAdherenceTrendsTool extends AgentTool {
       buckets.add(double.parse((sum / count).toStringAsFixed(2)));
     }
     return buckets;
-  }
-
-  static DateTime _startOfWeek(DateTime date) {
-    final day = date.dateOnly;
-    return day.subtract(Duration(days: day.weekday - DateTime.monday));
   }
 
   static String _computeTrend(List<_DayAdherence> days) {

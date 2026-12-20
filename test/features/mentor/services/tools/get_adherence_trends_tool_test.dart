@@ -1,15 +1,20 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/mentor/services/tools/get_adherence_trends_tool.dart';
 import 'test_helpers.dart';
 
-DateTime _startOfWeek(DateTime date) {
-  final day = DateTime(date.year, date.month, date.day);
-  return day.subtract(Duration(days: day.weekday - DateTime.monday));
+class _FixedClock implements Clock {
+  final DateTime fixed;
+
+  _FixedClock(this.fixed);
+
+  @override
+  DateTime now() => fixed;
 }
 
 PlanAdherenceModel _record(int dayOffset, double adherence) {
@@ -138,7 +143,7 @@ void main() {
       // Records pinned to explicit calendar weeks so the expected
       // bucketing is deterministic: two days in the week two weeks
       // back and two days last week -> two buckets (oldest first).
-      final thisMonday = _startOfWeek(DateTime.now());
+      final thisMonday = startOfWeek(DateTime.now());
       final lastWeekMonday = thisMonday.subtract(const Duration(days: 7));
       final twoWeeksAgoMonday =
           thisMonday.subtract(const Duration(days: 14));
@@ -331,7 +336,7 @@ void main() {
       // so the repository's date-range filter keeps them regardless
       // of the current weekday): buckets must split exactly at the
       // week boundary, not chunk every 7 records.
-      final thisMonday = _startOfWeek(DateTime.now());
+      final thisMonday = startOfWeek(DateTime.now());
       final earlyMonday = thisMonday.subtract(const Duration(days: 14));
       final lateMonday = thisMonday.subtract(const Duration(days: 7));
       final records = <PlanAdherenceModel>[
@@ -365,6 +370,98 @@ void main() {
       expect(buckets.length, equals(2));
       expect(buckets[0], equals(0.25));
       expect(buckets[1], equals(0.65));
+    });
+
+    test('window starts at midnight across the DST transition (#366)',
+        () async {
+      // Europe/Berlin springs forward on Sunday 2026-03-29 (a 23-hour day).
+      // A rolling `now - 7*24h` start is 2026-03-22 11:00/12:00 wall time, so
+      // a record at the window's first midnight was silently dropped; the
+      // calendar-day start keeps it inside the half-open [start, now).
+      final now = DateTime(2026, 3, 29, 12);
+      final records = <PlanAdherenceModel>[
+        _recordAt('first-midnight', DateTime(2026, 3, 22), 0.8),
+        _recordAt('just-before', DateTime(2026, 3, 21, 23, 59), 0.1),
+      ];
+      repo = FakePlanAdherenceRepository(records);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+        clock: _FixedClock(now),
+      );
+
+      final result = await tool.execute({'days': 7});
+
+      expect(repo.lastStart, equals(DateTime(2026, 3, 22)));
+      expect(repo.lastEnd, equals(now));
+      // Exactly 7 calendar days between the bounds despite the 23-hour day.
+      expect(calendarDaysBetween(now, repo.lastStart!), equals(7));
+      expect(result['totalDays'], equals(1),
+          reason: 'the first-midnight record is inside, the 23:59 one is not');
+      expect(result['averageAdherence'], equals(0.8));
+    });
+
+    test('weekly buckets group by calendar week across the DST transition '
+        '(#366)', () async {
+      // Fixed "now" after the Europe/Berlin spring-forward (2026-03-29).
+      // Three Monday-anchored weeks of records around the transition must
+      // yield exactly one bucket per calendar week: a week start derived by
+      // subtracting elapsed durations can land on 23:00/01:00 and split one
+      // calendar week into two buckets, which changes both the count and the
+      // per-bucket averages asserted here.
+      final now = DateTime(2026, 4, 8, 12);
+      final week1 = DateTime(2026, 3, 16);
+      final week2 = DateTime(2026, 3, 23);
+      final week3 = DateTime(2026, 3, 30);
+      // Fixture invariant: Monday starts, consecutive weeks 7 calendar days
+      // apart (the bucket boundaries the tool must reproduce).
+      expect(week1.weekday, equals(DateTime.monday));
+      expect(calendarDaysBetween(week2, week1), equals(7));
+      expect(calendarDaysBetween(week3, week2), equals(7));
+
+      final records = <PlanAdherenceModel>[
+        _recordAt('w1a', week1, 0.1),
+        _recordAt('w1b', week1.add(const Duration(days: 1)), 0.2),
+        _recordAt('w2a', week2, 0.3),
+        _recordAt('w2b', week2.add(const Duration(days: 3)), 0.4),
+        // The DST Sunday itself belongs to week2.
+        _recordAt('w2c', week2.add(const Duration(days: 6)), 0.5),
+        _recordAt('w3a', week3, 0.6),
+        _recordAt('w3b', week3.add(const Duration(days: 2)), 0.7),
+      ];
+      repo = FakePlanAdherenceRepository(records);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+        clock: _FixedClock(now),
+      );
+
+      final result = await tool.execute({'days': 30});
+      final buckets = result['weeklyAdherence'] as List<double>;
+
+      double dayScore(PlanAdherenceModel m) => calculateAdherenceScore(
+            plannedQuestions: m.plannedQuestions,
+            actualQuestions: m.actualQuestions,
+            plannedMinutes: m.plannedMinutes,
+            actualMinutes: m.actualMinutes,
+          );
+      double weekAverage(List<PlanAdherenceModel> week) => double.parse(
+            (week.map(dayScore).reduce((a, b) => a + b) / week.length)
+                .toStringAsFixed(2),
+          );
+
+      expect(
+        buckets,
+        equals([
+          weekAverage(records.sublist(0, 2)),
+          weekAverage(records.sublist(2, 5)),
+          weekAverage(records.sublist(5, 7)),
+        ]),
+      );
     });
 
     test('degrades gracefully with no data (no throw)', () async {
