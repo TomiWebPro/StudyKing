@@ -11,6 +11,13 @@ class LessonDurationControl extends StatelessWidget {
   final int minutes;
   final ValueChanged<int> onChanged;
 
+  /// Single source for the duration bounds, shared with the mentor screen's
+  /// `snapDuration` clamp so the slider and the proposal can never drift.
+  static const int minMinutes = 5;
+  static const int maxMinutes = 480;
+  static const int stepMinutes = 5;
+  static const int divisions = (maxMinutes - minMinutes) ~/ stepMinutes;
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -25,7 +32,9 @@ class LessonDurationControl extends StatelessWidget {
             IconButton(
               icon: const Icon(Icons.remove_circle_outline),
               tooltip: l10n.decreaseDuration,
-              onPressed: minutes > 5 ? () => onChanged(minutes - 5) : null,
+              onPressed: minutes > minMinutes
+                  ? () => onChanged(minutes - stepMinutes)
+                  : null,
             ),
             Expanded(
               child: MergeSemantics(
@@ -33,9 +42,9 @@ class LessonDurationControl extends StatelessWidget {
                   label: l10n.duration,
                   child: Slider(
                     value: minutes.toDouble(),
-                    min: 5,
-                    max: 480,
-                    divisions: 95,
+                    min: minMinutes.toDouble(),
+                    max: maxMinutes.toDouble(),
+                    divisions: divisions,
                     semanticFormatterCallback: (v) =>
                         l10n.minutesValue(v.round()),
                     onChanged: (v) => onChanged(v.round()),
@@ -46,7 +55,9 @@ class LessonDurationControl extends StatelessWidget {
             IconButton(
               icon: const Icon(Icons.add_circle_outline),
               tooltip: l10n.increaseDuration,
-              onPressed: minutes < 480 ? () => onChanged(minutes + 5) : null,
+              onPressed: minutes < maxMinutes
+                  ? () => onChanged(minutes + stepMinutes)
+                  : null,
             ),
           ],
         ),
