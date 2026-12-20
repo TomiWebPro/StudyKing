@@ -175,7 +175,7 @@ class _TopicDetailBody extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              Expanded(child: _buildStatBox(context, l10n.totalQuestions, formatDecimal(state.totalAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+              Expanded(child: _buildStatBox(context, l10n.totalAttempts, formatDecimal(state.totalAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                   _levelColor(state.masteryLevel, context))),
               const SizedBox(width: 8),
               Expanded(child: _buildStatBox(context, l10n.correctAnswers, formatDecimal(state.correctAttempts.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
