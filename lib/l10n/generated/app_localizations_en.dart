@@ -463,6 +463,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get submitAnswer => 'Submit Answer';
 
   @override
+  String get gradingAnswer => 'Grading your answer…';
+
+  @override
   String get correctFeedback => 'Correct!';
 
   @override
@@ -3150,6 +3153,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String resumeSessionBody(int answered, int total) {
     return 'You have an unfinished session with $answered of $total questions answered. Resume where you left off?';
   }
+
+  @override
+  String get examDraftExpiredTitle => 'Exam draft expired';
+
+  @override
+  String examDraftExpiredBody(int answered, int total, int minutes) {
+    return 'This unfinished exam is older than its $minutes-minute time limit, so it cannot be resumed. $answered of $total questions were answered. View the result, or discard the draft?';
+  }
+
+  @override
+  String get viewResults => 'View results';
 
   @override
   String get pause => 'Pause';

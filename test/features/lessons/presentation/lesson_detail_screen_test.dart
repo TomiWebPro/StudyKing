@@ -706,6 +706,51 @@ void main() {
       await tester.pump();
     });
 
+    // #3669: the practice route records its own session, so the lesson timer
+    // must not keep counting the same minutes while it is on top.
+    testWidgets('lesson timer pauses while recap practice route is open',
+        (tester) async {
+      final recorder = _FakeLessonStudyRecorder();
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [_createLesson()],
+        recap: _recap(),
+        studyRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      // 3 seconds of foreground lesson time.
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('00 03'), findsOneWidget);
+
+      // Open practice and stay there for 10 seconds.
+      final cta = find.text('Practise this topic');
+      await tester.ensureVisible(cta);
+      await tester.pumpAndSettle();
+      await tester.tap(cta);
+      await tester.pumpAndSettle();
+      expect(find.text('Practice'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+
+      // Back in the lesson the timer resumes from 3 seconds, not 13.
+      Navigator.of(tester.element(find.text('Practice'))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('00 03'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('00 05'), findsOneWidget);
+
+      // The recorded lesson session excludes the practice interval.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(recorder.recorded, hasLength(1));
+      expect(recorder.recorded.single['elapsed'], const Duration(seconds: 5));
+    });
+
     testWidgets('shows teaching mode icon button in app bar', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         args: const LessonDetailArgs(
