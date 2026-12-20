@@ -7,6 +7,7 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -24,7 +25,7 @@ class TopicDetailArgs {
   });
 }
 
-class TopicDetailScreen extends ConsumerWidget {
+class TopicDetailScreen extends ConsumerStatefulWidget {
   final String topicId;
   final String studentId;
 
@@ -35,11 +36,23 @@ class TopicDetailScreen extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TopicDetailScreen> createState() => _TopicDetailScreenState();
+}
+
+class _TopicDetailScreenState extends ConsumerState<TopicDetailScreen> {
+  static final Logger _logger = const Logger('TopicDetailScreen');
+
+  bool _isStarting = false;
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final allMasteryAsync = ref.watch(dashboardAllMasteryProvider(studentId));
-    final topicNamesAsync = ref.watch(dashboardTopicNamesProvider(studentId));
-    final topicName = topicNamesAsync.valueOrNull?[topicId] ?? topicId;
+    final allMasteryAsync =
+        ref.watch(dashboardAllMasteryProvider(widget.studentId));
+    final topicNamesAsync =
+        ref.watch(dashboardTopicNamesProvider(widget.studentId));
+    final topicName = topicNamesAsync.valueOrNull?[widget.topicId] ??
+        widget.topicId;
 
     return Scaffold(
       appBar: AppBar(
@@ -48,65 +61,96 @@ class TopicDetailScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.play_arrow),
             tooltip: l10n.practiceThisTopic,
-            onPressed: () => _startPractice(context, ref),
+            onPressed: _isStarting ? null : _startPractice,
           ),
         ],
       ),
       body: allMasteryAsync.when(
         loading: () => const Center(child: LoadingIndicator()),
-        error: (e, _) => Center(child: Text(l10n.errorLoadingSourceWithDetail('$e'))),
+        error: (e, _) =>
+            Center(child: Text(l10n.errorLoadingSourceWithDetail('$e'))),
         data: (allMastery) {
-          final state = allMastery.where((s) => s.topicId == topicId).firstOrNull;
+          final state = allMastery
+              .where((s) => s.topicId == widget.topicId)
+              .firstOrNull;
           if (state == null) {
-            return EmptyStateWidget(icon: Icons.insights, title: l10n.noTopicDataYet);
+            return EmptyStateWidget(
+                icon: Icons.insights, title: l10n.noTopicDataYet);
           }
           return _TopicDetailBody(
             state: state,
             topicName: topicName,
-            onPractice: () => _startPractice(context, ref),
+            onPractice: _isStarting ? null : _startPractice,
           );
         },
       ),
     );
   }
 
-  void _startPractice(BuildContext context, WidgetRef ref) async {
-    final masteryService = ref.read(masteryGraphServiceProvider);
-    await masteryService.init();
-    final allMastery = await ref.read(dashboardAllMasteryProvider(studentId).future);
-    final state = allMastery.where((s) => s.topicId == topicId).firstOrNull;
-    if (state == null) return;
-    final questionRepo = ref.read(questionRepositoryProvider);
-    final allQuestions = (await questionRepo.getAll()).data ?? [];
-    final topicQuestions = allQuestions.where((q) => q.topicId == topicId).toList();
-    if (topicQuestions.isEmpty) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.noQuestionsAvailable)),
+  Future<void> _startPractice() async {
+    if (_isStarting) return;
+    setState(() => _isStarting = true);
+    final l10n = AppLocalizations.of(context)!;
+    try {
+      final masteryService = ref.read(masteryGraphServiceProvider);
+      await masteryService.init();
+      if (!mounted) return;
+      final allMastery = await ref
+          .read(dashboardAllMasteryProvider(widget.studentId).future);
+      if (!mounted) return;
+      final state = allMastery
+          .where((s) => s.topicId == widget.topicId)
+          .firstOrNull;
+      if (state == null) return;
+      final questionRepo = ref.read(questionRepositoryProvider);
+      final allQuestions = (await questionRepo.getAll()).data ?? [];
+      if (!mounted) return;
+      final topicQuestions =
+          allQuestions.where((q) => q.topicId == widget.topicId).toList();
+      if (topicQuestions.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.noQuestionsAvailable)),
+        );
+        return;
+      }
+      final scorer = ref.read(readinessScorerProvider);
+      final scoredResult = await scorer.scoreQuestions(topicQuestions);
+      if (!mounted) return;
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score topic questions', scoredResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.failedToStartPractice)),
+        );
+        return;
+      }
+      final scored = scoredResult.data!;
+      final orderedIds = scored.map((s) => s.question.id).toList();
+      await Navigator.pushNamed(
+        context,
+        AppRoutes.practiceSession,
+        arguments: PracticeSessionArgs(
+          subjectId: topicQuestions.first.subjectId,
+          topicId: widget.topicId,
+          orderedQuestionIds: orderedIds,
+          questionCount: orderedIds.length,
+        ),
       );
-      return;
+    } catch (e, stackTrace) {
+      _logger.w('Failed to start practice session', e, stackTrace);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.failedToStartPractice)),
+      );
+    } finally {
+      if (mounted) setState(() => _isStarting = false);
     }
-    final scorer = ref.read(readinessScorerProvider);
-    final scored = await scorer.scoreQuestions(topicQuestions);
-    final orderedIds = scored.map((s) => s.question.id).toList();
-    if (!context.mounted) return;
-    await Navigator.pushNamed(
-      context,
-      AppRoutes.practiceSession,
-      arguments: PracticeSessionArgs(
-        subjectId: topicQuestions.first.subjectId,
-        topicId: topicId,
-        orderedQuestionIds: orderedIds,
-        questionCount: orderedIds.length,
-      ),
-    );
   }
 }
 
 class _TopicDetailBody extends StatelessWidget {
   final MasteryState state;
   final String topicName;
-  final VoidCallback onPractice;
+  final VoidCallback? onPractice;
 
   const _TopicDetailBody({
     required this.state,
@@ -173,9 +217,13 @@ class _TopicDetailBody extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          _buildInfoRow(context, l10n.lastAttempted,
-              formatDate(state.lastAttempt, l10n: l10n)),
-          const SizedBox(height: 4),
+          // A never-attempted topic has no attempt date to show: the state's
+          // lastAttempt is the epoch sentinel (#2450), not a real attempt.
+          if (state.totalAttempts > 0) ...[
+            _buildInfoRow(context, l10n.lastAttempted,
+                formatDate(state.lastAttempt, l10n: l10n)),
+            const SizedBox(height: 4),
+          ],
           _buildInfoRow(context, l10n.lastUpdated,
               formatDate(state.lastUpdated, l10n: l10n)),
           if (state.recentAccuracy.length >= 2) ...[

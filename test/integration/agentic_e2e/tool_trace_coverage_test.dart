@@ -12,6 +12,7 @@ library;
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -162,7 +163,7 @@ class FakeLessonAgentServicePrep extends LessonAgentService {
         );
 
   @override
-  Future<Lesson?> generateLesson({
+  Future<Result<Lesson>> generateLesson({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -170,16 +171,18 @@ class FakeLessonAgentServicePrep extends LessonAgentService {
     String feature = 'lesson_agent',
     String? taskType,
   }) async {
-    if (onGenerateLesson != null) {
-      return onGenerateLesson!(
-        subjectId: subjectId,
-        topicId: topicId,
-        topicTitle: topicTitle,
-        localeName: localeName,
-        feature: feature,
-      );
-    }
-    return null;
+    final lesson = onGenerateLesson != null
+        ? await onGenerateLesson!(
+            subjectId: subjectId,
+            topicId: topicId,
+            topicTitle: topicTitle,
+            localeName: localeName,
+            feature: feature,
+          )
+        : null;
+    return lesson == null
+        ? Result.failure('Failed to generate lesson')
+        : Result.success(lesson);
   }
 }
 
@@ -232,6 +235,11 @@ class FakeSourceRepository extends SourceRepository {
 
 void main() {
   setUpAll(() async {
+    // The mentor tools format dates for the student with intl DateFormat
+    // (schedule_rest_day_tool applied message). Production always has the
+    // localization delegates, which initialize intl date symbols; these
+    // integration tests build the tools directly, so initialize 'en' here.
+    await initializeDateFormatting('en');
     await initializeHiveForIntegrationTests();
   });
 
@@ -2002,8 +2010,15 @@ void main() {
             as Map<String, dynamic>;
         expect(confirmed['success'], isTrue);
         expect(plannerService.markRestDayCallCount, 1);
-        expect(plannerService.lastMarkRestDayDate,
-            DateTime.parse('2026-02-20T10:00:00Z'));
+        // Issue #731 acceptance: the marked day is the student's local
+        // calendar day, not the raw UTC instant the model emitted. The
+        // 10:00Z instant must first be converted to local time, then
+        // reduced to a day-only date (markRestDay operates on days).
+        final expectedLocalDay = DateTime.parse('2026-02-20T10:00:00Z').toLocal();
+        expect(
+            plannerService.lastMarkRestDayDate,
+            DateTime(expectedLocalDay.year, expectedLocalDay.month,
+                expectedLocalDay.day));
       });
 
       test('invalid date string returns failure without crashing', () async {
@@ -2205,7 +2220,7 @@ void main() {
         // registered in llmAgentToolsProvider (llm_agent_providers.dart),
         // including search_sources, read_source_content, revisit_sources,
         // and reconstruct_chart (Vision Next-Term §24).
-        expect(registeredToolNames, hasLength(27));
+        expect(registeredToolNames, hasLength(28));
         // Verify no duplicate registration by checking the set size.
         expect(registeredToolNames.length, registeredToolNames.toSet().length);
       });

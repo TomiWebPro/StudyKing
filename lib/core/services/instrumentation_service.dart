@@ -13,10 +13,16 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 class MasteryImprovementTracker {
   static final Logger _logger = const Logger('MasteryImprovementTracker');
+
   final Map<String, MasteryState> _previousStates = {};
   List<MasteryImprovementMetric> _metrics = [];
   late Box _box;
   bool _initialized = false;
+
+  /// Optional box override for tests (e.g. a box whose writes throw);
+  /// production uses the Hive box opened in [init].
+  MasteryImprovementTracker({Box<dynamic>? box}) : _injectedBox = box;
+  final Box<dynamic>? _injectedBox;
 
   /// (Re)loads metrics from the Hive box.
   ///
@@ -25,7 +31,9 @@ class MasteryImprovementTracker {
   /// [InstrumentationService] instance (e.g. the session tracker) become
   /// visible to a long-lived dashboard instance after a refresh.
   Future<void> init() async {
-    _box = await HiveInitializer.box<MasteryImprovementMetric>(HiveBoxNames.masteryImprovementMetrics);
+    _box = _injectedBox ??
+        await HiveInitializer.box<MasteryImprovementMetric>(
+            HiveBoxNames.masteryImprovementMetrics);
     _initialized = true;
     _reloadFromBox();
   }
@@ -45,10 +53,10 @@ class MasteryImprovementTracker {
     }
   }
 
-  void trackImprovement({
+  Future<Result<void>> trackImprovement({
     required MasteryState currentState,
     required String studentId,
-  }) {
+  }) async {
     final key = '${studentId}_${currentState.topicId}';
     final previousState = _previousStates[key];
 
@@ -65,11 +73,21 @@ class MasteryImprovementTracker {
         previousLevel: previousState.masteryLevel,
         currentLevel: currentState.masteryLevel,
       );
-      _metrics.add(metric);
-      _box.add(metric);
+      try {
+        await _box.add(metric);
+        _metrics.add(metric);
+      } catch (e, st) {
+        _logger.w(
+            'Failed to persist mastery improvement metric for $studentId/${currentState.topicId}',
+            e,
+            st);
+        _previousStates[key] = currentState;
+        return Result.failure(e.toString());
+      }
     }
 
     _previousStates[key] = currentState;
+    return Result.success(null);
   }
 
   List<MasteryImprovementMetric> getImprovements(String studentId) {
@@ -86,9 +104,15 @@ class MasteryImprovementTracker {
     ).toList();
   }
 
-  int getLevelUpCount(String studentId) {
+  /// Count of level-ups for [studentId]. When [days] is given, only
+  /// metrics from the last [days] days count (same cutoff as
+  /// [getRecentImprovements]); when omitted, the count is all-time.
+  int getLevelUpCount(String studentId, {int? days}) {
     _reloadFromBox();
-    return _metrics.where((m) => m.studentId == studentId && m.leveledUp).length;
+    final metrics = days == null
+        ? _metrics
+        : getRecentImprovements(studentId, days: days);
+    return metrics.where((m) => m.studentId == studentId && m.leveledUp).length;
   }
 
   double getAverageImprovement(String studentId) {
@@ -112,9 +136,10 @@ class InstrumentationService {
   InstrumentationService({
     MasteryGraphRepository? repository,
     PlanAdherenceRepository? adherenceRepository,
+    MasteryImprovementTracker? improvementTracker,
   })  : _repository = repository ?? MasteryGraphRepository(),
         _adherenceRepository = adherenceRepository,
-        _improvementTracker = MasteryImprovementTracker();
+        _improvementTracker = improvementTracker ?? MasteryImprovementTracker();
 
   Future<void> init() async {
     await _repository.init();
@@ -168,10 +193,16 @@ class InstrumentationService {
       return Result.failure(result.error);
     }
 
-    _improvementTracker.trackImprovement(
+    final trackResult = await _improvementTracker.trackImprovement(
       currentState: result.data!,
       studentId: studentId,
     );
+    if (trackResult.isFailure) {
+      _logger.w(
+          'trackMasteryImprovement failed to persist metric for $studentId/$topicId',
+          trackResult.error);
+      return Result.failure(trackResult.error);
+    }
 
     return Result.success(null);
   }
@@ -206,7 +237,8 @@ class InstrumentationService {
       }
 
       final improvements = _improvementTracker.getRecentImprovements(studentId, days: 7);
-      final levelUps = _improvementTracker.getLevelUpCount(studentId);
+      // 'levelUpsThisWeek' must be a 7-day count, not the all-time total (#1121).
+      final levelUps = _improvementTracker.getLevelUpCount(studentId, days: 7);
       final avgImprovement = _improvementTracker.getAverageImprovement(studentId);
 
       final snapshotResult = await _repository.getMasterySnapshot(studentId);
@@ -229,7 +261,7 @@ class InstrumentationService {
               ? snapshotResult.data!['masteredTopics']
               : 0,
         },
-        'generatedAt': DateTime.now().toIso8601String(),
+        'generatedAt': DateTime.now().toUtc().toIso8601String(),
       });
     } catch (e) {
       _logger.w('getInstrumentationDashboard failed for $studentId', e);
@@ -276,7 +308,7 @@ class InstrumentationService {
 
       final data = {
         'studentId': studentId,
-        'exportedAt': DateTime.now().toIso8601String(),
+        'exportedAt': DateTime.now().toUtc().toIso8601String(),
         'adherenceMetrics': adherenceData,
         'improvementMetrics': improvements.map((m) => m.toJson()).toList(),
       };

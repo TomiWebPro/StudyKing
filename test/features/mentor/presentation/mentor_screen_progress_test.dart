@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
@@ -14,6 +19,25 @@ import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'mentor_screen_test_helpers.dart';
+
+/// Progress tracker whose overall-stats read stays pending until the test
+/// releases it, so a second Progress Report tap lands mid-load (#2372).
+class BlockingProgressTracker extends FakeProgressTracker {
+  final Completer<void> _statsGate = Completer<void>();
+  int overallStatsCalls = 0;
+
+  void releaseStats() {
+    if (!_statsGate.isCompleted) _statsGate.complete();
+  }
+
+  @override
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    overallStatsCalls++;
+    await _statsGate.future;
+    return super.getOverallStats(studentId);
+  }
+}
+
 
 void main() {
   group('MentorScreen - Progress Report', () {
@@ -73,6 +97,7 @@ void main() {
             mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
             masteryGraphServiceProvider.overrideWithValue(masteryGraph),
             mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
             topicRepositoryProvider.overrideWithValue(FakeTopicRepo()),
             llmAgentProvider.overrideWith((ref, studentId) => null),
             longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
@@ -255,6 +280,7 @@ void main() {
             mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
             masteryGraphServiceProvider.overrideWithValue(masteryGraph),
             mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
             topicRepositoryProvider.overrideWithValue(FakeTopicRepo()),
             llmAgentProvider.overrideWith((ref, studentId) => null),
             longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
@@ -308,6 +334,47 @@ void main() {
       expect(find.text('Recommendations'), findsNothing);
     });
 
+    testWidgets('report section headings are exposed once at h2', (tester) async {
+      final handle = tester.ensureSemantics();
+      final masteryGraph = FakeMasteryGraphService();
+      final now = DateTime.now();
+      masteryGraph.setWeakTopics([
+        MasteryState(studentId: 'test', topicId: 'algebra', accuracy: 0.35, lastAttempt: now, lastUpdated: now),
+      ]);
+      final progressTracker = FakeProgressTracker();
+      progressTracker.setBadges([
+        {'name': 'First Steps', 'description': 'Completed first session', 'id': 'first_steps', 'unlockedAt': now.toIso8601String()},
+      ]);
+      progressTracker.setRecommendations([
+        {'type': 'review', 'priority': 'high', 'message': 'Review algebra.'},
+      ]);
+
+      await tester.pumpWidget(buildMentorTestApp(masteryGraph: masteryGraph, progressTracker: progressTracker));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pumpAndSettle();
+
+      final headings = <(int, String)>[];
+      void visit(SemanticsNode node) {
+        final data = node.getSemanticsData();
+        if (data.headingLevel > 0) headings.add((data.headingLevel, data.label));
+        node.visitChildren((child) {
+          visit(child);
+          return true;
+        });
+      }
+
+      visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+
+      for (final label in ['Accuracy', 'Weak Areas', 'Badges', 'Recommendations']) {
+        final matches = headings.where((h) => h.$2 == label).toList();
+        expect(matches, hasLength(1), reason: '$label heading exposed exactly once');
+        expect(matches.single.$1, 2, reason: '$label is a top-level report section');
+      }
+      handle.dispose();
+    });
+
     testWidgets('progress report accuracy displays correct format for low accuracy', (tester) async {
       final progressTracker = FakeProgressTracker();
       progressTracker.setOverallStats({
@@ -352,6 +419,7 @@ void main() {
             mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
             masteryGraphServiceProvider.overrideWithValue(masteryGraph),
             mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
             topicRepositoryProvider.overrideWithValue(FakeTopicRepo()),
             llmAgentProvider.overrideWith((ref, studentId) => null),
             longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
@@ -423,6 +491,7 @@ void main() {
             mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
             masteryGraphServiceProvider.overrideWithValue(masteryGraph),
             mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
             topicRepositoryProvider.overrideWithValue(FakeTopicRepo()),
             llmAgentProvider.overrideWith((ref, studentId) => null),
             longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
@@ -508,6 +577,7 @@ void main() {
             mentorSessionRepositoryProvider.overrideWithValue(FakeSessionRepo()),
             masteryGraphServiceProvider.overrideWithValue(masteryGraph),
             mentorProgressTrackerProvider.overrideWithValue(FakeProgressTracker()),
+            databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
             topicRepositoryProvider.overrideWithValue(FakeTopicRepoNullData()),
             llmAgentProvider.overrideWith((ref, studentId) => null),
             longTermMemoryProvider.overrideWithValue(FakeLongTermMemory()),
@@ -526,6 +596,36 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Unknown'), findsOneWidget);
+    });
+
+    testWidgets('double-tap while report loads opens exactly one dialog', (tester) async {
+      final progressTracker = BlockingProgressTracker();
+
+      await tester.pumpWidget(buildMentorTestApp(progressTracker: progressTracker));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pump();
+
+      // Second tap while the first load is still in flight: no-op.
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pump();
+
+      progressTracker.releaseStats();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(progressTracker.overallStatsCalls, 1);
+
+      // Closing the dialog releases the guard for the next user action.
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(progressTracker.overallStatsCalls, 2);
     });
 
     testWidgets('progress report with recommendations enabled and disabled', (tester) async {
