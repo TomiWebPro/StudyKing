@@ -103,9 +103,9 @@ class MissedLessonsSection extends ConsumerWidget {
                   icon: Icon(Icons.close, size: AppIconSize.inline),
                   tooltip: l10n.dismiss,
                   onPressed: () {
-                    ref
+                    unawaited(ref
                         .read(plannerProvider.notifier)
-                        .dismissMissed(lesson.id, l10n);
+                        .dismissMissed(lesson.id, l10n));
                   },
                 ),
               ),
