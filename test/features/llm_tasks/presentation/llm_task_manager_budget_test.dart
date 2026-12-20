@@ -56,6 +56,7 @@ class _FakeTaskManager extends LlmTaskManager {
     String? description,
     String? sessionId,
     String? taskType,
+    String? sourceId,
   }) {
     final id = 'task_${_tasks.length + 1}';
     _tasks.add(LlmTask(
@@ -65,6 +66,7 @@ class _FakeTaskManager extends LlmTaskManager {
       startTime: DateTime.now(),
       description: description,
       taskType: taskType,
+      sourceId: sourceId,
     ));
     _notify();
     return id;
@@ -256,7 +258,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final budgetBarsFinder = find.text('Preparation budget');
-      final taskListFinder = find.byType(ListView);
+      final taskListFinder = find.byType(CustomScrollView);
       expect(budgetBarsFinder, findsOneWidget);
       expect(taskListFinder, findsOneWidget);
     });
