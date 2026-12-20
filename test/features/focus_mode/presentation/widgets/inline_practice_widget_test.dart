@@ -331,6 +331,38 @@ void main() {
       expect(find.text('Next'), findsOneWidget);
     });
 
+    testWidgets('moves focus to Next after submitting an answer (#3805)', (tester) async {
+      final questions = [
+        typedQuestion(id: 'q1'),
+        typedQuestion(id: 'q2'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+
+      final submit = find.text('Submit Answer');
+      Focus.of(tester.element(submit)).requestFocus();
+      await tester.pump();
+      expect(Focus.of(tester.element(submit)).hasFocus, isTrue);
+
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      final next = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Next'),
+      );
+      expect(
+        next.focusNode?.hasFocus,
+        isTrue,
+        reason: 'the focused Submit button is gone; focus must land on Next',
+      );
+    });
+
     testWidgets('shows Done button on last question after correct answer', (tester) async {
       final questions = [typedQuestion(id: 'q1')];
       await tester.pumpWidget(_buildTestApp(

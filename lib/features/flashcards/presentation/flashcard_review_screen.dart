@@ -39,10 +39,24 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
   bool _loadFailed = false;
   bool _isSaving = false;
 
+  /// Receives focus when the answer is revealed: the Show-answer button that
+  /// had focus is removed from the tree, so keyboard/switch users would
+  /// otherwise restart navigation from the scope root (#3805). It is not a
+  /// traversal stop (skipTraversal), only a programmatic announcement target.
+  final FocusNode _answerFocusNode = FocusNode(
+    debugLabel: 'Flashcard revealed answer',
+  );
+
   @override
   void initState() {
     super.initState();
     _loadDueCards();
+  }
+
+  @override
+  void dispose() {
+    _answerFocusNode.dispose();
+    super.dispose();
   }
 
   Future<void> _loadDueCards() async {
@@ -71,6 +85,11 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
 
   void _revealAnswer() {
     setState(() => _revealed = true);
+    // The focused Show-answer button is gone; land on the revealed answer
+    // so it is announced instead of losing focus to the scope root (#3805).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _revealed) _answerFocusNode.requestFocus();
+    });
   }
 
   /// Persists a recall grade on the SM-2 scale (0–5, `>= 3` is a pass).
@@ -234,23 +253,30 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
             // One merged node: the child text would otherwise be read a
             // second time on top of the label. When the answer is revealed
             // the node becomes a live region so a screen reader announces it.
-            child: Semantics(
-              container: true,
-              excludeSemantics: true,
-              liveRegion: _revealed,
-              label: _revealed ? '${card.front}\n${card.back}' : card.front,
-              child: Card(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(card.front, style: theme.textTheme.headlineSmall),
-                      if (_revealed) ...[
-                        const Divider(height: 32),
-                        Text(card.back, style: theme.textTheme.bodyLarge),
+            // The Focus wrapper is the programmatic landing target after
+            // revealing (#3805); it is not part of the traversal order.
+            child: Focus(
+              key: const ValueKey('flashcard-answer-focus'),
+              focusNode: _answerFocusNode,
+              skipTraversal: true,
+              child: Semantics(
+                container: true,
+                excludeSemantics: true,
+                liveRegion: _revealed,
+                label: _revealed ? '${card.front}\n${card.back}' : card.front,
+                child: Card(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(card.front, style: theme.textTheme.headlineSmall),
+                        if (_revealed) ...[
+                          const Divider(height: 32),
+                          Text(card.back, style: theme.textTheme.bodyLarge),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),

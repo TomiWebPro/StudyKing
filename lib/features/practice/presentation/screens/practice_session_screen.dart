@@ -140,6 +140,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   Timer? _voiceTimeout;
   String? _voiceTranscriptionPreview;
   int _voiceCaptureGeneration = 0;
+  /// Receives focus once an answer is submitted: the Submit button that had
+  /// focus is removed from the tree, so keyboard/switch users would otherwise
+  /// restart navigation from the scope root (#3805).
+  final FocusNode _nextActionFocusNode = FocusNode(
+    debugLabel: 'PracticeSessionNav next',
+  );
 
   @override
   void initState() {
@@ -626,6 +632,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     setState(() => _currentAnswer = answer);
   }
 
+  /// Moves focus to the Next action after the submitted layout replaces the
+  /// focused Submit button (#3805).
+  void _focusNextActionAfterSubmit() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isSubmitted) _nextActionFocusNode.requestFocus();
+    });
+  }
+
   Future<void> _submitAnswer() async {
     // A submit is already in flight (e.g. the student pressed Submit and
     // then tried to exit): await that same future instead of starting a
@@ -665,6 +679,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         _isSubmitted = true;
         _isFeedbackVisible = true;
       });
+      _focusNextActionAfterSubmit();
       return;
     }
     _cancelVoiceCapture();
@@ -769,6 +784,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _isSubmitted = true;
       _isFeedbackVisible = true;
     });
+    _focusNextActionAfterSubmit();
     // Snapshot progress so a process death from here on can resume (#3482).
     unawaited(_persistDraft());
   }
@@ -1316,6 +1332,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     _voiceCaptureGeneration++;
     _voiceSubscription?.cancel();
     _voiceTimeout?.cancel();
+    _nextActionFocusNode.dispose();
     // Leaving the screen must never leave the microphone open: mirror
     // _cancelVoiceCapture through the service captured in initState,
     // since ref is not usable during dispose (#2107).
@@ -1512,6 +1529,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                                           ? _previousQuestion
                                           : null,
                                       onNext: _nextQuestion,
+                                      nextFocusNode: _nextActionFocusNode,
                                     ),
                                   ],
                                 ),

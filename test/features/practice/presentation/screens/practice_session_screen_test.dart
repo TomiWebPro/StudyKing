@@ -629,6 +629,44 @@ void main() {
         expect(find.text(_l10n.correctFeedback), findsWidgets);
       });
 
+      testWidgets('moves focus to Next after submitting an answer (#3805)', (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q1',
+              text: 'What is 2+2?',
+              type: QuestionType.singleChoice,
+              markschemeText: '4',
+              options: ['3', '4', '5', '6'],
+            ),
+          ]),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('4'));
+        await tester.pump();
+
+        // Focus the Submit button that the submitted layout removes.
+        Focus.of(tester.element(find.text(_l10n.submitAnswer))).requestFocus();
+        await tester.pump();
+        expect(Focus.of(tester.element(find.text(_l10n.submitAnswer))).hasFocus, isTrue);
+
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+
+        final next = tester.widget<ElevatedButton>(
+          find.widgetWithText(ElevatedButton, _l10n.next),
+        );
+        expect(
+          next.focusNode?.hasFocus,
+          isTrue,
+          reason: 'the focused Submit button is gone; focus must land on Next',
+        );
+      });
+
       testWidgets('shows incorrect feedback after submitting wrong singleChoice', (tester) async {
         await tester.pumpWidget(sessionApp(
           result: Result.success([

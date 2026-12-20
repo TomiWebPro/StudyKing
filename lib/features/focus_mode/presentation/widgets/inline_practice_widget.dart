@@ -58,6 +58,18 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   static final Logger _logger = const Logger('InlinePracticeWidget');
   List<Question> _questions = [];
   int _currentIndex = 0;
+  /// Receives focus once an answer is submitted: the Submit button that had
+  /// focus is removed from the tree, so keyboard/switch users would otherwise
+  /// restart navigation from the scope root (#3805).
+  final FocusNode _nextActionFocusNode = FocusNode(
+    debugLabel: 'InlinePractice next',
+  );
+
+  @override
+  void dispose() {
+    _nextActionFocusNode.dispose();
+    super.dispose();
+  }
   String? _currentAnswer;
   bool _isSubmitted = false;
   bool _isCorrect = false;
@@ -150,6 +162,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       _isSubmitting = false;
       _isSubmitted = true;
       _isCorrect = isCorrect;
+    });
+    // The focused Submit button is gone; move focus to Next (#3805).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isSubmitted) _nextActionFocusNode.requestFocus();
     });
 
     if (isCorrect) _correctCount++;
@@ -339,6 +355,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
+              focusNode: _nextActionFocusNode,
               onPressed: _advancing ? null : _nextQuestion,
               icon: Icon(_currentIndex + 1 >= _questions.length ? Icons.check : Icons.arrow_forward),
               label: Text(_currentIndex + 1 >= _questions.length ? l10n.done : l10n.next),

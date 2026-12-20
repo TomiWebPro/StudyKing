@@ -147,6 +147,37 @@ void main() {
       expect(find.text('Good'), findsOneWidget);
     });
 
+    testWidgets('revealing the answer moves focus onto it (#3805)', (
+      tester,
+    ) async {
+      final repo = _FakeFlashcardRepository();
+      await repo.create(
+        _card(id: 'fc1', front: 'Capital of France?', back: 'Paris'),
+      );
+
+      await tester.pumpWidget(_buildApp(repo));
+      await tester.pumpAndSettle();
+
+      final showAnswer = find.text('Show answer');
+      Focus.of(tester.element(showAnswer)).requestFocus();
+      await tester.pump();
+      expect(Focus.of(tester.element(showAnswer)).hasFocus, isTrue);
+
+      await tester.tap(showAnswer);
+      await tester.pumpAndSettle();
+
+      final answerFocus = tester.widget<Focus>(
+        find.byKey(const ValueKey('flashcard-answer-focus')),
+      );
+      expect(
+        answerFocus.focusNode?.hasFocus,
+        isTrue,
+        reason:
+            'the focused Show-answer button is gone; the revealed '
+            'answer must receive focus so it is announced',
+      );
+    });
+
     testWidgets(
       'records the grade through SM-2 and advances to the next card',
       (tester) async {
