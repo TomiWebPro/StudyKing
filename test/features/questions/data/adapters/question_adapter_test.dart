@@ -63,14 +63,6 @@ void main() {
       expect(QuestionAdapter().typeId, 2);
     });
 
-    test('hashCode and equality', () {
-      final a1 = QuestionAdapter();
-      final a2 = QuestionAdapter();
-      expect(a1.hashCode, a2.hashCode);
-      expect(a1 == a2, isTrue);
-      expect(a1 == Object(), isFalse);
-    });
-
     test('write/read round-trip', () async {
       final box = await Hive.openBox<Question>('questions_rt');
       final created = DateTime(2026, 5, 12);

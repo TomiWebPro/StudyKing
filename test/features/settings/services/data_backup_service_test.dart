@@ -376,6 +376,7 @@ void main() {
         expect(snapshot.skippedBoxes, contains(HiveBoxNames.attempts));
         expect(snapshot.skippedBoxes, isNot(contains(HiveBoxNames.sessions)));
         expect(snapshot.isComplete, isFalse);
+        expect(snapshot.hasUnreadableRecords, isFalse);
       });
 
       test('is complete when every backup box is open', () async {
@@ -393,9 +394,112 @@ void main() {
         );
         expect(snapshot.data!.recordCount, 0);
       });
+
+      test('keeps every readable box when one record cannot be converted',
+          () async {
+        final sessions = await Hive.openBox(HiveBoxNames.sessions);
+        final attempts = await Hive.openBox(HiveBoxNames.attempts);
+        await sessions.put('good', 'value');
+        // A Map with a non-String key cannot be converted to a backup record.
+        await sessions.put('bad', {1: 'non-string key'});
+        await attempts.put('a1', {'id': 'a1'});
+
+        final result = service.collectAllBoxData();
+
+        expect(result.isSuccess, isTrue);
+        final snapshot = result.data!;
+        expect(snapshot.boxData[HiveBoxNames.sessions], hasLength(1));
+        expect(
+          snapshot.boxData[HiveBoxNames.sessions]!.single['_backupKey'],
+          'good',
+        );
+        expect(snapshot.boxData[HiveBoxNames.attempts], hasLength(1));
+        expect(snapshot.unreadableRecords[HiveBoxNames.sessions], ['bad']);
+        expect(snapshot.hasUnreadableRecords, isTrue);
+        // Only the unopened boxes are skipped; the unreadable record does not
+        // turn its readable box into a skipped one.
+        expect(
+          snapshot.skippedBoxes,
+          isNot(contains(HiveBoxNames.sessions)),
+        );
+      });
+
+      test('skips a record whose stored value cannot be read as the box type',
+          () async {
+        final raw = await Hive.openBox(HiveBoxNames.sessions);
+        await raw.put('good', 'value');
+        await raw.put('bad', 123);
+        await raw.close();
+        // Reopening typed makes reading the int record throw, like a corrupt
+        // record in a real typed box would.
+        await Hive.openBox<String>(HiveBoxNames.sessions);
+
+        final result = service.collectAllBoxData();
+
+        expect(result.isSuccess, isTrue);
+        final snapshot = result.data!;
+        expect(snapshot.boxData[HiveBoxNames.sessions], hasLength(1));
+        expect(
+          snapshot.boxData[HiveBoxNames.sessions]!.single['_backupKey'],
+          'good',
+        );
+        expect(snapshot.unreadableRecords[HiveBoxNames.sessions], ['bad']);
+      });
     });
 
     group('shareBackupFileAndCleanup (#921)', () {
+      Future<File> exportHistory(BackupDirectory outputDir) async {
+        late File newest;
+        for (var i = 0; i < DataBackupService.backupRetentionCount; i++) {
+          final exported = await service.exportAllData(
+            outputDir: outputDir,
+            boxData: {'attempts': [{'id': 'attempt-$i'}]},
+          );
+          expect(exported.isSuccess, isTrue, reason: exported.error);
+          newest = File(exported.data!);
+        }
+        return newest;
+      }
+
+      test('failed share preserves history until a successful retry (#3518)',
+          () async {
+        final file = await exportHistory(BackupDirectory.temporary);
+        final failed = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.failure('share unavailable'),
+        );
+        expect(failed.isFailure, isTrue);
+        expect(readBackupFile(file.path), contains('attempt-2'));
+        for (final i in [1, 2]) {
+          final older = path.join(tempDir.path, 'studyking_backup.$i.skbak');
+          expect(readBackupFile(older), contains('attempt-${2 - i}'));
+        }
+
+        final retry = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.success(ShareOutcome.shared),
+        );
+        expect(retry.isSuccess, isTrue);
+        expect(await tempDir.list().where((entry) =>
+            path.basename(entry.path).startsWith('studyking_backup')).toList(),
+            isEmpty);
+      });
+
+      test('sharing a persistent backup preserves the rotation (#3518)',
+          () async {
+        final file = await exportHistory(BackupDirectory.persistent);
+        final result = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.success(ShareOutcome.shared),
+        );
+        expect(result.isSuccess, isTrue);
+        expect(readBackupFile(file.path), contains('attempt-2'));
+        for (final i in [1, 2]) {
+          final older = path.join(file.parent.path, 'studyking_backup.$i.skbak');
+          expect(readBackupFile(older), contains('attempt-${2 - i}'));
+        }
+      });
+
       test('deletes the temp backup file after a successful share', () async {
         final exported = await service.exportAllData(boxData: {
           'attempts': [

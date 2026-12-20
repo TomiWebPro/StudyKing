@@ -151,6 +151,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return false;
       }
+      if (snapshot.data!.hasUnreadableRecords) {
+        // A corrupt record can never heal by retrying, and retention keeps
+        // the previous generations: back up everything readable instead of
+        // aborting every future backup (#3326).
+        _logger.w(
+          'Auto-backup continues without unreadable records '
+          '${snapshot.data!.unreadableRecords}',
+        );
+      }
       final boxData = snapshot.data!.boxData;
       // Exclude sensitive data from auto-backup
       boxData.remove(HiveBoxNames.settings);
@@ -162,7 +171,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (result.isSuccess) {
         if (!mounted) return true;
         final box = Hive.box(HiveBoxNames.settings);
-        final filePath = result.data!;
+        final filePath = result.data;
+        if (filePath == null || filePath.isEmpty) {
+          _logger.w('Auto-backup export returned null payload');
+          return false;
+        }
         await box.putAll({
           'lastAutoBackupDate': DateTime.now().toIso8601String(),
           'lastAutoBackupPath': filePath,
@@ -1435,6 +1448,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         if (proceed != true || !mounted) return;
       }
 
+      // Unreadable individual records are contained, but the user must know
+      // before sharing a backup that silently misses them (#3326).
+      final unreadableRecords = snapshot.data!.unreadableRecords;
+      if (unreadableRecords.isNotEmpty) {
+        final records = unreadableRecords.entries
+            .map((entry) => '${entry.key}: ${entry.value.join(', ')}')
+            .join('; ');
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupUnreadableRecordsWarning(records)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+      }
+
       final backupService = ref.read(dataBackupServiceProvider);
       int totalRecords = 0;
       for (final records in boxData.values) {
@@ -1597,14 +1637,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         encryptionPassword: effectivePassword,
       );
       if (result.isSuccess) {
-        final filePath = result.data!;
-        final fileSize = await XFile(filePath).length();
-        final localeName = l10n.localeName;
-        final sizeStr = fileSize > 1048576
-            ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
-            : fileSize > 1024
-                ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-                : '$fileSize B';
+        final filePath = result.data;
+        if (filePath == null || filePath.isEmpty) {
+          _logger.w('Backup export returned null payload');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                  content: Text(l10n.backupExportFailedWithError(
+                      result.error ?? l10n.somethingWentWrong))),
+            );
+          }
+          return;
+        }
+        late String sizeStr;
+        if (kIsWeb) {
+          sizeStr = '0 B';
+        } else {
+          final fileSize = await XFile(filePath).length();
+          final localeName = l10n.localeName;
+          sizeStr = fileSize > 1048576
+              ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
+              : fileSize > 1024
+                  ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
+                  : '$fileSize B';
+        }
         final shareText = l10n.exportBackup;
         // The export lives in the temp directory; delete it once the
         // share completes so the full backup does not linger there. A
@@ -1647,7 +1703,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-                content: Text(l10n.backupExportFailedWithError(result.error!))),
+                content: Text(l10n.backupExportFailedWithError(
+                    result.error ?? l10n.somethingWentWrong))),
           );
         }
       }
@@ -1757,13 +1814,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (result.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.invalidBackupFileWithError(result.error!))),
+            SnackBar(
+                content: Text(l10n.invalidBackupFileWithError(
+                    result.error ?? l10n.somethingWentWrong))),
           );
         }
         return;
       }
 
-      final data = result.data!
+      final backupData = result.data;
+      if (backupData == null) {
+        _logger.w('Backup restore returned null payload');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(l10n.invalidBackupFileWithError(l10n.somethingWentWrong)),
+          ));
+        }
+        return;
+      }
+      final data = backupData
         ..removeWhere((name, _) =>
             !HiveBoxNames.allBackupBoxes.contains(name) ||
             !Hive.isBoxOpen(name));
@@ -1782,8 +1851,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // Filter data to only selected boxes
       final filteredData = <String, List<Map<String, dynamic>>>{};
       for (final box in selectedBoxes) {
-        if (data.containsKey(box)) {
-          filteredData[box] = data[box]!;
+        final records = data[box];
+        if (records != null) {
+          filteredData[box] = records;
         }
       }
 
@@ -1912,11 +1982,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (restore.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(l10n.importFailedWithError(restore.error!)),
+            content: Text(l10n.importFailedWithError(
+                restore.error ?? l10n.somethingWentWrong)),
           ));
         }
         return;
       }
+      // The legacy session migration already ran inside applyRestore
+      // (DatabaseMigration.resumeSessionMigrationAfterRestore): a v1 backup
+      // restores legacy session boxes while db_version is device state, so
+      // the service clears the one-shot flag and re-runs it exactly once.
       final restored = restore.data!;
       if (mounted) {
         ref.invalidate(settingsProvider);
@@ -1931,6 +2006,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           // backup counts as a success would hide the dropped records.
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.importNothingRestored)),
+          );
+          return;
+        }
+        final migrationError = restored.migrationError;
+        if (migrationError != null) {
+          // The data is restored but legacy sessions could not be migrated:
+          // the providers above are already invalidated, so report the
+          // partial success instead of a clean import.
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.importRestoredWithMigrationError(migrationError)),
+            ),
           );
           return;
         }
@@ -2009,7 +2096,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 ),
                 const Divider(),
                 ...allKeys.map((key) {
-                  final records = data[key]!;
+                  final records = data[key] ?? const <Map<String, dynamic>>[];
                   return CheckboxListTile(
                     title: Text(_boxDisplayName(key)),
                     subtitle: Text(l10n.recordCount(records.length)),
@@ -2171,10 +2258,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(tokenUsageFeatureLabel(e.key, l10n)),
-                      Text(
-                        l10n.tokensLabel(
-                          formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                      Expanded(child: Text(tokenUsageFeatureLabel(e.key, l10n))),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          l10n.tokensLabel(
+                            formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
+                          ),
+                          textAlign: TextAlign.end,
                         ),
                       ),
                     ],
@@ -2257,7 +2348,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.signOutRemovesAllData),
                 value: clearData,
                 onChanged: (v) => setInnerState(() {
-                  clearData = v!;
+                  clearData = v ?? false;
                   if (!clearData) backupFirst = false;
                 }),
               ),
@@ -2266,7 +2357,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   title: Text(l10n.signOutBackupBeforeSignOut),
                   subtitle: Text(l10n.signOutCreatesBackupFile),
                   value: backupFirst,
-                  onChanged: (v) => setInnerState(() => backupFirst = v!),
+                  onChanged: (v) =>
+                      setInnerState(() => backupFirst = v ?? false),
                 ),
             ],
           ),
@@ -2443,7 +2535,16 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
-      final items = result.data!.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
+      final models = result.data;
+      if (models == null) {
+        _logger.w('Model listing returned null payload');
+        setState(() {
+          _error = result.error ?? '';
+          _isLoading = false;
+        });
+        return;
+      }
+      final items = models.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
       setState(() {
         _models = items;
         _isLoading = false;
@@ -2479,12 +2580,13 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
     }
 
     if (_error != null) {
+      final loadError = _error ?? '';
       return Container(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            Text(loadError, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             const SizedBox(height: 16),
             TextButton(onPressed: _loadModels, child: Text(l10n.retry)),
           ],
@@ -2492,7 +2594,8 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       );
     }
 
-    final filtered = _models!
+    final models = _models ?? const <_ModelItem>[];
+    final filtered = models
         .where((m) => m.name.normalized.contains(_searchController.text.normalized))
         .take(100)
         .toList();
@@ -3071,10 +3174,13 @@ class _PrepCategoryRow extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: AppWeight.medium,
-                      )),
+              Expanded(
+                child: Text(label,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: AppWeight.medium,
+                        )),
+              ),
+              const SizedBox(width: 8),
               Text(l10n.prepCapPercent(percent),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontWeight: AppWeight.emphasis,
