@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/providers/service_providers.dart'
@@ -290,6 +291,20 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     );
   }
 
+  /// Height of the bottom action bar.
+  ///
+  /// [BottomAppBar] fixes its height (80dp by default) while the FilledButton
+  /// needs at least its 48dp touch target plus the theme's vertical padding.
+  /// With a large text scale the label line grows, so the bar must grow too
+  /// or the AI Tutor label gets clipped (issue #3436).
+  double _bottomBarHeight(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    // 20dp is the 1x line box of the labelLarge button label; the button
+    // adds the theme's 12dp vertical padding on both sides.
+    final buttonHeight = math.max(48.0, scaler.scale(20) + 24.0);
+    return math.max(80.0, buttonHeight + 16.0);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -459,26 +474,33 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
         ),
       ),
       bottomNavigationBar: BottomAppBar(
+        height: _bottomBarHeight(context),
+        // The vertical inset comes from the bar height below, so the button
+        // keeps its full height instead of being squeezed between two
+        // paddings (issue #3436).
+        padding: EdgeInsets.symmetric(
+          horizontal: ResponsiveUtils.screenPadding(context).left,
+        ),
         child: FocusTraversalGroup(
-          child: Padding(
-            padding: ResponsiveUtils.screenPadding(context),
-            child: Row(
-              children: [
-                Text(
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
                   formatTimer(_elapsed, l10n: l10n),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                const Spacer(),
-                Semantics(
-                  button: true,
-                  label: l10n.aiTutor,
-                  child: FilledButton.icon(
-                    onPressed: _openTutorMode,
-                    icon: const Icon(Icons.smart_toy, size: AppIconSize.inline),
-                    label: Text(l10n.aiTutor),
-                  ),
+              ),
+              Semantics(
+                button: true,
+                label: l10n.aiTutor,
+                child: FilledButton.icon(
+                  onPressed: _openTutorMode,
+                  icon: const Icon(Icons.smart_toy, size: AppIconSize.inline),
+                  label: Text(l10n.aiTutor),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

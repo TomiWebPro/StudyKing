@@ -1,6 +1,7 @@
 import '../../../helpers/model_grader.dart';
 import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -162,6 +163,7 @@ Widget _buildTestApp({
   _FakeLessonRepository? repo,
   _FakeLessonStudyRecorder? studyRecorder,
   void Function(PracticeSessionArgs)? onPracticeArgs,
+  double textScale = 1.0,
 }) {
   final lessonRepo = repo ?? _FakeLessonRepository(lessons: lessons);
   lessonRepo.shouldThrow = shouldThrow;
@@ -180,6 +182,11 @@ Widget _buildTestApp({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: Builder(
         builder: (context) => Scaffold(
           body: LessonDetailScreen(args: args),
@@ -1325,5 +1332,73 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });
+  });
+
+  group('bottom bar fits the AI Tutor label (#3436)', () {
+    for (final scale in <double>[1.0, 2.0]) {
+      testWidgets('keeps the full label and 48dp target at ${scale}x on a 375dp phone',
+          (tester) async {
+        tester.view.physicalSize = const Size(375, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(_buildTestApp(
+          args: const LessonDetailArgs(
+            lessonId: 'l1',
+            topicId: 't1',
+            topicTitle: 'Algebra',
+          ),
+          lessons: [
+            _createLesson(blocks: [
+              LessonBlock(
+                id: 'b1',
+                subjectId: 's1',
+                lessonId: 'l1',
+                type: LessonBlockType.summary,
+                content: 'Content',
+                order: 0,
+              ),
+            ]),
+          ],
+          textScale: scale,
+        ));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull,
+            reason: 'no RenderFlex overflow at ${scale}x');
+
+        final barFinder = find.byType(BottomAppBar);
+        final labelFinder = find.descendant(
+          of: barFinder,
+          matching: find.text('AI Tutor'),
+        );
+        expect(labelFinder, findsOneWidget);
+
+        final paragraph = tester.renderObject<RenderParagraph>(labelFinder);
+        expect(
+          paragraph.size.height,
+          greaterThanOrEqualTo(
+              paragraph.getMaxIntrinsicHeight(double.infinity)),
+          reason: 'AI Tutor label is vertically clipped at ${scale}x',
+        );
+        expect(
+          paragraph.size.width,
+          greaterThanOrEqualTo(
+              paragraph.getMaxIntrinsicWidth(double.infinity)),
+          reason: 'AI Tutor label is horizontally clipped at ${scale}x',
+        );
+
+        final button = tester.getRect(find.descendant(
+          of: barFinder,
+          matching: find.byType(FilledButton),
+        ));
+        final bar = tester.getRect(barFinder);
+        expect(button.height, greaterThanOrEqualTo(48.0),
+            reason: 'touch target must stay >= 48dp at ${scale}x');
+        expect(button.top, greaterThanOrEqualTo(bar.top));
+        expect(button.bottom, lessThanOrEqualTo(bar.bottom),
+            reason: 'button must fit inside the bar at ${scale}x');
+      });
+    }
   });
 }
