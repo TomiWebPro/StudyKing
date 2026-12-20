@@ -161,7 +161,14 @@ class QuestionVariantDecoder {
           ),
         );
       }
-      effectiveAnswer = MultiAnswerCodec.encode(canonical);
+      // Only multi-choice answers are a list: they keep the codec's
+      // unambiguous wire format. A single-choice key is exactly one option
+      // text, and the grader compares it against the option verbatim
+      // (AnswerComparator), so codec-encoding it would break grading for
+      // options containing ',', '||' or a leading '[' (#3849).
+      effectiveAnswer = type == QuestionType.multiChoice
+          ? MultiAnswerCodec.encode(canonical)
+          : canonical.single;
     }
 
     final acceptableAnswers = _stringListField(raw, 'acceptableAnswers');
