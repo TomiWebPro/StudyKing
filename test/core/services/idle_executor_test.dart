@@ -22,6 +22,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
     String? description,
     String? taskType,
     String? sessionId,
+    String? sourceId,
   }) {
     lastCreatedTaskFeature = feature;
     return 'fake_${++_createCounter}';
@@ -86,7 +87,9 @@ class TestSystemMonitor extends SystemMonitorService {
 // ---------------------------------------------------------------------------
 
 /// Minimal fake meter that returns a fixed per-task-type map.
-class _FakeMeter implements LlmUsageMeter {
+/// Extends (not implements) [LlmUsageMeter] because the meter is now a
+/// [ChangeNotifier] (#992).
+class _FakeMeter extends LlmUsageMeter {
   final Map<String, int> _spend;
   _FakeMeter(this._spend);
 
@@ -97,7 +100,13 @@ class _FakeMeter implements LlmUsageMeter {
   Map<String, int> getTotalTokensPerTaskType() => _spend;
 
   @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) => _spend;
+
+  @override
   Map<String, double> getTotalCostPerTaskType() => const {};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) => const {};
 
   @override
   int getTotalTokens() => _spend.values.fold(0, (a, b) => a + b);
@@ -128,7 +137,8 @@ class _FakeMeter implements LlmUsageMeter {
       required int outputTokens,
       bool success = true,
       String? taskType,
-      String? sessionId}) =>
+      String? sessionId,
+      DateTime? timestamp}) =>
       throw UnimplementedError();
 
   @override
@@ -153,6 +163,9 @@ class _NeverAllowBudget extends PrepBudgetService {
 
   @override
   bool canSpend(PrepCategory category, int tokens) => false;
+
+  @override
+  PrepReservation? tryReserve(PrepCategory category, int tokens) => null;
 }
 
 // Reusable singleton instances — avoids passing function refs where PrepBudgetService? is expected.

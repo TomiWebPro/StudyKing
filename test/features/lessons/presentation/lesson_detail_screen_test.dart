@@ -1,3 +1,5 @@
+import '../../../helpers/model_grader.dart';
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,7 +10,13 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
+import 'package:studyking/features/lessons/services/lesson_study_recorder.dart';
 import 'package:studyking/features/lessons/presentation/lesson_detail_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
@@ -55,34 +63,42 @@ class _StubLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {}
 }
 
-class _FakeLessonRecapService extends LessonRecapService {
-  final LessonRecapModel? _recap;
+class _FakeLessonRecapRepository extends LessonRecapRepository {
+  @override
+  Future<void> init() async {}
+}
 
-  _FakeLessonRecapService(this._recap)
+class _FakeLessonRecapService extends LessonRecapService {
+  LessonRecapModel? recap;
+
+  _FakeLessonRecapService(this.recap)
       : super(
           llmService: _StubLlmService(),
           modelId: 'model-1',
-          repository: LessonRecapRepository(),
+          repository: _FakeLessonRecapRepository(),
           localeName: 'en',
         );
 
   @override
   Future<Result<LessonRecapModel?>> getRecapForLesson(String lessonId) async =>
-      Result.success(_recap);
+      Result.success(recap);
 }
 
 class _FakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
   bool shouldThrow = false;
+  bool failLoad = false;
 
   _FakeLessonRepository({List<Lesson>? lessons}) : _lessons = lessons ?? [];
 
   @override
   Future<Result<Lesson?>> get(String id) async {
     if (shouldThrow) throw Exception('Simulated DB error');
+    if (failLoad) return Result.failure('Unavailable');
     return Result.success(_lessons.where((l) => l.id == id).firstOrNull);
   }
 
@@ -107,21 +123,57 @@ class _FakeLessonRepository extends LessonRepository {
   }
 }
 
+class _FakeLessonStudyRecorder extends LessonStudyRecorder {
+  _FakeLessonStudyRecorder()
+      : super(
+          sessionRepository: SessionRepository(),
+          masteryService: MasteryGraphService(),
+          planOrchestrator: PlanAdherenceOrchestrator(),
+        );
+
+  final List<Map<String, dynamic>> recorded = [];
+
+  @override
+  Future<Result<void>> recordStudy({
+    required String studentId,
+    required Lesson lesson,
+    required String? subjectId,
+    required Duration elapsed,
+    required List<LessonStudyOutcome> outcomes,
+  }) async {
+    recorded.add({
+      'studentId': studentId,
+      'lesson': lesson,
+      'subjectId': subjectId,
+      'elapsed': elapsed,
+      'outcomes': outcomes,
+    });
+    return Result.success(null);
+  }
+}
+
 Widget _buildTestApp({
   required LessonDetailArgs args,
   List<Lesson>? lessons,
   bool shouldThrow = false,
   LessonRecapModel? recap,
+  _FakeLessonRecapService? recapService,
   TestNavigatorObserver? navigatorObserver,
   _FakeLessonRepository? repo,
+  _FakeLessonStudyRecorder? studyRecorder,
   void Function(PracticeSessionArgs)? onPracticeArgs,
 }) {
   final lessonRepo = repo ?? _FakeLessonRepository(lessons: lessons);
   lessonRepo.shouldThrow = shouldThrow;
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       lessonRepositoryProvider.overrideWithValue(lessonRepo),
-      lessonRecapServiceProvider.overrideWithValue(_FakeLessonRecapService(recap)),
+      lessonRecapServiceProvider
+          .overrideWithValue(recapService ?? _FakeLessonRecapService(recap)),
+      studentIdValueProvider.overrideWithValue('test-student'),
+      lessonStudyRecorderProvider
+          .overrideWithValue(studyRecorder ?? _FakeLessonStudyRecorder()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -350,6 +402,108 @@ void main() {
       expect(find.text('00 03'), findsNothing);
     });
 
+    // #2475: lesson study must reach the shared recorder (session minutes,
+    // answer counts, mastery) instead of being discarded on dispose.
+    testWidgets('records studied lesson minutes on leave', (tester) async {
+      final recorder = _FakeLessonStudyRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+          subjectId: 's1',
+        ),
+        lessons: [_createLesson()],
+        studyRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 3));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+
+      expect(recorder.recorded, hasLength(1));
+      final record = recorder.recorded.single;
+      expect(record['studentId'], 'test-student');
+      expect((record['lesson'] as Lesson).id, 'l1');
+      expect(record['subjectId'], 's1');
+      expect(record['elapsed'], const Duration(seconds: 3));
+      expect(record['outcomes'], isEmpty);
+    });
+
+    testWidgets('quiz answer is recorded as a graded outcome', (tester) async {
+      final recorder = _FakeLessonStudyRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [
+          _createLesson(blocks: [
+            LessonBlock(id: 'q1', subjectId: 's1', lessonId: 'l1',
+                type: LessonBlockType.quiz,
+                content: 'Capital of France?\n- Paris\n- Rome',
+                answerKey: 'Paris', order: 0),
+          ]),
+        ],
+        studyRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.text('Paris'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+
+      expect(recorder.recorded, hasLength(1));
+      final outcomes =
+          recorder.recorded.single['outcomes'] as List<LessonStudyOutcome>;
+      expect(outcomes, hasLength(1));
+      expect(outcomes.single.blockId, 'q1');
+      expect(outcomes.single.isCorrect, isTrue);
+    });
+
+    testWidgets('exercise answer with an answer key is recorded as graded',
+        (tester) async {
+      final recorder = _FakeLessonStudyRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [
+          _createLesson(blocks: [
+            LessonBlock(id: 'e1', subjectId: 's1', lessonId: 'l1',
+                type: LessonBlockType.exercise,
+                content: 'What is 6 x 7?', answerKey: '42', order: 0),
+          ]),
+        ],
+        studyRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '42');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+
+      expect(recorder.recorded, hasLength(1));
+      final outcomes =
+          recorder.recorded.single['outcomes'] as List<LessonStudyOutcome>;
+      expect(outcomes, hasLength(1));
+      expect(outcomes.single.blockId, 'e1');
+      expect(outcomes.single.isCorrect, isTrue);
+    });
+
     testWidgets('shows empty blocks state with generating message and refresh button', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         args: const LessonDetailArgs(
@@ -379,6 +533,8 @@ void main() {
           overrides: [
             lessonRepositoryProvider.overrideWithValue(repo),
             lessonRecapServiceProvider.overrideWithValue(_FakeLessonRecapService(null)),
+            studentIdValueProvider.overrideWithValue('test-student'),
+            lessonStudyRecorderProvider.overrideWithValue(_FakeLessonStudyRecorder()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -529,6 +685,51 @@ void main() {
       await tester.pump();
     });
 
+    // #3669: the practice route records its own session, so the lesson timer
+    // must not keep counting the same minutes while it is on top.
+    testWidgets('lesson timer pauses while recap practice route is open',
+        (tester) async {
+      final recorder = _FakeLessonStudyRecorder();
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [_createLesson()],
+        recap: _recap(),
+        studyRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      // 3 seconds of foreground lesson time.
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('00 03'), findsOneWidget);
+
+      // Open practice and stay there for 10 seconds.
+      final cta = find.text('Practise this topic');
+      await tester.ensureVisible(cta);
+      await tester.pumpAndSettle();
+      await tester.tap(cta);
+      await tester.pumpAndSettle();
+      expect(find.text('Practice'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+
+      // Back in the lesson the timer resumes from 3 seconds, not 13.
+      Navigator.of(tester.element(find.text('Practice'))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('00 03'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('00 05'), findsOneWidget);
+
+      // The recorded lesson session excludes the practice interval.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(recorder.recorded, hasLength(1));
+      expect(recorder.recorded.single['elapsed'], const Duration(seconds: 5));
+    });
+
     testWidgets('shows teaching mode icon button in app bar', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         args: const LessonDetailArgs(
@@ -616,6 +817,92 @@ void main() {
       expect(find.text('Algebra'), findsNothing);
     });
 
+    // #376: a failed Result must not be masked as an endless skeleton, and
+    // it must not start the lesson timer.
+    testWidgets('failing lesson read shows error with retry instead of an endless skeleton',
+        (tester) async {
+      final repo = _FakeLessonRepository(lessons: [_createLesson()])
+        ..failLoad = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(CardListSkeleton), findsNothing);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(
+        find.text(
+            'Failed to load lesson. Please check your connection and try again.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('retry after a failed lesson read loads the lesson',
+        (tester) async {
+      final repo = _FakeLessonRepository(
+        lessons: [_createLesson(title: 'Recovered Lesson')],
+      )..failLoad = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+
+      repo.failLoad = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Recovered Lesson'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('timer does not start when the lesson read fails',
+        (tester) async {
+      final repo = _FakeLessonRepository(lessons: [_createLesson()])
+        ..failLoad = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Two seconds pass while the read is failing: a timer started on the
+      // failure would accumulate them and show 00 02 after the retry.
+      await tester.pump(const Duration(seconds: 2));
+
+      repo.failLoad = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('00 00'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
     testWidgets('Retry on error screen reloads lesson', (tester) async {
       final repo = _FakeLessonRepository(lessons: [
         _createLesson(title: 'Retried Lesson'),
@@ -627,6 +914,8 @@ void main() {
           overrides: [
             lessonRepositoryProvider.overrideWithValue(repo),
             lessonRecapServiceProvider.overrideWithValue(_FakeLessonRecapService(null)),
+            studentIdValueProvider.overrideWithValue('test-student'),
+            lessonStudyRecorderProvider.overrideWithValue(_FakeLessonStudyRecorder()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -757,6 +1046,43 @@ void main() {
       expect(observer.poppedRoutes, hasLength(1));
     });
 
+    // #1853: the tutor stores its recap under the opened lesson id, so the
+    // detail screen must re-read it when the tutor route pops instead of
+    // requiring the student to leave and re-enter the screen.
+    testWidgets('returning from the tutor reloads the lesson and shows its recap',
+        (tester) async {
+      final recapService = _FakeLessonRecapService(null);
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [_createLesson()],
+        recapService: recapService,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('How the class went'), findsNothing);
+
+      await tester.tap(find.byIcon(Icons.smart_toy_outlined));
+      await tester.pumpAndSettle();
+      expect(find.text('Tutor'), findsOneWidget);
+
+      // The tutor session stored a recap under this lesson while it ran.
+      recapService.recap = _recap();
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Tutor'), findsNothing);
+      expect(find.text('How the class went'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
     testWidgets('shows PopScope confirmation dialog when timer is running on back', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         args: const LessonDetailArgs(lessonId: 'l1', topicId: 't1', topicTitle: 'Algebra'),
@@ -841,6 +1167,8 @@ void main() {
               _createLesson(subjectId: 'lesson-subject'),
             ])),
             lessonRecapServiceProvider.overrideWithValue(_FakeLessonRecapService(null)),
+            studentIdValueProvider.overrideWithValue('test-student'),
+            lessonStudyRecorderProvider.overrideWithValue(_FakeLessonStudyRecorder()),
           ],
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -879,6 +1207,8 @@ void main() {
 
       expect(capturedArgs, isNotNull);
       expect(capturedArgs!.subjectId, 'lesson-subject');
+      // #1853: the opened lesson id rides along so the tutor reuses it.
+      expect(capturedArgs!.lessonId, 'l1');
     });
     testWidgets('shows unreviewed marker and approve action for AI-generated lesson', (tester) async {
       await tester.pumpWidget(_buildTestApp(
@@ -945,6 +1275,68 @@ void main() {
       expect(find.text('Lesson approved'), findsOneWidget);
       final stored = await repo.get('l1');
       expect(stored.data!.validationStatus, ValidationStatus.approved);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  });
+
+  // #950: opening a slide from lesson detail must reach the multi-slide
+  // viewer (page indicators + next/prev) with the tapped slide first.
+  group('slide viewer from lesson detail (#950)', () {
+    LessonBlock slide(String id, String content, int order) => LessonBlock(
+          id: id,
+          subjectId: 's1',
+          lessonId: 'l1',
+          type: LessonBlockType.slide,
+          content: content,
+          order: order,
+        );
+
+    testWidgets('tapping second slide opens viewer at 2 / 3 and next '
+        'swipes to third', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [
+          _createLesson(blocks: [
+            LessonBlock(id: 'b0', subjectId: 's1', lessonId: 'l1',
+                type: LessonBlockType.text, content: 'Intro text', order: 0),
+            slide('b1', 'Slide one', 1),
+            slide('b2', 'Slide two', 2),
+            slide('b3', 'Slide three', 3),
+            LessonBlock(id: 'b4', subjectId: 's1', lessonId: 'l1',
+                type: LessonBlockType.summary, content: 'Wrap up', order: 4),
+          ]),
+        ],
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      final secondSlide = find.text('Slide two');
+      await tester.ensureVisible(secondSlide);
+      await tester.pumpAndSettle();
+      final pushedBefore = observer.pushedRoutes.length;
+      await tester.tap(secondSlide);
+      await tester.pumpAndSettle();
+
+      expect(observer.pushedRoutes.length, greaterThan(pushedBefore));
+      expect(find.byType(PageView), findsOneWidget);
+      expect(find.text('2 / 3'), findsWidgets);
+      expect(find.byIcon(Icons.chevron_left), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('Slide three'), findsAtLeastNWidgets(1));
+      expect(find.text('3 / 3'), findsWidgets);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

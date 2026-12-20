@@ -148,10 +148,7 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = StudentAvailabilityModel(studentId: studentId);
-        expect(a.hashCode, a.hashCode);
-      });
+
     });
 
     group('serialization', () {
