@@ -127,6 +127,7 @@ class _FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    String? pickedFilePath,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
@@ -175,6 +176,7 @@ class _FakeContentPipeline extends ContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
@@ -222,6 +224,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    String? pickedFilePath,
   }) async {
     return Result.failure('Upload failed: server error');
   }
@@ -254,6 +257,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     return Result.failure('Upload failed: server error');
   }
@@ -278,6 +282,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    String? pickedFilePath,
   }) async {
     processUploadCalled = true;
     return Result.failure(errorToReturn);
@@ -311,6 +316,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     processUploadCalled = true;
     return Result.failure(errorToReturn);
@@ -368,6 +374,7 @@ class _CancellablePipeline extends _FakeContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     processFullPipelineCalled = true;
     onProgress?.call(ProcessingStatus.summarizing, 'Summarizing');
@@ -394,6 +401,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    String? pickedFilePath,
   }) async {
     processUploadCalled = true;
     await completer.future;
@@ -434,6 +442,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     processUploadCalled = true;
     await completer.future;
@@ -502,6 +511,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     processUploadCalled = true;
     for (var i = 0; i < _stages.length; i++) {

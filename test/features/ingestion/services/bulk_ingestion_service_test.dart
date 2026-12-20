@@ -104,6 +104,7 @@ class FakeContentPipeline extends ContentPipeline {
     bool keepOldQuestions = false,
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) async {
     callCount++;
     capturedTitles.add(title);
@@ -142,6 +143,7 @@ class FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    String? pickedFilePath,
   }) async {
     callCount++;
     capturedTitles.add(title);
