@@ -560,6 +560,10 @@ class AgentLoop {
           _taskManager.failTask(taskId, _emptyReplyError);
         }
         yield _emptyReplyFallback;
+        // The turn is finalized as failed with the real cause. Set after the
+        // yield: a consumer that cancels while suspended here never resumes,
+        // so the finally block below still records the genuine cancel (#3823).
+        taskFinalized = true;
         return;
       }
 

@@ -1682,6 +1682,80 @@ void main() {
       expect(agentTask.status, isNot(LlmTaskStatus.done));
       expect(agentTask.error, contains('Empty LLM reply'));
     });
+
+    test('runStream empty reply keeps the empty-reply error on the task (#3823)',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _StreamingFakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      ).toList();
+
+      expect(fakeLlm.messageCalls, hasLength(2)); // initial + one retry
+      expect(chunks.join(), contains("didn't receive a response"));
+      final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(agentTask.status, LlmTaskStatus.failed);
+      expect(agentTask.error, 'Empty LLM reply',
+          reason: 'the finally block must not overwrite the real cause '
+              'with a cancel that never happened');
+      expect(agentTask.error, isNot(contains('cancelled')));
+    });
+
+    test(
+        'runStream cancelled at the fallback yield still records the cancel reason',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _StreamingFakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      // Consume only the fallback chunk, then cancel the subscription at that
+      // yield: the consumer really did cancel, so the finally block must
+      // still record it.
+      await loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+            feature: 'mentor',
+          )
+          .take(1)
+          .toList();
+
+      final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(agentTask.endTime, isNotNull);
+      expect(agentTask.error, contains('cancelled'));
+    });
   });
 
   group('AgentLoop prep-tool deferral', () {
