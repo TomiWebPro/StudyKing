@@ -40,6 +40,62 @@ Widget visualApp(Widget child, Locale locale, ThemeMode mode, double scale) {
   );
 }
 
+/// The app-like [MaterialApp] used by screen golden builders.
+///
+/// [pushed] mounts [screen] as a pushed route, the shape production uses for
+/// non-tab screens, so chrome derived from [ModalRoute.impliesAppBarDismissal]
+/// (the `ScreenAppBar` leading back/close control, its hit target and the
+/// title gutter) is part of the golden. The default mounts [screen] as the
+/// root route, matching tab roots.
+///
+/// [themeData] overrides the theme derived from [theme] for variants such as
+/// high contrast or large touch targets; [boldText] mirrors the accessibility
+/// media query. [routes] and [initialRoute] allow a shallow extra route (for
+/// example a settings page pushed over the screen).
+Widget screenGoldenApp(
+  Widget screen, {
+  required Locale locale,
+  required ThemeMode theme,
+  double textScale = 1,
+  bool pushed = false,
+  bool fullscreenDialog = false,
+  ThemeData? themeData,
+  bool boldText = false,
+  Map<String, WidgetBuilder> routes = const <String, WidgetBuilder>{},
+  String? initialRoute,
+}) {
+  final resolvedTheme =
+      themeData ??
+      (theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme());
+  return MaterialApp(
+    debugShowCheckedModeBanner: false,
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    theme: resolvedTheme,
+    darkTheme: resolvedTheme,
+    themeMode: theme,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(textScale),
+        boldText: boldText,
+      ),
+      child: child!,
+    ),
+    initialRoute: initialRoute ?? (pushed ? '/screen' : null),
+    onGenerateRoute: pushed
+        ? (settings) => MaterialPageRoute<void>(
+            settings: settings,
+            fullscreenDialog: fullscreenDialog && settings.name == '/screen',
+            builder: (_) =>
+                settings.name == '/screen' ? screen : const SizedBox.shrink(),
+          )
+        : null,
+    routes: routes,
+    home: pushed ? null : screen,
+  );
+}
+
 void visualMatrix(
   String name,
   Widget Function(Locale, ThemeMode, double) build, {
