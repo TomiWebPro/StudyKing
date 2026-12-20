@@ -11,6 +11,12 @@ enum MasteryLevel {
 
 @HiveType(typeId: 16)
 class MasteryState extends HiveObject {
+  /// [lastAttempt] of a state that has never been attempted (#2450).
+  /// The epoch, not `now`: a read-miss state must never look like fresh
+  /// practice to streak, recency or urgency walks.
+  static final DateTime neverAttempted =
+      DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
   @HiveField(0)
   final String studentId;
 
@@ -110,7 +116,7 @@ class MasteryState extends HiveObject {
       // like fresh activity to streak, recency or urgency walks (#2450).
       // A real attempt stamps `lastAttempt` in
       // MasteryCalculationService.recordAttempt.
-      lastAttempt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      lastAttempt: neverAttempted,
       lastUpdated: now,
     );
   }

@@ -182,17 +182,40 @@ void main() {
       );
     });
 
-    test('a never-attempted mastery row does not count as activity (#2450)',
-        () {
+    test('a zero-attempt mastery row on today does not count (#2450)', () {
       // MasteryState.initial used to stamp lastAttempt: now, so merely
       // viewing or planning a topic counted today as a practiced day.
+      // Built directly (not via the factory) so this exercises the
+      // totalAttempts guard: on master the row counts and the streak is 1.
       final mastery = [
-        MasteryState.initial(studentId: 'student', topicId: 't1'),
+        MasteryState(
+          studentId: 'student',
+          topicId: 't1',
+          totalAttempts: 0,
+          lastAttempt: DateTime(2026, 3, 31, 10, 0),
+          lastUpdated: DateTime(2026, 3, 31, 10, 0),
+        ),
       ];
-      expect(mastery.single.totalAttempts, 0);
       expect(
         computePracticeStreak(
           now: DateTime(2026, 3, 31, 12, 0),
+          sessions: const [],
+          allMastery: mastery,
+        ),
+        0,
+      );
+    });
+
+    test('MasteryState.initial does not count as activity today (#2450)', () {
+      // Red-first without the factory sentinel: initial used to stamp
+      // lastAttempt with the real clock, matching `now`.
+      final now = DateTime.now();
+      final mastery = [
+        MasteryState.initial(studentId: 'student', topicId: 't1'),
+      ];
+      expect(
+        computePracticeStreak(
+          now: now,
           sessions: const [],
           allMastery: mastery,
         ),
