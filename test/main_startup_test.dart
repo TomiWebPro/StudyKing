@@ -16,6 +16,8 @@ Widget _buildApp({
   required app.StartupInitializer initializer,
   Duration startupTimeout = const Duration(seconds: 30),
   Future<void> Function()? storageResetter,
+  Future<void> Function()? preRunAppInitializer,
+  bool preRunAppFailed = false,
 }) {
   return ProviderScope(
     overrides: [
@@ -25,6 +27,9 @@ Widget _buildApp({
       startupInitializer: initializer,
       startupTimeout: startupTimeout,
       storageResetter: storageResetter,
+      // Never touch real Hive/secure storage from widget tests.
+      preRunAppInitializer: preRunAppInitializer ?? () async {},
+      preRunAppFailed: preRunAppFailed,
     ),
   );
 }
@@ -132,6 +137,123 @@ void main() {
       // The normal app shell must not render over the uninitialized database.
       expect(app.startupState, app.AppStartupState.failed);
       expect(app.startupState, isNot(app.AppStartupState.ready));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('startup retry (#3841)', () {
+    testWidgets(
+        'Retry repeats a failed pre-runApp setup and only relaunches after it '
+        'succeeds', (tester) async {
+      var preRunCalls = 0;
+      var startupCalls = 0;
+      await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          preRunAppFailed: true,
+          preRunAppInitializer: () async {
+            preRunCalls++;
+            if (preRunCalls == 1) throw StateError('guards failed');
+          },
+          initializer: () async {
+            startupCalls++;
+            return Result<void>.failure('still broken');
+          },
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The pre-runApp setup failed: startup is never launched on its own.
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(startupCalls, 0);
+
+      // First Retry: the repeated setup fails again -> no launch, no bypass.
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(preRunCalls, 1);
+      expect(startupCalls, 0);
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+
+      // Second Retry: the setup succeeds -> startup runs once.
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(preRunCalls, 2);
+      expect(startupCalls, 1);
+      expect(find.text('still broken'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'a late result from the timed-out attempt does not override the '
+        'retried run', (tester) async {
+      final first = Completer<Result<void>>();
+      var startupCalls = 0;
+      await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          startupTimeout: const Duration(milliseconds: 50),
+          initializer: () {
+            startupCalls++;
+            if (startupCalls == 1) return first.future;
+            return Future.value(Result<void>.failure('second failed'));
+          },
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(startupCalls, 2);
+      expect(find.text('second failed'), findsOneWidget);
+
+      // The abandoned first attempt finally succeeds: it belongs to an old
+      // generation, so the app must not flip to ready behind the error.
+      first.complete(Result<void>.success(null));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(app.startupState, isNot(app.AppStartupState.ready));
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(find.text('second failed'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Retry after a normal startup failure skips the pre-run setup',
+        (tester) async {
+      var preRunCalls = 0;
+      var startupCalls = 0;
+      await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          preRunAppInitializer: () async {
+            preRunCalls++;
+          },
+          initializer: () async {
+            startupCalls++;
+            return Result<void>.failure('database init failed');
+          },
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The pre-runApp setup already succeeded for this launch: no repeat.
+      expect(preRunCalls, 0);
+      expect(startupCalls, 2);
       expect(tester.takeException(), isNull);
     });
   });

@@ -75,6 +75,17 @@ const Duration kStartupTimeout = Duration(seconds: 30);
 /// Bounded budget for the pre-`runApp` Hive setup (#2268).
 const Duration kPreRunAppTimeout = Duration(seconds: 15);
 
+/// The setup that must finish before `runApp` (#2268): startup guards,
+/// app-wide constants and Hive. Idempotent and extracted so the startup
+/// error screen's Retry repeats exactly this block when it failed - a
+/// retry must never bypass a guard or continue on an uninitialized Hive
+/// (#3841).
+Future<void> initializePreRunApp() async {
+  SecurityConfig.enforceStartupGuards();
+  AppConstants.initialize();
+  await Hive.initFlutter().timeout(kPreRunAppTimeout);
+}
+
 /// Lifecycle of app startup. [failed] is terminal for the current launch
 /// attempt: initialization is only reported [ready] when every required
 /// resource (Hive boxes, database, settings) initialized successfully.
@@ -315,9 +326,7 @@ void main() async {
   // runApp so the user sees the startup error state instead of a blank
   // window. The timeout keeps a hung storage init from blocking launch.
   try {
-    SecurityConfig.enforceStartupGuards();
-    AppConstants.initialize();
-    await Hive.initFlutter().timeout(kPreRunAppTimeout);
+    await initializePreRunApp();
   } catch (e, stackTrace) {
     _mainLogger.e('Pre-launch initialization failed', e, stackTrace);
     _preRunAppFailed = true;
@@ -325,7 +334,7 @@ void main() async {
   }
 
   // Show splash screen immediately; run heavy init after first frame
-  runApp(ProviderScope(child: StudyKingApp()));
+  runApp(ProviderScope(child: StudyKingApp(preRunAppFailed: _preRunAppFailed)));
 }
 
 /// Runs the full startup sequence and reports the outcome as a [Result]
@@ -826,11 +835,23 @@ class StudyKingApp extends ConsumerStatefulWidget {
   /// tests never touch real secure storage.
   final Future<void> Function()? storageResetter;
 
+  /// Repeats the pre-`runApp` setup after it failed and the user taps
+  /// Retry (#3841). Defaults to [initializePreRunApp]; injectable so
+  /// widget tests never touch real Hive or secure storage.
+  final Future<void> Function() preRunAppInitializer;
+
+  /// Whether [main]'s guarded pre-`runApp` setup failed for this launch
+  /// (#2268/#3841): the first startup launch is skipped and Retry runs
+  /// [preRunAppInitializer] before relaunching.
+  final bool preRunAppFailed;
+
   const StudyKingApp({
     super.key,
     this.startupInitializer,
     this.startupTimeout = kStartupTimeout,
     this.storageResetter,
+    this.preRunAppInitializer = initializePreRunApp,
+    this.preRunAppFailed = false,
   });
 
   @override
@@ -842,8 +863,22 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _providersInited = false;
   bool _initialized = false;
   bool _startupLaunched = false;
-  bool _startupFailed = _preRunAppFailed;
+
+  /// Whether the guarded pre-`runApp` setup still has to succeed before the
+  /// startup sequence may run (#3841). It starts from [main]'s outcome and
+  /// clears only after a Retry actually re-ran the setup successfully.
+  late bool _preRunAppSetupFailed = widget.preRunAppFailed;
+  late bool _startupFailed = widget.preRunAppFailed;
   String? _startupErrorDetail;
+
+  /// Identifies the current startup run: a result from an older run (e.g.
+  /// the initializer that timed out and was retried) is ignored instead of
+  /// overwriting the state of the newer one (#3841).
+  int _startupGeneration = 0;
+
+  /// True while a Retry is repeating the pre-`runApp` setup: a second tap
+  /// must not start yet another attempt.
+  bool _retryingStartup = false;
 
   /// Kind of the last storage-key failure, when there was one: gates the
   /// destructive reset action on [StartupErrorScreen] (#3403).
@@ -874,7 +909,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_preRunAppFailed) {
+      if (!_preRunAppSetupFailed) {
         _launchStartup();
       }
     });
@@ -888,6 +923,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   void _launchStartup() {
     if (_startupLaunched) return;
     _startupLaunched = true;
+    final generation = ++_startupGeneration;
     _startupStateNotifier.value = AppStartupState.initializing;
 
     final innerInitializer = widget.startupInitializer ??
@@ -922,7 +958,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     unawaited(
       startupFuture
           .then<void>((result) {
-            if (!mounted) return;
+            if (!mounted || generation != _startupGeneration) return;
             if (result.isFailure) {
               _mainLogger.w(
                 'Startup initialization failed: ${result.error}',
@@ -944,7 +980,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
           })
           .onError((Object error, StackTrace stackTrace) {
             _mainLogger.w('Startup initialization failed', error, stackTrace);
-            if (!mounted) return;
+            if (!mounted || generation != _startupGeneration) return;
             _startupStateNotifier.value = AppStartupState.failed;
             setState(() {
               _startupFailed = true;
@@ -954,16 +990,41 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     );
   }
 
-  void _retryStartup() {
-    _startupLaunched = false;
-    setState(() {
-      _startupFailed = false;
-      _initialized = false;
-      _startupErrorDetail = null;
-      _startupKeyFailureKind = null;
-      _resetLocalDataFailed = false;
-    });
-    _launchStartup();
+  Future<void> _retryStartup() async {
+    if (_retryingStartup) return;
+    _retryingStartup = true;
+    try {
+      // A failed pre-runApp setup is repeated before the relaunch, never
+      // bypassed: the guards must re-validate and Hive must be ready
+      // before the startup sequence opens boxes (#3841).
+      if (_preRunAppSetupFailed) {
+        try {
+          await widget.preRunAppInitializer();
+          _preRunAppSetupFailed = false;
+        } catch (e, stackTrace) {
+          _mainLogger.e(
+            'Pre-launch initialization failed on retry',
+            e,
+            stackTrace,
+          );
+          if (!mounted) return;
+          setState(() => _startupFailed = true);
+          return;
+        }
+      }
+      if (!mounted) return;
+      _startupLaunched = false;
+      setState(() {
+        _startupFailed = false;
+        _initialized = false;
+        _startupErrorDetail = null;
+        _startupKeyFailureKind = null;
+        _resetLocalDataFailed = false;
+      });
+      _launchStartup();
+    } finally {
+      _retryingStartup = false;
+    }
   }
 
   /// Confirmed destructive recovery for a permanent storage-key failure:
@@ -998,7 +1059,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // startup succeeds.
       _restoreEntryPending = true;
     });
-    _retryStartup();
+    await _retryStartup();
   }
 
   void _startAutoBackupTimer() {
