@@ -1,10 +1,7 @@
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
-import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/data/enums.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/errors/spaced_repetition_error_codes.dart';
@@ -694,23 +691,48 @@ void main() {
 
   group('SpacedRepetitionService.getQuestionsDueForReview daily limit', () {
     late FakeQuestionRepository questionRepo;
-    late SpacedRepetitionService service;
-    late Directory tempDir;
 
-    setUpAll(() async {
-      tempDir = Directory.systemTemp.createTempSync('sr_limit_q_test_');
-      Hive.init(tempDir.path);
-      await Hive.openBox(HiveBoxNames.settings);
+    SpacedRepetitionService serviceWithLimit(int limit) =>
+        SpacedRepetitionService(
+          questionRepo: questionRepo,
+          attemptRepo: FakeAttemptRepository(),
+          dailyReviewLimit: () => limit,
+        );
+
+    setUp(() {
+      questionRepo = FakeQuestionRepository();
     });
 
-    tearDownAll(() async {
-      await Hive.box(HiveBoxNames.settings).clear();
-      await Hive.close();
-      tempDir.deleteSync(recursive: true);
+    void seedDue(int count) {
+      for (var i = 0; i < count; i++) {
+        questionRepo._storage['q$i'] =
+            _makeQuestion('q$i', nextReview: DateTime(2020, 1, i + 1));
+      }
+    }
+
+    test('caps the due queue at the injected daily review limit', () async {
+      seedDue(8);
+      final result = await serviceWithLimit(5)
+          .getQuestionsDueForReview(asOf: DateTime(2026, 1, 1));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(5));
+      // Most-overdue first: the cap keeps the most urgent reviews.
+      expect(result.data!.first.id, 'q0');
+      expect(result.data!.last.id, 'q4');
     });
 
-    setUp(() async {
-      await Hive.box(HiveBoxNames.settings).clear();
+    test('returns the whole queue when the limit is 0 (unlimited)', () async {
+      seedDue(8);
+      final result = await serviceWithLimit(0)
+          .getQuestionsDueForReview(asOf: DateTime(2026, 1, 1));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(8));
+    });
+  });
+
+
   group('SpacedRepetitionService.getPracticeCountsBySubject', () {
     late FakeQuestionRepository questionRepo;
     late SpacedRepetitionService service;
@@ -723,38 +745,6 @@ void main() {
       );
     });
 
-    Future<void> seedDue(int count) async {
-      for (var i = 0; i < count; i++) {
-        questionRepo._storage['q$i'] =
-            _makeQuestion('q$i', nextReview: DateTime(2020, 1, i + 1));
-      }
-    }
-
-    test('caps the due queue at the persisted daily review limit', () async {
-      await Hive.box(HiveBoxNames.settings)
-          .put(SrConfig.keyDailyReviewLimit, 5);
-      await seedDue(8);
-
-      final result = await service.getQuestionsDueForReview(
-          asOf: DateTime(2026, 1, 1));
-
-      expect(result.isSuccess, isTrue);
-      expect(result.data, hasLength(5));
-      // Most-overdue first: the cap keeps the most urgent reviews.
-      expect(result.data!.first.id, 'q0');
-      expect(result.data!.last.id, 'q4');
-    });
-
-    test('returns the whole queue when the limit is 0 (unlimited)', () async {
-      await Hive.box(HiveBoxNames.settings)
-          .put(SrConfig.keyDailyReviewLimit, 0);
-      await seedDue(8);
-
-      final result = await service.getQuestionsDueForReview(
-          asOf: DateTime(2026, 1, 1));
-
-      expect(result.isSuccess, isTrue);
-      expect(result.data, hasLength(8));
     test('counts match per-subject getPracticeQuestions lengths (#2673)',
         () async {
       questionRepo._storage['new'] = _makeQuestion('new');

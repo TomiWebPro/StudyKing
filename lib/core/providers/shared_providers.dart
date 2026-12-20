@@ -188,14 +188,17 @@ class SettingsController extends StateNotifier<SettingsBox> {
     if (llmProvider != null) {
       await _repository.saveProvider(llmProvider);
     }
+    // #2679: the write succeeded, so reflect it in state before the
+    // best-effort reload. A failed reload must not snap the UI back to the
+    // pre-update value for a change that is already persisted.
+    state = update.applyTo(state);
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       state = settingsResult.data!;
-      return Result.success(null);
     } else {
-      _logger.w('Error loading settings after update: ${settingsResult.error}');
-      return Result.failure(settingsResult.error);
+      _logger.w('Error loading settings after update (kept the saved values): ${settingsResult.error}');
     }
+    return Result.success(null);
   }
 
   Future<void> saveApiKey(String key) async {

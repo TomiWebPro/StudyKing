@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import '../../../../core/constants/app_api_config.dart';
+import '../../../../core/constants/spaced_repetition_config.dart';
 
 part 'settings_box.g.dart';
 
@@ -111,6 +112,28 @@ class SettingsBox {
   @HiveField(32)
   late String ocrMode;
 
+  // SR / focus configuration used to live as untyped raw Hive keys ('srMin
+  // IntervalDays', 'dailyCapMinutes', ...) read by static SettingsService
+  // getters. They are typed fields now so one channel (SettingsBox via
+  // SettingsController) owns every setting; the repository migrates legacy
+  // raw keys on first read. New HiveField ids with defaults are
+  // read-compatible with older boxes.
+  @HiveField(33)
+  late int srMinIntervalDays;
+
+  @HiveField(34)
+  late int srMaxIntervalDays;
+
+  @HiveField(35)
+  late int srDailyReviewLimit;
+
+  @HiveField(36)
+  late int dailyCapMinutes;
+
+  @HiveField(37)
+  late int autoBackupIntervalDays;
+
+
   SettingsBox({
     this.apiKey = '',
     this.apiBaseUrl = ApiConfig.openRouterBaseUrlString,
@@ -145,6 +168,11 @@ class SettingsBox {
     this.backupModel = '',
     this.weeklyDigestEnabled = true,
     this.ocrMode = defaultOcrMode,
+    this.srMinIntervalDays = SrConfig.defaultMinIntervalDays,
+    this.srMaxIntervalDays = SrConfig.defaultMaxIntervalDays,
+    this.srDailyReviewLimit = SrConfig.defaultDailyReviewLimit,
+    this.dailyCapMinutes = 0,
+    this.autoBackupIntervalDays = 0,
   });
 
   ThemeMode get themeModeEnum => ThemeMode.values.firstWhere(
@@ -191,6 +219,11 @@ class SettingsBox {
       'backupModel': backupModel,
       'weeklyDigestEnabled': weeklyDigestEnabled,
       'ocrMode': ocrMode,
+      'srMinIntervalDays': srMinIntervalDays,
+      'srMaxIntervalDays': srMaxIntervalDays,
+      'srDailyReviewLimit': srDailyReviewLimit,
+      'dailyCapMinutes': dailyCapMinutes,
+      'autoBackupIntervalDays': autoBackupIntervalDays,
     };
   }
 
@@ -269,6 +302,15 @@ class SettingsBox {
       ocrMode: json['ocrMode'] is String
           ? OcrMode.fromString(json['ocrMode'] as String).name
           : defaultOcrMode,
+      srMinIntervalDays: (json['srMinIntervalDays'] as num?)?.toInt() ??
+          SrConfig.defaultMinIntervalDays,
+      srMaxIntervalDays: (json['srMaxIntervalDays'] as num?)?.toInt() ??
+          SrConfig.defaultMaxIntervalDays,
+      srDailyReviewLimit: (json['srDailyReviewLimit'] as num?)?.toInt() ??
+          SrConfig.defaultDailyReviewLimit,
+      dailyCapMinutes: (json['dailyCapMinutes'] as num?)?.toInt() ?? 0,
+      autoBackupIntervalDays:
+          (json['autoBackupIntervalDays'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -306,6 +348,11 @@ class SettingsBox {
     String? backupModel,
     bool? weeklyDigestEnabled,
     String? ocrMode,
+    int? srMinIntervalDays,
+    int? srMaxIntervalDays,
+    int? srDailyReviewLimit,
+    int? dailyCapMinutes,
+    int? autoBackupIntervalDays,
   }) {
     return SettingsBox(
       apiKey: apiKey ?? this.apiKey,
@@ -341,6 +388,12 @@ class SettingsBox {
       backupModel: backupModel ?? this.backupModel,
       weeklyDigestEnabled: weeklyDigestEnabled ?? this.weeklyDigestEnabled,
       ocrMode: ocrMode ?? this.ocrMode,
+      srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
+      srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
+      srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,
+      dailyCapMinutes: dailyCapMinutes ?? this.dailyCapMinutes,
+      autoBackupIntervalDays:
+          autoBackupIntervalDays ?? this.autoBackupIntervalDays,
     );
   }
 

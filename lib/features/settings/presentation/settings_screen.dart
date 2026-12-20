@@ -507,10 +507,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ]),
             _section(l10n.srSectionTitle, [
               _tile(l10n.srMinInterval,
-                  '${_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)} ${l10n.days}',
+                  '${settings.srMinIntervalDays} ${l10n.days}',
                   Icons.calendar_today, () => _showSrMinIntervalDialog()),
               _tile(l10n.srMaxInterval,
-                  '${_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)} ${l10n.days}',
+                  '${settings.srMaxIntervalDays} ${l10n.days}',
                   Icons.date_range, () => _showSrMaxIntervalDialog()),
               _tile(l10n.srDailyReviewLimit,
                   _getDailyReviewLimitLabel(l10n),
@@ -927,18 +927,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   String _getDailyCapLabel(AppLocalizations l10n) {
-    try {
-      final cap = SettingsService.getDailyCapMinutes();
-      return cap > 0 ? l10n.minutesValue(cap) : l10n.noLimit;
-    } catch (e) {
-      _logger.w('Failed to get daily cap label', e);
-      return l10n.noLimit;
-    }
+    final cap = ref.watch(settingsProvider).dailyCapMinutes;
+    return cap > 0 ? l10n.minutesValue(cap) : l10n.noLimit;
   }
 
   Future<void> _showDailyCapDialog() async {
     try {
-      final current = SettingsService.getDailyCapMinutes();
+      final current = ref.read(settingsProvider).dailyCapMinutes;
       final options = [0, 30, 60, 90, 120, 180, 240];
       final l10n = AppLocalizations.of(context)!;
       showModalBottomSheet(
@@ -951,22 +946,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                         : null,
                   onTap: () async {
-                      final messenger = ScaffoldMessenger.of(context);
-                      final failureText = l10n.somethingWentWrong;
-                      try {
-                        if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
-                          throw StateError('Settings box is not open');
-                        }
-                        await Hive.box(HiveBoxNames.settings).put('dailyCapMinutes', m);
-                      } catch (e) {
-                        _logger.w('Failed to set daily cap', e);
-                        if (mounted) {
-                          messenger.showSnackBar(SnackBar(content: Text(failureText)));
-                        }
-                        return;
-                      }
-                      ref.invalidate(settingsProvider);
-                      if (mounted) Navigator.pop(context);
+                      final saved = await _persistSettings(
+                          SettingsUpdate(dailyCapMinutes: m), l10n);
+                      if (saved && mounted) Navigator.pop(context);
                     },
                   ))
               .toList(),
@@ -987,10 +969,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      // Malformed persisted values (a double interval, a non-ISO date, a
-      // path from another device) must neither crash this dialog nor
-      // silently disable auto-backup (#1488).
-      final current = AutoBackupSettings.intervalDays(box);
+      // The interval is a typed setting now; the last-backup metadata stays
+      // raw box data. Malformed persisted values (a non-ISO date, a path
+      // from another device) must neither crash this dialog nor silently
+      // disable auto-backup (#1488).
+      final current = ref.read(settingsProvider).autoBackupIntervalDays;
       final lastBackupDate = AutoBackupSettings.lastBackupDate(box);
       final lastBackupPath = AutoBackupSettings.lastBackupPath(box);
 
@@ -1074,19 +1057,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                     : null,
                 onTap: () async {
-                  final messenger = ScaffoldMessenger.of(ctx);
-                  final failureText = l10n.somethingWentWrong;
-                  try {
-                    await box.put('autoBackupIntervalDays', days);
-                  } catch (e) {
-                    _logger.w('Failed to set auto-backup interval', e);
-                    if (ctx.mounted) {
-                      messenger.showSnackBar(SnackBar(content: Text(failureText)));
-                    }
-                    return;
-                  }
-                  ref.invalidate(settingsProvider);
-                  if (ctx.mounted) Navigator.pop(ctx);
+                  final saved = await _persistSettings(
+                      SettingsUpdate(autoBackupIntervalDays: days), l10n);
+                  if (saved && ctx.mounted) Navigator.pop(ctx);
                 },
               );
             }),
@@ -1153,36 +1126,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  int _getSrValue(String key, int defaultValue) {
-    try {
-      final box = Hive.box(HiveBoxNames.settings);
-      return box.get(key, defaultValue: defaultValue) as int;
-    } catch (e) {
-      _logger.w('Failed to read SR config value for key "$key"', e);
-      return defaultValue;
-    }
-  }
-
-  Future<bool> _setSrValue(String key, int value, AppLocalizations l10n) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final failureText = l10n.somethingWentWrong;
-    try {
-      final box = Hive.box(HiveBoxNames.settings);
-      await box.put(key, value);
-    } catch (e) {
-      _logger.w('Failed to set SR config', e);
-      if (mounted) {
-        messenger.showSnackBar(SnackBar(content: Text(failureText)));
-      }
-      return false;
-    }
-    ref.invalidate(settingsProvider);
-    return true;
-  }
 
   void _showSrMinIntervalDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays);
+    final current = ref.read(settingsProvider).srMinIntervalDays;
     final options = [1, 2, 3, 5, 7, 14, 30];
     showModalBottomSheet(
       context: context,
@@ -1194,7 +1141,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
                   onTap: () async {
-                    final saved = await _setSrValue(SrConfig.keyMinIntervalDays, d, l10n);
+                    final saved = await _persistSettings(
+                        SettingsUpdate(srMinIntervalDays: d), l10n);
                     if (saved && mounted) Navigator.pop(context);
                   },
                 ))
@@ -1205,7 +1153,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showSrMaxIntervalDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays);
+    final current = ref.read(settingsProvider).srMaxIntervalDays;
     final options = [30, 60, 90, 180, 365];
     showModalBottomSheet(
       context: context,
@@ -1217,7 +1165,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
                   onTap: () async {
-                    final saved = await _setSrValue(SrConfig.keyMaxIntervalDays, d, l10n);
+                    final saved = await _persistSettings(
+                        SettingsUpdate(srMaxIntervalDays: d), l10n);
                     if (saved && mounted) Navigator.pop(context);
                   },
                 ))
@@ -1227,13 +1176,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   String _getDailyReviewLimitLabel(AppLocalizations l10n) {
-    final limit = _getSrValue(SrConfig.keyDailyReviewLimit, SrConfig.defaultDailyReviewLimit);
+    final limit = ref.watch(settingsProvider).srDailyReviewLimit;
     return limit == 0 ? l10n.noLimit : l10n.questionsCount(limit);
   }
 
   void _showSrDailyReviewLimitDialog() {
     final l10n = AppLocalizations.of(context)!;
-    final current = _getSrValue(SrConfig.keyDailyReviewLimit, SrConfig.defaultDailyReviewLimit);
+    final current = ref.read(settingsProvider).srDailyReviewLimit;
     final options = [0, 5, 10, 15, 20, 30, 50];
     showModalBottomSheet(
       context: context,
@@ -1245,7 +1194,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
                   onTap: () async {
-                    final saved = await _setSrValue(SrConfig.keyDailyReviewLimit, d, l10n);
+                    final saved = await _persistSettings(
+                        SettingsUpdate(srDailyReviewLimit: d), l10n);
                     if (saved && mounted) Navigator.pop(context);
                   },
                 ))

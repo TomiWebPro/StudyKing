@@ -337,6 +337,43 @@ void main() {
         expect(stored, isA<Map>());
       });
 
+      test('migrates legacy raw SR/focus keys into the typed record',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await repository.init();
+        await box.put('srMinIntervalDays', 3);
+        await box.put('srMaxIntervalDays', 90);
+        await box.put('srDailyReviewLimit', 10);
+        await box.put('dailyCapMinutes', 60);
+        await box.put('autoBackupIntervalDays', 7);
+
+        final result = await repository.getSettings();
+
+        expect(result.isSuccess, isTrue);
+        final settings = result.data!;
+        expect(settings.srMinIntervalDays, 3);
+        expect(settings.srMaxIntervalDays, 90);
+        expect(settings.srDailyReviewLimit, 10);
+        expect(settings.dailyCapMinutes, 60);
+        expect(settings.autoBackupIntervalDays, 7);
+
+        // Persisted in the typed record: later reads use it, not the raw keys.
+        final stored = box.get('settings') as Map;
+        expect(stored['srMinIntervalDays'], 3);
+        expect(stored['dailyCapMinutes'], 60);
+      });
+
+      test('typed values win over legacy raw keys', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await repository.init();
+        await box.put('settings', SettingsBox(dailyCapMinutes: 30).toJson());
+        await box.put('dailyCapMinutes', 60);
+
+        final result = await repository.getSettings();
+
+        expect(result.data!.dailyCapMinutes, 30);
+      });
+
       test('reads persisted settings from JSON storage', () async {
         final box = await Hive.openBox(HiveBoxNames.settings);
         final settings = SettingsBox(

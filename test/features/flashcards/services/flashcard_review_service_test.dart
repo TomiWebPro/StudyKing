@@ -1,10 +1,6 @@
-import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
-import 'package:studyking/core/constants/spaced_repetition_config.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
@@ -464,24 +460,6 @@ void main() {
     });
 
     group('getDueFlashcards daily limit', () {
-      late Directory tempDir;
-
-      setUpAll(() async {
-        tempDir = Directory.systemTemp.createTempSync('sr_limit_fc_test_');
-        Hive.init(tempDir.path);
-        await Hive.openBox(HiveBoxNames.settings);
-      });
-
-      tearDownAll(() async {
-        await Hive.box(HiveBoxNames.settings).clear();
-        await Hive.close();
-        tempDir.deleteSync(recursive: true);
-      });
-
-      setUp(() async {
-        await Hive.box(HiveBoxNames.settings).clear();
-      });
-
       Future<void> seedDue(int count) async {
         for (var i = 0; i < count; i++) {
           await repo.create(_createFlashcard(
@@ -491,13 +469,17 @@ void main() {
         }
       }
 
-      test('caps the due queue at the persisted daily review limit',
+      FlashcardReviewService serviceWithLimit(int limit) =>
+          FlashcardReviewService(
+            flashcardRepository: repo,
+            dailyReviewLimit: () => limit,
+          );
+
+      test('caps the due queue at the injected daily review limit',
           () async {
-        await Hive.box(HiveBoxNames.settings)
-            .put(SrConfig.keyDailyReviewLimit, 5);
         await seedDue(8);
 
-        final result = await service.getDueFlashcards();
+        final result = await serviceWithLimit(5).getDueFlashcards();
 
         expect(result.isSuccess, isTrue);
         expect(result.data, hasLength(5));
@@ -508,11 +490,9 @@ void main() {
 
       test('returns the whole queue when the limit is 0 (unlimited)',
           () async {
-        await Hive.box(HiveBoxNames.settings)
-            .put(SrConfig.keyDailyReviewLimit, 0);
         await seedDue(8);
 
-        final result = await service.getDueFlashcards();
+        final result = await serviceWithLimit(0).getDueFlashcards();
 
         expect(result.isSuccess, isTrue);
         expect(result.data, hasLength(8));

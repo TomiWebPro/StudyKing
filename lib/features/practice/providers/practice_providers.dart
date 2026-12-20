@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider;
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
@@ -53,6 +54,9 @@ final spacedRepetitionServiceProvider = Provider<SpacedRepetitionService>((ref) 
     questionRepo: questionRepo,
     attemptRepo: attemptRepo,
     srEngine: srEngine,
+    dailyReviewLimit: () => ref.read(settingsProvider).srDailyReviewLimit,
+    minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
+    maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
   );
 });
 
@@ -76,6 +80,8 @@ final masteryRecorderProvider = Provider<MasteryRecorder>((ref) {
     attemptRepo: ref.watch(attemptRepositoryProvider),
     questionRepo: ref.watch(questionRepositoryProvider),
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
+    minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
+    maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
   );
 });
 

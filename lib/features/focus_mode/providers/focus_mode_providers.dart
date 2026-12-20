@@ -2,7 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
-import 'package:studyking/core/providers/app_providers.dart' show notificationServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show notificationServiceProvider, settingsProvider;
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show spacedRepetitionServiceProvider, masteryGraphServiceProvider;
@@ -13,7 +14,11 @@ final _focusModeLogger = const Logger('FocusModeProviders');
 final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
   final repository = ref.watch(sessionRepositoryProvider);
   final notificationService = ref.watch(notificationServiceProvider);
-  return StudyTimerService(repository: repository, notificationService: notificationService);
+  return StudyTimerService(
+    repository: repository,
+    notificationService: notificationService,
+    dailyCapMinutes: () => ref.read(settingsProvider).dailyCapMinutes,
+  );
 });
 
 final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {

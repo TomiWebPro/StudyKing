@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
-import 'package:studyking/core/services/settings_service.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -37,6 +37,8 @@ class MasteryRecorder {
   final QuestionRepository _questionRepo;
   final LlmAnswerEvaluator? _evaluator;
   final StudentIdService? _studentIdService;
+  final int Function() _minIntervalDays;
+  final int Function() _maxIntervalDays;
 
   MasteryRecorder({
     required MasteryGraphService masteryGraphService,
@@ -45,7 +47,13 @@ class MasteryRecorder {
     required QuestionRepository questionRepo,
     LlmAnswerEvaluator? evaluator,
     StudentIdService? studentIdService,
+    int Function()? minIntervalDays,
+    int Function()? maxIntervalDays,
   })  : _masteryGraphService = masteryGraphService,
+        _minIntervalDays =
+            minIntervalDays ?? (() => SrConfig.defaultMinIntervalDays),
+        _maxIntervalDays =
+            maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays),
         _srEngine = srEngine,
         _attemptRepo = attemptRepo,
         _questionRepo = questionRepo,
@@ -223,8 +231,8 @@ class MasteryRecorder {
         grade: grade,
         currentData: currentSrData,
         now: now,
-        minInterval: Duration(days: SettingsService.getSrMinIntervalDays()),
-        maxInterval: Duration(days: SettingsService.getSrMaxIntervalDays()),
+        minInterval: Duration(days: _minIntervalDays()),
+        maxInterval: Duration(days: _maxIntervalDays()),
       );
 
       // A timestamp-derived id collides when two attempts for the same

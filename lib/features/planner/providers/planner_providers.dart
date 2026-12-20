@@ -6,7 +6,8 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/core/providers/shared_providers.dart' show localeProvider, l10nProvider;
+import 'package:studyking/core/providers/shared_providers.dart'
+    show localeProvider, l10nProvider, settingsProvider;
 import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/idle_executor_providers.dart' show idleExecutorProvider;
 import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider;
@@ -31,6 +32,7 @@ final plannerServiceProvider = Provider<PlannerService>((ref) {
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
     notificationService: ref.watch(notificationServiceProvider),
+    dailyCapMinutesProvider: () => ref.read(settingsProvider).dailyCapMinutes,
   );
 });
 

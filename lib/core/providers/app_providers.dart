@@ -77,6 +77,7 @@ final engagementPlannerServiceProvider = Provider<PlannerService>((ref) {
     masteryService: ref.watch(masteryGraphServiceProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
+    dailyCapMinutesProvider: () => ref.read(settingsProvider).dailyCapMinutes,
   );
 });
 
@@ -108,6 +109,7 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   })();
   final studentId = ref.watch(studentIdValueProvider);
   final scheduler = EngagementScheduler(
+    dailyCapMinutes: () => ref.read(settingsProvider).dailyCapMinutes,
     tracker: ref.watch(studyProgressTrackerProvider),
     masteryService: ref.watch(masteryGraphServiceProvider),
     notificationService: ref.watch(notificationServiceProvider),

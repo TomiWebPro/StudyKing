@@ -6,7 +6,6 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
-import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 
@@ -32,6 +31,9 @@ class StudyTimerService {
   Timer? _autoCompleteRetryTimer;
   int _autoCompleteFailures = 0;
   static const int _maxAutoCompleteRetries = 3;
+  /// Daily study cap in minutes injected from the typed settings state
+  /// (0 = no limit). A callback so a settings change applies immediately.
+  final int Function() _dailyCapMinutes;
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
   DateTime? _lastTickTime;
@@ -42,10 +44,12 @@ class StudyTimerService {
     Clock? clock,
     StudentIdService? studentIdService,
     this.fixedStudentId,
+    int Function()? dailyCapMinutes,
   })  : _repository = repository,
         _notificationService = notificationService,
         _clock = clock ?? SystemClock(),
-        _studentIdService = studentIdService;
+        _studentIdService = studentIdService,
+        _dailyCapMinutes = dailyCapMinutes ?? (() => 0);
 
   /// The profile whose sessions this timer reads and writes. Every
   /// per-student repository read is scoped to it (#2876).
@@ -93,7 +97,7 @@ class StudyTimerService {
 
   Future<Result<int>> getDailyCapMinutes() async {
     try {
-      return Result.success(SettingsService.getDailyCapMinutes());
+      return Result.success(_dailyCapMinutes());
     } catch (e) {
       _logger.w('Failed to get daily cap minutes', e);
       return Result.failure(e.toString());

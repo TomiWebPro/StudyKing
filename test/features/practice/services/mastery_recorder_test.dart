@@ -263,8 +263,17 @@ void main() {
       expect(updatedQuestion.data?.nextReview, isNotNull);
     });
 
-    test('recordAttempt passes the persisted SR interval bounds to the engine',
+    test('recordAttempt passes the injected SR interval bounds to the engine',
         () async {
+      // Bounds come from the typed settings state via callbacks, not a Hive read.
+      recorder = MasteryRecorder(
+        masteryGraphService: fakeMasteryGraph,
+        srEngine: fakeEngine,
+        attemptRepo: fakeAttemptRepo,
+        questionRepo: fakeQuestionRepo,
+        minIntervalDays: () => 2,
+        maxIntervalDays: () => 90,
+      );
       final question = Question(
         id: 'q1',
         text: 'Test?',
@@ -289,10 +298,8 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(fakeEngine.scheduleReviewCallCount, 1);
-      // No settings box is open in this test, so the engine receives the
-      // SrConfig defaults; with a box open it receives the stored values.
-      expect(fakeEngine.lastMinInterval, const Duration(days: 1));
-      expect(fakeEngine.lastMaxInterval, const Duration(days: 365));
+      expect(fakeEngine.lastMinInterval, const Duration(days: 2));
+      expect(fakeEngine.lastMaxInterval, const Duration(days: 90));
     });
 
     test('recordAttempt saves incorrect attempt correctly', () async {

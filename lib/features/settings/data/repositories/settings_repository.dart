@@ -8,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../../core/constants/app_api_config.dart';
+import '../../../../core/constants/spaced_repetition_config.dart';
 import '../models/settings_box.dart';
 import '../models/settings_update.dart';
 import '../models/user_profile_model.dart';
@@ -78,6 +79,37 @@ class SettingsRepository {
     await box.deleteAll(names);
     await box.compact();
     return Result.success(null);
+  }
+
+  /// Adopts values that older builds stored under untyped raw box keys into
+  /// the typed settings record, so a configured SR bound, daily cap or
+  /// auto-backup interval is not silently reset by the typed channel.
+  /// One-time and value-preserving: a typed key that is already present wins.
+  Future<void> _adoptLegacyRawKeys(Box<dynamic> box, Map<String, dynamic> map) async {
+    const legacyKeys = <String, String>{
+      'srMinIntervalDays': 'srMinIntervalDays',
+      'srMaxIntervalDays': 'srMaxIntervalDays',
+      'srDailyReviewLimit': 'srDailyReviewLimit',
+      'dailyCapMinutes': 'dailyCapMinutes',
+      'autoBackupIntervalDays': 'autoBackupIntervalDays',
+    };
+    var migrated = false;
+    legacyKeys.forEach((rawKey, typedKey) {
+      if (map.containsKey(typedKey)) return;
+      final value = box.get(rawKey);
+      if (value is num) {
+        map[typedKey] = value.toInt();
+        migrated = true;
+      }
+    });
+    if (!migrated) return;
+    try {
+      await box.put(_settingsKey, map);
+    } catch (e) {
+      // The migrated values are still returned in-memory; the next read
+      // retries the persist.
+      _logger.w('Failed to persist migrated raw settings keys', e);
+    }
   }
 
   // API keys live in secure storage, never in the settings box: these must
@@ -176,7 +208,9 @@ class SettingsRepository {
 
       final stored = box.get(_settingsKey);
       if (stored is Map) {
-        return Result.success(SettingsBox.fromJson(stored.cast<String, dynamic>()));
+        final map = stored.cast<String, dynamic>();
+        await _adoptLegacyRawKeys(box, map);
+        return Result.success(SettingsBox.fromJson(map));
       }
 
       final legacy = SettingsBox(
@@ -206,6 +240,17 @@ class SettingsRepository {
         firstFocusVisit: box.get('firstFocusVisit', defaultValue: true),
         dailyReminderEnabled: box.get('dailyReminderEnabled', defaultValue: false),
         ocrMode: OcrMode.fromString(box.get('ocrMode', defaultValue: SettingsBox.defaultOcrMode)?.toString()).name,
+        // Legacy raw keys for the SR/focus configuration, adopted into the
+        // typed record so a pre-typed-box install keeps its values.
+        srMinIntervalDays: (box.get('srMinIntervalDays') as num?)?.toInt() ??
+            SrConfig.defaultMinIntervalDays,
+        srMaxIntervalDays: (box.get('srMaxIntervalDays') as num?)?.toInt() ??
+            SrConfig.defaultMaxIntervalDays,
+        srDailyReviewLimit: (box.get('srDailyReviewLimit') as num?)?.toInt() ??
+            SrConfig.defaultDailyReviewLimit,
+        dailyCapMinutes: (box.get('dailyCapMinutes') as num?)?.toInt() ?? 0,
+        autoBackupIntervalDays:
+            (box.get('autoBackupIntervalDays') as num?)?.toInt() ?? 0,
       );
       await box.put(_settingsKey, legacy.toJson());
       return Result.success(legacy);
@@ -223,36 +268,8 @@ class SettingsRepository {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
 
-      final updated = currentResult.data!.copyWith(
-        apiBaseUrl: update.apiBaseUrl,
-        selectedModel: update.selectedModel,
-        llmProviderName: update.llmProviderName,
-        lastConnectionTestMs: update.lastConnectionTestMs,
-        lastLlmError: update.lastLlmError,
-        backupLlmProviderName: update.backupLlmProviderName,
-        backupBaseUrl: update.backupBaseUrl,
-        backupModel: update.backupModel,
-        themeModeEnum: update.themeMode,
-        fontSize: update.fontSize,
-        studyRemindersEnabled: update.studyRemindersEnabled,
-        requestTimeoutSeconds: update.requestTimeoutSeconds,
-        sessionDurationMinutes: update.sessionDurationMinutes,
-        highContrastEnabled: update.highContrastEnabled,
-        largeTouchTargets: update.largeTouchTargets,
-        reduceMotion: update.reduceMotion,
-        boldText: update.boldText,
-        revisionRemindersEnabled: update.revisionRemindersEnabled,
-        lessonNotificationsEnabled: update.lessonNotificationsEnabled,
-        overworkAlertsEnabled: update.overworkAlertsEnabled,
-        planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
-        weeklyDigestEnabled: update.weeklyDigestEnabled,
-        breakDurationSeconds: update.breakDurationSeconds,
-        dailyReminderHour: update.dailyReminderHour,
-        dailyReminderMinute: update.dailyReminderMinute,
-        firstFocusVisit: update.firstFocusVisit,
-        dailyReminderEnabled: update.dailyReminderEnabled,
-        ocrMode: update.ocrMode,
-      );
+      // One mapping for persistence and controller state (#2679).
+      final updated = update.applyTo(currentResult.data!);
 
       // Write the settings record first and the API keys afterwards (#1489):
       // a failing box write must not leave the old settings paired with a new
