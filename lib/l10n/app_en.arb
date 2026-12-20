@@ -6993,6 +6993,10 @@
   "@reprocess": {
     "description": "Button label to reprocess a source"
   },
+  "sourceProcessingInterrupted": "Processing was interrupted by an app restart. Reprocess this source to continue.",
+  "@sourceProcessingInterrupted": {
+    "description": "Reason stored on a source whose processing was interrupted by a previous app process"
+  },
   "sourcesCount": "{count, plural, =1{1 source} other{{count} sources}}",
   "@sourcesCount": {
     "description": "Label showing number of sources with pluralization",
