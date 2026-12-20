@@ -153,11 +153,11 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
   void _announceSettledTranscription() {
     final text = _currentTranscription;
     if (text.isEmpty) return;
-    SemanticsService.sendAnnouncement(
+    unawaited(SemanticsService.sendAnnouncement(
       View.of(context),
       text,
       Directionality.of(context),
-    );
+    ));
   }
 
   void _cancelReview() {
