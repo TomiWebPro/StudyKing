@@ -2663,12 +2663,12 @@ class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
   void initState() {
     super.initState();
     _sourceRepo = ref.read(sourceRepositoryProvider);
-    _watchFailedUploads();
+    unawaited(_watchFailedUploads());
   }
 
   @override
   void dispose() {
-    _changesSubscription?.cancel();
+    unawaited(_changesSubscription?.cancel() ?? Future<void>.value());
     super.dispose();
   }
 
