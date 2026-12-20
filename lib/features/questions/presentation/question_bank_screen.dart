@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
+import 'package:studyking/core/widgets/source_filter_chip.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -21,6 +22,7 @@ import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -216,9 +218,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   /// dialog stores the first correct option in `correctAnswer` with the
   /// rest in `acceptableAnswers`. Matching the whole stored text first
   /// keeps an option whose own text contains a comma intact; only a key
-  /// that matches no option whole falls back to splitting on `','`/`'||'`
-  /// (the variant-service separator), unioned with every
-  /// `acceptableAnswers` entry resolved the same way.
+  /// that matches no option whole falls back to [MultiAnswerCodec.decode]
+  /// (legacy `','`/`'||'` separators and the JSON array form), unioned with
+  /// every `acceptableAnswers` entry resolved the same way.
   Set<int> _multiChoiceCorrectIndices(
     List<String> options,
     Markscheme markscheme,
@@ -233,10 +235,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         indices.add(whole);
         continue;
       }
-      for (final piece in text
-          .split(RegExp(r'\|\||,'))
-          .map((p) => p.trim())
-          .where((p) => p.isNotEmpty)) {
+      for (final piece in MultiAnswerCodec.decode(text)) {
         final idx = _indexOfOption(options, piece);
         if (idx >= 0) indices.add(idx);
       }
@@ -867,12 +866,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                           runSpacing: 2,
                           children: selectedSourceIds.map((sid) {
                             final name = _sourceName(sid) ?? sid;
-                            return Chip(
-                              label: Text(name, style: const TextStyle(fontSize: 12)),
-                              deleteIcon: const Icon(Icons.close, size: 16),
+                            return SourceFilterChip(
+                              label: name,
+                              labelStyle: const TextStyle(fontSize: 12),
+                              deleteIconSize: 16,
                               onDeleted: () => setInnerState(() => selectedSourceIds.remove(sid)),
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: VisualDensity.compact,
                             );
                           }).toList(),
                         ),
@@ -1470,12 +1468,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                             runSpacing: 2,
                             children: selectedSourceIds.map((sid) {
                               final name = _sourceName(sid) ?? sid;
-                              return Chip(
-                                label: Text(name, style: const TextStyle(fontSize: 12)),
-                                deleteIcon: const Icon(Icons.close, size: 16),
+                              return SourceFilterChip(
+                                label: name,
+                                labelStyle: const TextStyle(fontSize: 12),
+                                deleteIconSize: 16,
                                 onDeleted: () => setInnerState(() => selectedSourceIds.remove(sid)),
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                visualDensity: VisualDensity.compact,
                               );
                             }).toList(),
                           ),

@@ -458,6 +458,10 @@
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
   },
+  "selectSyllabusToPracticeWeakAreas": "Selecciona un plan de estudios para practicar todas tus áreas por mejorar.",
+  "@selectSyllabusToPracticeWeakAreas": {
+    "description": "Message when the weak areas span several subjects and a practice session needs one subject"
+  },
   "noQuestionsAvailable": "No hay preguntas disponibles",
   "@noQuestionsAvailable": {
     "description": "Dialog title when no questions available"
@@ -4009,6 +4013,9 @@
   },
   "resumeSessionTitle": "¿Reanudar la sesión?",
   "resumeSessionBody": "Tiene una sesión sin terminar con {answered} de {total} preguntas respondidas. ¿Desea continuar donde la dejó?",
+  "examDraftExpiredTitle": "Borrador de examen caducado",
+  "examDraftExpiredBody": "Este examen sin terminar es más antiguo que su límite de {minutes} minutos, así que no se puede reanudar. Se respondieron {answered} de {total} preguntas. ¿Ver el resultado o descartar el borrador?",
+  "viewResults": "Ver resultados",
   "sessionCompleted": "Sesión completada: {minutes}m",
   "@sessionCompleted": {
     "description": "Label showing completed session duration in minutes",
@@ -9040,6 +9047,15 @@
   "slideGridTooltip": "Cuadrícula de diapositivas",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
+  },
+  "slideThumbnailLabel": "Diapositiva {number}",
+  "@slideThumbnailLabel": {
+    "description": "Semantics label for a slide thumbnail button in the slide grid",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "subjectAlreadyInPlan": "La materia ya está en el plan",
   "@subjectAlreadyInPlan": {

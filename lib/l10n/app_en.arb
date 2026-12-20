@@ -464,6 +464,10 @@
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
   },
+  "selectSyllabusToPracticeWeakAreas": "Select a syllabus to practice all your weak areas together.",
+  "@selectSyllabusToPracticeWeakAreas": {
+    "description": "Message when the weak areas span several subjects and a practice session needs one subject"
+  },
   "noQuestionsAvailable": "No Questions Available",
   "@noQuestionsAvailable": {
     "description": "Dialog title when no questions available"
@@ -4054,6 +4058,23 @@
       "answered": { "type": "int" },
       "total": { "type": "int" }
     }
+  },
+  "examDraftExpiredTitle": "Exam draft expired",
+  "@examDraftExpiredTitle": {
+    "description": "Title of the dialog shown when an interrupted exam draft is older than the exam time limit"
+  },
+  "examDraftExpiredBody": "This unfinished exam is older than its {minutes}-minute time limit, so it cannot be resumed. {answered} of {total} questions were answered. View the result, or discard the draft?",
+  "@examDraftExpiredBody": {
+    "description": "Body of the dialog shown when an interrupted exam draft has expired",
+    "placeholders": {
+      "answered": { "type": "int" },
+      "total": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "viewResults": "View results",
+  "@viewResults": {
+    "description": "Button label to open the result report of an expired exam draft"
   },
   "pause": "Pause",
   "@pause": {
@@ -9090,6 +9111,15 @@
   "slideGridTooltip": "Slide grid",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
+  },
+  "slideThumbnailLabel": "Slide {number}",
+  "@slideThumbnailLabel": {
+    "description": "Semantics label for a slide thumbnail button in the slide grid",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "subjectAlreadyInPlan": "Subject already in plan",
   "@subjectAlreadyInPlan": {

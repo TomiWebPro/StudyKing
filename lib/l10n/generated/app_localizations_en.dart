@@ -432,6 +432,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'No questions available for your weak areas.';
 
   @override
+  String get selectSyllabusToPracticeWeakAreas =>
+      'Select a syllabus to practice all your weak areas together.';
+
+  @override
   String get noQuestionsAvailable => 'No Questions Available';
 
   @override
@@ -3130,6 +3134,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String resumeSessionBody(int answered, int total) {
     return 'You have an unfinished session with $answered of $total questions answered. Resume where you left off?';
   }
+
+  @override
+  String get examDraftExpiredTitle => 'Exam draft expired';
+
+  @override
+  String examDraftExpiredBody(int answered, int total, int minutes) {
+    return 'This unfinished exam is older than its $minutes-minute time limit, so it cannot be resumed. $answered of $total questions were answered. View the result, or discard the draft?';
+  }
+
+  @override
+  String get viewResults => 'View results';
 
   @override
   String get pause => 'Pause';
@@ -6989,6 +7004,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get slideGridTooltip => 'Slide grid';
+
+  @override
+  String slideThumbnailLabel(int number) {
+    return 'Slide $number';
+  }
 
   @override
   String get subjectAlreadyInPlan => 'Subject already in plan';
