@@ -612,14 +612,14 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         : topics.where((t) => t.topicId == proposalTopic.topicId).firstOrNull;
     if (!mounted) return;
 
-    // Proposals can carry up to 480 minutes (see
-    // MentorService._extractDurationMinutes), but the slider spans
-    // 5-180 in 5-minute divisions. Clamp and snap the initial value
-    // onto that grid so the Slider's value>=min && value<=max assert
-    // cannot fire, and reuse the same snap for every later change so
-    // the confirmed duration is always the booked duration.
+    // Proposals can carry up to 480 minutes (the planning-intent
+    // resolver bounds the student's stated duration to 1-480), so the
+    // slider spans that same 5-480 range in 5-minute steps. Snap onto
+    // that grid so the Slider's value>=min && value<=max assert cannot
+    // fire, and reuse the same snap for every later change so the
+    // confirmed duration is always the booked duration (#3565).
     int snapDuration(int value) =>
-        (((value.clamp(5, 180) / 5).round()) * 5).clamp(5, 180).toInt();
+        (((value.clamp(5, 480) / 5).round()) * 5).clamp(5, 480).toInt();
     var editableDuration = snapDuration(proposal.durationMinutes);
 
     final resultDuration = await showDialog<int>(
@@ -660,8 +660,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           child: Slider(
                             value: editableDuration.toDouble(),
                             min: 5,
-                            max: 180,
-                            divisions: 35,
+                            max: 480,
+                            divisions: 95,
                             label: l10n.minutesValue(editableDuration),
                             onChanged: (v) => setDialogState(
                               () => editableDuration = snapDuration(v.round()),
@@ -671,7 +671,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         IconButton(
                           icon: const Icon(Icons.add_circle_outline),
                           tooltip: l10n.increaseDuration,
-                          onPressed: editableDuration < 180
+                          onPressed: editableDuration < 480
                               ? () => setDialogState(
                                     () => editableDuration = snapDuration(
                                       editableDuration + 5,
@@ -735,7 +735,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         subjectId:
             confirmedTopic.subjectId.isEmpty ? null : confirmedTopic.subjectId,
         proposedTime: proposal.proposedTime,
-        durationMinutes: resultDuration.clamp(5, 180).toInt(),
+        durationMinutes: resultDuration,
       );
       final result = await _mentorService.confirmSchedule(updatedProposal);
       final content = result.isSuccess
@@ -784,17 +784,26 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
+      // Defensive: the only caller (_handlePostChatIntents) opens this dialog
+      // only for a non-null goal, and MentorPlanningIntentResolver trims a
+      // blank goal to null, so neither branch is reachable today. Kept so a
+      // future caller can never crash on `plan.goal!`.
+      final goal = plan.goal;
+      if (goal == null || goal.trim().isEmpty) {
+        _logger.w('Roadmap creation skipped: plan goal is missing');
+        return false;
+      }
       final result = await ref
           .read(plannerProvider.notifier)
           .createRoadmap(
-            goal: plan.goal!,
+            goal: goal,
             days: plan.days,
             l10n: l10nCtx,
             subjectId: plan.subjectId,
           );
       // Only claim the roadmap exists when creation actually succeeded.
       final content = result.isSuccess && result.data != null
-          ? l10nCtx.roadmapCreated(plan.goal!)
+          ? l10nCtx.roadmapCreated(goal)
           : l10nCtx.failedToCreateRoadmap;
       final msgObj = ConversationMessage(
         id: 'roadmap_${DateTime.now().millisecondsSinceEpoch}',
@@ -1116,54 +1125,56 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           children: [
             Icon(Icons.auto_awesome, color: theme.colorScheme.primary),
             const SizedBox(width: 8),
-            Text(l10n.mentorHelpTitle),
+            Flexible(child: Text(l10n.mentorHelpTitle)),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              l10n.mentorCapabilitiesIntro,
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 16),
-            _helpCapabilityRow(
-              theme,
-              Icons.trending_up,
-              l10n.mentorCapabilityProgress,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.schedule,
-              l10n.mentorCapabilitySchedule,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.map_outlined,
-              l10n.mentorCapabilityPlan,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.emoji_events,
-              l10n.mentorCapabilityMotivate,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.lightbulb_outline,
-              l10n.mentorCapabilityTopics,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.notifications_outlined,
-              l10n.mentorCapabilityNudge,
-            ),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.mentorCapabilitiesIntro,
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              _helpCapabilityRow(
+                theme,
+                Icons.trending_up,
+                l10n.mentorCapabilityProgress,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.schedule,
+                l10n.mentorCapabilitySchedule,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.map_outlined,
+                l10n.mentorCapabilityPlan,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.emoji_events,
+                l10n.mentorCapabilityMotivate,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.lightbulb_outline,
+                l10n.mentorCapabilityTopics,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.notifications_outlined,
+                l10n.mentorCapabilityNudge,
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(

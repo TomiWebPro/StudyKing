@@ -13,6 +13,7 @@ class _StubLlmClient extends MultimodalLlmClient {
   Result<LlmEvaluation>? nextResult;
   int callCount = 0;
 
+  String? media;
   _StubLlmClient({this.nextResult});
 
   @override
@@ -21,6 +22,7 @@ class _StubLlmClient extends MultimodalLlmClient {
     required String mediaBase64,
     required String mediaType,
   }) async {
+    media = mediaBase64;
     callCount++;
     return nextResult ??
         Result.success(const LlmEvaluation(isCorrect: true, score: 1.0, feedback: 'ok', confidence: 1.0));
@@ -154,6 +156,20 @@ void main() {
       expect(result.data!.needsManualReview, isFalse);
     });
 
+    test('only submission bytes reach the media model', () async {
+      final vision = _StubLlmClient();
+      final text = _StubTextLlmClient();
+      final evaluator = _evaluator(llm: vision, transcription: _StubTranscription(), textLlm: text);
+      final key = _markscheme('answer');
+      final old = await evaluator.evaluateFileUpload('answer.png||/tmp/answer.png', key);
+      expect(old.data!.needsManualReview, isTrue);
+      expect(vision.callCount, 0);
+      await evaluator.evaluateFileUpload('answer.png||iVBORw0KGgo=', key);
+      expect(vision.media, 'iVBORw0KGgo=');
+      await evaluator.evaluateFileUpload('notes.txt||${base64Encode(utf8.encode("actual submission"))}', key);
+      expect(text.lastPrompt, contains('actual submission'));
+    });
+
     test('returns correct when LLM reports correct', () async {
       final llm = _StubLlmClient(
         nextResult: Result.success(const LlmEvaluation(
@@ -165,7 +181,7 @@ void main() {
       );
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
 
-      final result = await evaluator.evaluateFileUpload('filebytes', _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload('image.png||iVBORw0KGgo=', _markscheme('answer'));
 
       expect(result.data!.isCorrect, isTrue);
       expect(result.data!.needsManualReview, isFalse);
@@ -175,7 +191,7 @@ void main() {
       final llm = _StubLlmClient(nextResult: Result.failure('boom'));
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
 
-      final result = await evaluator.evaluateFileUpload('filebytes', _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload('image.png||iVBORw0KGgo=', _markscheme('answer'));
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
@@ -202,7 +218,7 @@ void main() {
       expect(result.data!.isCorrect, isFalse);
     });
 
-    test('marks correct when transcript matches markscheme (fast path, no LLM call)', () async {
+    test('invokes the grader even when the transcript matches the key', () async {
       final transcription = _StubTranscription(nextResult: Result.success('hello'));
       final textLlm = _StubTextLlmClient();
       final evaluator = _evaluator(
@@ -219,7 +235,7 @@ void main() {
       expect(result.data!.isCorrect, isTrue);
       expect(result.data!.needsManualReview, isFalse);
       expect(transcription.callCount, 1);
-      expect(textLlm.callCount, 0);
+      expect(textLlm.callCount, 1);
     });
 
     test('grades a paraphrased transcript with the text LLM instead of marking it incorrect', () async {

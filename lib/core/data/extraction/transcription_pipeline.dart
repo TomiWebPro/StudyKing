@@ -9,6 +9,7 @@ import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 
@@ -90,6 +91,11 @@ class TranscriptionPipeline {
   /// stream, mirroring `WebScraper`'s use of [Timeouts.apiCall].
   final Duration downloadTimeout;
 
+  /// Total wall-clock deadline for the audio body download. The per-chunk
+  /// [downloadTimeout] restarts on every chunk, so it never bounds a
+  /// slow-drip server; this deadline does (#3478).
+  final Duration downloadDeadline;
+
   /// DNS resolver used by [SsrfGuard] before an audio URL request is sent.
   final PublicHostResolver _hostResolver;
 
@@ -102,6 +108,7 @@ class TranscriptionPipeline {
     int? maxFileSizeBytes,
     int? maxDownloadBytes,
     Duration? downloadTimeout,
+    Duration? downloadDeadline,
   })  : _extractor = extractor,
         _asrEngine = asrEngine,
         _llmService = llmService,
@@ -110,6 +117,7 @@ class TranscriptionPipeline {
         maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault,
         maxDownloadBytes = maxDownloadBytes ?? _maxDownloadBytesDefault,
         downloadTimeout = downloadTimeout ?? Timeouts.apiCall,
+        downloadDeadline = downloadDeadline ?? Timeouts.thirtyMinutes,
         _hostResolver =
             hostResolver ?? ((host) => InternetAddress.lookup(host));
 
@@ -174,6 +182,16 @@ class TranscriptionPipeline {
     }
     final fileSizeBytes = await file.length();
 
+    // Prefer a video-capable model for visual material. Whisper alone
+    // can still recover speech if native video input is unavailable.
+    final video = const {'.mp4', '.webm'}.contains(p.extension(filePath).toLowerCase());
+    final triedVideo = video && fileSizeBytes <= maxFileSizeBytes &&
+        _llmService?.config.provider == LlmProvider.openRouter;
+    if (triedVideo) {
+      final result = await _extractor.transcribeFileWithLlm(filePath);
+      if (result.text.isNotEmpty || _asrEngine?.isAvailable != true) return result;
+    }
+
     if (_asrEngine != null && _asrEngine.isAvailable) {
       if (fileSizeBytes > maxFileSizeBytes) {
         _logger.d(
@@ -214,6 +232,7 @@ class TranscriptionPipeline {
         _logger.d('Pipeline: ASR transcription successful for $filePath');
         return asrResult;
       }
+      if (triedVideo) return asrResult;
       _logger.w(
         'Pipeline: ASR returned empty for $filePath, falling back to LLM',
       );
@@ -485,67 +504,20 @@ class TranscriptionPipeline {
   Future<TranscriptionResult> _transcribeUrl(String url) async {
     _logger.d('Pipeline: processing URL $url');
 
-    if (_asrEngine != null && _asrEngine.isAvailable) {
+    if (_asrEngine?.isAvailable == true || _llmService != null) {
       final download = await _downloadToTempFile(url);
-      if (download.timedOut) {
-        _logger.w('Pipeline: download timed out for URL $url');
-        return _downloadTimeoutFailure();
-      }
+      if (download.timedOut) return _downloadTimeoutFailure();
       if (download.tooLargeSizeBytes != null) {
-        _logger.w(
-          'Pipeline: audio URL $url exceeds the download limit '
-          '(${_mb(download.tooLargeSizeBytes!)})',
-        );
         return _downloadTooLargeFailure(download.tooLargeSizeBytes!);
       }
-      final downloadedPath = download.filePath;
-      if (downloadedPath == null) {
-        _logger.w('Pipeline: failed to download URL $url');
-        return _downloadFailedFailure(download);
-      } else {
-        try {
-          final fileSizeBytes = await File(downloadedPath).length();
-          if (fileSizeBytes > maxFileSizeBytes) {
-            _logger.d(
-              'Pipeline: downloaded file ${_mb(fileSizeBytes)} > limit, '
-              'chunking',
-            );
-            final chunkResult =
-                await _transcribeFileChunked(downloadedPath, fileSizeBytes);
-            if (chunkResult.text.isNotEmpty) return chunkResult;
-            if (chunkResult.extractionMethod == 'asr_unsupported_format' ||
-                chunkResult.isError) {
-              return chunkResult;
-            }
-            return _largeFileFailure(fileSizeBytes);
-          }
-          final asrResult =
-              await _asrEngine.transcribeFile(filePath: downloadedPath);
-          // #1634 (same rule as the local-file path): an ASR error is
-          // returned as-is, not retried and handed to the LLM.
-          if (asrResult.isError) {
-            _logger.w(
-              'Pipeline: ASR failed for downloaded URL file: '
-              '${asrResult.failure?.debugDescription}',
-            );
-            return asrResult;
-          }
-          if (asrResult.text.isNotEmpty) {
-            _logger.d('Pipeline: ASR transcription successful for URL');
-            return asrResult;
-          }
-          _logger.w('Pipeline: ASR returned empty for downloaded URL file');
-        } finally {
-          final tempFile = File(downloadedPath);
-          if (tempFile.existsSync()) {
-            await tempFile.delete();
-          }
-        }
+      final path = download.filePath;
+      if (path == null) return _downloadFailedFailure(download);
+      try {
+        return await _transcribeFile(path);
+      } finally {
+        final file = File(path);
+        if (file.existsSync()) await file.delete();
       }
-    }
-
-    if (_llmService != null) {
-      return _extractor.transcribeAudio(rawContent: url, sourceUrl: null);
     }
 
     return const TranscriptionResult(
@@ -561,7 +533,8 @@ class TranscriptionPipeline {
   /// instead of being rejected at the download stage. An oversized payload
   /// is rejected before/while downloading — never buffered fully in memory
   /// and only then compared. The send and idle gaps in the byte stream are
-  /// bounded by [downloadTimeout], mirroring `WebScraper.fetchPageContent`.
+  /// bounded by [downloadTimeout] and the whole body read by
+  /// [downloadDeadline], mirroring `WebScraper.fetchPageContent`.
   Future<_DownloadResult> _downloadToTempFile(String url) async {
     File? file;
     try {
@@ -617,7 +590,11 @@ class TranscriptionPipeline {
       final sink = file.openWrite();
       try {
         var total = 0;
-        await for (final chunk in response.stream.timeout(downloadTimeout)) {
+        await for (final chunk in boundedBodyStream(
+          response.stream,
+          chunkTimeout: downloadTimeout,
+          deadline: downloadDeadline,
+        )) {
           total += chunk.length;
           if (total > maxDownloadBytes) {
             _logger.w('Pipeline: download exceeds the ${_mb(maxDownloadBytes)} '
@@ -674,6 +651,8 @@ class TranscriptionPipeline {
   }
 
   String _extensionFromContentType(String contentType, String url) {
+    if (contentType.contains('video/mp4')) return '.mp4';
+    if (contentType.contains('video/webm')) return '.webm';
     if (contentType.contains('audio/mpeg') || contentType.contains('audio/mp3')) {
       return '.mp3';
     }

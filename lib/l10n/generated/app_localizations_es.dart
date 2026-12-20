@@ -487,6 +487,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'No hay preguntas disponibles para sus áreas por mejorar.';
 
   @override
+  String get selectSyllabusToPracticeWeakAreas =>
+      'Selecciona un plan de estudios para practicar todas tus áreas por mejorar.';
+
+  @override
   String get noQuestionsAvailable => 'No hay preguntas disponibles';
 
   @override
@@ -512,6 +516,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get submitAnswer => 'Enviar respuesta';
+
+  @override
+  String get gradingAnswer => 'Calificando su respuesta…';
 
   @override
   String get correctFeedback => '¡Correcto!';
@@ -1045,6 +1052,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'No se restauró nada: todos los registros seleccionados se omitieron.';
+
+  @override
+  String importRestoredWithMigrationError(String error) {
+    return 'Datos restaurados, pero no se pudieron migrar las sesiones anteriores: $error. Puede que necesite reiniciar.';
+  }
 
   @override
   String clearStudyDataFailed(String error) {
@@ -1831,6 +1843,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mastered => 'Dominados';
 
   @override
+  String masteredOfTotal(String mastered, String total) {
+    return 'Dominados $mastered / $total';
+  }
+
+  @override
   String get topics => 'Temas';
 
   @override
@@ -1942,6 +1959,17 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String uploadFailed(String error) {
     return 'Error al cargar: $error';
+  }
+
+  @override
+  String selectedFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count archivos seleccionados',
+      one: '1 archivo seleccionado',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -2400,18 +2428,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get semanticsMessageInput => 'Campo de mensaje para guía rápida';
-
-  @override
-  String get fallbackExplainResponse =>
-      '¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?';
-
-  @override
-  String get fallbackQuizResponse =>
-      '¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.';
-
-  @override
-  String get fallbackMathResponse =>
-      '¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?';
 
   @override
   String get fallbackGeneralResponse =>
@@ -3217,6 +3233,25 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get resume => 'Reanudar';
+
+  @override
+  String get resumeSessionTitle => '¿Reanudar la sesión?';
+
+  @override
+  String resumeSessionBody(int answered, int total) {
+    return 'Tiene una sesión sin terminar con $answered de $total preguntas respondidas. ¿Desea continuar donde la dejó?';
+  }
+
+  @override
+  String get examDraftExpiredTitle => 'Borrador de examen caducado';
+
+  @override
+  String examDraftExpiredBody(int answered, int total, int minutes) {
+    return 'Este examen sin terminar es más antiguo que su límite de $minutes minutos, así que no se puede reanudar. Se respondieron $answered de $total preguntas. ¿Ver el resultado o descartar el borrador?';
+  }
+
+  @override
+  String get viewResults => 'Ver resultados';
 
   @override
   String get pause => 'Pausar';
@@ -4891,6 +4926,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupPartialWarning(String boxes) {
     return 'No se pudieron abrir estas secciones de datos y faltarán en esta copia: $boxes. ¿Exportar de todos modos?';
+  }
+
+  @override
+  String backupUnreadableRecordsWarning(String records) {
+    return 'No se pudieron leer estos registros y faltarán en esta copia: $records. ¿Exportar de todos modos?';
   }
 
   @override
@@ -7111,6 +7151,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get slideGridTooltip => 'Cuadrícula de diapositivas';
+
+  @override
+  String slideThumbnailLabel(int number) {
+    return 'Diapositiva $number';
+  }
 
   @override
   String get subjectAlreadyInPlan => 'La materia ya está en el plan';

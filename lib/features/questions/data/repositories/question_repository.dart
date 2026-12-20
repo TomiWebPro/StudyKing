@@ -131,23 +131,26 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
         return Result.failure('Question_bank_not_open');
       }
       final questions = box.values.toList();
-      final filtered = questions
-          .where((q) => q.subjectId == subjectId && q.markscheme != null)
-          .toList();
+      final pairs = <QuestionWithMarkscheme>[];
+      for (final q in questions) {
+        if (q.subjectId != subjectId) {
+          continue;
+        }
+        final markscheme = q.markscheme;
+        if (markscheme == null) {
+          continue;
+        }
+        pairs.add(
+          QuestionWithMarkscheme(question: q, markscheme: markscheme),
+        );
+      }
 
-      if (filtered.isEmpty) {
+      if (pairs.isEmpty) {
         return Result.failure(
             'No_markscheme_for_subject: $subjectId');
       }
 
-      return Result.success(
-        filtered
-            .map((q) => QuestionWithMarkscheme(
-                  question: q,
-                  markscheme: q.markscheme!,
-                ))
-            .toList(),
-      );
+      return Result.success(pairs);
     } catch (e) {
       _logger.w('Error getting questions with markscheme', e);
       return Result.failure(e.toString());
@@ -255,10 +258,20 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
         updatedAt: DateTime.now(),
       );
 
-      final baseSave = await save(updatedBase.id, updatedBase);
-      if (baseSave.isFailure) return Result.failure(baseSave.error);
+      // Persist the variant first so a variant write failure leaves the base
+      // record untouched. If the base write then fails, roll the variant back
+      // to its previous snapshot so neither half of the link survives alone.
       final variantSave = await save(updatedVariant.id, updatedVariant);
       if (variantSave.isFailure) return Result.failure(variantSave.error);
+      final baseSave = await save(updatedBase.id, updatedBase);
+      if (baseSave.isFailure) {
+        final rollback = await save(variant.id, variant);
+        if (rollback.isFailure) {
+          _logger.w('Failed to roll back variant ${variant.id} after base link failure',
+              rollback.error);
+        }
+        return Result.failure(baseSave.error);
+      }
 
       return Result.success(null);
     } catch (e) {
