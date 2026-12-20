@@ -4,6 +4,7 @@ import '../errors/result.dart';
 import '../utils/study_utils.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import '../utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -273,18 +274,18 @@ class InstrumentationService {
     try {
       final improvementsResult = getImprovementHistory(studentId);
       if (improvementsResult.isFailure) {
-        _logger.w('exportInstrumentationData: improvement history failed for $studentId: ${improvementsResult.error}');
+        _logger.w('exportInstrumentationData: improvement history failed for ${redactIdentifier(studentId)}: ${improvementsResult.error}');
         return Result.failure(improvementsResult.error);
       }
       final improvements = improvementsResult.data!;
 
       if (_adherenceRepository == null) {
-        _logger.w('exportInstrumentationData: adherence repository not available for $studentId');
+        _logger.w('exportInstrumentationData: adherence repository not available for ${redactIdentifier(studentId)}');
         return Result.failure('AdherenceRepository not available');
       }
       final modelsResult = await _adherenceRepository.getByStudent(studentId);
       if (modelsResult.isFailure) {
-        _logger.w('exportInstrumentationData failed to load adherence for $studentId: ${modelsResult.error}');
+        _logger.w('exportInstrumentationData failed to load adherence for ${redactIdentifier(studentId)}: ${modelsResult.error}');
         return Result.failure(modelsResult.error);
       }
       final adherenceData = modelsResult.data!.map((m) => m.toJson()).toList();
