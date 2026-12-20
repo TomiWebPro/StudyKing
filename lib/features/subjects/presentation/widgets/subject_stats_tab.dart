@@ -374,7 +374,20 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('${l10n.mastered} ${formatDecimal(data.masteredCount.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)} / ${formatDecimal(data.totalTopics.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}'),
+                        Text(
+                          l10n.masteredOfTotal(
+                            formatDecimal(
+                              data.masteredCount.toDouble(),
+                              l10n.localeName,
+                              maxFractionDigits: 0,
+                            ),
+                            formatDecimal(
+                              data.totalTopics.toDouble(),
+                              l10n.localeName,
+                              maxFractionDigits: 0,
+                            ),
+                          ),
+                        ),
                         Text(
                           formatPercent(progress * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
                           style: TextStyle(

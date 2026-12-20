@@ -137,6 +137,7 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
       List<String> subjectIds) async {
     throw Exception('SR unavailable');
   }
+
 }
 
 class _FakeAttemptRepo extends AttemptRepository {
@@ -333,7 +334,7 @@ class _FakeStudyTimerService extends StudyTimerService {
   Future<Result<int>> getTodayDurationMs() async => Result.success(0);
 
   @override
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async => Result.success([]);
+  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async => Result.success([]);
 
   @override
   Future<Result<Session>> startSession({

@@ -9,6 +9,7 @@ import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
@@ -92,6 +93,11 @@ class TranscriptionPipeline {
   /// stream, mirroring `WebScraper`'s use of [Timeouts.apiCall].
   final Duration downloadTimeout;
 
+  /// Total wall-clock deadline for the audio body download. The per-chunk
+  /// [downloadTimeout] restarts on every chunk, so it never bounds a
+  /// slow-drip server; this deadline does (#3478).
+  final Duration downloadDeadline;
+
   /// DNS resolver used by [SsrfGuard] before an audio URL request is sent.
   final PublicHostResolver _hostResolver;
 
@@ -104,6 +110,7 @@ class TranscriptionPipeline {
     int? maxFileSizeBytes,
     int? maxDownloadBytes,
     Duration? downloadTimeout,
+    Duration? downloadDeadline,
   })  : _extractor = extractor,
         _asrEngine = asrEngine,
         _llmService = llmService,
@@ -112,6 +119,7 @@ class TranscriptionPipeline {
         maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault,
         maxDownloadBytes = maxDownloadBytes ?? _maxDownloadBytesDefault,
         downloadTimeout = downloadTimeout ?? Timeouts.apiCall,
+        downloadDeadline = downloadDeadline ?? Timeouts.thirtyMinutes,
         _hostResolver =
             hostResolver ?? ((host) => InternetAddress.lookup(host));
 
@@ -533,7 +541,8 @@ class TranscriptionPipeline {
   /// instead of being rejected at the download stage. An oversized payload
   /// is rejected before/while downloading — never buffered fully in memory
   /// and only then compared. The send and idle gaps in the byte stream are
-  /// bounded by [downloadTimeout], mirroring `WebScraper.fetchPageContent`.
+  /// bounded by [downloadTimeout] and the whole body read by
+  /// [downloadDeadline], mirroring `WebScraper.fetchPageContent`.
   Future<_DownloadResult> _downloadToTempFile(String url) async {
     File? file;
     try {
@@ -589,7 +598,11 @@ class TranscriptionPipeline {
       final sink = file.openWrite();
       try {
         var total = 0;
-        await for (final chunk in response.stream.timeout(downloadTimeout)) {
+        await for (final chunk in boundedBodyStream(
+          response.stream,
+          chunkTimeout: downloadTimeout,
+          deadline: downloadDeadline,
+        )) {
           total += chunk.length;
           if (total > maxDownloadBytes) {
             _logger.w('Pipeline: download exceeds the ${_mb(maxDownloadBytes)} '

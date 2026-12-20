@@ -107,11 +107,11 @@ Session _session({
   );
 }
 
-Widget _buildTestApp(Widget child, {Locale? locale}) {
+Widget _buildTestApp(Widget child, {Locale locale = const Locale('en')}) {
   return MaterialApp(
-    locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
+    locale: locale,
     home: Scaffold(body: child),
   );
 }
@@ -847,6 +847,44 @@ void main() {
       expect(find.text('Mastered 2 / 2'), findsOneWidget);
       expect(find.text('100%'), findsOneWidget);
       expect(find.text('250%'), findsNothing);
+    });
+
+    testWidgets('formats the mastered counts for the locale (es)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final repo = _FakeSessionRepository([]);
+      final topics = List.generate(
+        2000,
+        (i) => _topic('topic-$i', testSubjectId),
+      );
+      final masteryStates = List.generate(
+        1500,
+        (i) => _masteryState(
+          studentId: 'test-student-id',
+          topicId: 'topic-$i',
+          masteryLevel: MasteryLevel.proficient,
+        ),
+      );
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(
+            testSubjectId,
+            repo,
+            topics: topics,
+            masteryStates: masteryStates,
+          ),
+          locale: const Locale('es'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // es groups thousands with '.', so a comma-decimal locale must not see
+      // the raw "1500 / 2000".
+      expect(find.text('Dominados 1.500 / 2.000'), findsOneWidget);
+      expect(find.text('Mastered 1500 / 2000'), findsNothing);
     });
 
     testWidgets('formats syllabus counts with the es locale grouping (#210)',
