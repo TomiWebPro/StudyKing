@@ -12,6 +12,13 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_agent/tool_call_stream_parser.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 
+/// A resolved LLM endpoint: the [service] and the [modelId] that belong
+/// together.
+///
+/// Both are resolved in one step so a request can never carry a model id
+/// from a different provider than the service that sends it (#3762).
+typedef LlmRuntime = ({LlmService service, String modelId});
+
 class AgentLoop {
   static final Logger _logger = const Logger('AgentLoop');
 
@@ -23,22 +30,29 @@ class AgentLoop {
 
   final LlmService _llmService;
 
-  /// Optional live resolver for the [LlmService] to use on the next LLM call.
+  /// Optional live resolver for the [LlmService] and model id to use on the
+  /// next LLM call.
   ///
   /// A `switch_provider` tool call rebuilds the provider that owns the
   /// service and disposes the previous instance (closing its HTTP client), so
   /// the loop must not keep calling the instance it was constructed with
   /// (#2168). When wired, this is re-read before every chat/chatStream call;
   /// the in-flight call always completes on the service it started with.
-  final LlmService Function()? _llmServiceResolver;
+  ///
+  /// The resolver returns the service AND the model id together: resolving
+  /// them separately could pair the rebuilt service with the previous
+  /// provider's model id, sending an incompatible model to the new provider
+  /// (#3762).
+  final LlmRuntime Function()? _llmRuntimeResolver;
 
   final String _modelId;
   final ToolRegistry _toolRegistry;
   final LlmTaskManager? _taskManager;
 
-  /// The service to use for the next LLM call: the live one when a resolver
-  /// is wired, otherwise the instance this loop was built with.
-  LlmService get _liveLlmService => _llmServiceResolver?.call() ?? _llmService;
+  /// The endpoint to use for the next LLM call: the live one when a resolver
+  /// is wired, otherwise the service and model this loop was built with.
+  LlmRuntime get _liveRuntime =>
+      _llmRuntimeResolver?.call() ?? (service: _llmService, modelId: _modelId);
 
   /// Optional [IdleExecutor] used to defer [PrepTool] invocations to off-period
   /// execution (Vision Next-Term §4.1–§4.2). When non-null, any tool resolved
@@ -50,13 +64,13 @@ class AgentLoop {
 
   AgentLoop({
     required LlmService llmService,
-    LlmService Function()? llmServiceResolver,
+    LlmRuntime Function()? llmRuntimeResolver,
     required String modelId,
     required ToolRegistry toolRegistry,
     LlmTaskManager? taskManager,
     IdleExecutor? idleExecutor,
   })  : _llmService = llmService,
-        _llmServiceResolver = llmServiceResolver,
+        _llmRuntimeResolver = llmRuntimeResolver,
         _modelId = modelId,
         _toolRegistry = toolRegistry,
         _taskManager = taskManager,
@@ -75,9 +89,10 @@ class AgentLoop {
     String? sessionId,
   }) async {
     final taskType = LlmTaskType.fromFeature(feature)?.name;
+    final initialRuntime = _liveRuntime;
     final taskId = _taskManager?.createTask(
       feature: feature,
-      modelId: _modelId,
+      modelId: initialRuntime.modelId,
       taskType: taskType,
       sessionId: sessionId,
     ) ?? '';
@@ -107,9 +122,12 @@ class AgentLoop {
     try {
       while (iteration < _maxIterations) {
         iteration++;
-        final result = await _liveLlmService.chat(
+        // Resolve the service and its model together: a switch_provider tool
+        // call in the previous iteration rebuilt both (#2168, #3762).
+        final runtime = _liveRuntime;
+        final result = await runtime.service.chat(
           message: messages.last['content']!,
-          modelId: _modelId,
+          modelId: runtime.modelId,
           systemPrompt: _buildAgentSystemPrompt(systemPrompt),
           // The last message is passed as `message` above; chat appends it
           // after the history entries, so it must NOT also appear in history
@@ -313,9 +331,10 @@ class AgentLoop {
     String? sessionId,
   }) async* {
     final taskType = LlmTaskType.fromFeature(feature)?.name;
+    final initialRuntime = _liveRuntime;
     final taskId = _taskManager?.createTask(
           feature: feature,
-          modelId: _modelId,
+          modelId: initialRuntime.modelId,
           taskType: taskType,
           sessionId: sessionId,
         ) ??
@@ -370,9 +389,12 @@ class AgentLoop {
         // marker -> tool name -> ARGUMENTS -> JSON grammar completes.
         final parser = ToolCallStreamParser();
 
-        await for (final chunk in _liveLlmService.chatStream(
+        // Same pairing rule as [run]: the streamed turn uses the service and
+        // the model id resolved together (#2168, #3762).
+        final runtime = _liveRuntime;
+        await for (final chunk in runtime.service.chatStream(
           message: messages.last['content']!,
-          modelId: _modelId,
+          modelId: runtime.modelId,
           systemPrompt: _buildAgentSystemPrompt(systemPrompt),
           history: messages.sublist(1, messages.length - 1),
           feature: feature,

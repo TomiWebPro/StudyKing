@@ -722,13 +722,21 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   // (init/monitor/dispose); the agent must not dispose it.
   final agent = AgentFactory.create(
     llmService: llmService,
-    // #2168: a switch_provider tool call rebuilds llmServiceProvider and
-    // disposes the previous LlmService (closing its HTTP client) while this
-    // agent turn is still running. Resolve the live service from the container
-    // before every LLM call so the next loop iteration never uses the closed
-    // instance. The container is used instead of this ref because applying the
-    // switch invalidates this very provider mid-turn.
-    llmServiceResolver: () => ref.container.read(llmServiceProvider),
+    // #2168/#3762: a switch_provider tool call rebuilds llmServiceProvider
+    // and disposes the previous LlmService (closing its HTTP client) while
+    // this agent turn is still running. Resolve the live service AND its model
+    // id from the container together before every LLM call, so the next loop
+    // iteration never uses the closed instance nor sends the previous
+    // provider's model id to the rebuilt one. The container is used instead of
+    // this ref because applying the switch invalidates this very provider
+    // mid-turn.
+    llmRuntimeResolver: () {
+      final container = ref.container;
+      return (
+        service: container.read(llmServiceProvider),
+        modelId: container.read(mentorModelIdProvider),
+      );
+    },
     modelId: modelId,
     studentId: studentId,
     taskManager: taskManager,

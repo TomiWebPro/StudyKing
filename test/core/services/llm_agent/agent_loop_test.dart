@@ -65,6 +65,9 @@ class _FakeLlmService extends LlmService {
   final List<List<Map<String, String>>> historyCalls = [];
   final List<String> messageCalls = [];
 
+  /// Model id received on each [chat] call, in call order.
+  final List<String> modelCalls = [];
+
   _FakeLlmService(this._scriptedResponses)
       : super(
           config: const LlmConfiguration(
@@ -86,6 +89,7 @@ class _FakeLlmService extends LlmService {
     String? sessionId,
   }) async {
     messageCalls.add(message);
+    modelCalls.add(modelId);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
     return Result.success(_scriptedResponses.removeAt(0));
   }
@@ -195,6 +199,9 @@ class _StreamingFakeLlmService extends LlmService {
   final List<String> messageCalls = [];
   final List<String> allChunks = [];
 
+  /// Model id received on each [chatStream] call, in call order.
+  final List<String> modelCalls = [];
+
   _StreamingFakeLlmService(this._scriptedResponses)
       : super(
           config: const LlmConfiguration(
@@ -217,6 +224,7 @@ class _StreamingFakeLlmService extends LlmService {
     String? imageDataUrl,
   }) async* {
     messageCalls.add(message);
+    modelCalls.add(modelId);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
 
     final response = _scriptedResponses.removeAt(0);
@@ -972,7 +980,7 @@ void main() {
 
       final loop = AgentLoop(
         llmService: oldService,
-        llmServiceResolver: () => liveService,
+        llmRuntimeResolver: () => (service: liveService, modelId: 'test-model'),
         modelId: 'test-model',
         toolRegistry: registry,
       );
@@ -988,6 +996,85 @@ void main() {
               'not the disposed one (would throw "Client is already closed")');
       expect(response.content, 'Switched to Ollama.');
       expect(newService.messageCalls, hasLength(1));
+    });
+
+    test(
+        'resolves the model id together with the service so the next call '
+        'after a mid-turn switch uses the new provider\'s model (#3762)',
+        () async {
+      final oldService = _DisposableFakeLlmService([
+        'TOOL_CALL: switch_provider\nARGUMENTS: {"provider":"ollama"}',
+      ]);
+      final newService = _FakeLlmService(['Switched to Ollama.']);
+
+      LlmService liveService = oldService;
+      var liveModelId = 'openai/gpt-4o';
+      final registry = ToolRegistry()
+        ..register(_SwitchingProviderTool(() {
+          // What the rebuilt llmServiceProvider does mid-turn: dispose the old
+          // service and replace it. The model id is resolved from the rebuilt
+          // configuration at the same time.
+          oldService.dispose();
+          liveService = newService;
+          liveModelId = 'llama3.1:8b';
+        }));
+
+      final loop = AgentLoop(
+        llmService: oldService,
+        llmRuntimeResolver: () =>
+            (service: liveService, modelId: liveModelId),
+        modelId: 'openai/gpt-4o',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Switch to Ollama',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.error, isNull);
+      expect(oldService.modelCalls, ['openai/gpt-4o']);
+      expect(newService.modelCalls, ['llama3.1:8b'],
+          reason: 'the model id must be resolved with the service; the old '
+              "provider's model must never reach the new provider");
+    });
+
+    test(
+        'runStream resolves the model id together with the service after a '
+        'mid-turn switch (#3762)', () async {
+      final oldService = _StreamingFakeLlmService([
+        'TOOL_CALL: switch_provider\nARGUMENTS: {"provider":"ollama"}',
+      ]);
+      final newService = _StreamingFakeLlmService(['Switched to Ollama.']);
+
+      LlmService liveService = oldService;
+      var liveModelId = 'openai/gpt-4o';
+      final registry = ToolRegistry()
+        ..register(_SwitchingProviderTool(() {
+          liveService = newService;
+          liveModelId = 'llama3.1:8b';
+        }));
+
+      final loop = AgentLoop(
+        llmService: oldService,
+        llmRuntimeResolver: () =>
+            (service: liveService, modelId: liveModelId),
+        modelId: 'openai/gpt-4o',
+        toolRegistry: registry,
+      );
+
+      final chunks = await loop
+          .runStream(
+            userMessage: 'Switch to Ollama',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+          )
+          .toList();
+
+      expect(chunks.join(), contains('Switched to Ollama.'));
+      expect(oldService.modelCalls, ['openai/gpt-4o']);
+      expect(newService.modelCalls, ['llama3.1:8b']);
     });
   });
 

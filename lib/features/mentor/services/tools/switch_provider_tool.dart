@@ -45,8 +45,8 @@ class SwitchProviderTool extends AgentTool {
       'and optionally update the API key, base URL, and model. Use this only '
       'after the student explicitly confirms they want to switch providers. '
       'Ollama is local and does not require an API key; all other providers do. '
-      'After switching, the new configuration takes effect from the next turn '
-      'onwards; the current reply finishes with the previous provider.';
+      'After switching, the new provider and model are used for subsequent '
+      'model calls; a call already in flight finishes on the previous provider.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -143,7 +143,7 @@ class SwitchProviderTool extends AgentTool {
       'apiKeySet': apiKey != null && apiKey.isNotEmpty,
       if (result.isSuccess)
         'message': 'Switched to $providerName with model $effectiveModel. '
-            'The new provider takes effect from the next turn.'
+            'The new provider takes effect from the next model call.'
       else
         'error': result.error ?? 'Unknown error switching provider.',
     };
