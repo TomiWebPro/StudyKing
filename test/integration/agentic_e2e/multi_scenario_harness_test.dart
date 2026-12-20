@@ -94,7 +94,7 @@ void main() {
     PlannerService buildPlannerSvc(String studentId) => PlannerService(
       planRepo: FakePlanRepository(),
       masteryService: MasteryGraphService(),
-      topicRepository: FakeTopicRepository(),
+      topicRepository: seededTopicRepository({'chem-atoms': 'chem'}),
       fixedStudentId: studentId,
     );
 
@@ -149,7 +149,7 @@ void main() {
         script: [
           'TOOL_CALL: get_weak_topics\nARGUMENTS: {}',
           'TOOL_CALL: create_plan\nARGUMENTS: {"course": "Chemistry", "daysValue": 60, "hoursValue": 1}',
-          'TOOL_CALL: schedule_lesson\nARGUMENTS: {"topicId": "chem-atoms", "topicTitle": "Atoms", "subjectId": "chem", "scheduledTime": "2026-02-01T14:00:00Z", "durationMinutes": 30}',
+          'TOOL_CALL: schedule_lesson\nARGUMENTS: {"topicId": "chem-atoms", "topicTitle": "Atoms", "subjectId": "chem", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 30}',
           'TOOL_CALL: get_student_stats\nARGUMENTS: {}',
           'All done. Plan covers 60 days, lesson scheduled, stats shown.',
         ],

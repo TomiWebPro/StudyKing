@@ -13,13 +13,17 @@ import 'package:studyking/features/practice/services/mistake_review_service.dart
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
-    show llmServiceProvider, modelRouterProvider;
-import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
-import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
-    show whisperAsrEngineProvider;
+    show llmAnswerEvaluatorProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart';
-import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/utils/clock.dart';
+
+export 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
+
+/// Injectable clock for practice timing (question start / timeSpentMs),
+/// so widget tests can advance time deterministically instead of relying
+/// on wall-clock `DateTime.now()`.
+final practiceClockProvider = Provider<Clock>((ref) => SystemClock());
 
 final attemptRepositoryProvider = Provider<AttemptRepository>((ref) {
   return AttemptRepository();
@@ -62,25 +66,6 @@ final masteryGraphServiceProvider = Provider<MasteryGraphService>((ref) {
     questionMasteryRepo: ref.watch(questionMasteryStateRepositoryProvider),
     topicDependencyRepo: ref.watch(topicDependencyRepositoryProvider),
     questionEvaluationRepo: ref.watch(questionEvaluationRepositoryProvider),
-  );
-});
-
-final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
-  final llmService = ref.watch(llmServiceProvider);
-  // Rich answers include drawings/graphs, so the grading client must reach a
-  // model that can actually see the submission.
-  final router = ref.watch(modelRouterProvider);
-  final modelId = router.resolveMultimodal(
-    preferredModelId: router.resolve(LlmTaskType.evaluation),
-  );
-  final asrEngine = ref.watch(whisperAsrEngineProvider);
-  return LlmAnswerEvaluator(
-    llmClient: LlmGradingMultimodalClient(
-      llmService: llmService,
-      modelId: modelId,
-    ),
-    transcriptionService: WhisperTranscriptionService(asrEngine: asrEngine),
-    messages: ValidationMessagesForEvaluator.english,
   );
 });
 

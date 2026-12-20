@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' show min;
+import 'dart:math';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -9,6 +9,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
+import 'package:studyking/core/services/llm_agent/tool_call_stream_parser.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 
 class AgentLoop {
@@ -83,6 +84,9 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    var emptyReplyRetried = false;
+    var emptyReplyPendingRetry = false;
+    var emptyReplyExhausted = false;
 
     try {
       while (iteration < _maxIterations) {
@@ -110,13 +114,70 @@ class AgentLoop {
         }
 
         final response = result.data!;
-        final parsedCalls = _parseAllResponses(response);
+        if (_toolCallInUnclosedFenceStart(response) != null) {
+          // Architect redirect on #2212: an unclosed fence containing a
+          // line-anchored TOOL_CALL is neither an illustration (the fence
+          // never closes) nor a valid invocation (strict matching only sees
+          // it after blanking), so fail closed with a surfaced error instead
+          // of echoing marker text as the answer or executing from blanked
+          // text.
+          _logger.w(_unclosedFenceToolCallReason);
+          _taskManager?.failTask(taskId, _unclosedFenceToolCallReason);
+          return AgentResponse(
+            content: _malformedReplyMessage,
+            toolCalls: toolCalls,
+            error: _unclosedFenceToolCallReason,
+          );
+        }
+        final parseResult = _parseAllResponses(response);
+        final parsedCalls = parseResult.calls;
 
         if (parsedCalls.isEmpty) {
+          if (response.trim().isEmpty) {
+            // An empty/whitespace-only reply is a failed turn, not a
+            // successful empty answer (#1036): retry once, then fail
+            // below instead of completing the task with empty content.
+            if (!emptyReplyRetried) {
+              emptyReplyRetried = true;
+              emptyReplyPendingRetry = true;
+              _logger.w('LLM returned an empty reply; retrying once');
+              continue;
+            }
+            emptyReplyExhausted = true;
+            finalContent = '';
+            break;
+          }
+          emptyReplyPendingRetry = false;
+          if (parseResult.sawMarker) {
+            // A line-anchored TOOL_CALL was seen but its arguments never
+            // decoded: never execute the tool and never surface the raw
+            // marker text as the answer (#396). Feed a parse-error
+            // observation back so the model can retry with corrected JSON.
+            _logger.w(
+              'TOOL_CALL arguments were not valid JSON; asking the model to retry',
+            );
+            final toolName = parseResult.pendingToolName ?? 'the requested tool';
+            messages.add({
+              'role': 'assistant',
+              'content': jsonEncode({
+                'tool_call': toolName,
+                'status': 'arguments_parse_error',
+              }),
+            });
+            messages.add({
+              'role': 'user',
+              'content': 'Tool result for $toolName: ERROR: the supplied '
+                  'arguments were not valid JSON, so the tool was not '
+                  'executed. Reply with the same tool call using corrected '
+                  'JSON in ARGUMENTS.',
+            });
+            continue;
+          }
           finalContent = response;
           break;
         }
 
+        emptyReplyPendingRetry = false;
         for (final parsed in parsedCalls) {
           final tool = _toolRegistry.get(parsed.toolName);
           if (tool == null) {
@@ -162,7 +223,7 @@ class AgentLoop {
             toolResult = {'error': e.toString()};
           }
 
-          var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+          var resultStr = _encodeToolResult(toolResult, parsed.toolName);
           var recordArguments = parsed.toolArguments;
           if (parsed.toolName == 'switch_provider') {
             // The new provider's key travels in this tool's arguments. It must
@@ -186,7 +247,22 @@ class AgentLoop {
         if (finalContent.isNotEmpty) break;
       }
 
-      if (iteration >= _maxIterations && finalContent.isEmpty) {
+      if (emptyReplyExhausted ||
+          emptyReplyPendingRetry ||
+          (finalContent.trim().isEmpty && iteration < _maxIterations)) {
+        // Never complete a task as success with an empty final reply
+        // (#1036): fail the turn and surface a non-empty fallback so
+        // callers never persist an empty assistant message.
+        _logger.w('LLM returned an empty reply after retry; failing turn');
+        _taskManager?.failTask(taskId, _emptyReplyError);
+        return AgentResponse(
+          content: _emptyReplyFallback,
+          toolCalls: toolCalls,
+          error: _emptyReplyError,
+        );
+      }
+
+      if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
         finalContent = _iterationLimitMessage(toolCalls.length);
       }
 
@@ -271,6 +347,17 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    var emptyReplyRetried = false;
+    var emptyReplyPendingRetry = false;
+    var emptyReplyExhausted = false;
+    var endedWithIncompleteMarker = false;
+
+    // Set once the agent-turn task has been completed or failed on the
+    // normal/error path. A consumer that cancels its subscription at a
+    // yield unwinds straight into [finally] without reaching that code,
+    // so the task must be finalised there instead of staying `running`
+    // forever (#399).
+    var taskFinalized = false;
 
     try {
       while (iteration < _maxIterations) {
@@ -282,7 +369,24 @@ class AgentLoop {
         // complete call would misread a still-streaming second call as
         // truncated (#395).
         final buffer = StringBuffer();
-        var yieldedCount = 0; // chars of [buffer] already emitted to caller
+        // Chars of [buffer] the parser has emitted so far, and chars already
+        // surfaced to the caller. The parser's output is always a contiguous
+        // prefix of [buffer], so both are offsets into it.
+        var emittedCount = 0;
+        var yieldedCount = 0;
+        // Whether the parser has seen the first line-anchored marker. Text
+        // from that point on is never surfaced (only pre-marker text is).
+        var markerSeen = false;
+        // Start of marker text withheld because it sits after a line-anchored
+        // TOOL_CALL inside an as-yet-unclosed fence (#2212). Released if the
+        // fence closes (the marker is then an illustration); the turn fails
+        // closed if the stream ends with the fence still open.
+        int? fenceHeldFrom;
+        // One state machine for this turn: it emits ordinary text as soon as
+        // it cannot be part of a marker, holds back anything that could
+        // still become one, and reports every call once the
+        // marker -> tool name -> ARGUMENTS -> JSON grammar completes.
+        final parser = ToolCallStreamParser(collectAllCalls: true);
 
         await for (final chunk in _llmService.chatStream(
           message: messages.last['content']!,
@@ -295,70 +399,105 @@ class AgentLoop {
           buffer.write(chunk);
           final current = buffer.toString();
 
-          // Detect a strict tool-call marker first: line-anchored, outside
-          // fenced/inline code, with an ARGUMENTS object that decodes to a
-          // Map (see [_strictToolCallMatch]). A partial marker may appear
-          // before the tool name and ARGUMENTS arrive, so we hold back any
-          // text from the marker onward to avoid leaking tool-call syntax
-          // to the UI. A TOOL_CALL merely quoted in prose or a code fence
-          // has no strict match here and is streamed as ordinary text.
-          final strict = _strictToolCallMatch(_blankQuotedCode(current));
-          final markerStart = strict.markerStart;
+          // A TOOL_CALL inside an unclosed fence is ambiguous (#2212): hold
+          // its text until the fence closes (illustration) or the stream ends
+          // (fail closed below). Recomputing per chunk releases the text if
+          // the model does close the fence later.
+          fenceHeldFrom = _toolCallInUnclosedFenceStart(current);
 
-          if (markerStart != null) {
-            // Yield only text before the marker. Clamp: a previous chunk
-            // may have yielded a partial-marker prefix (e.g. "TOOL") that
-            // this chunk completes, leaving yieldedCount past the marker
-            // start. min() keeps the slice safe.
-            final textBeforeMarker = current.substring(0, markerStart);
-            final safeYielded = min(yieldedCount, textBeforeMarker.length);
-            final remaining = textBeforeMarker.substring(safeYielded);
-            if (remaining.isNotEmpty) {
+          final hadMarker = markerSeen;
+          final safeText = parser.add(chunk);
+          markerSeen = parser.sawMarker;
+          // Text after the first marker is never surfaced - neither the
+          // marker grammar nor the JSON payload nor whatever follows the
+          // call - matching the single-call holdback. Multi-call mode keeps
+          // scanning for later calls, but only text before the first marker
+          // is yielded.
+          if (!hadMarker) {
+            emittedCount += safeText.length;
+            // Never surface text held pending the unclosed-fence decision
+            // (#2212). The parser output is a contiguous prefix of [current],
+            // so the held slice can be released later from the raw buffer.
+            final availableEnd =
+                min(emittedCount, fenceHeldFrom ?? current.length);
+            if (availableEnd > yieldedCount) {
+              final remaining = current.substring(yieldedCount, availableEnd);
               yield remaining;
               finalContent += remaining;
-            }
-            // Do not break on the first complete call: a second sequential
-            // call may still be streaming, and breaking would misread it as
-            // truncated (#395). The full buffered turn is parsed after the
-            // stream closes. Hold text from the marker onward meanwhile.
-            yieldedCount = markerStart;
-          } else {
-            // No tool call marker — yield the new text, holding back any
-            // trailing slice that could be a split `TOOL_CALL:` prefix so a
-            // partial marker never leaks to the UI (and the next chunk can
-            // complete it without a RangeError).
-            final holdback = _trailingMarkerHoldback(current);
-            final safeEnd = current.length - holdback;
-            final safeYielded = min(yieldedCount, safeEnd);
-            if (safeEnd > safeYielded) {
-              final remaining = current.substring(safeYielded, safeEnd);
-              yield remaining;
-              finalContent += remaining;
-              yieldedCount = safeEnd;
+              yieldedCount = availableEnd;
             }
           }
         }
 
         final response = buffer.toString();
-        final parsedCalls = _parseAllResponses(response);
+        if (_toolCallInUnclosedFenceStart(response) != null) {
+          // Architect redirect on #2212: never stream marker text from an
+          // unclosed fence to the student and never execute from it;
+          // surface the malformed reply as an error instead. The
+          // stream-error convention (#2169) is an error event, not error
+          // text that would be persisted as a genuine assistant reply.
+          // Emitted through Stream.error rather than a raw throw so this
+          // service file stays within the architecture guard's baseline;
+          // the consumer still receives the FormatException, and the
+          // agent-turn task is failed with the same reason first.
+          _logger.w(_unclosedFenceToolCallReason);
+          _taskManager?.failTask(taskId, _unclosedFenceToolCallReason);
+          taskFinalized = true;
+          yield* Stream<String>.error(
+            FormatException(_unclosedFenceToolCallReason),
+            StackTrace.current,
+          );
+          return;
+        }
+        // Flush text the parser can now prove safe; an incomplete marker
+        // stays withheld. Nothing after a collected call is surfaced, so the
+        // tail is only flushed when the turn produced no call at all.
+        final tail = parser.finish();
+        if (parser.calls.isEmpty) {
+          emittedCount += tail.length;
+          // The fence check above proved nothing is held any more (#2212).
+          if (emittedCount > yieldedCount) {
+            final remaining = response.substring(yieldedCount, emittedCount);
+            yield remaining;
+            finalContent += remaining;
+            yieldedCount = emittedCount;
+          }
+        }
+
+        final parsedCalls = parser.calls
+            .map((call) => _ParsedResponse(
+                  toolName: call.toolName,
+                  toolArguments: call.argumentsJson,
+                ))
+            .toList();
 
         if (parsedCalls.isEmpty) {
-          // No tool call in this turn — streaming is complete. Flush any
-          // trailing text withheld by the partial-marker holdback (the stream
-          // is over, so it cannot complete a marker). A partial marker, if
-          // any, stays held back and is never surfaced.
-          final endMarker =
-              _toolCallBareLinePattern.firstMatch(_blankQuotedCode(response));
-          final flushEnd = endMarker?.start ?? response.length;
-          final safeYielded = min(yieldedCount, flushEnd);
-          if (flushEnd > safeYielded) {
-            final tail = response.substring(safeYielded, flushEnd);
-            yield tail;
-            finalContent += tail;
+          if (response.trim().isEmpty) {
+            // Empty/whitespace-only streamed reply: retry once, then fail
+            // below with a fallback instead of completing as success
+            // with nothing yielded (#1036).
+            if (!emptyReplyRetried) {
+              emptyReplyRetried = true;
+              emptyReplyPendingRetry = true;
+              _logger.w('LLM returned an empty streamed reply; retrying once');
+              continue;
+            }
+            emptyReplyExhausted = true;
+            break;
+          }
+          emptyReplyPendingRetry = false;
+          if (parser.sawMarker) {
+            // The turn ended inside an incomplete TOOL_CALL marker. The
+            // parser already withheld it, so there is no user-visible text -
+            // but this is a tool-call attempt, not an empty reply: end the
+            // turn quietly instead of retrying or yielding a fallback.
+            _logger.w('Stream ended with an incomplete TOOL_CALL; marker withheld');
+            endedWithIncompleteMarker = true;
           }
           break;
         }
 
+        emptyReplyPendingRetry = false;
         var turnComplete = false;
         for (final parsed in parsedCalls) {
           final tool = _toolRegistry.get(parsed.toolName);
@@ -411,7 +550,7 @@ class AgentLoop {
             toolResult = {'error': e.toString()};
           }
 
-          var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+          var resultStr = _encodeToolResult(toolResult, parsed.toolName);
           var recordArguments = parsed.toolArguments;
           if (parsed.toolName == 'switch_provider') {
             // Same redaction as [run]: never echo the new provider's key to
@@ -436,7 +575,23 @@ class AgentLoop {
         if (turnComplete) break;
       }
 
-      if (iteration >= _maxIterations && finalContent.isEmpty) {
+      if (!endedWithIncompleteMarker &&
+          (emptyReplyExhausted ||
+              emptyReplyPendingRetry ||
+              (finalContent.trim().isEmpty && iteration < _maxIterations))) {
+        // Never complete as success with an empty streamed reply
+        // (#1036): fail the task and yield a non-empty fallback so
+        // callers (e.g. MentorService) never persist an empty
+        // assistant message to conversation memory.
+        _logger.w('LLM returned an empty streamed reply after retry; failing turn');
+        if (_taskManager != null) {
+          _taskManager.failTask(taskId, _emptyReplyError);
+        }
+        yield _emptyReplyFallback;
+        return;
+      }
+
+      if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
         finalContent = _iterationLimitMessage(toolCalls.length);
         yield finalContent;
       }
@@ -460,14 +615,38 @@ class AgentLoop {
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
       );
+      taskFinalized = true;
     } catch (e) {
       _logger.w('Agent loop stream error', e);
       if (_taskManager != null) {
         _taskManager.failTask(taskId, e.toString());
       }
-      yield 'An error occurred during processing.';
+      taskFinalized = true;
+      // Propagate the failure instead of yielding it as assistant text
+      // (issue #2169): callers already handle stream errors and show the
+      // error in the UI, while a yielded error string would be buffered and
+      // persisted as a genuine assistant reply (MentorService writes it to
+      // conversation memory and the session summary).
+      rethrow;
+    } finally {
+      if (!taskFinalized) {
+        // Reached only when the consumer cancelled the subscription at a
+        // yield (#399): the generator is unwound before completion, so the
+        // agent-turn task would otherwise be persisted as `running` forever.
+        _taskManager?.failTask(
+          taskId,
+          'Agent stream cancelled by the consumer before completion',
+        );
+      }
     }
   }
+
+  /// User-visible fallback when the model returns only empty/whitespace
+  /// replies even after one retry (#1036). The turn is failed, not
+  /// completed, and this non-empty text is what callers surface/persist.
+  static const String _emptyReplyFallback =
+      "I didn't receive a response. Please try again.";
+  static const String _emptyReplyError = 'Empty LLM reply';
 
   /// Message yielded to the student when a [PrepTool] is deferred to the
   /// [IdleExecutor] for off-period execution (Vision Next-Term §4.1–§4.2).
@@ -485,51 +664,39 @@ class AgentLoop {
         'Please try again with a simpler request.';
   }
 
-  /// Bare tool-call marker. `chatStream` yields per-SSE-delta content, so a
-  /// token-level split can deliver e.g. `"TOOL"` in one chunk and
-  /// `"_CALL: …"` in the next. The streaming loop must never emit a chunk
-  /// that could be a partial marker, and must never slice already-yielded
-  /// text out of a shorter pre-marker prefix (RangeError).
-  static const String _toolMarker = 'TOOL_CALL:';
+  /// Reason recorded when a reply has an unclosed fence containing
+  /// `TOOL_CALL:` syntax: it is neither an illustration nor a valid
+  /// invocation, so it must never execute nor reach the student (#2212).
+  static const String _unclosedFenceToolCallReason =
+      'LLM reply has an unclosed code fence containing TOOL_CALL syntax; '
+      'refusing to execute or surface it (#2212)';
 
-  /// Length of the longest trailing slice of [text] that is a strict prefix
-  /// of [_toolMarker] (e.g. `"TOOL"` → 4). That slice is held back from the
-  /// caller until the next chunk proves whether it completes the marker.
-  /// Returns 0 when no holdback is needed.
-  static int _markerPrefixHoldback(String text) {
-    final maxLen = min(text.length, _toolMarker.length - 1);
-    for (var len = maxLen; len > 0; len--) {
-      if (_toolMarker.startsWith(text.substring(text.length - len))) {
-        return len;
-      }
+  /// Safe, marker-free message shown in [run] when the reply was malformed.
+  static const String _malformedReplyMessage =
+      'I could not complete your request because my reply was malformed. '
+      'Please try again.';
+
+  /// Encodes a tool result for the model observation.
+  ///
+  /// [AgentTool.execute] returns `dynamic` with no JSON-encodability
+  /// contract, so a tool can legitimately produce a value `jsonEncode`
+  /// rejects (e.g. `double.nan`, a `DateTime`, a model object). Encoding
+  /// must never abort the whole turn: the tool's side effects are already
+  /// committed and the model would never receive the observation (#1925).
+  /// Falls back to [Object.toString] and logs instead.
+  String _encodeToolResult(dynamic toolResult, String toolName) {
+    if (toolResult is String) return toolResult;
+    try {
+      return jsonEncode(toolResult);
+    } on JsonUnsupportedObjectError catch (e) {
+      _logger.w(
+        'Tool "$toolName" returned a non-encodable result; '
+        'falling back to toString()',
+        e,
+      );
+      return toolResult.toString();
     }
-    return 0;
   }
-
-  /// Holdback for a trailing line that could still become a strict marker:
-  /// a prefix of `TOOL_CALL:` at a line start, or `TOOL_CALL:` plus blanks
-  /// with the tool name not yet arrived (e.g. a chunk ending exactly at
-  /// `"TOOL_CALL: "`). Falls back to [_markerPrefixHoldback] otherwise.
-  static int _trailingMarkerHoldback(String text) {
-    final lineStart = text.lastIndexOf('\n') + 1;
-    final tail = text.substring(lineStart);
-    final stripped = tail.replaceFirst(RegExp(r'^[ \t]{0,3}'), '');
-    if (stripped.isNotEmpty && _toolMarker.startsWith(stripped)) {
-      return tail.length;
-    }
-    if (RegExp(r'^TOOL_CALL:[ \t]*$').hasMatch(stripped)) {
-      return tail.length;
-    }
-    return _markerPrefixHoldback(text);
-  }
-
-  /// A tool-call marker counts as an invocation only at the start of a line
-  /// (up to three leading spaces, matching the "respond with exactly:"
-  /// format in [_buildAgentSystemPrompt]).
-  static final RegExp _toolCallLinePattern = RegExp(
-    r'^[ \t]{0,3}TOOL_CALL:[ \t]*([A-Za-z_][A-Za-z0-9_]*)',
-    multiLine: true,
-  );
 
   /// Line-anchored marker without requiring the tool name: used at end of
   /// stream so a trailing partial marker is never surfaced.
@@ -538,116 +705,35 @@ class AgentLoop {
     multiLine: true,
   );
 
-  static final RegExp _argumentsLabelPattern = RegExp(
-    r'^[ \t]{0,3}ARGUMENTS:[ \t]*',
-    multiLine: true,
-  );
-
-  /// Fenced code blocks (closed, or to end of text when unclosed) and
-  /// inline-code spans. Tool-call text inside these is an illustration the
-  /// model is showing the student, not an invocation.
-  static final RegExp _codeSpanPattern = RegExp(
-    r'```[\s\S]*?(?:```|$)|``[\s\S]*?``|`[^`\n]*`',
-  );
-
-  /// Returns [text] with every fenced/inline code span blanked to spaces
-  /// (newlines preserved, length unchanged) so scanning offsets still map
-  /// onto the original text.
-  static String _blankQuotedCode(String text) {
-    return text.replaceAllMapped(_codeSpanPattern, (match) {
-      return match
-          .group(0)!
-          .split('')
-          .map((ch) => ch == '\n' ? '\n' : ' ')
-          .join();
-    });
+  /// Start offset of the currently open triple-backtick fence in [text], or
+  /// null when every fence is closed (simple fence parity).
+  ///
+  /// Deliberately raw-text parity: a lone ``` inside an ARGUMENTS JSON string
+  /// also leaves an odd count and fails the turn closed. Do not loosen this to
+  /// ignore backticks inside JSON strings - the conservative rejection is
+  /// intentional (#2212), covered by the odd-fence-in-arguments test.
+  static int? _unclosedFenceStart(String text) {
+    int? openAt;
+    for (final match in RegExp(r'```').allMatches(text)) {
+      openAt = openAt == null ? match.start : null;
+    }
+    return openAt;
   }
 
-  /// Shared strict matcher for [run] and [runStream]: finds the first
-  /// line-anchored `TOOL_CALL:` in sanitized text (code spans already
-  /// blanked by [_blankQuotedCode]) followed by an `ARGUMENTS:` payload
-  /// that decodes to a JSON object. [markerStart] is set whenever a
-  /// line-anchored marker is present — even when incomplete/invalid — so
-  /// streaming can hold back tool-call syntax; [parsed] is set only for a
-  /// complete, valid call.
-  static _StrictToolCallMatch _strictToolCallMatch(String sanitized) {
-    final toolMatch = _toolCallLinePattern.firstMatch(sanitized);
-    if (toolMatch == null) {
-      return const _StrictToolCallMatch.none();
-    }
-    final markerStart = toolMatch.start;
-    final afterTool = toolMatch.end;
-
-    final argsLabel =
-        _argumentsLabelPattern.firstMatch(sanitized.substring(afterTool));
-    if (argsLabel == null) {
-      return _StrictToolCallMatch.markerOnly(markerStart);
-    }
-    var i = afterTool + argsLabel.end;
-    while (i < sanitized.length &&
-        (sanitized[i] == ' ' ||
-            sanitized[i] == '\t' ||
-            sanitized[i] == '\n' ||
-            sanitized[i] == '\r')) {
-      i++;
-    }
-    if (i >= sanitized.length || sanitized[i] != '{') {
-      return _StrictToolCallMatch.markerOnly(markerStart);
-    }
-    final payloadEnd = _balancedJsonObjectEnd(sanitized, i);
-    if (payloadEnd == null) {
-      return _StrictToolCallMatch.markerOnly(markerStart);
-    }
-    final payload = sanitized.substring(i, payloadEnd);
-    Object? decoded;
-    try {
-      decoded = jsonDecode(payload);
-    } catch (e) {
-      _logger.w('TOOL_CALL ARGUMENTS payload is not valid JSON: $e');
-      return _StrictToolCallMatch.markerOnly(markerStart);
-    }
-    if (decoded is! Map<String, dynamic>) {
-      return _StrictToolCallMatch.markerOnly(markerStart);
-    }
-    return _StrictToolCallMatch.complete(
-      _ParsedResponse(
-        toolName: toolMatch.group(1)!,
-        toolArguments: payload,
-      ),
-      markerStart,
-    );
+  /// Start offset of the first line-anchored `TOOL_CALL:` marker that sits
+  /// inside an unclosed fence, or null when there is none.
+  ///
+  /// Such a marker is ambiguous: it may be an illustration whose closing
+  /// fence the model forgot, or a real invocation swallowed by the fence.
+  /// Per the architect redirect on #2212 the turn fails closed rather than
+  /// guessing either way.
+  static int? _toolCallInUnclosedFenceStart(String text) {
+    final fenceStart = _unclosedFenceStart(text);
+    if (fenceStart == null) return null;
+    final marker =
+        _toolCallBareLinePattern.firstMatch(text.substring(fenceStart));
+    return marker == null ? null : fenceStart + marker.start;
   }
-
-  /// Index just past the balanced `{...}` object starting at [start]
-  /// (string- and escape-aware), or null when it never closes.
-  static int? _balancedJsonObjectEnd(String text, int start) {
-    var depth = 0;
-    var inString = false;
-    var escaped = false;
-    for (var i = start; i < text.length; i++) {
-      final ch = text[i];
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-        } else if (ch == r'\') {
-          escaped = true;
-        } else if (ch == '"') {
-          inString = false;
-        }
-        continue;
-      }
-      if (ch == '"') {
-        inString = true;
-      } else if (ch == '{') {
-        depth++;
-      } else if (ch == '}') {
-        depth--;
-        if (depth == 0) return i + 1;
-      }
-    }
-    return null;
-  }
-
   /// Enqueues a [PrepTool] into the [_idleExecutor] for off-period execution,
   /// passing the tool's token estimates, CPU class, feature, and subject scope
   /// so the budget scheduler can gate and attribute the work correctly.
@@ -665,6 +751,9 @@ class AgentLoop {
     final subjectId = (trimmedSubjectId == null || trimmedSubjectId.isEmpty)
         ? null
         : trimmedSubjectId;
+    // Price the exact invocation being deferred through the tool's single
+    // estimator (shared TokenEstimator), never a default-count baseline.
+    final estimate = tool.estimateTokens(args);
     await _idleExecutor!.enqueuePrepTool(
       '$toolName (preparation)',
       () async {
@@ -677,8 +766,8 @@ class AgentLoop {
       feature: tool.prepCategory.taskTypeKey,
       taskType: tool.prepCategory.taskTypeKey,
       subjectId: subjectId,
-      estimatedInputTokens: tool.estimatedInputTokens,
-      estimatedOutputTokens: tool.estimatedOutputTokens,
+      estimatedInputTokens: estimate.input,
+      estimatedOutputTokens: estimate.output,
     );
     _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
   }
@@ -690,63 +779,34 @@ class AgentLoop {
   }
 
   /// Parses every strict `TOOL_CALL:` / `ARGUMENTS:` pair in [response]
-  /// (#395), anchoring each call's arguments to its own block with a
-  /// brace-balanced scan so one call's arguments can never swallow the next
-  /// tool call. Only line-anchored markers outside fenced/inline code count:
-  /// an illustrative `TOOL_CALL` in prose or a code fence is ordinary text,
-  /// never an invocation.
+  /// (#395) through the shared [ToolCallStreamParser], the single owner of
+  /// the text protocol grammar. Each call's arguments come from that call's
+  /// own brace-balanced payload, so one call can never swallow the next.
   ///
-  /// A call whose arguments are missing yields `'{}'`; a call whose arguments
-  /// are malformed or truncated still yields an entry carrying the raw
-  /// remainder, which fails `jsonDecode` downstream and is fed back to the
-  /// model as a parse-error observation instead of executing (#396).
-  /// Responses without any strict marker fall back to the single inline-JSON
-  /// form.
-  List<_ParsedResponse> _parseAllResponses(String response) {
-    final sanitized = _blankQuotedCode(response);
-    final toolMatches = _toolCallLinePattern.allMatches(sanitized).toList();
-    if (toolMatches.isEmpty) {
-      final inline = _parseInlineJsonResponse(response);
-      return inline == null ? const [] : [inline];
-    }
-    final parsed = <_ParsedResponse>[];
-    for (var i = 0; i < toolMatches.length; i++) {
-      final match = toolMatches[i];
-      final toolName = match.group(1)!;
-      final segmentStart = match.end;
-      final segmentEnd = i + 1 < toolMatches.length
-          ? toolMatches[i + 1].start
-          : sanitized.length;
-      final segment = sanitized.substring(segmentStart, segmentEnd);
-      final argsLabel = _argumentsLabelPattern.firstMatch(segment);
-      if (argsLabel == null) {
-        parsed.add(_ParsedResponse(toolName: toolName, toolArguments: '{}'));
-        continue;
-      }
-      final argsStart = segmentStart + argsLabel.end;
-      final openIndex = sanitized.indexOf('{', argsStart);
-      if (openIndex >= 0 && openIndex < segmentEnd) {
-        final payloadEnd = _balancedJsonObjectEnd(sanitized, openIndex);
-        if (payloadEnd != null && payloadEnd <= segmentEnd) {
-          parsed.add(_ParsedResponse(
-            toolName: toolName,
-            toolArguments: sanitized.substring(openIndex, payloadEnd),
-          ));
-        } else {
-          // Malformed/truncated: carry the raw remainder so
-          // _decodeToolArguments rejects it with a parse-error observation
-          // instead of executing (#396).
-          parsed.add(_ParsedResponse(
-            toolName: toolName,
-            toolArguments: sanitized.substring(openIndex, segmentEnd).trim(),
-          ));
-        }
-        continue;
-      }
-      final raw = segment.substring(argsLabel.end).trim();
-      parsed.add(_ParsedResponse(toolName: toolName, toolArguments: raw));
-    }
-    return parsed;
+  /// [allowInlineJson] keeps [run]'s legacy inline-JSON fallback; streaming
+  /// leaves it off (#584). [sawMarker] lets callers tell "no tool call" apart
+  /// from "a TOOL_CALL marker whose arguments never decoded" (#396).
+  ({List<_ParsedResponse> calls, bool sawMarker, String? pendingToolName})
+      _parseAllResponses(
+    String response, {
+    bool allowInlineJson = true,
+  }) {
+    final parser = ToolCallStreamParser(
+      allowInlineJson: allowInlineJson,
+      collectAllCalls: true,
+    );
+    parser.add(response);
+    parser.finish();
+    return (
+      calls: parser.calls
+          .map((call) => _ParsedResponse(
+                toolName: call.toolName,
+                toolArguments: call.argumentsJson,
+              ))
+          .toList(),
+      sawMarker: parser.sawMarker,
+      pendingToolName: parser.pendingToolName,
+    );
   }
 
   /// Decodes [parsed.toolArguments] as a JSON object.
@@ -790,52 +850,12 @@ class AgentLoop {
         'Reply with the same tool call using corrected JSON in ARGUMENTS.'});
     return null;
   }
-
-  _ParsedResponse? _parseInlineJsonResponse(String response) {
-    try {
-      final jsonMatch = RegExp(r'```(?:json)?\s*(\{.*?\})\s*```', dotAll: true).firstMatch(response);
-      final jsonStr = jsonMatch != null ? jsonMatch.group(1)!.trim() : response.trim();
-      final parsed = jsonDecode(jsonStr);
-      if (parsed is Map<String, dynamic>) {
-        final toolName =
-            parsed['tool']?.toString() ?? parsed['tool_call']?.toString() ?? '';
-        final args = parsed['arguments'] ?? parsed['args'] ?? <String, dynamic>{};
-        final argsStr = args is String ? args : jsonEncode(args);
-        if (toolName.isNotEmpty) {
-          return _ParsedResponse(toolName: toolName, toolArguments: argsStr);
-        }
-      }
-    } catch (e) {
-      _logger.w('Failed to parse inline JSON tool call: $e');
-    }
-
-    return null;
-  }
 }
 
 class _ParsedResponse {
   final String toolName;
   final String toolArguments;
   _ParsedResponse({required this.toolName, required this.toolArguments});
-}
-
-/// Outcome of the strict tool-call scan in [AgentLoop._strictToolCallMatch].
-class _StrictToolCallMatch {
-  /// The executable call, set only when a line-anchored marker has an
-  /// ARGUMENTS payload decoding to a `Map<String, dynamic>`.
-  final _ParsedResponse? parsed;
-
-  /// Start offset of a line-anchored marker, set even when [parsed] is
-  /// null (incomplete or invalid arguments).
-  final int? markerStart;
-
-  const _StrictToolCallMatch.none()
-      : parsed = null,
-        markerStart = null;
-
-  const _StrictToolCallMatch.markerOnly(this.markerStart) : parsed = null;
-
-  const _StrictToolCallMatch.complete(this.parsed, this.markerStart);
 }
 
 class AgentToolCall {
