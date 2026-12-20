@@ -9050,6 +9050,18 @@
   "@fullScreenTooltip": {
     "description": "Tooltip for entering the fullscreen slide presentation"
   },
+  "slideAnswerCorrect": "Respuesta correcta desde las diapositivas",
+  "@slideAnswerCorrect": {
+    "description": "Explanation stored for a correct quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerIncorrect": "Respuesta incorrecta desde las diapositivas",
+  "@slideAnswerIncorrect": {
+    "description": "Explanation stored for an incorrect quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerUngraded": "No se pudo calificar la respuesta de la diapositiva",
+  "@slideAnswerUngraded": {
+    "description": "Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded"
+  },
   "slideGridTooltip": "Cuadrícula de diapositivas",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"

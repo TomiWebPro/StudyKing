@@ -11399,6 +11399,24 @@ abstract class AppLocalizations {
   /// **'Full screen'**
   String get fullScreenTooltip;
 
+  /// Explanation stored for a correct quiz/exercise answer submitted from the slides view
+  ///
+  /// In en, this message translates to:
+  /// **'Correct answer from the slide deck'**
+  String get slideAnswerCorrect;
+
+  /// Explanation stored for an incorrect quiz/exercise answer submitted from the slides view
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect answer from the slide deck'**
+  String get slideAnswerIncorrect;
+
+  /// Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded
+  ///
+  /// In en, this message translates to:
+  /// **'The slide answer could not be graded'**
+  String get slideAnswerUngraded;
+
   /// Tooltip for toggling the slide thumbnail grid
   ///
   /// In en, this message translates to:
