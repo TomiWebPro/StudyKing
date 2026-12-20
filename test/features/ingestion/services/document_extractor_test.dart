@@ -12,6 +12,7 @@ import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/local_file_uri.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
@@ -45,6 +46,7 @@ class FakeOcrExtractor extends OcrExtractor {
   Future<OcrExtractionResult> extractText({
     required String rawContent,
     required String? sourceUrl,
+    String? pickedFilePath,
   }) async =>
       resultToReturn;
 }
@@ -250,6 +252,7 @@ void main() {
 
       final result = await extractor.extractText(
         rawContent: 'file:///x.png',
+        pickedFilePath: '/x.png',
         sourceType: SourceType.image,
       );
 
@@ -271,6 +274,7 @@ void main() {
 
       final result = await extractor.extractText(
         rawContent: 'file:///x.png',
+        pickedFilePath: '/x.png',
         sourceType: SourceType.image,
       );
 
@@ -326,6 +330,7 @@ void main() {
 
       final result = await extractor.extractText(
         rawContent: 'file:///x.png',
+        pickedFilePath: '/x.png',
         sourceType: SourceType.image,
       );
 
@@ -425,6 +430,7 @@ void main() {
 
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
 
@@ -452,6 +458,7 @@ void main() {
 
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
 
@@ -482,6 +489,7 @@ void main() {
         ]) {
           final result = await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: sourceType,
           );
 
@@ -512,6 +520,7 @@ void main() {
         await File(belowPath).writeAsString(below);
         final belowResult = await extractor.extractText(
           rawContent: 'file://$belowPath',
+          pickedFilePath: belowPath,
           sourceType: SourceType.externalResource,
         );
         expect(belowResult.isError, isFalse, reason: belowResult.errorMessage);
@@ -522,6 +531,7 @@ void main() {
         await File(atPath).writeAsString('y' * 1024);
         final atResult = await extractor.extractText(
           rawContent: 'file://$atPath',
+          pickedFilePath: atPath,
           sourceType: SourceType.externalResource,
         );
         expect(atResult.isError, isFalse, reason: atResult.errorMessage);
@@ -563,6 +573,7 @@ void main() {
           );
           final result = await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.externalResource,
           );
 
@@ -762,6 +773,7 @@ void main() {
         );
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         return result.text;
@@ -901,6 +913,7 @@ void main() {
 
       final result = await extractor.extractText(
         rawContent: 'file:///path/to/video.mp4',
+        pickedFilePath: '/path/to/video.mp4',
         sourceType: SourceType.video,
       );
 
@@ -933,6 +946,7 @@ void main() {
 
       final result = await extractor.extractText(
         rawContent: 'file:///path/to/audio.mp3',
+        pickedFilePath: '/path/to/audio.mp3',
         sourceType: SourceType.audio,
       );
 
@@ -1245,6 +1259,7 @@ void main() {
       try {
         final result = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
 
@@ -1302,6 +1317,7 @@ void main() {
         );
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(result.isError, isFalse, reason: result.errorMessage);
@@ -1384,6 +1400,7 @@ void main() {
       try {
         final result = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
 
@@ -1470,6 +1487,7 @@ void main() {
 
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
 
@@ -1521,6 +1539,7 @@ void main() {
         final result = await extractor.extractText(
           rawContent: 'file://$path',
           sourceType: SourceType.document,
+          pickedFilePath: path,
         );
 
         // A figures-only office document is not a successful text
@@ -1555,6 +1574,7 @@ void main() {
         );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
       } finally {
@@ -1690,6 +1710,7 @@ void main() {
         );
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(result.isError, isFalse);
@@ -1771,6 +1792,7 @@ void main() {
         );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
       } finally {
@@ -1845,6 +1867,7 @@ void main() {
       try {
         final result = await extractor.extractText(
           rawContent: 'file://$filePath',
+          pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
 
@@ -1895,6 +1918,7 @@ void main() {
         );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
       } finally {
@@ -1962,6 +1986,7 @@ void main() {
         );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
       } finally {
@@ -2064,6 +2089,7 @@ void main() {
         );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: sourceType,
         );
       } finally {
@@ -2135,6 +2161,7 @@ void main() {
 
       final result = await extractor.extractText(
         rawContent: 'file:///definitely/missing/sk-notes-2327.txt',
+        pickedFilePath: '/definitely/missing/sk-notes-2327.txt',
         sourceType: SourceType.externalResource,
       );
 
@@ -2151,6 +2178,7 @@ void main() {
 
       final result = await extractor.extractText(
         rawContent: 'file:///definitely/missing/sk-notes-2327.txt',
+        pickedFilePath: '/definitely/missing/sk-notes-2327.txt',
         sourceType: SourceType.document,
       );
 
@@ -2275,6 +2303,7 @@ void main() {
         );
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(result.isError, isFalse, reason: result.errorMessage);
@@ -2370,6 +2399,7 @@ void main() {
         );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
       } finally {
@@ -2452,6 +2482,7 @@ void main() {
         );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
       } finally {
@@ -2587,6 +2618,7 @@ void main() {
         );
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(result.isError, isFalse, reason: result.errorMessage);
@@ -2636,6 +2668,7 @@ void main() {
         );
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
         expect(result.isError, isFalse, reason: result.errorMessage);
@@ -2699,6 +2732,7 @@ void main() {
         );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
       } finally {
@@ -2741,6 +2775,7 @@ void main() {
         );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
       } finally {
@@ -2788,6 +2823,7 @@ void main() {
         );
         return await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.externalResource,
         );
       } finally {
@@ -3010,6 +3046,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.pdf,
         );
 
@@ -3041,6 +3078,7 @@ void main() {
         );
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
 
@@ -3089,6 +3127,7 @@ void main() {
         );
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.textbook,
         );
 
@@ -3111,6 +3150,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
 
@@ -3134,6 +3174,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
 
@@ -3160,6 +3201,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.pdf,
         );
 
@@ -3191,6 +3233,7 @@ void main() {
           final extractor = buildExtractorWithRealPdf();
           final result = await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.pdf,
           );
 
@@ -3213,6 +3256,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
 
@@ -3236,6 +3280,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
 
@@ -3263,6 +3308,7 @@ void main() {
           final extractor = buildExtractorWithRealPdf();
           final result = await extractor.extractText(
             rawContent: 'file://$path',
+            pickedFilePath: path,
             sourceType: SourceType.pdf,
           );
 
@@ -3284,6 +3330,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.pdf,
         );
 
@@ -3308,6 +3355,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
 
@@ -3336,6 +3384,7 @@ void main() {
         final extractor = buildExtractorWithRealPdf();
         final result = await extractor.extractText(
           rawContent: 'file://$path',
+          pickedFilePath: path,
           sourceType: SourceType.document,
         );
 
@@ -3346,6 +3395,96 @@ void main() {
       } finally {
         await dir.delete(recursive: true);
       }
+    });
+  });
+
+  // --- #3496: file:// content is only opened for the picker-provided path. ---
+  group('DocumentExtractor local file trust (#3496)', () {
+    test('rejects a pasted file:// reference without reading it', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_trust_3496');
+      try {
+        final path = '${dir.path}/secret.txt';
+        await File(path).writeAsString('TOP SECRET CONTENT');
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.lectureNotes,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.text, isNot(contains('TOP SECRET')));
+        expect(result.extractionMethod, 'file_uri_untrusted');
+        expect(result.errorMessage, untrustedLocalFileUriMessage);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('rejects a file:// path that is not the picked one', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_trust_3496_mismatch');
+      try {
+        final secret = '${dir.path}/secret.txt';
+        final picked = '${dir.path}/picked.txt';
+        await File(secret).writeAsString('TOP SECRET CONTENT');
+        await File(picked).writeAsString('picked content');
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+
+        final result = await extractor.extractText(
+          rawContent: 'file://$secret',
+          sourceType: SourceType.document,
+          pickedFilePath: picked,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'file_uri_untrusted');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('still extracts the picked .txt file', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_trust_3496_ok');
+      try {
+        final path = '${dir.path}/notes.txt';
+        await File(path).writeAsString('Readable picked notes.');
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.lectureNotes,
+          pickedFilePath: path,
+        );
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, 'Readable picked notes.');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('rejects a file:// source URL even with plain text content', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'plain pasted notes',
+        sourceType: SourceType.audio,
+        sourceUrl: 'file:///etc/passwd',
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'file_uri_untrusted');
     });
   });
 }

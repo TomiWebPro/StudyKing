@@ -557,6 +557,7 @@ class BulkIngestionService extends ChangeNotifier {
           generateSlideDecks: job.generateSlideDecks,
           generateFlashcards: job.generateFlashcards,
           syllabusMode: job.syllabusMode,
+          pickedFilePath: job.filePath,
           onProgress: (status, description) {
             if (job.isCancelled) return;
             job.processingStage = status;
@@ -572,6 +573,7 @@ class BulkIngestionService extends ChangeNotifier {
           type: job.sourceType,
           studentId: job.studentId,
           subjectId: job.subjectId,
+          pickedFilePath: job.filePath,
         );
       }
 

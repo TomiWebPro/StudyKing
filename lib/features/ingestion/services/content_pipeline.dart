@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/utils/local_file_uri.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/topic_title_matcher.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -227,9 +228,23 @@ class ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    String? pickedFilePath,
   }) async {
+    // #3496: a `file://` content is only read when it is exactly the path the
+    // file picker provided. Pasted/restored strings never reach the file.
+    if (firstUntrustedLocalFileUri([content, sourceUrl], pickedFilePath) !=
+        null) {
+      _logger.w(
+        'Refusing to ingest a local file reference that did not come from '
+        'the file picker',
+      );
+      return Result.failure(untrustedLocalFileUriMessage);
+    }
     try {
-      final contentHash = await _computeContentHash(content);
+      final contentHash = await _computeContentHash(
+        content,
+        pickedFilePath: pickedFilePath,
+      );
       final duplicateResult = await _findDuplicateByHash(contentHash, studentId);
       if (duplicateResult.isFailure) {
         _logger.w(
@@ -280,8 +295,13 @@ class ContentPipeline {
   /// duplicate and a moved file looked new. Hash the file bytes instead,
   /// falling back to the URI hash when the file cannot be read (extraction
   /// will surface a readable error for that case anyway).
-  Future<String> _computeContentHash(String content) async {
-    if (!kIsWeb && content.startsWith('file://')) {
+  Future<String> _computeContentHash(
+    String content, {
+    String? pickedFilePath,
+  }) async {
+    // #3496: only the exact path the file picker provided may be opened;
+    // any other `file://` string is hashed as text, never read from disk.
+    if (!kIsWeb && isTrustedLocalFileUri(content, pickedFilePath)) {
       final path = content.substring('file://'.length);
       try {
         final bytes = await File(path).readAsBytes();
@@ -404,6 +424,7 @@ class ContentPipeline {
     // extraction result and the stored content/contentHash are kept.
     String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
+    String? pickedFilePath,
   }) {
     final runToken = cancelToken ?? PipelineCancelToken();
     _latestRunToken = runToken;
@@ -434,6 +455,7 @@ class ContentPipeline {
         existingSourceId: existingSourceId,
         oldQuestionIds: oldQuestionIds,
         reuseExtractedText: reuseExtractedText,
+        pickedFilePath: pickedFilePath,
         runToken: runToken,
       ).whenComplete(() {
         if (identical(_activeRunToken, runToken)) _activeRunToken = null;
@@ -468,6 +490,7 @@ class ContentPipeline {
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
     String? reuseExtractedText,
+    String? pickedFilePath,
     required PipelineCancelToken runToken,
   }) async {
     if (runToken.isCancelled) {
@@ -476,13 +499,29 @@ class ContentPipeline {
       _logger.d('Pipeline run cancelled before starting');
       return Result.failure(_l10n.pipelineErrorCancelled);
     }
+    // #3496: reject an untrusted `file://` reference before the content hash
+    // (or any extraction stage) opens the file. Only a path the file picker
+    // produced for this run is trusted. A reuse run never opens the file (it
+    // processes already-extracted text), so stored sources keep reprocessing.
+    if (reuseExtractedText == null &&
+        firstUntrustedLocalFileUri([content, sourceUrl], pickedFilePath) !=
+            null) {
+      _logger.w(
+        'Refusing to ingest a local file reference that did not come from '
+        'the file picker',
+      );
+      return Result.failure(untrustedLocalFileUriMessage);
+    }
     final sourceId = existingSourceId ?? IdGenerator.generate('src');
     // Register the source this run owns before any await (#2602): a delete
     // arriving mid-run must find and cancel exactly this token.
     _runSourceIds[runToken] = sourceId;
     Source source;
     try {
-      final contentHash = await _computeContentHash(content);
+      final contentHash = await _computeContentHash(
+        content,
+        pickedFilePath: pickedFilePath,
+      );
       if (existingSourceId == null) {
         final duplicateResult =
             await _findDuplicateByHash(contentHash, studentId);
@@ -603,6 +642,7 @@ class ContentPipeline {
           rawContent: content,
           sourceType: type,
           sourceUrl: sourceUrl,
+          pickedFilePath: pickedFilePath,
         );
       }
 

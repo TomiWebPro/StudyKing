@@ -24,6 +24,7 @@ import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/local_file_uri.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/services/chunked_content_processor.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
@@ -165,6 +166,7 @@ class FakeOcrExtractor extends OcrExtractor {
     required String rawContent,
     required String? sourceUrl,
     String? sessionId,
+    String? pickedFilePath,
   }) async =>
       const OcrExtractionResult(text: '', extractionMethod: 'x');
 }
@@ -209,6 +211,7 @@ class FakeDocumentExtractor extends DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async {
     extractTextCalled = true;
     return resultToReturn;
@@ -233,6 +236,7 @@ class ThrowingDocumentExtractor extends DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async {
     throw TimeoutException('timed out');
   }
@@ -263,6 +267,7 @@ class BlockingDocumentExtractor extends DocumentExtractor {
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
+    String? pickedFilePath,
   }) async {
     calls++;
     await gate.future;
@@ -943,6 +948,97 @@ void main() {
         ),
       );
 
+  group('ContentPipeline local file trust (#3496)', () {
+    ContentPipeline trustPipeline(
+      FakeSourceRepository sourceRepo,
+      FakeDocumentExtractor docExtractor,
+    ) =>
+        buildPipeline(
+          docExtractor: docExtractor,
+          chunked: FakeChunkedContentProcessor(
+            ClassificationResult(topicId: '', confidence: 0),
+          ),
+          sourceRepo: sourceRepo,
+          topicRepo: FakeTopicRepository([]),
+          webScraper: FakeWebScraper(
+            Result.success(ScrapedPage(
+              content: '',
+              metadata: const PageMetadata(),
+            )),
+          ),
+        );
+
+    test('processUpload rejects a pasted file:// content without a source',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = trustPipeline(
+        sourceRepo,
+        FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x')),
+      );
+
+      final result = await pipeline.processUpload(
+        title: 'Pasted path',
+        content: 'file:///etc/passwd',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, untrustedLocalFileUriMessage);
+      expect(sourceRepo.lastCreatedId, isNull);
+      expect((await sourceRepo.getAll()).data, isEmpty);
+    });
+
+    test('processFullPipeline rejects a pasted file:// content before extraction',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final docExtractor =
+          FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'));
+      final pipeline = trustPipeline(sourceRepo, docExtractor);
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Pasted path',
+        content: 'file:///etc/passwd',
+        type: SourceType.document,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, untrustedLocalFileUriMessage);
+      expect(docExtractor.extractTextCalled, isFalse);
+      expect(sourceRepo.lastCreatedId, isNull);
+    });
+
+    test('a picked file:// path still reaches extraction', () async {
+      final dir = Directory.systemTemp.createTempSync('cp_trust_3496');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/notes.txt')
+        ..writeAsStringSync('picked notes');
+      final sourceRepo = FakeSourceRepository();
+      final docExtractor = FakeDocumentExtractor(
+        ExtractionResult(text: 'picked notes', extractionMethod: 'direct'),
+      );
+      final pipeline = trustPipeline(sourceRepo, docExtractor);
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Picked file',
+        content: 'file://${file.path}',
+        type: SourceType.lectureNotes,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        pickedFilePath: file.path,
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(docExtractor.extractTextCalled, isTrue);
+    });
+  });
+
   group('ContentPipeline.processUpload', () {
     test('persists the source and returns success', () async {
       final sourceRepo = FakeSourceRepository();
@@ -1050,6 +1146,7 @@ void main() {
       final firstResult = await pipeline.processUpload(
         title: 'First',
         content: 'file://${first.path}',
+        pickedFilePath: first.path,
         type: SourceType.pdf,
         studentId: 's1',
       );
@@ -1058,6 +1155,7 @@ void main() {
       final secondResult = await pipeline.processUpload(
         title: 'Second',
         content: 'file://${second.path}',
+        pickedFilePath: second.path,
         type: SourceType.pdf,
         studentId: 's1',
       );
@@ -1076,6 +1174,7 @@ void main() {
       final firstResult = await pipeline.processUpload(
         title: 'First',
         content: 'file://${file.path}',
+        pickedFilePath: file.path,
         type: SourceType.document,
         studentId: 's1',
       );
@@ -1085,6 +1184,7 @@ void main() {
       final secondResult = await pipeline.processUpload(
         title: 'Second',
         content: 'file://${file.path}',
+        pickedFilePath: file.path,
         type: SourceType.document,
         studentId: 's1',
       );
@@ -1411,6 +1511,7 @@ void main() {
           title: 'Image only',
           content: 'file://$path',
           type: SourceType.document,
+          pickedFilePath: path,
           studentId: 's1',
           classificationModelId: 'm',
           summarizationModelId: 'm',
@@ -3049,6 +3150,7 @@ void main() {
         summarizationModelId: 'm',
         generationModelId: 'm',
         existingSourceId: 'src-fail',
+        pickedFilePath: '/tmp/x.png',
       );
 
       expect(result.isFailure, isTrue);
@@ -3202,6 +3304,7 @@ void main() {
         summarizationModelId: 'm',
         generationModelId: 'm',
         syllabusMode: true,
+        pickedFilePath: '/tmp/photo.jpg',
       );
 
       expect(result.isSuccess, isTrue);
@@ -3226,6 +3329,7 @@ void main() {
         classificationModelId: 'm',
         summarizationModelId: 'm',
         generationModelId: 'm',
+        pickedFilePath: '/tmp/photo.jpg',
       );
 
       expect(result.isSuccess, isTrue);

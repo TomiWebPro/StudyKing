@@ -670,6 +670,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           generateSlideDecks: _generateSlideDecks,
           generateFlashcards: _generateFlashcards,
           syllabusMode: _isSyllabus,
+          pickedFilePath: (_useFilePicker && _selectedFiles.isNotEmpty)
+              ? _selectedFiles.first.path
+              : null,
           onProgress: (status, description) {
             if (mounted) {
               setState(() {
@@ -710,6 +713,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           studentId: widget.fixedStudentId ?? (ref.read(studentIdServiceProvider).getStudentId().data ?? ''),
           subjectId: _selectedSubjectId ?? '',
           sourceUrl: _useUrlInput ? content : '',
+          pickedFilePath: (_useFilePicker && _selectedFiles.isNotEmpty)
+              ? _selectedFiles.first.path
+              : null,
         );
         if (!mounted) return;
         if (result.isFailure) {

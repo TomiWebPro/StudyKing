@@ -346,6 +346,7 @@ class _FakeOcrExtractor extends OcrExtractor {
   Future<OcrExtractionResult> extractText({
     required String rawContent,
     required String? sourceUrl,
+    String? pickedFilePath,
   }) =>
       _onExtract(rawContent, sourceUrl);
 }

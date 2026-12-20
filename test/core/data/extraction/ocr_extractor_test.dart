@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
+import 'package:studyking/core/utils/local_file_uri.dart';
 import 'package:studyking/core/errors/result.dart';
 
 // ---------------------------------------------------------------------------
@@ -310,6 +311,7 @@ void main() {
         );
         await extractor.extractText(
           rawContent: 'file://${file.path}',
+          pickedFilePath: file.path,
           sourceUrl: null,
         );
         expect(mlKit.calls.single.bytes, isNotEmpty);
@@ -483,6 +485,68 @@ void main() {
   // Bounded image downloads
   // -------------------------------------------------------------------------
 
+  group('OcrExtractor local file trust (#3496)', () {
+    late FakeOcrEngine mlKit;
+
+    OcrExtractor buildTrustExtractor() {
+      mlKit = FakeOcrEngine(
+        'ml_kit',
+        (_) => Result.failure('engine must not be reached'),
+      );
+      return OcrExtractor(
+        mode: OcrMode.fast,
+        mlKitEngine: mlKit,
+        llmEngine: FakeOcrEngine('llm', (_) => Result.failure('no_llm')),
+        modelId: 'm',
+        localeName: 'en',
+      );
+    }
+
+    test('rejects an untrusted file:// path without reading it', () async {
+      final dir = Directory.systemTemp.createTempSync('ocr_trust_3496');
+      try {
+        final file = File('${dir.path}/img.png');
+        await file.writeAsBytes([1, 2, 3, 4]);
+        final extractor = buildTrustExtractor();
+
+        final result = await extractor.extractText(
+          rawContent: 'file://${file.path}',
+          sourceUrl: null,
+        );
+
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'ocr_file_uri_untrusted');
+        expect(result.errorMessage, untrustedLocalFileUriMessage);
+        expect(mlKit.calls, isEmpty);
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('rejects a path that is not the picked one', () async {
+      final dir = Directory.systemTemp.createTempSync('ocr_trust_3496_mismatch');
+      try {
+        final file = File('${dir.path}/img.png');
+        await file.writeAsBytes([1, 2, 3, 4]);
+        final other = File('${dir.path}/other.png');
+        await other.writeAsBytes([5, 6]);
+        final extractor = buildTrustExtractor();
+
+        final result = await extractor.extractText(
+          rawContent: 'file://${file.path}',
+          sourceUrl: null,
+          pickedFilePath: other.path,
+        );
+
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'ocr_file_uri_untrusted');
+        expect(mlKit.calls, isEmpty);
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+  });
+
   group('OcrExtractor bounded downloads', () {
     OcrExtractor runBounded({
       required _CappedFakeHttpClient client,
@@ -625,6 +689,7 @@ void main() {
 
         final result = await extractor.extractText(
           rawContent: 'file://${file.path}',
+          pickedFilePath: file.path,
           sourceUrl: null,
         );
 

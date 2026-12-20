@@ -9,6 +9,7 @@ import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/bounded_body_stream.dart';
+import 'package:studyking/core/utils/local_file_uri.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 
@@ -131,8 +132,10 @@ class OcrExtractor {
   Future<OcrExtractionResult> extractText({
     required String rawContent,
     required String? sourceUrl,
+    String? pickedFilePath,
   }) async {
-    final resolution = await _resolveInput(rawContent, sourceUrl);
+    final resolution =
+        await _resolveInput(rawContent, sourceUrl, pickedFilePath);
     final input = resolution.input;
     if (input == null) {
       // Treat unreadable input as "no text" so callers can fall back to
@@ -211,9 +214,22 @@ class OcrExtractor {
   Future<_InputResolution> _resolveInput(
     String rawContent,
     String? sourceUrl,
+    String? pickedFilePath,
   ) async {
     try {
       if (rawContent.startsWith('file://')) {
+        // #3496: only the exact path the file picker provided may be opened;
+        // pasted/restored `file://` strings are rejected before any read.
+        if (!isTrustedLocalFileUri(rawContent, pickedFilePath)) {
+          _logger.w(
+            'Refusing to open a local image path that did not come from '
+            'the file picker',
+          );
+          return const _InputResolution.error(
+            untrustedLocalFileUriMessage,
+            'ocr_file_uri_untrusted',
+          );
+        }
         final filePath = rawContent.substring(7);
         final file = File(filePath);
         if (!file.existsSync()) {
