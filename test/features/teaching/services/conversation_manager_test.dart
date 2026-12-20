@@ -414,6 +414,17 @@ void main() {
       );
     });
 
+    test('call turns enter lesson history without grading', () async {
+      final result = await manager.recordCall([
+        (student: true, text: 'Can you repeat?'),
+        (student: false, text: 'Divide both sides.'),
+      ]);
+      expect(result.isSuccess, isTrue);
+      expect(manager.messages.map((m) => m.role), [MessageRole.student, MessageRole.tutor]);
+      expect(manager.messages.last.content, 'Divide both sides.');
+      expect(manager.exerciseCount, 0);
+    });
+
     group('initial state', () {
       test('starts with default values', () {
         expect(manager.messages, isEmpty);
@@ -440,6 +451,54 @@ void main() {
         manager.markSlidesUsed();
         manager.markSlidesUsed();
         expect(manager.slidesUsed, isTrue);
+      });
+    });
+
+    group('slide answers', () {
+      test('records a graded correct answer for lesson-end write-through', () {
+        manager.recordSlideAnswer(
+          questionText: 'Capital of France?',
+          studentAnswer: 'Paris',
+          isCorrect: true,
+        );
+
+        expect(manager.exerciseCount, equals(1));
+        expect(manager.correctCount, equals(1));
+        final recorded = manager.evaluatedExercises.single;
+        expect(recorded.questionText, equals('Capital of France?'));
+        expect(recorded.studentAnswer, equals('Paris'));
+        expect(recorded.isCorrect, isTrue);
+        expect(recorded.evaluable, isTrue);
+        // Attribution follows the scope the answer was given in (#3307).
+        expect(recorded.subjectId, equals('math'));
+        expect(recorded.topicId, equals('topic-1'));
+      });
+
+      test('records a wrong answer without counting it correct', () {
+        manager.recordSlideAnswer(
+          questionText: 'Capital of France?',
+          studentAnswer: 'Rome',
+          isCorrect: false,
+        );
+
+        expect(manager.exerciseCount, equals(1));
+        expect(manager.correctCount, equals(0));
+        expect(manager.evaluatedExercises.single.isCorrect, isFalse);
+        expect(manager.evaluatedExercises.single.evaluable, isTrue);
+      });
+
+      test('records an ungraded answer as non-evaluable', () {
+        manager.recordSlideAnswer(
+          questionText: 'Explain your reasoning.',
+          studentAnswer: 'Because it follows.',
+          isCorrect: null,
+        );
+
+        expect(manager.exerciseCount, equals(1));
+        expect(manager.correctCount, equals(0));
+        final recorded = manager.evaluatedExercises.single;
+        expect(recorded.evaluable, isFalse);
+        expect(recorded.result.score, equals(0.5));
       });
     });
 

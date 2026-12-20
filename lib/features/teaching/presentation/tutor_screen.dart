@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -25,7 +26,7 @@ import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart'
-    show tutorServiceProvider;
+    show clockProvider, tutorServiceProvider;
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import '../services/conversation_manager.dart';
@@ -69,7 +70,10 @@ class TutorScreen extends ConsumerStatefulWidget {
   /// the id the lesson detail screen reads (#1853).
   final String? lessonId;
 
+  final bool byCall;
+
   const TutorScreen({
+    this.byCall = false,
     super.key,
     required this.topicId,
     required this.topicTitle,
@@ -99,6 +103,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   ConversationManager? _manager;
   bool _isInitialized = false;
   bool _showSlides = false;
+
+  /// Block ids already answered in the slides deck, so re-entering the deck
+  /// cannot record the same block twice (#3775).
+  final Set<String> _slideAnsweredBlockIds = {};
   bool _isSending = false;
   bool _initError = false;
 
@@ -125,6 +133,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   String? _initialPrompt;
   List<ConversationMessage> _displayMessages = [];
   Timer? _timer;
+  DateTime? _deadline;
   Timer? _closingTimer;
   int _elapsedMinutes = 0;
   LessonPlan? _lessonPlan;
@@ -236,6 +245,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           // the failed attempt must not survive into the new lesson (#1748).
           _retryMessage = null;
           _showSlides = false;
+          _slideAnsweredBlockIds.clear();
           _ratedMessageIds.clear();
         });
       }
@@ -279,6 +289,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 
+      _deadline = ref
+          .read(clockProvider)
+          .now()
+          .add(Duration(minutes: _plannedDurationMinutes));
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
         setState(() => _elapsedMinutes++);
@@ -301,16 +315,51 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           // Start every lesson with a clean retry/slides state (#1748).
           _retryMessage = null;
           _showSlides = false;
+          _slideAnsweredBlockIds.clear();
           _ratedMessageIds.clear();
         });
 
-        _sendInitialGreeting();
+        if (widget.byCall) {
+          unawaited(_openVoice(call: true));
+        } else {
+          _sendInitialGreeting();
+        }
       }
     } catch (e) {
       _logger.w('Failed to initialize tutor conversation', e);
       if (mounted) {
         setState(() {
           _initError = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _openVoice({bool call = false}) async {
+    final manager = _manager;
+    if (manager == null || _isSending) return;
+    final turns = await showLiveVoice(
+      context,
+      ref,
+      _displayMessages
+          .where((m) => m.isLiveVoiceContext)
+          .map((m) => m.liveVoiceTurn),
+      clock: ref.read(clockProvider),
+      topic: widget.topicTitle,
+      call: call,
+      goals: _lessonPlan?.goals ?? const [],
+      deadline: _deadline,
+    );
+    if (!mounted || manager != _manager || turns.isEmpty) return;
+    setState(() => _isSending = true);
+    try {
+      final result = await manager.recordCall(turns);
+      if (result.isFailure) _logger.w('Could not record call');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _displayMessages = List.of(manager.messages);
+          _isSending = false;
         });
       }
     }
@@ -1174,6 +1223,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                   primary: true,
                 ),
               AppBarAction(
+                Icons.call_outlined,
+                l10n.lessonByCall,
+                _isSending || isEnding ? null : () => _openVoice(call: true),
+                primary: true,
+              ),
+              AppBarAction(
+                Icons.graphic_eq,
+                l10n.liveVoice,
+                _isSending || isEnding ? null : _openVoice,
+              ),
+              AppBarAction(
                 _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
                 _voiceOutputEnabled ? l10n.speakerDisable : l10n.speakerEnable,
                 () => setState(() {
@@ -1586,11 +1646,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   List<LessonBlock> get _lessonBlocks =>
       _tutorService.currentLessonBlocks ?? [];
 
+  /// Persists an answer submitted from the slides deck. The deck renders the
+  /// same lesson blocks as the chat, so an answer there is a real in-lesson
+  /// exercise: the manager keeps it for the lesson-end mastery/SM-2
+  /// write-through instead of discarding it (#3775). Block ids are deduped so
+  /// re-entering the deck cannot record one block twice.
+  void _onSlideAnswered(LessonBlock block, bool? isCorrect, String answer) {
+    if (!_slideAnsweredBlockIds.add(block.id)) return;
+    _manager?.recordSlideAnswer(
+      questionText: block.content,
+      studentAnswer: answer,
+      isCorrect: isCorrect,
+    );
+  }
+
   Widget _buildSlidesView() {
     final blocks = _lessonBlocks;
     return SlidesPresentationWidget(
       blocks: blocks,
       onClose: () => setState(() => _showSlides = false),
+      onAnswered: _onSlideAnswered,
     );
   }
 }

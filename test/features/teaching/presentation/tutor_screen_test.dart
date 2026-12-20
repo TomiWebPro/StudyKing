@@ -31,6 +31,7 @@ import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider, studentIdServiceProvider, voiceServiceProvider;
 import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -39,6 +40,7 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/fakes.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import '../../../helpers/model_grader.dart';
 
 class _FakeLlmService extends LlmService {
   _FakeLlmService()
@@ -959,6 +961,55 @@ void main() {
       // The tutor UI path is what feeds the lesson-end learning-method record
       // (agent_must_read.md §7).
       expect(tutorService.lastManager!.slidesUsed, isTrue);
+    });
+
+    testWidgets('answering a quiz in the slide deck records the attempt',
+        (tester) async {
+      final tutorService = _FakeTutorService(
+        lessonBlocks: [
+          LessonBlock(
+            id: 'block-quiz',
+            subjectId: 'math',
+            lessonId: 'lesson-1',
+            type: LessonBlockType.quiz,
+            content: 'Capital of France?',
+            answerKey: 'Paris',
+            options: const ['Paris', 'Rome'],
+          ),
+        ],
+      );
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+        extraOverrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
+        ],
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byTooltip('Slides'));
+      await tester.pump();
+
+      await tester.tap(find.text('Paris'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      // The slides deck used to show a verdict and drop the answer (#3775):
+      // the manager must now carry it into the lesson-end mastery write.
+      final manager = tutorService.lastManager!;
+      expect(manager.exerciseCount, equals(1));
+      expect(manager.evaluatedExercises, hasLength(1));
+      expect(manager.evaluatedExercises.single.studentAnswer, equals('Paris'));
+      expect(manager.evaluatedExercises.single.questionText,
+          equals('Capital of France?'));
+      expect(manager.evaluatedExercises.single.isCorrect, isTrue);
     });
 
     testWidgets('shows end lesson button after initialization', (tester) async {

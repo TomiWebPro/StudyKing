@@ -11,7 +11,11 @@ class StatusBadge extends StatelessWidget {
     this.background,
     this.outlined = false,
     this.emphasis = false,
+    this.indicatorColor,
   });
+
+  /// Diameter of the optional [indicatorColor] dot.
+  static const double indicatorSize = 8;
 
   final String label;
   final IconData? icon;
@@ -19,6 +23,11 @@ class StatusBadge extends StatelessWidget {
   final Color? background;
   final bool emphasis;
   final bool outlined;
+
+  /// Full-opacity dot shown before the label, e.g. to encode a level that
+  /// must stay distinguishable from sibling badges in both light and dark
+  /// themes. Decorative: the label alone carries the meaning.
+  final Color? indicatorColor;
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +45,16 @@ class StatusBadge extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           spacing: 4,
           children: [
+            if (indicatorColor != null)
+              SizedBox.square(
+                dimension: indicatorSize,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: indicatorColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
             if (icon != null) Icon(icon, size: AppIconSize.badge, color: color),
             Flexible(
               child: Text(
