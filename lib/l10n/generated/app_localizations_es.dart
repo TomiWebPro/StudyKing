@@ -3961,6 +3961,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get calendar => 'Calendario';
 
   @override
+  String get calendarRestDay => 'Día de descanso';
+
+  @override
+  String get calendarMilestoneDeadline => 'Fecha límite de hito';
+
+  @override
   String get redistribute => 'Redistribuir';
 
   @override

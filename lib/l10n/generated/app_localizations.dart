@@ -6562,6 +6562,18 @@ abstract class AppLocalizations {
   /// **'Calendar'**
   String get calendar;
 
+  /// Day-cell semantics suffix for a rest day in the planner calendar
+  ///
+  /// In en, this message translates to:
+  /// **'Rest day'**
+  String get calendarRestDay;
+
+  /// Day-cell semantics suffix for a day with a roadmap milestone deadline
+  ///
+  /// In en, this message translates to:
+  /// **'Milestone deadline'**
+  String get calendarMilestoneDeadline;
+
   /// Button label to redistribute workload
   ///
   /// In en, this message translates to:
