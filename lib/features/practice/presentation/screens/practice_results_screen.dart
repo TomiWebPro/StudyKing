@@ -190,25 +190,41 @@ class PracticeResultsScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            item.isCorrect ? Icons.check_circle : Icons.cancel,
-                            color: item.isCorrect
-                                ? Theme.of(ctx).colorScheme.primary
-                                : Theme.of(ctx).colorScheme.error,
-                            size: AppIconSize.inline,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              l10n.questionNumber(i + 1),
-                              style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                      MergeSemantics(
+                        child: Row(
+                          children: [
+                            Icon(
+                              item.isCorrect ? Icons.check_circle : Icons.cancel,
+                              color: item.isCorrect
+                                  ? Theme.of(ctx).colorScheme.primary
+                                  : Theme.of(ctx).colorScheme.error,
+                              size: AppIconSize.inline,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                l10n.questionNumber(i + 1),
+                                style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                                  fontWeight: AppWeight.title,
+                                ),
+                              ),
+                            ),
+                            // The verdict must not rely on colour alone
+                            // (WCAG 1.4.1) and must reach screen readers
+                            // (WCAG 4.1.2) - #3742.
+                            Text(
+                              item.isCorrect
+                                  ? l10n.correctFeedback
+                                  : l10n.incorrectFeedback,
+                              style: Theme.of(ctx).textTheme.labelMedium?.copyWith(
+                                color: item.isCorrect
+                                    ? Theme.of(ctx).colorScheme.primary
+                                    : Theme.of(ctx).colorScheme.error,
                                 fontWeight: AppWeight.title,
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 8),
                       Text(
