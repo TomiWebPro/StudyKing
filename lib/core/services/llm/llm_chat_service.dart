@@ -509,12 +509,13 @@ class LlmService {
     // back to another provider's host (e.g. OpenAI), which would send the
     // custom provider's key to that host (#985). Backup services built
     // from a custom backup config hit the same guard via their config.
-    if (config.isCustomWithoutBaseUrl) {
-      throw const FormatException('Base URL required for custom provider');
-    }
-    final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
+    final url = config.isCustomWithoutBaseUrl
+        ? ''
+        : (config.baseUrl.isEmpty ? defaultUrl : config.baseUrl);
     if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama,localService:config.provider==LlmProvider.custom)){
-      throw const FormatException('Insecure or invalid provider endpoint');
+      throw FormatException(config.isCustomWithoutBaseUrl
+          ? 'Base URL required for custom provider'
+          : 'Insecure or invalid provider endpoint');
     }
     return url.replaceFirst(RegExp(r'/+$'),'');
   }
