@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -14,9 +15,10 @@ import 'package:studyking/core/services/llm_answer_evaluator.dart';
 class _StubLlmClient extends MultimodalLlmClient {
   Result<LlmEvaluation>? nextResult;
   int callCount = 0;
+
+  String? media;
   String? lastMediaBase64;
   String? lastMediaType;
-
   _StubLlmClient({this.nextResult});
 
   @override
@@ -25,17 +27,14 @@ class _StubLlmClient extends MultimodalLlmClient {
     required String mediaBase64,
     required String mediaType,
   }) async {
-    callCount++;
+    media = mediaBase64;
     lastMediaBase64 = mediaBase64;
     lastMediaType = mediaType;
+    callCount++;
     return nextResult ??
         Result.success(const LlmEvaluation(isCorrect: true, score: 1.0, feedback: 'ok', confidence: 1.0));
   }
 }
-
-/// A strictly-valid base64 payload (Dart's decoder requires a
-/// multiple-of-four length over the base64 alphabet).
-final _validMediaBase64 = base64Encode(utf8.encode('media-bytes'));
 
 class _StubTranscription extends TranscriptionService {
   Result<String>? nextResult;
@@ -50,6 +49,51 @@ class _StubTranscription extends TranscriptionService {
   }
 }
 
+class _StubTextLlmClient extends TextLlmClient {
+  Result<LlmEvaluation>? nextResult;
+  int callCount = 0;
+  String? lastPrompt;
+
+  _StubTextLlmClient({this.nextResult});
+
+  @override
+  Future<Result<LlmEvaluation>> evaluateText({required String prompt}) async {
+    callCount++;
+    lastPrompt = prompt;
+    return nextResult ??
+        Result.success(const LlmEvaluation(
+          isCorrect: true,
+          score: 1.0,
+          feedback: 'ok',
+          confidence: 1.0,
+        ));
+  }
+}
+
+class _FakePdfExtractor implements PdfExtractor {
+  Result<PdfExtractionResult>? nextResult;
+  Uint8List? lastBytes;
+  int callCount = 0;
+
+  _FakePdfExtractor({this.nextResult});
+
+  @override
+  Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async {
+    throw UnimplementedError('extractFromFile is not used by the evaluator');
+  }
+
+  @override
+  Future<Result<PdfExtractionResult>> extractFromBytes(Uint8List bytes) async {
+    callCount++;
+    lastBytes = bytes;
+    return nextResult ??
+        Result.success(const PdfExtractionResult(
+          text: 'extracted pdf text',
+          extractionMethod: 'fake',
+        ));
+  }
+}
+
 Markscheme _markscheme(String correct, {List<String> acceptable = const []}) => Markscheme(
       questionId: 'q1',
       correctAnswer: correct,
@@ -59,11 +103,15 @@ Markscheme _markscheme(String correct, {List<String> acceptable = const []}) => 
 LlmAnswerEvaluator _evaluator({
   required MultimodalLlmClient llm,
   required TranscriptionService transcription,
+  TextLlmClient? textLlm,
+  PdfExtractor? pdfExtractor,
   double threshold = 0.5,
 }) =>
     LlmAnswerEvaluator(
       llmClient: llm,
       transcriptionService: transcription,
+      textLlmClient: textLlm,
+      pdfExtractor: pdfExtractor,
       messages: ValidationMessagesForEvaluator.english,
       lowConfidenceThreshold: threshold,
     );
@@ -141,6 +189,20 @@ void main() {
       expect(result.data!.needsManualReview, isFalse);
     });
 
+    test('only submission bytes reach the media model', () async {
+      final vision = _StubLlmClient();
+      final text = _StubTextLlmClient();
+      final evaluator = _evaluator(llm: vision, transcription: _StubTranscription(), textLlm: text);
+      final key = _markscheme('answer');
+      final old = await evaluator.evaluateFileUpload('answer.png||/tmp/answer.png', key);
+      expect(old.data!.needsManualReview, isTrue);
+      expect(vision.callCount, 0);
+      await evaluator.evaluateFileUpload('answer.png||iVBORw0KGgo=', key);
+      expect(vision.media, 'iVBORw0KGgo=');
+      await evaluator.evaluateFileUpload('notes.txt||${base64Encode(utf8.encode("actual submission"))}', key);
+      expect(text.lastPrompt, contains('actual submission'));
+    });
+
     test('returns correct when LLM reports correct', () async {
       final llm = _StubLlmClient(
         nextResult: Result.success(const LlmEvaluation(
@@ -152,24 +214,47 @@ void main() {
       );
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
 
-      final result = await evaluator.evaluateFileUpload(_validMediaBase64, _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload('image.png||iVBORw0KGgo=', _markscheme('answer'));
 
       expect(result.data!.isCorrect, isTrue);
       expect(result.data!.needsManualReview, isFalse);
-      expect(llm.lastMediaBase64, _validMediaBase64);
     });
 
     test('flags manual review when LLM client fails', () async {
       final llm = _StubLlmClient(nextResult: Result.failure('boom'));
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
 
-      final result = await evaluator.evaluateFileUpload(_validMediaBase64, _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload('image.png||iVBORw0KGgo=', _markscheme('answer'));
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
     });
 
-    test('reads the uploaded file bytes and base64-encodes them before the client call', () async {
+    test('grades an unnamed bare base64 PNG as an image, never as octet-stream', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+      final pngBase64 = base64Encode(<int>[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+      final result = await evaluator.evaluateFileUpload(pngBase64, _markscheme('answer'));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.needsManualReview, isFalse);
+      expect(llm.callCount, 1);
+      expect(llm.lastMediaType, 'image/png');
+      expect(llm.lastMediaBase64, pngBase64);
+    });
+
+    test('derives the media type from the file name, never from the encoded body', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+      final pngBase64 = base64Encode(<int>[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+      await evaluator.evaluateFileUpload('photo.jpg||$pngBase64', _markscheme('answer'));
+
+      expect(llm.lastMediaType, 'image/jpeg');
+    });
+
+    test('reads legacy name||path uploads and sends the file bytes', () async {
       final llm = _StubLlmClient();
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
       final dir = await Directory.systemTemp.createTemp('file_upload_grading_');
@@ -178,111 +263,53 @@ void main() {
       final file = File('${dir.path}/answer.png');
       await file.writeAsBytes(fileBytes);
 
-      // FileUploadWidget's stored format: "<file name>||<local path>".
-      final result = await evaluator.evaluateFileUpload(
-        'answer.png||${file.path}',
-        _markscheme('answer'),
-      );
+      final result = await evaluator.evaluateFileUpload('answer.png||${file.path}', _markscheme('answer'));
 
       expect(result.isSuccess, isTrue);
-      expect(result.data!.isCorrect, isTrue);
       expect(llm.callCount, 1);
       expect(llm.lastMediaBase64, base64Encode(fileBytes));
       expect(llm.lastMediaType, 'image/png');
     });
 
-    test('reads a bare file path answer', () async {
-      final llm = _StubLlmClient();
-      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
-      final dir = await Directory.systemTemp.createTemp('file_upload_grading_');
+    test('grades a name||path PDF from extracted text through the injected extractor', () async {
+      final text = _StubTextLlmClient();
+      final pdf = _FakePdfExtractor();
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: _StubTranscription(),
+        textLlm: text,
+        pdfExtractor: pdf,
+      );
+      final dir = await Directory.systemTemp.createTemp('pdf_upload_grading_');
       addTearDown(() async => dir.delete(recursive: true));
-      final fileBytes = utf8.encode('bare path work');
+      final pdfBytes = utf8.encode('%PDF-1.4 fake document');
       final file = File('${dir.path}/notes.pdf');
-      await file.writeAsBytes(fileBytes);
+      await file.writeAsBytes(pdfBytes);
 
-      final result = await evaluator.evaluateFileUpload(file.path, _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload('notes.pdf||${file.path}', _markscheme('answer'));
 
       expect(result.isSuccess, isTrue);
-      expect(llm.lastMediaBase64, base64Encode(fileBytes));
-      expect(llm.lastMediaType, 'application/pdf');
+      expect(pdf.callCount, 1);
+      expect(pdf.lastBytes, pdfBytes);
+      expect(text.callCount, 1);
+      expect(text.lastPrompt, contains('extracted pdf text'));
     });
 
-    test('flags manual review without calling the client when the file cannot be read', () async {
-      final llm = _StubLlmClient();
-      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+    test('flags manual review when the PDF extractor cannot read the document', () async {
+      final pdf = _FakePdfExtractor(nextResult: Result.failure('no text found'));
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: _StubTranscription(),
+        pdfExtractor: pdf,
+      );
 
       final result = await evaluator.evaluateFileUpload(
-        'missing.png||/nonexistent-dir-885/missing.png',
+        'notes.pdf||${base64Encode(utf8.encode('%PDF-1.4'))}',
         _markscheme('answer'),
       );
 
-      expect(result.isSuccess, isTrue);
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
-      expect(llm.callCount, 0);
-    });
-
-    test('flags manual review without calling the client for a non-base64 payload', () async {
-      final llm = _StubLlmClient();
-      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
-
-      final result = await evaluator.evaluateFileUpload('%%%not-base64%%%', _markscheme('answer'));
-
-      expect(result.isSuccess, isTrue);
-      expect(result.data!.needsManualReview, isTrue);
-      expect(result.data!.isCorrect, isFalse);
-      expect(llm.callCount, 0);
-    });
-
-    test('grades a bare path that is not a readable file but is valid base64', () async {
-      final llm = _StubLlmClient();
-      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
-
-      // Contains '/', so it takes the bare-path branch, but no such file
-      // exists; '//8=' is valid base64, so the bytes are forwarded as-is.
-      final result = await evaluator.evaluateFileUpload('//8=', _markscheme('answer'));
-
-      expect(result.isSuccess, isTrue);
-      expect(llm.callCount, 1);
-      expect(llm.lastMediaBase64, '//8=');
-    });
-
-    test('flags manual review for a bare path that is neither readable nor base64', () async {
-      final llm = _StubLlmClient();
-      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
-
-      final result = await evaluator.evaluateFileUpload(
-        '/nonexistent-dir-885/missing.png',
-        _markscheme('answer'),
-      );
-
-      expect(result.isSuccess, isTrue);
-      expect(result.data!.needsManualReview, isTrue);
-      expect(result.data!.isCorrect, isFalse);
-      expect(llm.callCount, 0);
-    });
-
-    test('flags manual review when the uploaded file exists but cannot be read', () async {
-      final llm = _StubLlmClient();
-      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
-      final dir = await Directory.systemTemp.createTemp('file_upload_unreadable_');
-      addTearDown(() async {
-        await Process.run('chmod', ['644', '${dir.path}/locked.png']);
-        await dir.delete(recursive: true);
-      });
-      final file = File('${dir.path}/locked.png');
-      await file.writeAsBytes(utf8.encode('locked work'));
-      final chmod = await Process.run('chmod', ['000', file.path]);
-      expect(chmod.exitCode, 0);
-
-      final result = await evaluator.evaluateFileUpload(
-        'locked.png||${file.path}',
-        _markscheme('answer'),
-      );
-
-      expect(result.isSuccess, isTrue);
-      expect(result.data!.needsManualReview, isTrue);
-      expect(llm.callCount, 0);
     });
   });
 
@@ -306,9 +333,14 @@ void main() {
       expect(result.data!.isCorrect, isFalse);
     });
 
-    test('marks correct when transcript matches markscheme', () async {
+    test('invokes the grader even when the transcript matches the key', () async {
       final transcription = _StubTranscription(nextResult: Result.success('hello'));
-      final evaluator = _evaluator(llm: _StubLlmClient(), transcription: transcription);
+      final textLlm = _StubTextLlmClient();
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: transcription,
+        textLlm: textLlm,
+      );
 
       final result = await evaluator.evaluateAudioRecording(
         'audiobytes',
@@ -318,9 +350,39 @@ void main() {
       expect(result.data!.isCorrect, isTrue);
       expect(result.data!.needsManualReview, isFalse);
       expect(transcription.callCount, 1);
+      expect(textLlm.callCount, 1);
     });
 
-    test('marks incorrect when transcript does not match markscheme', () async {
+    test('grades a paraphrased transcript with the text LLM instead of marking it incorrect', () async {
+      final transcription = _StubTranscription(nextResult: Result.success('the slope is two'));
+      final textLlm = _StubTextLlmClient(
+        nextResult: Result.success(const LlmEvaluation(
+          isCorrect: true,
+          score: 0.9,
+          feedback: 'Slope value correct, expressed in words',
+          confidence: 0.9,
+        )),
+      );
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: transcription,
+        textLlm: textLlm,
+      );
+
+      final result = await evaluator.evaluateAudioRecording(
+        'audiobytes',
+        _markscheme('2'),
+      );
+
+      expect(result.data!.isCorrect, isTrue);
+      expect(result.data!.needsManualReview, isFalse);
+      expect(textLlm.callCount, 1);
+      // The grader must see both the markscheme and the actual transcript.
+      expect(textLlm.lastPrompt, contains('2'));
+      expect(textLlm.lastPrompt, contains('the slope is two'));
+    });
+
+    test('flags manual review when transcript mismatches and no text LLM is configured', () async {
       final transcription = _StubTranscription(nextResult: Result.success('goodbye'));
       final evaluator = _evaluator(llm: _StubLlmClient(), transcription: transcription);
 
@@ -329,8 +391,53 @@ void main() {
         _markscheme('hello'),
       );
 
+      // A string mismatch must never be committed as an ungraded incorrect
+      // verdict that drives SM-2/mastery (#2141).
+      expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
-      expect(result.data!.needsManualReview, isFalse);
+    });
+
+    test('flags manual review when text LLM grading fails', () async {
+      final transcription = _StubTranscription(nextResult: Result.success('goodbye'));
+      final textLlm = _StubTextLlmClient(nextResult: Result.failure('network error'));
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: transcription,
+        textLlm: textLlm,
+      );
+
+      final result = await evaluator.evaluateAudioRecording(
+        'audiobytes',
+        _markscheme('hello'),
+      );
+
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(textLlm.callCount, 1);
+    });
+
+    test('flags manual review when text LLM verdict is low confidence', () async {
+      final transcription = _StubTranscription(nextResult: Result.success('the slope is two'));
+      final textLlm = _StubTextLlmClient(
+        nextResult: Result.success(const LlmEvaluation(
+          isCorrect: false,
+          score: 0.0,
+          feedback: 'Unclear',
+          confidence: 0.2,
+        )),
+      );
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: transcription,
+        textLlm: textLlm,
+      );
+
+      final result = await evaluator.evaluateAudioRecording(
+        'audiobytes',
+        _markscheme('2'),
+      );
+
+      expect(result.data!.needsManualReview, isTrue);
     });
 
     test('flags manual review when no markscheme is available', () async {
@@ -341,6 +448,9 @@ void main() {
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
+      // No markscheme means guaranteed manual review: the paid ASR call must
+      // never run (#1946).
+      expect(transcription.callCount, 0);
     });
   });
 
@@ -354,6 +464,12 @@ void main() {
     test('UnavailableTranscriptionService reports failure', () async {
       final service = UnavailableTranscriptionService();
       final result = await service.transcribe('audio');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('UnavailableTextLlmClient reports failure', () async {
+      final client = UnavailableTextLlmClient();
+      final result = await client.evaluateText(prompt: 'p');
       expect(result.isFailure, isTrue);
     });
   });
@@ -389,7 +505,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this graph',
-        mediaBase64: _validMediaBase64,
+        mediaBase64: 'base64png',
         mediaType: 'image/png',
       );
 
@@ -410,7 +526,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this graph',
-        mediaBase64: _validMediaBase64,
+        mediaBase64: 'base64png',
         mediaType: 'image/png',
       );
 
@@ -432,7 +548,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: _validMediaBase64,
+        mediaBase64: 'b64',
         mediaType: 'image/png',
       );
 
@@ -446,7 +562,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: _validMediaBase64,
+        mediaBase64: 'b64',
         mediaType: 'image/png',
       );
 
@@ -460,7 +576,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: _validMediaBase64,
+        mediaBase64: 'b64',
         mediaType: 'image/png',
       );
 
@@ -475,7 +591,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'p',
-        mediaBase64: _validMediaBase64,
+        mediaBase64: 'b64',
         mediaType: 'image/png',
       );
 
@@ -517,7 +633,7 @@ void main() {
 
       final result = await client.evaluate(
         prompt: 'Grade this graph',
-        mediaBase64: _validMediaBase64,
+        mediaBase64: 'base64png',
         mediaType: 'image/png',
       );
 
@@ -529,13 +645,43 @@ void main() {
       expect(content.last['type'], 'image_url');
       expect(
         content.last['image_url']['url'],
-        'data:image/png;base64,$_validMediaBase64',
+        'data:image/png;base64,base64png',
       );
       // The image must not be embedded as text in the prompt.
-      expect(content.first['text'], isNot(contains(_validMediaBase64)));
+      expect(content.first['text'], isNot(contains('base64png')));
     });
 
-    test('rejects a non-base64 payload (file name/path) without calling the LLM', () async {
+    test('refuses a PDF submission instead of sending it as an image_url part', () async {
+      final httpClient = _FakeChatHttpClient(responseBody: _chatBody('{}'));
+      final client = LlmGradingMultimodalClient(
+        llmService: LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: httpClient,
+        ),
+        modelId: 'vision',
+      );
+      // Real PDF bytes, base64-encoded exactly like a file-upload answer.
+      final pdfBase64 = base64Encode(utf8.encode(
+        '%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF',
+      ));
+
+      final result = await client.evaluate(
+        prompt: 'Grade this file',
+        mediaBase64: pdfBase64,
+        mediaType: 'application/pdf',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('application/pdf'));
+      // The provider is never called, so no image_url part with PDF bytes is
+      // ever sent.
+      expect(httpClient.lastBody, isNull);
+    });
+
+    test('refuses a DOCX submission instead of sending it as an image_url part', () async {
       final httpClient = _FakeChatHttpClient(responseBody: _chatBody('{}'));
       final client = LlmGradingMultimodalClient(
         llmService: LlmService(
@@ -549,26 +695,28 @@ void main() {
       );
 
       final result = await client.evaluate(
-        prompt: 'Grade this upload',
-        mediaBase64: 'notes.pdf||/tmp/notes.pdf',
-        mediaType: 'application/pdf',
+        prompt: 'Grade this file',
+        mediaBase64: 'UEsDBBQABgAIAAAAIQ==',
+        mediaType:
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       );
 
       expect(result.isFailure, isTrue);
-      expect(result.error, contains('not valid base64'));
       expect(httpClient.lastBody, isNull);
     });
+  });
 
-    test('grades a PDF from its extracted text, not as an image part', () async {
+  group('LlmGradingTextClient', () {
+    test('parses a valid grading JSON response from a text chat call', () async {
       final httpClient = _FakeChatHttpClient(
         responseBody: _chatBody(jsonEncode({
           'isCorrect': true,
-          'score': 1.0,
-          'feedback': 'ok',
-          'confidence': 1.0,
+          'score': 0.8,
+          'feedback': 'Paraphrase accepted',
+          'confidence': 0.9,
         })),
       );
-      final client = LlmGradingMultimodalClient(
+      final client = LlmGradingTextClient(
         llmService: LlmService(
           config: const LlmConfiguration(
             provider: LlmProvider.openRouter,
@@ -576,57 +724,38 @@ void main() {
           ),
           httpClient: httpClient,
         ),
-        modelId: 'vision',
+        modelId: 'text-model',
       );
 
-      final result = await client.evaluate(
-        prompt: 'Grade this upload',
-        mediaBase64: base64Encode(_buildPdf('Photosynthesis answer')),
-        mediaType: 'application/pdf',
-      );
+      final result = await client.evaluateText(prompt: 'Grade this transcript');
 
       expect(result.isSuccess, isTrue);
-      expect(httpClient.lastBody, contains('Photosynthesis answer'));
-      expect(httpClient.lastBody, isNot(contains('image_url')));
+      expect(result.data!.isCorrect, isTrue);
+      expect(result.data!.score, closeTo(0.8, 0.0001));
+      // Plain text message: no image_url content part for a text answer.
+      final body = jsonDecode(httpClient.lastBody!) as Map<String, dynamic>;
+      final messages = body['messages'] as List;
+      final user = messages.last as Map<String, dynamic>;
+      expect(user['content'], isA<String>());
     });
 
-    test('fails a PDF whose text cannot be extracted without calling the LLM', () async {
-      final httpClient = _FakeChatHttpClient(responseBody: _chatBody('{}'));
-      final client = LlmGradingMultimodalClient(
+    test('fails when the LLM response is not grading JSON', () async {
+      final client = LlmGradingTextClient(
         llmService: LlmService(
           config: const LlmConfiguration(
             provider: LlmProvider.openRouter,
             apiKey: 'key',
           ),
-          httpClient: httpClient,
+          httpClient: _FakeChatHttpClient(
+            responseBody: _chatBody('I cannot grade this.'),
+          ),
         ),
-        modelId: 'vision',
+        modelId: 'text-model',
       );
 
-      final result = await client.evaluate(
-        prompt: 'Grade this upload',
-        mediaBase64: base64Encode(utf8.encode('%PDF-1.4 garbage with no text')),
-        mediaType: 'application/pdf',
-      );
+      final result = await client.evaluateText(prompt: 'Grade this transcript');
 
       expect(result.isFailure, isTrue);
-      expect(httpClient.lastBody, isNull);
-    });
-
-    test('fails when the PDF grading chat throws unexpectedly', () async {
-      final client = LlmGradingMultimodalClient(
-        llmService: _ThrowingChatLlmService(),
-        modelId: 'vision',
-      );
-
-      final result = await client.evaluate(
-        prompt: 'Grade this upload',
-        mediaBase64: base64Encode(_buildPdf('Photosynthesis answer')),
-        mediaType: 'application/pdf',
-      );
-
-      expect(result.isFailure, isTrue);
-      expect(result.error, contains('Grading LLM evaluation failed'));
     });
   });
 
@@ -802,33 +931,6 @@ class _FakeChatHttpClient extends http.BaseClient {
   }
 }
 
-/// LlmService whose [chat] throws instead of returning a failure result,
-/// so the evaluator's own catch around the chat call is exercised.
-class _ThrowingChatLlmService extends LlmService {
-  _ThrowingChatLlmService()
-      : super(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: 'test-key',
-          ),
-        );
-
-  @override
-  Future<Result<String>> chat({
-    required String message,
-    required String modelId,
-    String? systemPrompt,
-    String localeName = 'en',
-    ConversationMemory? memory,
-    List<Map<String, String>>? history,
-    String feature = 'general',
-    String? taskType,
-    String? sessionId,
-  }) async {
-    throw Exception('chat exploded');
-  }
-}
-
 class _FakeAsrEngine extends AsrEngine {
   final bool available;
   final TranscriptionResult result;
@@ -884,25 +986,3 @@ String _chatBody(String content) => jsonEncode({
       ],
       'usage': {'prompt_tokens': 10, 'completion_tokens': 5},
     });
-
-/// Builds a minimal uncompressed PDF whose single page shows [pageText],
-/// mirroring the fixture style of pdf_extractor_test.dart.
-Uint8List _buildPdf(String pageText) {
-  const fontNum = 5;
-  final content = 'BT /F1 12 Tf 72 720 Td ($pageText) Tj ET';
-  final buffer = StringBuffer('%PDF-1.4\n');
-  buffer.writeln('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj');
-  buffer.writeln('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj');
-  buffer.writeln(
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
-    '/Resources << /Font << /F1 $fontNum 0 R >> >> >>\nendobj',
-  );
-  buffer.writeln(
-    '4 0 obj\n<< /Length ${content.length} >>\nstream\n$content\nendstream\nendobj',
-  );
-  buffer.writeln(
-    '$fontNum 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj',
-  );
-  buffer.writeln('trailer\n<< /Root 1 0 R >>\nstartxref\n0\n%%EOF');
-  return Uint8List.fromList(buffer.toString().codeUnits);
-}

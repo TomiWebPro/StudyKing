@@ -1,6 +1,8 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -18,11 +20,36 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
+
+final _sharedProvidersLogger = const Logger('shared_providers');
 
 DatabaseService? _databaseService;
 
-final databaseProvider = Provider<DatabaseService>((ref) {
-  return _databaseService ?? DatabaseService(
+// Instance installed by [initDatabaseService] into every live
+// container that already created [databaseProvider] (#2283). Riverpod
+// caches a Provider's value per container, so merely replacing the
+// global left early readers serving the uninitialized fallback
+// forever; watching this state provider lets init swap the instance
+// in-place. (A provider may not invalidate itself, hence the hop
+// through a separate state provider.)
+final _databaseServiceStateProvider =
+    StateProvider<DatabaseService?>((ref) => null);
+final _databaseSetters = <void Function(DatabaseService)>{};
+
+final Provider<DatabaseService> databaseProvider =
+    Provider<DatabaseService>((ref) {
+  final injected = ref.watch(_databaseServiceStateProvider);
+  // Register a setter for this container before returning, so a
+  // later init reaches readers that already hold the fallback.
+  void setDatabase(DatabaseService db) =>
+      ref.read(_databaseServiceStateProvider.notifier).state = db;
+  _databaseSetters.add(setDatabase);
+  ref.onDispose(() => _databaseSetters.remove(setDatabase));
+  if (injected != null) return injected;
+  // Cache the fallback into the global (#2283): every pre-init reader
+  // shares one instance, and init replaces it below.
+  return _databaseService ??= DatabaseService(
     topicRepository: TopicRepository(),
     questionRepository: QuestionRepository(),
     attemptRepository: AttemptRepository(),
@@ -36,17 +63,53 @@ final databaseProvider = Provider<DatabaseService>((ref) {
 
 void initDatabaseService(DatabaseService db) {
   _databaseService = db;
+  _notifySetters(_databaseSetters, db, 'databaseProvider');
 }
 
 SettingsRepository? _settingsRepo;
 
-final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
-  if (_settingsRepo != null) return _settingsRepo!;
-  return SettingsRepository();
+final _settingsRepositoryStateProvider =
+    StateProvider<SettingsRepository?>((ref) => null);
+final _settingsRepoSetters = <void Function(SettingsRepository)>{};
+
+final Provider<SettingsRepository> settingsRepositoryProvider =
+    Provider<SettingsRepository>((ref) {
+  final injected = ref.watch(_settingsRepositoryStateProvider);
+  void setRepository(SettingsRepository repo) =>
+      ref.read(_settingsRepositoryStateProvider.notifier).state = repo;
+  _settingsRepoSetters.add(setRepository);
+  ref.onDispose(() => _settingsRepoSetters.remove(setRepository));
+  if (injected != null) return injected;
+  // Cache the fallback into the global (#2283), same as databaseProvider.
+  return _settingsRepo ??= SettingsRepository();
 });
 
 void initSettingsRepository(SettingsRepository repo) {
   _settingsRepo = repo;
+  _notifySetters(_settingsRepoSetters, repo, 'settingsRepositoryProvider');
+}
+
+/// Installs [value] into every live container that created the
+/// provider behind [name], so the next read/watch yields the instance
+/// just installed by init (#2283). In production init runs before
+/// `runApp`, so no setters are registered yet and this is a no-op
+/// there (later containers read the global directly).
+void _notifySetters<T>(
+  Set<void Function(T)> setters,
+  T value,
+  String name,
+) {
+  for (final setter in Set<void Function(T)>.from(setters)) {
+    try {
+      setter(value);
+    } catch (e, stackTrace) {
+      _sharedProvidersLogger.w(
+        'Failed to install initialized instance into $name',
+        e,
+        stackTrace,
+      );
+    }
+  }
 }
 
 class SettingsController extends StateNotifier<SettingsBox> {
@@ -123,7 +186,11 @@ class SettingsController extends StateNotifier<SettingsBox> {
       return Result.failure(updateResult.error);
     }
     if (llmProvider != null) {
-      await _repository.saveProvider(llmProvider);
+      final providerResult = await _repository.saveProvider(llmProvider);
+      if (providerResult.isFailure) {
+        _logger.w('Error saving provider: ${providerResult.error}');
+        return Result.failure(providerResult.error ?? 'Failed to save provider');
+      }
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
@@ -135,18 +202,21 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<void> saveApiKey(String key) async {
+  Future<Result<void>> saveApiKey(String key) async {
     final result = await _repository.saveApiKey(service: 'default', key: key);
     if (result.isFailure) {
       _logger.w('Error saving API key: ${result.error}');
-      return;
+      return Result.failure(result.error ?? 'Failed to save API key');
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       state = settingsResult.data!;
-    } else {
-      _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
+      return Result.success(null);
     }
+    _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
+    return Result.failure(
+      settingsResult.error ?? 'Failed to load settings after saving API key',
+    );
   }
 
   Future<void> updateStats({
@@ -184,16 +254,31 @@ void setInitialLanguageCode(String code) {
 
 final _localeLogger = const Logger('localeProvider');
 
+/// Sanitises a persisted language tag at the locale boundary so every
+/// consumer of [localeProvider] receives a locale that
+/// `lookupAppLocalizations` understands. Logs the discarded value when the
+/// saved tag is not itself a supported language code (`fr`, `es-MX`).
+Locale _resolveSupportedLocale(String rawLanguageCode, String source) {
+  final resolved = AppLocale.resolveSupportedLocale(rawLanguageCode);
+  if (resolved.languageCode != rawLanguageCode.normalized) {
+    _localeLogger.w(
+      'Discarding unsupported language "$rawLanguageCode" from $source; '
+      'using "${resolved.languageCode}".',
+    );
+  }
+  return resolved;
+}
+
 final localeProvider = StateProvider<Locale>((ref) {
   try {
     if (_initialLanguageCode != null && _initialLanguageCode!.isNotEmpty) {
-      return Locale(_initialLanguageCode!);
+      return _resolveSupportedLocale(_initialLanguageCode!, 'initial language');
     }
     if (Hive.isBoxOpen(HiveBoxNames.profile)) {
       final box = Hive.box(HiveBoxNames.profile);
       final lang = box.get('language', defaultValue: '') as String;
       if (lang.isNotEmpty) {
-        return Locale(lang);
+        return _resolveSupportedLocale(lang, 'saved profile');
       }
     }
     final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
