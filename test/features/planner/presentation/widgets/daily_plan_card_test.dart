@@ -66,6 +66,25 @@ void main() {
       expect(find.text('3'), findsOneWidget);
     });
 
+    testWidgets('renders completed state passed by the caller', (tester) async {
+      // Completion comes from the planner's derived day lookup, not from the
+      // day model (#566): the card only renders what it is given.
+      await tester.pumpWidget(
+        buildApp(
+          DailyPlanCard(
+            day: plan(dayNumber: 3),
+            isCompleted: true,
+            onStartTutoring: (_, __, ___) {},
+          ),
+        ),
+      );
+
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      // A completed day is no longer advertised as pending today work.
+      expect(find.text('Today'), findsNothing);
+    });
+
+
     testWidgets('shows rest day chip when isRestDay', (tester) async {
       await tester.pumpWidget(buildApp(
         DailyPlanCard(

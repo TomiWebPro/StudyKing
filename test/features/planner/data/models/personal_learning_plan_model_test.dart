@@ -659,48 +659,53 @@ void main() {
         expect(copy.date, now);
       });
 
-      test('updates isCompleted field', () {
-        final plan = DailyPlan(
-          date: now, dayNumber: 1, priorityTopics: [],
-          reviewQuestionIds: [], stretchGoalQuestionIds: [],
-          targetQuestions: 10, targetMinutes: 30,
-        );
-        expect(plan.isCompleted, isFalse);
-        final copy = plan.copyWith(isCompleted: true);
-        expect(copy.isCompleted, isTrue);
-        expect(copy.dayNumber, 1);
-      });
     });
 
-    group('isCompleted', () {
-      test('defaults to false', () {
-        final plan = DailyPlan(
-          date: now, dayNumber: 1, priorityTopics: [],
-          reviewQuestionIds: [], stretchGoalQuestionIds: [],
-          targetQuestions: 10, targetMinutes: 30,
+    group('JSON round-trip', () {
+      test('keeps every persisted field and stores no completion state', () {
+        // Completion is derived from adherence records, never stored on the
+        // day (#566): the round-trip must preserve the plan the student sees
+        // and carry no phantom completion bit that a reload would drop.
+        final original = DailyPlan(
+          date: DateTime(2026, 3, 4),
+          dayNumber: 7,
+          priorityTopics: [
+            PlannedTopic(
+              topicId: 't1',
+              topicTitle: 'Kinematics',
+              priority: 0.9,
+              reason: 'Weak area',
+              readinessScore: 0.4,
+              reviewUrgency: 0.8,
+              estimatedQuestions: 10,
+              estimatedMinutes: 30,
+              reasons: const ['needs review'],
+            ),
+          ],
+          reviewQuestionIds: const ['q1', 'q2'],
+          stretchGoalQuestionIds: const ['q3'],
+          targetQuestions: 12,
+          targetMinutes: 40,
+          focus: 'Kinematics',
+          isRestDay: true,
         );
-        expect(plan.isCompleted, isFalse);
-      });
 
-      test('can be set to true', () {
-        final plan = DailyPlan(
-          date: now, dayNumber: 1, priorityTopics: [],
-          reviewQuestionIds: [], stretchGoalQuestionIds: [],
-          targetQuestions: 10, targetMinutes: 30,
-          isCompleted: true,
-        );
-        expect(plan.isCompleted, isTrue);
-      });
-
-      test('is not serialized to JSON', () {
-        final plan = DailyPlan(
-          date: now, dayNumber: 1, priorityTopics: [],
-          reviewQuestionIds: [], stretchGoalQuestionIds: [],
-          targetQuestions: 10, targetMinutes: 30,
-          isCompleted: true,
-        );
-        final json = plan.toJson();
+        final json = original.toJson();
         expect(json.containsKey('isCompleted'), isFalse);
+
+        final restored = DailyPlan.fromJson(json);
+        expect(restored.date, original.date);
+        expect(restored.dayNumber, original.dayNumber);
+        expect(restored.priorityTopics.single.topicId, 't1');
+        expect(restored.reviewQuestionIds, original.reviewQuestionIds);
+        expect(
+          restored.stretchGoalQuestionIds,
+          original.stretchGoalQuestionIds,
+        );
+        expect(restored.targetQuestions, original.targetQuestions);
+        expect(restored.targetMinutes, original.targetMinutes);
+        expect(restored.focus, original.focus);
+        expect(restored.isRestDay, original.isRestDay);
       });
     });
   });

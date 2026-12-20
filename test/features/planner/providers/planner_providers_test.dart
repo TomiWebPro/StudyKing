@@ -1692,6 +1692,67 @@ void main() {
         expect(notifier.currentState.plan!.studentId, 'test-student');
       });
 
+      test('derives completed days from adherence records (#566)', () async {
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final yesterday = DateTime(now.year, now.month, now.day - 1);
+        DailyPlan day(DateTime date, int number) => DailyPlan(
+          date: date,
+          dayNumber: number,
+          priorityTopics: const [],
+          reviewQuestionIds: const [],
+          stretchGoalQuestionIds: const [],
+          targetQuestions: 10,
+          targetMinutes: 30,
+        );
+        final planRepo = _FakePlanRepository()
+          ..setPlan(
+            PersonalLearningPlan(
+              studentId: 'test-student',
+              generatedAt: now,
+              dailyPlans: [day(today, 1), day(yesterday, 2)],
+              summary: PlanSummary(
+                totalQuestions: 20,
+                totalMinutes: 60,
+                newTopics: 0,
+                reviewTopics: 2,
+                estimatedCoverage: 0.0,
+                focusAreas: const [],
+              ),
+              recommendations: const [],
+            ),
+          );
+        final adherenceRepo = _FakeAdherenceRepo()
+          ..addRecord(
+            PlanAdherenceModel(
+              id: 'ad-1',
+              studentId: 'test-student',
+              date: today,
+              adherenceScore: 0.75,
+            ),
+          )
+          ..addRecord(
+            PlanAdherenceModel(
+              id: 'ad-2',
+              studentId: 'test-student',
+              date: yesterday,
+              adherenceScore: 0.2,
+            ),
+          );
+        final derivedNotifier = PlannerNotifier(
+          _createService(planRepo: planRepo, adherenceRepo: adherenceRepo),
+        );
+
+        await derivedNotifier.loadExistingPlan();
+
+        expect(derivedNotifier.currentState.completedDays, {today});
+
+        planRepo.setPlan(null);
+        await derivedNotifier.loadExistingPlan();
+
+        expect(derivedNotifier.currentState.completedDays, isEmpty);
+      });
+
       test('does not update state when no plan exists', () async {
         await notifier.loadExistingPlan();
 

@@ -9,6 +9,11 @@ import '../../../../../l10n/generated/app_localizations.dart';
 
 class DailyPlanCard extends StatelessWidget {
   final DailyPlan day;
+
+  /// Whether adherence marks this day completed. It is looked up from the
+  /// planner's derived completed-day set - the day itself stores no
+  /// completion state (#566).
+  final bool isCompleted;
   final DateTime? asOf;
   final void Function(String topicId, String topicTitle, String subjectId)
   onStartTutoring;
@@ -19,6 +24,7 @@ class DailyPlanCard extends StatelessWidget {
   const DailyPlanCard({
     super.key,
     required this.day,
+    this.isCompleted = false,
     this.asOf,
     required this.onStartTutoring,
     this.onScheduleLesson,
@@ -32,7 +38,7 @@ class DailyPlanCard extends StatelessWidget {
     final today = DateUtils.dateOnly(asOf ?? SystemClock().now());
     final isPast = day.date.isBefore(today);
     final isToday = DateUtils.isSameDay(day.date, today);
-    final opacity = isPast && day.isCompleted ? 0.6 : 1.0;
+    final opacity = isPast && isCompleted ? 0.6 : 1.0;
 
     return Opacity(
       opacity: opacity,
@@ -49,10 +55,10 @@ class DailyPlanCard extends StatelessWidget {
                 children: [
                   RowLeading.avatar(
                     compact: true,
-                    backgroundColor: day.isCompleted
+                    backgroundColor: isCompleted
                         ? theme.colorScheme.primary
                         : theme.colorScheme.primaryContainer,
-                    child: day.isCompleted
+                    child: isCompleted
                         ? Icon(
                             Icons.check,
                             size: AppIconSize.small,
@@ -68,19 +74,19 @@ class DailyPlanCard extends StatelessWidget {
                     child: Text(
                       day.focus ?? l10n.studyDay,
                       style: theme.textTheme.titleSmall?.copyWith(
-                        decoration: day.isCompleted
+                        decoration: isCompleted
                             ? TextDecoration.lineThrough
                             : null,
                       ),
                     ),
                   ),
-                  if (isToday && !day.isCompleted)
+                  if (isToday && !isCompleted)
                     StatusBadge(
                       label: l10n.today,
                       background: theme.colorScheme.primaryContainer,
                       foreground: theme.colorScheme.onPrimaryContainer,
                     ),
-                  if (isPast && !day.isCompleted && !day.isRestDay)
+                  if (isPast && !isCompleted && !day.isRestDay)
                     StatusBadge(
                       label: l10n.missedLessonLabel,
                       background: theme.colorScheme.errorContainer,
@@ -160,7 +166,7 @@ class DailyPlanCard extends StatelessWidget {
                                       ),
                                     ],
                                   )
-                          : (isPast && !day.isCompleted && onCatchUp != null
+                          : (isPast && !isCompleted && onCatchUp != null
                                 ? TextButton.icon(
                                     onPressed: onCatchUp,
                                     icon: const Icon(

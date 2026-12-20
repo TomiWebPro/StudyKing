@@ -10,13 +10,14 @@ void showCatchUpSheet(BuildContext context, WidgetRef ref) {
   final state = ref.read(plannerProvider);
   final deviation = state.adherenceDeviation;
   final today = DateUtils.dateOnly(ref.read(clockProvider).now());
+  final completedDays = state.completedDays;
   final daysAway = deviation is AbsenceDeviation
       ? deviation.daysSinceLastActivity
       : state.plan?.dailyPlans
                 .where(
                   (day) =>
                       !day.isRestDay &&
-                      !day.isCompleted &&
+                      !completedDays.contains(DateUtils.dateOnly(day.date)) &&
                       day.date.isBefore(today),
                 )
                 .length ??

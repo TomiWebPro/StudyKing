@@ -626,10 +626,13 @@ class PlannerService {
     }
   }
 
-  /// Carries the student's scheduling decisions (manual rest days and
-  /// completed-day flags) from [previous] into [regenerated] by matching
-  /// calendar dates, so a monthly subject-add does not silently reset the
-  /// rest days and completion state already chosen by the student.
+  /// Carries the student's manual rest days from [previous] into
+  /// [regenerated] by matching calendar dates, so a monthly subject-add does
+  /// not silently reset the rest days already chosen by the student.
+  ///
+  /// Completion is deliberately not carried: it is derived from adherence
+  /// records on load, never stored on the day, so there is no state to merge
+  /// (#566).
   ///
   /// A rest day is kept target-free and topic-free: `markRestDay` writes zero
   /// targets with the rest focus, and `recordDailyAdherence` does not exclude
@@ -638,8 +641,8 @@ class PlannerService {
   ///
   /// Only matching calendar dates are touched; the regenerated plan's
   /// freshly-derived topics/exercises for the added subject are preserved on
-  /// every other day. Days the student left untouched (no rest-day, not
-  /// completed) are passed through unchanged.
+  /// every other day. Days the student left untouched are passed through
+  /// unchanged.
   List<DailyPlan> _mergeDailyPlanState(
     List<DailyPlan> previous,
     List<DailyPlan> regenerated,
@@ -657,7 +660,7 @@ class PlannerService {
         // Rebuild the rest-day shape from the regenerated day (keeping its
         // date/day number) instead of copying the flag alone: 0 targets,
         // empty topic/review lists and the rest focus keep the day out of
-        // adherence scoring while preserving the student's completion state.
+        // adherence scoring.
         return DailyPlan(
           date: d.date,
           dayNumber: d.dayNumber,
@@ -668,11 +671,9 @@ class PlannerService {
           targetMinutes: 0,
           focus: prev.focus,
           isRestDay: true,
-          isCompleted: prev.isCompleted,
         );
       }
-      if (!prev.isCompleted) return d;
-      return d.copyWith(isCompleted: prev.isCompleted);
+      return d;
     }).toList();
   }
 

@@ -13,8 +13,8 @@ import 'package:studyking/features/lessons/providers/lesson_providers.dart' show
 import '../../../core/services/plan_adherence_orchestrator.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/clock.dart';
-import '../../../core/utils/time_utils.dart';
 import '../services/planner_service.dart';
+import 'plan_completion.dart';
 import 'plan_providers.dart' show planProgressProvider;
 import 'syllabus_providers.dart' show syllabusProgressProvider, syllabusProgressForCardsProvider;
 export 'plan_providers.dart' show PlanProgressData, DailyProgress, planProgressProvider;
@@ -65,6 +65,11 @@ class PlannerState {
   final List<Session> missedLessons;
   final bool missedLessonsFailed;
   final AdherenceDeviation? adherenceDeviation;
+
+  /// Calendar days (midnight, local) of the active plan whose adherence
+  /// status is met. Derived from adherence records - the single source of
+  /// completion - and never persisted on the plan days themselves (#566).
+  final Set<DateTime> completedDays;
   final int activeTab;
 
   const PlannerState({
@@ -79,6 +84,7 @@ class PlannerState {
     this.missedLessons = const [],
     this.missedLessonsFailed = false,
     this.adherenceDeviation,
+    this.completedDays = const {},
     this.activeTab = 0,
   });
 
@@ -98,6 +104,7 @@ class PlannerState {
     List<Session>? missedLessons,
     bool? missedLessonsFailed,
     AdherenceDeviation? adherenceDeviation,
+    Set<DateTime>? completedDays,
     int? activeTab,
   }) {
     return PlannerState(
@@ -114,6 +121,7 @@ class PlannerState {
       missedLessons: missedLessons ?? this.missedLessons,
       missedLessonsFailed: missedLessonsFailed ?? this.missedLessonsFailed,
       adherenceDeviation: adherenceDeviation ?? this.adherenceDeviation,
+      completedDays: completedDays ?? this.completedDays,
       activeTab: activeTab ?? this.activeTab,
     );
   }
@@ -123,6 +131,7 @@ class PlannerState {
   PlannerState _replace({
     Object? plan = _unset,
     Object? adherenceDeviation = _unset,
+    Object? completedDays = _unset,
     Object? error = _unset,
     Object? successMessage = _unset,
   }) {
@@ -142,6 +151,9 @@ class PlannerState {
       adherenceDeviation: identical(adherenceDeviation, _unset)
           ? this.adherenceDeviation
           : adherenceDeviation as AdherenceDeviation?,
+      completedDays: identical(completedDays, _unset)
+          ? this.completedDays
+          : completedDays as Set<DateTime>,
       activeTab: activeTab,
     );
   }
@@ -150,7 +162,8 @@ class PlannerState {
 
   PlannerState clearMessages() => _replace(error: null, successMessage: null);
 
-  PlannerState clearPlan() => _replace(plan: null);
+  PlannerState clearPlan() =>
+      _replace(plan: null, completedDays: const <DateTime>{});
 
   PlannerState clearDeviation() => _replace(adherenceDeviation: null);
 }
@@ -260,13 +273,21 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         return;
       }
       final recordsResult = await _service.getAdherenceRecords();
+      if (recordsResult.isFailure) {
+        _logger.w('Failed to load adherence records', recordsResult.error);
+      }
       final records = recordsResult.data ?? [];
-      final annotatedPlans = plan.dailyPlans.map((day) {
-        final record = records.where((r) => r.date.dateOnly == day.date.dateOnly).firstOrNull;
-        final isCompleted = record != null && record.adherenceScore >= 0.5;
-        return day.copyWith(isCompleted: isCompleted);
-      }).toList();
-      state = state.copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));
+      // Completion is derived once here from the adherence records (the
+      // single source) into one day lookup; the plan days themselves stay
+      // exactly as stored (#566).
+      state = state.copyWith(
+        plan: plan,
+        completedDays: completedPlanDays(
+          records: records,
+          planDays: plan.dailyPlans,
+          clock: _ref?.read(clockProvider),
+        ),
+      );
     } catch (e) {
       _logger.w('Failed to load existing plan', e);
       state = state.copyWith(error: 'failedToLoadPlan');
