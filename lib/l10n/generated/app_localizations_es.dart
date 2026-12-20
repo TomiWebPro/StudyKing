@@ -459,6 +459,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get yourAnswer => 'Su respuesta';
 
   @override
+  String get binaryAnswerPlaceholder => 'Respuesta de dibujo o imagen';
+
+  @override
   String yourAnswerCharacters(int count) {
     return 'Su Respuesta ($count caracteres)';
   }
