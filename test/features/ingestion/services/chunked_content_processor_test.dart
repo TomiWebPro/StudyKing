@@ -472,6 +472,184 @@ void main() {
       expect(processor.failedChunkCount, 9);
     });
 
+    test(
+      'boilerplate chunks neither vote nor dilute confidence (#3799)',
+      () async {
+        // Jev marks two of three chunks as boilerplate while answering them
+        // "Biology"; the remaining study chunk answers "Chemistry". Only the
+        // study chunk may vote, so the source persists Chemistry at 1.0 - not
+        // Biology at 2/3 from chunks that are excluded from study content.
+        final processor = ChunkedContentProcessor(
+          llmService: FakeLlmService('unused'),
+          localeName: 'en',
+          jev: JevDocumentService(
+            key: const ApiCredential('key'),
+            client: MockClient((request) async {
+              final text = jsonDecode(request.body)['state'];
+              final boilerplate = text != 'study chunk';
+              return http.Response(
+                jsonEncode({
+                  'answers': {
+                    'topic': {
+                      'type': 'choice',
+                      'choice': boilerplate ? 't0' : 't1',
+                      'confidence': .99,
+                      'probabilities': boilerplate
+                          ? {'t0': .99, 't1': 0, 'unsure': .01}
+                          : {'t0': 0, 't1': .99, 'unsure': .01},
+                    },
+                    'material': {
+                      'type': 'choice',
+                      'choice': boilerplate ? 'boilerplate' : 'study',
+                      'confidence': 1,
+                      'probabilities': boilerplate
+                          ? {'study': 0, 'boilerplate': 1, 'unsure': 0}
+                          : {'study': 1, 'boilerplate': 0, 'unsure': 0},
+                    },
+                  },
+                }),
+                200,
+              );
+            }),
+          ),
+        );
+        final result = await processor.classifyChunks(
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'credits'),
+            SourceChunk(chunkIndex: 1, text: 'footer'),
+            SourceChunk(chunkIndex: 2, text: 'study chunk'),
+          ],
+          possibleTopics: ['Biology', 'Chemistry'],
+          modelId: 'fallback',
+          subjectId: 'science',
+        );
+        expect(result.topicId, 'Chemistry');
+        expect(result.confidence, 1.0);
+        expect(result.classifierTallies['jev'], (votes: 1, attempted: 1));
+        expect(result.studyChunks, hasLength(1));
+        expect(result.studyChunks!.single.text, 'study chunk');
+      },
+    );
+
+    test('failed study chunks still count against confidence when '
+        'boilerplate is excluded (#3799)', () async {
+      // 2 boilerplate chunks answering Biology plus 2 study chunks where one
+      // answers Chemistry and one fails: confidence is 1 of 2 voting chunks -
+      // boilerplate is excluded but failures among the study content still
+      // count (#2337 semantics preserved).
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({
+          'good study': topicChoiceAnswer([
+            'Biology',
+            'Chemistry',
+          ], 'Chemistry'),
+        }),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+        jev: JevDocumentService(
+          key: const ApiCredential('key'),
+          client: MockClient((request) async {
+            final text = jsonDecode(request.body)['state'];
+            final boilerplate = text == 'credits' || text == 'footer';
+            return http.Response(
+              jsonEncode({
+                'answers': {
+                  'topic': {
+                    'type': 'choice',
+                    'choice': boilerplate ? 't0' : 'unsure',
+                    'confidence': .99,
+                    'probabilities': boilerplate
+                        ? {'t0': .99, 't1': 0, 'unsure': .01}
+                        : {'t0': 0, 't1': 0, 'unsure': .99},
+                  },
+                  'material': {
+                    'type': 'choice',
+                    'choice': boilerplate ? 'boilerplate' : 'study',
+                    'confidence': 1,
+                    'probabilities': boilerplate
+                        ? {'study': 0, 'boilerplate': 1, 'unsure': 0}
+                        : {'study': 1, 'boilerplate': 0, 'unsure': 0},
+                  },
+                },
+              }),
+              200,
+            );
+          }),
+        ),
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'credits'),
+          SourceChunk(chunkIndex: 1, text: 'footer'),
+          SourceChunk(chunkIndex: 2, text: 'good study'),
+          SourceChunk(chunkIndex: 3, text: 'bad study'),
+        ],
+        possibleTopics: ['Biology', 'Chemistry'],
+        modelId: 'fallback',
+        subjectId: 'science',
+      );
+      expect(result.topicId, 'Chemistry');
+      expect(result.confidence, closeTo(0.5, 1e-9));
+      // Boilerplate chunks contribute no attempts either, so the Jev tally
+      // disappears while the LLM keeps its failed study chunk.
+      expect(result.classifierTallies['jev'], isNull);
+      expect(result.classifierTallies['llm'], (votes: 1, attempted: 2));
+    });
+
+    test(
+      'all-boilerplate content keeps every chunk but casts no votes',
+      () async {
+        // Never filter away an entire document: the chunks stay available for
+        // citations, but a document made only of boilerplate has no study
+        // topic - it must not persist one at full confidence (#3799).
+        final processor = ChunkedContentProcessor(
+          llmService: FakeLlmService('unused'),
+          localeName: 'en',
+          jev: JevDocumentService(
+            key: const ApiCredential('key'),
+            client: MockClient(
+              (request) async => http.Response(
+                jsonEncode({
+                  'answers': {
+                    'topic': {
+                      'type': 'choice',
+                      'choice': 't0',
+                      'confidence': .99,
+                      'probabilities': {'t0': .99, 't1': 0, 'unsure': .01},
+                    },
+                    'material': {
+                      'type': 'choice',
+                      'choice': 'boilerplate',
+                      'confidence': 1,
+                      'probabilities': {
+                        'study': 0,
+                        'boilerplate': 1,
+                        'unsure': 0,
+                      },
+                    },
+                  },
+                }),
+                200,
+              ),
+            ),
+          ),
+        );
+        final result = await processor.classifyChunks(
+          chunks: [
+            SourceChunk(chunkIndex: 0, text: 'credits'),
+            SourceChunk(chunkIndex: 1, text: 'footer'),
+          ],
+          possibleTopics: ['Biology', 'Chemistry'],
+          modelId: 'fallback',
+          subjectId: 'science',
+        );
+        expect(result.topicId, isEmpty);
+        expect(result.confidence, 0);
+        expect(result.studyChunks, hasLength(2));
+      },
+    );
+
     test('vote ties resolve deterministically by topic name (#2337)', () async {
       final processor = ChunkedContentProcessor(
         llmService: _ContentBasedLlmService({
