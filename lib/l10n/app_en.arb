@@ -464,6 +464,10 @@
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
   },
+  "selectSyllabusToPracticeWeakAreas": "Select a syllabus to practice all your weak areas together.",
+  "@selectSyllabusToPracticeWeakAreas": {
+    "description": "Message when the weak areas span several subjects and a practice session needs one subject"
+  },
   "noQuestionsAvailable": "No Questions Available",
   "@noQuestionsAvailable": {
     "description": "Dialog title when no questions available"
@@ -500,6 +504,10 @@
   "submitAnswer": "Submit Answer",
   "@submitAnswer": {
     "description": "Button label to submit answer"
+  },
+  "gradingAnswer": "Grading your answer…",
+  "@gradingAnswer": {
+    "description": "Announced while a submitted answer is being graded"
   },
   "correctFeedback": "Correct!",
   "@correctFeedback": {
@@ -1165,6 +1173,15 @@
   "importNothingRestored": "Nothing was restored: every selected record was skipped.",
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "importRestoredWithMigrationError": "Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.",
+  "@importRestoredWithMigrationError": {
+    "description": "Shown when the restore wrote data but the follow-up legacy session migration failed",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
   },
   "clearStudyDataFailed": "Could not clear study data: {error}",
   "@clearStudyDataFailed": {
@@ -2999,18 +3016,6 @@
   "@semanticsMessageInput": {
     "description": "Semantic label for message input field"
   },
-  "fallbackExplainResponse": "Sure! I can help explain concepts. What topic would you like me to explain?",
-  "@fallbackExplainResponse": {
-    "description": "Fallback AI response when user asks for explanation"
-  },
-  "fallbackQuizResponse": "I can help with questions! Ask away and I'll do my best.",
-  "@fallbackQuizResponse": {
-    "description": "Fallback AI response when user asks for quiz"
-  },
-  "fallbackMathResponse": "I'd be happy to help with math! What specific problem or topic would you like to work on?",
-  "@fallbackMathResponse": {
-    "description": "Fallback AI response when user asks for math help"
-  },
   "fallbackGeneralResponse": "That's an interesting question! Let me help you understand it better.",
   "@fallbackGeneralResponse": {
     "description": "Fallback AI response for general questions"
@@ -4045,6 +4050,35 @@
   "resume": "Resume",
   "@resume": {
     "description": "Button label to resume a paused timer"
+  },
+  "resumeSessionTitle": "Resume session?",
+  "@resumeSessionTitle": {
+    "description": "Title of the dialog offering to resume an interrupted practice or exam session"
+  },
+  "resumeSessionBody": "You have an unfinished session with {answered} of {total} questions answered. Resume where you left off?",
+  "@resumeSessionBody": {
+    "description": "Body of the dialog offering to resume an interrupted session",
+    "placeholders": {
+      "answered": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "examDraftExpiredTitle": "Exam draft expired",
+  "@examDraftExpiredTitle": {
+    "description": "Title of the dialog shown when an interrupted exam draft is older than the exam time limit"
+  },
+  "examDraftExpiredBody": "This unfinished exam is older than its {minutes}-minute time limit, so it cannot be resumed. {answered} of {total} questions were answered. View the result, or discard the draft?",
+  "@examDraftExpiredBody": {
+    "description": "Body of the dialog shown when an interrupted exam draft has expired",
+    "placeholders": {
+      "answered": { "type": "int" },
+      "total": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "viewResults": "View results",
+  "@viewResults": {
+    "description": "Button label to open the result report of an expired exam draft"
   },
   "pause": "Pause",
   "@pause": {
@@ -6287,6 +6321,15 @@
     "description": "Warning shown before exporting a backup that skipped unopened data boxes",
     "placeholders": {
       "boxes": {
+        "type": "String"
+      }
+    }
+  },
+  "backupUnreadableRecordsWarning": "These records could not be read and will be missing from this backup: {records}. Export anyway?",
+  "@backupUnreadableRecordsWarning": {
+    "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
+    "placeholders": {
+      "records": {
         "type": "String"
       }
     }
@@ -9084,6 +9127,15 @@
   "slideGridTooltip": "Slide grid",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
+  },
+  "slideThumbnailLabel": "Slide {number}",
+  "@slideThumbnailLabel": {
+    "description": "Semantics label for a slide thumbnail button in the slide grid",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "subjectAlreadyInPlan": "Subject already in plan",
   "@subjectAlreadyInPlan": {

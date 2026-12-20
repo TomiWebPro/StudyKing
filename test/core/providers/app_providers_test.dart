@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -44,6 +46,7 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -66,6 +69,12 @@ void main() {
   });
 
   group('app providers', () {
+    test('shellTabProvider defaults to home', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      expect(container.read(shellTabProvider), equals(ShellTab.home));
+    });
+
     test('themeModeProvider defaults to light', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
@@ -339,6 +348,31 @@ void main() {
 
       container.dispose();
     });
+
+    test(
+        'behavioral: proactive triggers resolve through the production wiring',
+        () async {
+      final notifications = _SchedulerNotifications();
+      final spaced = _SchedulerSpacedRepetition(
+        dueQuestions: [_schedulerQuestion('due-1')],
+      );
+      final container = _makeSchedulerContainer(notifications, spaced: spaced);
+      addTearDown(container.dispose);
+      await container.read(studentIdProvider.future);
+      final scheduler = container.read(engagementSchedulerProvider);
+
+      final result = await scheduler.evaluateProactiveTriggers();
+
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data!.map((n) => n.nudgeType),
+        contains('revision'),
+        reason: 'the production provider must pass spacedRepetitionService '
+            '(and the session/planner dependencies); otherwise the trigger '
+            'resolver returns null and every proactive entry point silently '
+            'degrades to a no-op',
+      );
+    });
   });
 
   group('SettingsController', () {
@@ -596,6 +630,7 @@ ProviderContainer _makeSchedulerContainer(
   int todayMs = 10 * 3600 * 1000,
   MasteryGraphService? mastery,
   TopicRepository? topicRepository,
+  SpacedRepetitionService? spaced,
 }) {
   const studentId = 'scheduler-student';
   return ProviderContainer(
@@ -614,6 +649,8 @@ ProviderContainer _makeSchedulerContainer(
       databaseProvider.overrideWithValue(_schedulerDatabase(todayMs)),
       engagementPlannerServiceProvider.overrideWithValue(_SchedulerPlanner()),
       mentorServiceProvider(studentId).overrideWithValue(_SchedulerMentor()),
+      spacedRepetitionServiceProvider
+          .overrideWithValue(spaced ?? _SchedulerSpacedRepetition()),
     ],
   );
 }
@@ -689,6 +726,36 @@ class _SchedulerMastery extends MasteryGraphService {
   Future<Result<List<MasteryState>>> getTopicsNeedingReview(
       String studentId) async {
     return Result.success([]);
+  }
+}
+
+Question _schedulerQuestion(String id) => Question(
+      id: id,
+      text: 'q $id',
+      type: QuestionType.singleChoice,
+      subjectId: 'math',
+      topicId: 'topic-$id',
+      createdAt: DateTime(2026, 3, 30),
+      updatedAt: DateTime(2026, 3, 30),
+    );
+
+/// Spaced-repetition fake: lets a provider test observe whether the
+/// production [engagementSchedulerProvider] construction actually reaches
+/// the due-review source of the proactive triggers.
+class _SchedulerSpacedRepetition extends SpacedRepetitionService {
+  final List<Question> dueQuestions;
+
+  _SchedulerSpacedRepetition({this.dueQuestions = const []})
+      : super(
+          questionRepo: QuestionRepository(),
+          attemptRepo: AttemptRepository(),
+        );
+
+  @override
+  Future<Result<List<Question>>> getQuestionsDueForReview({
+    DateTime? asOf,
+  }) async {
+    return Result.success(dueQuestions);
   }
 }
 

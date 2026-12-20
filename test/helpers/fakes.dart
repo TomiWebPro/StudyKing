@@ -299,6 +299,20 @@ class FakePendingActionRepository extends PendingActionRepository {
   }
 
   @override
+  Future<Result<void>> markExecutedUnconfirmed(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'executed-unconfirmed');
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     final action = _storage[id];
     if (action != null) {
@@ -707,6 +721,10 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
   /// When true, [classifyTutorReply] throws instead of returning a decision.
   bool throwOnTutorReply = false;
 
+  /// Number of upcoming [classifyTutorReply] calls that return a failure
+  /// instead of a decision (#3473); decrements on each failed call.
+  int failTutorReplyTimes = 0;
+
   /// Queues the decision the next student-message classification returns.
   void scriptStudent(ConversationIntentDecision decision) =>
       _studentDecisions.add(decision);
@@ -743,6 +761,10 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
   }) async {
     tutorReplyCallCount++;
     tutorReplies.add(reply);
+    if (failTutorReplyTimes > 0) {
+      failTutorReplyTimes--;
+      return Result.failure('Simulated tutor reply intent failure');
+    }
     if (throwOnTutorReply) {
       throw StateError('tutor reply intent classification failed');
     }

@@ -115,4 +115,78 @@ void main() {
       expect(logs.single, isNot(contains('Stack:')));
     });
   });
+
+  // #1182: one structured redactor at the Logger boundary. Every level must
+  // scrub API key material before it reaches debugPrint, whatever shape the
+  // payload has (nested JSON, escaped quotes, single quotes, query string).
+  group('secret redaction at the Logger boundary (#1182)', () {
+    const rawKey = 'sk-live-SENTINEL-0123456789abcdef';
+    const redacted = '[REDACTED]';
+
+    late Logger logger;
+    late List<String> logs;
+
+    setUp(() {
+      logger = const Logger('RedactionTest');
+      logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+      Logger.setVerbose(true);
+      addTearDown(() => Logger.setVerbose(false));
+    });
+
+    void logAllLevels(String payload) {
+      logger.d(payload);
+      logger.i(payload);
+      logger.w(payload);
+      logger.e(payload);
+    }
+
+    test('nested JSON API keys are redacted at every level', () {
+      logAllLevels('{"request":{"headers":{"API_KEY":"$rawKey"}},"model":"m1"}');
+
+      expect(logs, hasLength(4));
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+      expect(logs.join('\n'), contains(redacted));
+      expect(logs.join('\n'), contains('m1'));
+    });
+
+    test('escaped quotes in JSON and in plain text are fully redacted', () {
+      logAllLevels('{"apiKey":"ab\\"cd$rawKey"}');
+      logAllLevels('prefix "apiKey": "ab\\"cd$rawKey" suffix');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+      expect(logs.join('\n'), isNot(contains('cd$rawKey')));
+    });
+
+    test('single-quoted and query-string forms are redacted', () {
+      logAllLevels("{'api_key': '$rawKey'}");
+      logAllLevels('GET https://example.test/v1?api_key=$rawKey&model=m1');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+    });
+
+    test('case variants are redacted', () {
+      logAllLevels('{"Api-Key":"$rawKey"}');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+    });
+
+    test('a malformed JSON payload with key material does not recurse', () {
+      // Trailing comma: jsonDecode throws, so the redactor logs a debug line
+      // from inside redaction. The boundary must not re-enter itself.
+      logger.d('{"apiKey": "$rawKey",}');
+
+      expect(logs.join('\n'), isNot(contains(rawKey)));
+    });
+
+    test('messages without key-like tokens are logged unchanged', () {
+      logger.i('hello world');
+
+      expect(logs.single, endsWith('hello world'));
+    });
+  });
 }

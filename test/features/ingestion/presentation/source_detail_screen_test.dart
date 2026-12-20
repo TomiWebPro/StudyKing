@@ -107,6 +107,7 @@ class _FakeReprocessPipeline extends ContentPipeline {
   bool shouldFail = false;
   int reprocessCalls = 0;
   int cancelCalls = 0;
+  final List<String> cancelForSourceCalls = <String>[];
   bool? lastGenerateQuestions;
   List<String>? lastOldQuestionIds;
   Completer<Result<Source>>? gate;
@@ -174,6 +175,12 @@ class _FakeReprocessPipeline extends ContentPipeline {
   void cancel() {
     cancelCalls++;
     super.cancel();
+  }
+
+  @override
+  void cancelForSource(String sourceId) {
+    cancelForSourceCalls.add(sourceId);
+    super.cancelForSource(sourceId);
   }
 }
 
@@ -1841,7 +1848,8 @@ void main() {
       expect(store.containsKey('src1'), isTrue);
     });
 
-    testWidgets('delete cancels the pipeline before deleting', (tester) async {
+    testWidgets('delete cancels only this source\'s pipeline runs, never the global cancel',
+        (tester) async {
       final store = {'src1': mockSource};
       final sourceRepo = _FakeSourceRepo(store);
       final pipeline = _FakeReprocessPipeline(store);
@@ -1850,7 +1858,8 @@ void main() {
 
       await _deleteSourceViaMenu(tester);
 
-      expect(pipeline.cancelCalls, 1);
+      expect(pipeline.cancelForSourceCalls, ['src1']);
+      expect(pipeline.cancelCalls, 0);
       expect(store.containsKey('src1'), isFalse);
     });
   });
