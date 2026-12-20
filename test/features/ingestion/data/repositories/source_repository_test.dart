@@ -8,6 +8,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 
 class InMemorySourceRepository extends SourceRepository {
   final Map<String, Source> _store = {};
@@ -819,6 +820,25 @@ void main() {
         await repo.delete('s1');
         final result = await repo.get('s1');
         expect(result.data, isNull);
+      });
+
+      test('delete also removes the source chunk embeddings', () async {
+        final index = SemanticChunkIndex();
+        await index.putEmbedding('s1', 0, const [1.0, 0.0]);
+        await index.putEmbedding('s1', 1, const [0.0, 1.0]);
+        await index.putEmbedding('s2', 0, const [0.5, 0.5]);
+        final repo = SourceRepository(semanticIndex: index);
+        await repo.init();
+        await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
+        await repo.create(Source(id: 's2', title: 'Other', type: SourceType.pdf));
+
+        final result = await repo.delete('s1');
+        expect(result.isSuccess, isTrue);
+        expect((await repo.get('s1')).data, isNull);
+        // Deleted material must not keep vectors on disk (or in backups).
+        expect(index.embeddingFor('s1', 0), isNull);
+        expect(index.embeddingFor('s1', 1), isNull);
+        expect(index.embeddingFor('s2', 0), [0.5, 0.5]);
       });
 
       test('get returns null for non-existent', () async {

@@ -134,8 +134,29 @@ class SemanticChunkIndex {
   }
 
   /// In-memory lookup for a chunk vector (null when absent).
-  List<double>? embeddingFor(String sourceId, int chunkIndex) =>
-      _embeddings[ChunkEmbedding.keyFor(sourceId, chunkIndex)];
+  ///
+  /// When [modelId] is given, a stored vector produced by a different
+  /// embedding model is treated as absent: comparing a query vector with a
+  /// vector from another model yields meaningless similarity (same dimension)
+  /// or a constant 0 (different dimension), so such rows must never rank.
+  /// Rows with no recorded model id (legacy data) are kept - a mismatch must
+  /// be known, not assumed.
+  List<double>? embeddingFor(
+    String sourceId,
+    int chunkIndex, {
+    String? modelId,
+  }) {
+    final key = ChunkEmbedding.keyFor(sourceId, chunkIndex);
+    final storedModelId = _modelIds[key];
+    if (modelId != null &&
+        modelId.isNotEmpty &&
+        storedModelId != null &&
+        storedModelId.isNotEmpty &&
+        storedModelId != modelId) {
+      return null;
+    }
+    return _embeddings[key];
+  }
 
   /// Stores a single chunk vector.
   ///
@@ -172,22 +193,36 @@ class SemanticChunkIndex {
     return Result.success(null);
   }
 
-  /// Removes all stored vectors for [sourceId] (e.g. on source re-ingest).
+  /// Removes all stored vectors for [sourceId] (e.g. on source re-ingest or
+  /// source deletion).
+  ///
+  /// Every persisted row for the source is deleted, including rows that were
+  /// never loaded into memory (corrupt entries skipped at load, or rows
+  /// written by another index instance), so nothing survives in the Hive box
+  /// or in a backup of it.
   Future<Result<void>> removeForSource(String sourceId) async {
     if (sourceId.isEmpty) {
       return Result.failure('sourceId must not be empty');
     }
     try {
-      final keys = _embeddings.keys
-          .where((k) => k.startsWith('$sourceId:'))
-          .toList();
-      for (final key in keys) {
+      final prefix = '$sourceId:';
+      final box = _box;
+      final persistedKeys = <String>[
+        if (box != null && box.isOpen)
+          ...box.keys
+              .where((k) => k is String && k.startsWith(prefix))
+              .cast<String>(),
+      ];
+      final keySet = <String>{
+        ..._embeddings.keys.where((k) => k.startsWith(prefix)),
+        ...persistedKeys,
+      };
+      for (final key in keySet) {
         _embeddings.remove(key);
         _modelIds.remove(key);
       }
-      final box = _box;
       if (box != null && box.isOpen) {
-        for (final key in keys) {
+        for (final key in keySet) {
           await box.delete(key);
         }
       }
@@ -201,6 +236,11 @@ class SemanticChunkIndex {
   /// Embeds every chunk of [source] (one [EmbeddingService.embed] call per
   /// chunk — chunked at ingest) and persists the vectors.
   ///
+  /// Re-indexing replaces the source's stored vectors: existing rows for
+  /// [source] are removed before embedding, so a shorter re-extraction (or a
+  /// partially failed one) can never leave old positional rows pointing at
+  /// different chunk text.
+  ///
   /// Returns the number of chunks successfully indexed. Per-chunk failures
   /// are logged and skipped so one bad chunk never fails the whole source;
   /// when no chunk could be embedded a failure is returned (never an
@@ -213,12 +253,18 @@ class SemanticChunkIndex {
       source.chunks,
       source.extractedText,
     ).chunks;
+    final service = _embeddingService;
+    if (chunks.isNotEmpty && service == null) {
+      return Result.failure('Embedding service unavailable');
+    }
+    final cleared = await removeForSource(source.id);
+    if (cleared.isFailure) {
+      return Result.failure(
+        cleared.error ?? 'Failed to clear stored embeddings',
+      );
+    }
     if (chunks.isEmpty) {
       return Result.success(0);
-    }
-    final service = _embeddingService;
-    if (service == null) {
-      return Result.failure('Embedding service unavailable');
     }
     final modelId = (embeddingModelId != null && embeddingModelId.isNotEmpty)
         ? embeddingModelId

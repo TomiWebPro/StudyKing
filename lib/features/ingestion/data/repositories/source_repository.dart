@@ -41,6 +41,32 @@ class SourceRepository extends Repository<Source> {
     return result;
   }
 
+  /// Deletes [key] and the chunk vectors stored for it.
+  ///
+  /// The vectors are removed first: if that fails nothing is deleted, so a
+  /// source never disappears while its embeddings stay on disk (and in every
+  /// backup of the embeddings box). A failure to delete the source afterwards
+  /// costs only vectors, which re-ingest rebuilds.
+  @override
+  Future<Result<void>> delete(String key) async {
+    final index = _semanticIndex;
+    if (index != null) {
+      final removed = await index.removeForSource(key);
+      if (removed.isFailure) {
+        _logger.w(
+          'Failed to remove chunk embeddings for source $key; source kept',
+          removed.error,
+        );
+        return removed;
+      }
+    }
+    final result = await super.delete(key);
+    if (result.isFailure) {
+      _logger.w('Failed to delete source $key', result.error);
+    }
+    return result;
+  }
+
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
     try {
       await _ensureReady();
@@ -360,7 +386,11 @@ class SourceChunkIndex {
         continue;
       }
       for (final chunk in _chunksFor(source)) {
-        final vector = index.embeddingFor(source.id, chunk.chunkIndex);
+        final vector = index.embeddingFor(
+          source.id,
+          chunk.chunkIndex,
+          modelId: index.embeddingModelId,
+        );
         if (vector == null) continue;
         final score = SemanticChunkIndex.cosineSimilarity(
           queryVector,

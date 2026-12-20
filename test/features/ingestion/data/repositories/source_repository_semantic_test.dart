@@ -126,6 +126,38 @@ void main() {
       expect(result.data!.degraded, isFalse);
     });
 
+    test('ignores stored vectors from a different embedding model',
+        () async {
+      // The stored chunk vector is close to the query, but it was produced by
+      // an older embedding model: comparing them is meaningless, so the
+      // semantic path must skip it and keep the lexical match only.
+      final service = FakeEmbeddingService(vectorsByText: {
+        'carbonyls': [0.0, 1.0],
+      });
+      final index = SemanticChunkIndex(embeddingService: service);
+      await index.putEmbedding(
+        's1',
+        0,
+        const [0.0, 1.0],
+        modelId: 'legacy-model',
+      );
+      final repo = TestSourceRepository(semanticIndex: index);
+      repo.add(Source(
+        id: 's1',
+        title: 'Chem',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        chunks: _chunksJson([
+          {'chunkIndex': 0, 'text': 'carbonyls intro'},
+        ]),
+      ));
+      final result = await repo.searchChunks('carbonyls', 'stu-1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.mode, RetrievalMode.lexical);
+      expect(result.data!.matches.length, 1);
+      expect(result.data!.matches[0].chunkIndex, 0);
+    });
+
     test('falls back to substring when embeddings are unavailable', () async {
       final index = SemanticChunkIndex(
         embeddingService: FakeEmbeddingService(),

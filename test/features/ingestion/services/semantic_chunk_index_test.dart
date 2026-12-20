@@ -168,6 +168,26 @@ void main() {
       expect(index.embeddingFor('s1', 0), isNull);
       expect(index.hasEmbeddings, isFalse);
     });
+
+    test('embeddingFor hides vectors stored by another model', () async {
+      final index = SemanticChunkIndex(
+        embeddingModelId: 'new-model',
+        initialEmbeddings: {
+          'legacy:0': [0.5],
+        },
+      );
+      await index.putEmbedding('s1', 0, const [1.0, 0.0], modelId: 'old-model');
+      // No model filter: the raw vector is still readable (diagnostics).
+      expect(index.embeddingFor('s1', 0), [1.0, 0.0]);
+      // A query embedded by another model must never be compared with it:
+      // same dimension would give meaningless similarity.
+      expect(index.embeddingFor('s1', 0, modelId: 'new-model'), isNull);
+      expect(index.embeddingFor('s1', 0, modelId: 'old-model'), [1.0, 0.0]);
+      // Empty model id means "no filter" (legacy callers).
+      expect(index.embeddingFor('s1', 0, modelId: ''), [1.0, 0.0]);
+      // A row without a recorded model id is unknown, not a mismatch.
+      expect(index.embeddingFor('legacy', 0, modelId: 'new-model'), [0.5]);
+    });
   });
 
   group('indexSourceChunks (chunked at ingest)', () {
@@ -192,6 +212,37 @@ void main() {
       expect(service.calls, 2);
       expect(index.embeddingFor('src-1', 0), [1.0, 0.0]);
       expect(index.embeddingFor('src-1', 1), [0.0, 1.0]);
+    });
+
+    test('re-indexing a source replaces its vectors (no stale positions)',
+        () async {
+      final service = FakeEmbeddingService(vectorsByText: {
+        'old a': [1.0, 0.0],
+        'old b': [0.0, 1.0],
+        'old c': [0.5, 0.5],
+        'old d': [0.2, 0.9],
+        'new a': [0.9, 0.1],
+        'new b': [0.1, 0.9],
+      });
+      final index = SemanticChunkIndex(embeddingService: service);
+      await index.indexSourceChunks(_source('src-1', [
+        {'chunkIndex': 0, 'text': 'old a'},
+        {'chunkIndex': 1, 'text': 'old b'},
+        {'chunkIndex': 2, 'text': 'old c'},
+        {'chunkIndex': 3, 'text': 'old d'},
+      ]));
+      expect(index.embeddingCount, 4);
+
+      // Re-extraction produced fewer chunks: the positional rows 2 and 3
+      // must be gone or new text would be ranked with the old vector.
+      await index.indexSourceChunks(_source('src-1', [
+        {'chunkIndex': 0, 'text': 'new a'},
+        {'chunkIndex': 1, 'text': 'new b'},
+      ]));
+      expect(index.embeddingCount, 2);
+      expect(index.embeddingFor('src-1', 2), isNull);
+      expect(index.embeddingFor('src-1', 3), isNull);
+      expect(index.embeddingFor('src-1', 0), [0.9, 0.1]);
     });
 
     test('records the embedding task on the task manager', () async {
@@ -267,10 +318,13 @@ void main() {
       final service = FakeEmbeddingService(vectorsByText: {
         'alpha text': [1.0, 0.0],
       });
-      final index = SemanticChunkIndex(embeddingService: service);
-      // Empty source id: putEmbedding rejects it, so the chunk cannot be
-      // stored and indexing reports failure instead of silent success.
-      final source = _source('', [
+      // Persistence rejects every write: the embed succeeds but the vector
+      // cannot be stored, so indexing reports failure instead of success.
+      final index = SemanticChunkIndex(
+        embeddingService: service,
+        persist: (key, value) async => throw StateError('disk full'),
+      );
+      final source = _source('src-1', [
         {'chunkIndex': 0, 'text': 'alpha text'},
       ]);
       final result = await index.indexSourceChunks(source);
@@ -510,9 +564,59 @@ void main() {
       expect(box.get('s9:3'), isNull);
     });
 
-    test('init returns failure when the vault key no longer matches',
+    test('re-indexing deletes stale rows from the box', () async {
+      final service = FakeEmbeddingService(vectorsByText: {
+        'a': [1.0, 0.0],
+        'b': [0.0, 1.0],
+        'c': [0.5, 0.5],
+        'd': [0.2, 0.9],
+      });
+      final index = SemanticChunkIndex(embeddingService: service);
+      expect((await index.init()).isSuccess, isTrue);
+      final box = Hive.box<dynamic>(HiveBoxNames.chunkEmbeddings);
+      await index.indexSourceChunks(_source('s1', [
+        {'chunkIndex': 0, 'text': 'a'},
+        {'chunkIndex': 1, 'text': 'b'},
+        {'chunkIndex': 2, 'text': 'c'},
+        {'chunkIndex': 3, 'text': 'd'},
+      ]));
+      expect(
+        box.keys.where((k) => '$k'.startsWith('s1:')).toSet(),
+        {'s1:0', 's1:1', 's1:2', 's1:3'},
+      );
+
+      await index.indexSourceChunks(_source('s1', [
+        {'chunkIndex': 0, 'text': 'a'},
+        {'chunkIndex': 1, 'text': 'b'},
+      ]));
+      // Persisted rows match exactly the current chunk indices: nothing
+      // from the longer old extraction survives in the box or its backups.
+      expect(
+        box.keys.where((k) => '$k'.startsWith('s1:')).toSet(),
+        {'s1:0', 's1:1'},
+      );
+    });
+
+    test('removeForSource deletes persisted rows not loaded in memory',
         () async {
-      // Provision an encrypted box with the generated key (same pattern as
+      final index = SemanticChunkIndex();
+      expect((await index.init()).isSuccess, isTrue);
+      final box = Hive.box<dynamic>(HiveBoxNames.chunkEmbeddings);
+      // A row written by another instance after this index loaded: it is not
+      // in memory, but it must still be deleted from the box.
+      await box.put('orphan:7', {
+        'sourceId': 'orphan',
+        'chunkIndex': 7,
+        'embedding': [1.0],
+        'modelId': 'm1',
+      });
+      final removed = await index.removeForSource('orphan');
+      expect(removed.isSuccess, isTrue);
+      expect(box.get('orphan:7'), isNull);
+    });
+
+    test('init returns failure when the vault key no longer matches',
+        () async {      // Provision an encrypted box with the generated key (same pattern as
       // hive_encryption_test), close everything, then swap the stored key:
       // reopening the encrypted box must fail instead of truncating it.
       final box = await HiveInitializer.box<dynamic>(
