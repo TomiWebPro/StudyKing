@@ -38,6 +38,20 @@ class _CountingHttpClient extends http.BaseClient {
 }
 
 void main() {
+  test('Live only uses direct OpenAI credentials', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(apiKeyProvider.notifier).state = const ApiCredential('fake');
+    expect(container.read(liveVoiceFactoryProvider), isNull);
+    container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
+    container.read(apiBaseUrlProvider.notifier).state = 'https://proxy.invalid/v1';
+    expect(container.read(liveVoiceFactoryProvider), isNull);
+    container.read(apiBaseUrlProvider.notifier).state = 'https://api.openai.com/v1/';
+    expect(container.read(liveVoiceFactoryProvider), kIsWeb ? isNull : isNotNull);
+    container.read(apiKeyProvider.notifier).state = const ApiCredential('');
+    expect(container.read(liveVoiceFactoryProvider), isNull);
+  });
+
   // Pre-open the LLM boxes plainly (as the service tests do) so the
   // provider-started init() calls find them open and bypass the
   // encrypted-open path, which needs platform secure storage (#2282).

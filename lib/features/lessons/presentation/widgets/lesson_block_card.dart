@@ -12,6 +12,19 @@ import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvalu
 import '../../../../core/widgets/rich_content_renderer.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 
+/// Reports one submitted quiz or exercise answer.
+///
+/// [isCorrect] is `null` when the answer could not be graded (free-text
+/// exercise without an answer key): the answer still happened, but it must
+/// not be counted as correct or incorrect downstream. [answer] is the
+/// student's submitted text, so a recorder can persist the attempt itself
+/// instead of losing what was typed.
+typedef LessonAnswerCallback = void Function(
+  LessonBlock block,
+  bool? isCorrect,
+  String answer,
+);
+
 class LessonBlockCard extends StatefulWidget {
   final LessonBlock block;
   final VoidCallback? onStartTutor;
@@ -19,11 +32,7 @@ class LessonBlockCard extends StatefulWidget {
   final int? blockIndex;
 
   /// Called once when a quiz or exercise answer is submitted.
-  ///
-  /// [isCorrect] is `null` when the answer could not be graded (free-text
-  /// exercise without an answer key): the answer still happened, but it must
-  /// not be counted as correct or incorrect downstream.
-  final void Function(LessonBlock block, bool? isCorrect)? onAnswered;
+  final LessonAnswerCallback? onAnswered;
 
   const LessonBlockCard({
     super.key,
@@ -493,7 +502,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
         _exerciseVerdict = verdict;
       }
     });
-    widget.onAnswered?.call(block, correct);
+    widget.onAnswered?.call(block, correct, answer);
     // The focused Submit button is gone; move focus to the verdict once it
     // is mounted so assistive-technology users land on the outcome (#3673).
     WidgetsBinding.instance.addPostFrameCallback((_) {
