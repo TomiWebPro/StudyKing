@@ -448,6 +448,58 @@ void main() {
     });
 
     group('shareBackupFileAndCleanup (#921)', () {
+      Future<File> exportHistory(BackupDirectory outputDir) async {
+        late File newest;
+        for (var i = 0; i < DataBackupService.backupRetentionCount; i++) {
+          final exported = await service.exportAllData(
+            outputDir: outputDir,
+            boxData: {'attempts': [{'id': 'attempt-$i'}]},
+          );
+          expect(exported.isSuccess, isTrue, reason: exported.error);
+          newest = File(exported.data!);
+        }
+        return newest;
+      }
+
+      test('failed share preserves history until a successful retry (#3518)',
+          () async {
+        final file = await exportHistory(BackupDirectory.temporary);
+        final failed = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.failure('share unavailable'),
+        );
+        expect(failed.isFailure, isTrue);
+        expect(readBackupFile(file.path), contains('attempt-2'));
+        for (final i in [1, 2]) {
+          final older = path.join(tempDir.path, 'studyking_backup.$i.skbak');
+          expect(readBackupFile(older), contains('attempt-${2 - i}'));
+        }
+
+        final retry = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.success(ShareOutcome.shared),
+        );
+        expect(retry.isSuccess, isTrue);
+        expect(await tempDir.list().where((entry) =>
+            path.basename(entry.path).startsWith('studyking_backup')).toList(),
+            isEmpty);
+      });
+
+      test('sharing a persistent backup preserves the rotation (#3518)',
+          () async {
+        final file = await exportHistory(BackupDirectory.persistent);
+        final result = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.success(ShareOutcome.shared),
+        );
+        expect(result.isSuccess, isTrue);
+        expect(readBackupFile(file.path), contains('attempt-2'));
+        for (final i in [1, 2]) {
+          final older = path.join(file.parent.path, 'studyking_backup.$i.skbak');
+          expect(readBackupFile(older), contains('attempt-${2 - i}'));
+        }
+      });
+
       test('deletes the temp backup file after a successful share', () async {
         final exported = await service.exportAllData(boxData: {
           'attempts': [
@@ -1853,6 +1905,84 @@ void main() {
         expect(restoreResult.isSuccess, isTrue);
         expect(restoreResult.data!['questions']!, equals(originalData['questions']));
         expect(restoreResult.data!['progress']!, equals(originalData['progress']));
+      });
+
+      test('rejects a backup whose declared size exceeds the compressed '
+          'limit before reading it, while the default service restores it',
+          () async {
+        final exportResult = await service.exportAllData(boxData: {
+          'attempts': [
+            {'id': 'a1', 'score': 85},
+          ],
+        });
+        expect(exportResult.isSuccess, isTrue);
+        final file = File(exportResult.data!);
+        final tinyLimit = DataBackupService(
+          maxCompressedBackupBytes: 10,
+          maxDecompressedBackupBytes: 1024 * 1024,
+        );
+
+        final rejected = await tinyLimit.restoreData(file.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
+        // The same file is a legitimate backup below the default limit.
+        final accepted = await service.restoreData(file.path);
+        expect(accepted.isSuccess, isTrue);
+      });
+
+      test('rejects a gzip bomb whose decompressed payload exceeds the '
+          'decompressed limit during decoding', () async {
+        final payload = jsonEncode({
+          'version': 2,
+          'exportedAt': DateTime.now().toIso8601String(),
+          'boxes': {
+            'attempts': [
+              {'blob': 'a' * 100000},
+            ],
+          },
+        });
+        final compressed = gzip.encode(utf8.encode(payload));
+        expect(compressed.length, lessThan(100000),
+            reason: 'fixture must be a small compressed file');
+        final tempDir = Directory.systemTemp.createTempSync('backup_bomb_');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final bombFile = File('${tempDir.path}/bomb.skbak');
+        await bombFile.writeAsBytes(compressed);
+        final limited = DataBackupService(
+          maxCompressedBackupBytes: 1024 * 1024,
+          maxDecompressedBackupBytes: 1024,
+        );
+
+        final rejected = await limited.restoreData(bombFile.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
+      });
+
+      test('rejects an oversized plain JSON backup by declared size',
+          () async {
+        final tempDir = Directory.systemTemp.createTempSync('backup_big_');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final bigFile = File('${tempDir.path}/big.json');
+        await bigFile.writeAsString(jsonEncode({
+          'version': 1,
+          'exportedAt': DateTime.now().toIso8601String(),
+          'boxes': {
+            'attempts': [
+              {'blob': 'a' * 5000},
+            ],
+          },
+        }));
+        final limited = DataBackupService(
+          maxCompressedBackupBytes: 1024 * 1024,
+          maxDecompressedBackupBytes: 1024,
+        );
+
+        final rejected = await limited.restoreData(bigFile.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
       });
 
       test('round-trip preserves data integrity', () async {
