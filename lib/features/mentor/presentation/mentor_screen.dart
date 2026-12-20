@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/features/mentor/presentation/widgets/lesson_duration_control.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -645,8 +646,22 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     // that grid so the Slider's value>=min && value<=max assert cannot
     // fire, and reuse the same snap for every later change so the
     // confirmed duration is always the booked duration (#3565).
-    int snapDuration(int value) =>
-        (((value.clamp(5, 480) / 5).round()) * 5).clamp(5, 480).toInt();
+    int snapDuration(int value) {
+      final clamped = value.clamp(
+        LessonDurationControl.minMinutes,
+        LessonDurationControl.maxMinutes,
+      );
+      final snapped =
+          (clamped / LessonDurationControl.stepMinutes).round() *
+          LessonDurationControl.stepMinutes;
+      return snapped
+          .clamp(
+            LessonDurationControl.minMinutes,
+            LessonDurationControl.maxMinutes,
+          )
+          .toInt();
+    }
+
     var editableDuration = snapDuration(proposal.durationMinutes);
 
     final resultDuration = await showDialog<int>(
@@ -660,55 +675,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             children: [
               Text(l10n.scheduleTimeLabel(dateStr)),
               const SizedBox(height: 8),
-              MergeSemantics(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.scheduleDurationLabel(
-                        l10n.minutesValue(editableDuration),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.remove_circle_outline),
-                          tooltip: l10n.decreaseDuration,
-                          onPressed: editableDuration > 5
-                              ? () => setDialogState(
-                                    () => editableDuration = snapDuration(
-                                      editableDuration - 5,
-                                    ),
-                                  )
-                              : null,
-                        ),
-                        Expanded(
-                          child: Slider(
-                            value: editableDuration.toDouble(),
-                            min: 5,
-                            max: 480,
-                            divisions: 95,
-                            label: l10n.minutesValue(editableDuration),
-                            onChanged: (v) => setDialogState(
-                              () => editableDuration = snapDuration(v.round()),
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.add_circle_outline),
-                          tooltip: l10n.increaseDuration,
-                          onPressed: editableDuration < 480
-                              ? () => setDialogState(
-                                    () => editableDuration = snapDuration(
-                                      editableDuration + 5,
-                                    ),
-                                  )
-                              : null,
-                        ),
-                      ],
-                    ),
-                  ],
+              LessonDurationControl(
+                minutes: editableDuration,
+                onChanged: (value) => setDialogState(
+                  () => editableDuration = snapDuration(value),
                 ),
               ),
               const SizedBox(height: 8),
