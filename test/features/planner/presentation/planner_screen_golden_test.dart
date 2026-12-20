@@ -276,6 +276,112 @@ void main() {
     }
   });
 
+  // Regression: the tab row used to turn scrollable purely because of text
+  // scale, so on a wide desktop column the three tabs packed left with more
+  // than half the row empty at 1.5x/2.0x. The width now decides.
+  testWidgets('desktop tab row stays evenly spread at every text scale', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = desktop;
+    for (final locale in visualLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final scale in [1.0, 1.5, 2.0]) {
+        await tester.pumpWidget(
+          buildPlannerGolden(locale, ThemeMode.light, scale, 'test-student'),
+        );
+        await tester.pumpAndSettle();
+        final tabBar = find.byType(TabBar);
+        final barBox = tester.renderObject<RenderBox>(tabBar);
+        final padding = tester
+            .widget<TabBar>(tabBar)
+            .padding!
+            .resolve(TextDirection.ltr);
+        final contentLeft = barBox.localToGlobal(Offset(padding.left, 0)).dx;
+        final contentWidth = barBox.size.width - padding.horizontal;
+        final labels = [l10n.planTab, l10n.calendar, l10n.roadmaps];
+        for (var i = 0; i < labels.length; i++) {
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: tabBar, matching: find.text(labels[i])),
+          );
+          expect(
+            paragraph.didExceedMaxLines,
+            isFalse,
+            reason: '$locale ${scale}x tab "${labels[i]}" is ellipsized',
+          );
+          final center = paragraph
+              .localToGlobal(Offset(paragraph.size.width / 2, 0))
+              .dx;
+          final expectedCenter = contentLeft + contentWidth * (2 * i + 1) / 6;
+          expect(
+            (center - expectedCenter).abs(),
+            lessThan(contentWidth / 3 * 0.1),
+            reason:
+                '$locale ${scale}x tab "${labels[i]}" center $center is not in '
+                'its third around $expectedCenter',
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+  });
+
+  // Preserved phone behaviour: keep the screen gutter and never ellipsize.
+  testWidgets('phone tab row keeps the gutter and never ellipsizes', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = phone;
+    for (final locale in visualLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final scale in [1.0, 1.5, 2.0]) {
+        await tester.pumpWidget(
+          buildPlannerGolden(locale, ThemeMode.light, scale, 'test-student'),
+        );
+        await tester.pumpAndSettle();
+        final tabBar = find.byType(TabBar);
+        final padding = tester
+            .widget<TabBar>(tabBar)
+            .padding!
+            .resolve(TextDirection.ltr);
+        final labels = [l10n.planTab, l10n.calendar, l10n.roadmapsTab];
+        for (final label in labels) {
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: tabBar, matching: find.text(label)),
+          );
+          expect(
+            paragraph.didExceedMaxLines,
+            isFalse,
+            reason: '$locale ${scale}x phone tab "$label" is ellipsized',
+          );
+          expect(
+            paragraph.localToGlobal(Offset.zero).dx,
+            greaterThanOrEqualTo(padding.left),
+            reason:
+                '$locale ${scale}x phone tab "$label" starts left of the gutter',
+          );
+        }
+        if (scale == 2.0) {
+          expect(
+            tester.widget<TabBar>(tabBar).isScrollable,
+            isTrue,
+            reason: '$locale 2.0x phone row must scroll, not squeeze',
+          );
+        }
+        if (scale == 1.0) {
+          expect(
+            tester.widget<TabBar>(tabBar).isScrollable,
+            isFalse,
+            reason: '$locale 1.0x phone row fits and must stay spread',
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+  });
+
   for (final (tab, state) in [
     (0, 'progress'),
     (0, 'summary'),

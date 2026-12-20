@@ -30,6 +30,38 @@ int _calendarDayDiff(DateTime a, DateTime b) {
   return utcA.difference(utcB).inDays;
 }
 
+/// Whether every one of [labels] fits inside its share of [availableWidth]
+/// when a [TabBar] spreads its tabs evenly, measured with the same
+/// [labelStyle], [textScaler] and horizontal [labelPadding] the bar uses.
+///
+/// This is a width question, not a text-scale question: a 1200px desktop
+/// column fits three tabs at 2.0x, while a 375px phone does not. Driving
+/// `isScrollable` from the measurement keeps the desktop row evenly spread
+/// at every scale and still scrolls on phones at large scales.
+bool _tabLabelsFit({
+  required List<String> labels,
+  required TextStyle? labelStyle,
+  required TextScaler textScaler,
+  required TextDirection textDirection,
+  required double availableWidth,
+  required double labelPadding,
+}) {
+  if (labels.isEmpty || availableWidth <= 0) return false;
+  final slotWidth = availableWidth / labels.length;
+  for (final label in labels) {
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: labelStyle),
+      textDirection: textDirection,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    final needed = painter.width + labelPadding * 2;
+    painter.dispose();
+    if (needed > slotWidth) return false;
+  }
+  return true;
+}
+
 class PlannerScreen extends ConsumerStatefulWidget {
   final String? fixedStudentId;
   final int initialTab;
@@ -356,6 +388,35 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       }
     });
 
+    final textScaler = MediaQuery.textScalerOf(context)
+        .clamp(maxScaleFactor: 2);
+    final tabBarPadding = ResponsiveUtils.centeredPadding(
+      context,
+      ResponsiveUtils.screenPadding(context),
+      ResponsiveUtils.formMaxWidth,
+    ).copyWith(top: 0, bottom: 0);
+    final tabLabels = <String>[
+      l10n.planTab,
+      l10n.calendar,
+      ResponsiveUtils.breakpointOf(context).isXs
+          ? l10n.roadmapsTab
+          : l10n.roadmaps,
+    ];
+    const filledLabelPadding = 4.0;
+    const scrollableLabelPadding = 12.0;
+    final tabLabelsFit = _tabLabelsFit(
+      labels: tabLabels,
+      labelStyle: Theme.of(context).textTheme.labelLarge,
+      textScaler: textScaler,
+      textDirection: Directionality.of(context),
+      availableWidth:
+          MediaQuery.sizeOf(context).width - tabBarPadding.horizontal,
+      // Measured with the padding used when the tabs are filled evenly: a
+      // label may be too wide for the scrollable padding yet still fit the
+      // filled slot, and only the filled case must avoid ellipsis.
+      labelPadding: filledLabelPadding,
+    );
+
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
@@ -391,32 +452,18 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
           ],
         ],
         bottom: TabBar(
-          textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2),
+          textScaler: textScaler,
           labelStyle: Theme.of(context).textTheme.labelLarge,
-          padding: ResponsiveUtils.centeredPadding(
-            context,
-            ResponsiveUtils.screenPadding(context),
-            ResponsiveUtils.formMaxWidth,
-          ).copyWith(top: 0, bottom: 0),
-          isScrollable: MediaQuery.textScalerOf(context).scale(16) > 18,
-          tabAlignment: MediaQuery.textScalerOf(context).scale(16) > 18
-              ? TabAlignment.start
-              : TabAlignment.fill,
+          padding: tabBarPadding,
+          isScrollable: !tabLabelsFit,
+          tabAlignment: tabLabelsFit ? TabAlignment.fill : TabAlignment.start,
           labelPadding: EdgeInsets.symmetric(
-            horizontal: MediaQuery.textScalerOf(context).scale(16) > 18
-                ? 12
-                : 4,
+            horizontal: tabLabelsFit
+                ? filledLabelPadding
+                : scrollableLabelPadding,
           ),
           controller: _tabController,
-          tabs: [
-            Tab(text: l10n.planTab),
-            Tab(text: l10n.calendar),
-            Tab(
-              text: ResponsiveUtils.breakpointOf(context).isXs
-                  ? l10n.roadmapsTab
-                  : l10n.roadmaps,
-            ),
-          ],
+          tabs: [for (final label in tabLabels) Tab(text: label)],
         ),
       ),
       body: TabBarView(
