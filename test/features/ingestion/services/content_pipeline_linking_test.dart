@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -376,6 +377,18 @@ class _FakeQuestionRepository extends QuestionRepository {
   Future<Result<void>> delete(String key) async => Result.success(null);
 }
 
+/// Captures every persisted question so tests can assert the subject/topic a
+/// generated question was actually scoped to.
+class _RecordingQuestionRepository extends QuestionRepository {
+  final List<Question> created = [];
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    created.add(question);
+    return Result.success(null);
+  }
+}
+
 class _MultiChunkProcessor extends ChunkedContentProcessor {
   final MultiClassificationResult multiResult;
   final ClassificationResult singleResult;
@@ -477,12 +490,13 @@ ContentPipeline _buildPipeline({
   ExtractionResult? extraction,
   SlideDeckGenerator? slides,
   FlashcardGenerator? flashcards,
+  QuestionRepository? questions,
 }) {
   return ContentPipeline(
     llmService: llm,
     sourceRepository: sources,
     topicRepository: topics,
-    questionRepository: _FakeQuestionRepository(),
+    questionRepository: questions ?? _FakeQuestionRepository(),
     lessonAgentService: lessons,
     slideDeckGenerator: slides,
     flashcardGenerator: flashcards,
@@ -816,6 +830,67 @@ void main() {
       );
       expect(topics.created, isNotEmpty);
       expect(subjects.linkedPairs, isNotEmpty);
+    });
+
+    test('generated questions inherit the auto-detected subject', () async {
+      // Regression: auto-detect persisted the subject on the source but the
+      // question-generation calls still received the raw parameter, so an
+      // upload without a preselected subject stored questions with
+      // `subjectId: ''` - invisible to the question bank subject filter and
+      // subject-scoped queries (gate-1 REWORK on #141).
+      final sources = _FakeSourceRepository();
+      final topics = _FakeTopicRepository([]);
+      final subjects = _FakeSubjectRepository([Subject(id: 's1', name: 'Maths')]);
+      final questions = _RecordingQuestionRepository();
+      final llm = _ScriptLlmService([
+        jsonEncode([
+          {
+            'text': 'What is 2 + 2?',
+            'type': 'singleChoice',
+            'options': ['3', '4'],
+            'correctAnswer': '4',
+            'explanation': 'basic addition',
+          },
+        ]),
+      ]);
+      final pipeline = _buildPipeline(
+        llm: llm,
+        sources: sources,
+        topics: topics,
+        subjects: subjects,
+        questions: questions,
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(topicNames: const [], confidences: const {}),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        extraction: ExtractionResult(
+          text: 'Maths content about integers',
+          extractionMethod: 'x',
+        ),
+      );
+      final result = await pipeline.processFullPipeline(
+        title: 'Maths notes',
+        content: 'Maths content about integers',
+        type: SourceType.pdf,
+        studentId: 'stu1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+        // No subjectId: the subject is auto-detected from the content.
+      );
+      expect(result.isSuccess, isTrue);
+      final src = result.data!;
+      expect(src.subjectId, 's1');
+      // Behavioral: every generated question is scoped to the subject the
+      // source was actually filed under, not the empty raw parameter.
+      expect(questions.created, isNotEmpty);
+      expect(
+        questions.created.every((q) => q.subjectId == src.subjectId),
+        isTrue,
+        reason: 'question subjectIds: '
+            '${questions.created.map((q) => q.subjectId).toList()}',
+      );
     });
 
     test('lesson generation threads sourceId for traceability', () async {

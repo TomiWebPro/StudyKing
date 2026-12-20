@@ -937,7 +937,11 @@ class ContentPipeline {
         if (chunks.length > 1) {
           questionIds = await _generateQuestionsChunked(
             chunks: studyChunks,
-            subjectId: subjectId,
+            // The subject the source was actually filed under: the
+            // auto-detected one when no subject was preselected. Question
+            // generation must be scoped like the topic/syllabus stages, or
+            // the questions vanish from subject-filtered views.
+            subjectId: effectiveSubjectId,
             topicId: updated.topicId,
             sourceId: sourceId,
             studentId: studentId,
@@ -948,7 +952,7 @@ class ContentPipeline {
         } else {
           questionIds = await _generateQuestions(
             textToClassify,
-            subjectId,
+            effectiveSubjectId,
             updated.topicId,
             sourceId,
             studentId,
