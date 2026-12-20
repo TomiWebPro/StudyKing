@@ -7,6 +7,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/prelesson_nudge_id.dart';
 import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -320,7 +321,7 @@ class ProactiveEngagementTriggers {
         ).format(lesson.startTime);
         nudges.add(
           TriggerNudgeSpec(
-            id: 'proactive_prelesson_${lesson.id}_${now.millisecondsSinceEpoch}',
+            id: PreLessonNudgeId.build(lesson.id, now),
             studentId: studentId,
             nudgeType: 'lessonReminder',
             message: _l10n.notificationUpcomingLessonBody(title, timeStr),

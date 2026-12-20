@@ -4,6 +4,7 @@ import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
+import 'package:studyking/core/utils/prelesson_nudge_id.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 
 class _FakeEngagementNudgeRepository extends EngagementNudgeRepository {
@@ -575,6 +576,45 @@ void main() {
         isTrue,
       );
       expect((await repository.getByStudent('s1')).data, hasLength(4));
+    });
+
+    test('pre-lesson nudges for distinct lessons on one topic both persist',
+        () async {
+      // #3753: pre-lesson reminders share the `proactive` cause, so the
+      // lesson id must discriminate them - while a repeat of the same lesson
+      // is still a duplicate.
+      final repository = repoWithBox();
+      final now = DateTime.now();
+
+      final first = await repository.create(createTestNudge(
+        id: PreLessonNudgeId.build('lesson-a', now),
+        studentId: 's1',
+        nudgeType: 'lessonReminder',
+        topicId: 'topic-t',
+        sentAt: now,
+      ));
+      final second = await repository.create(createTestNudge(
+        id: PreLessonNudgeId.build(
+            'lesson-b', now.add(const Duration(seconds: 1))),
+        studentId: 's1',
+        nudgeType: 'lessonReminder',
+        topicId: 'topic-t',
+        sentAt: now,
+      ));
+      final repeat = await repository.create(createTestNudge(
+        id: PreLessonNudgeId.build(
+            'lesson-a', now.add(const Duration(seconds: 2))),
+        studentId: 's1',
+        nudgeType: 'lessonReminder',
+        topicId: 'topic-t',
+        sentAt: now,
+      ));
+
+      expect(first.isSuccess, isTrue);
+      expect(second.isSuccess, isTrue);
+      expect(repeat.isFailure, isTrue);
+      expect(repeat.error, contains('already recorded today'));
+      expect((await repository.getByStudent('s1')).data, hasLength(2));
     });
 
     test('the same cause on a different calendar day is not a duplicate',

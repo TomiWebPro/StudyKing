@@ -2,6 +2,7 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/prelesson_nudge_id.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 
@@ -30,11 +31,18 @@ class EngagementNudgeRepository extends Repository<EngagementNudgeModel> {
   /// a [EngagementNudgeModel.nudgeType]; topic/day-count discriminators
   /// keep legitimately distinct same-type nudges (e.g. revision per topic)
   /// apart.
+  ///
+  /// Pre-lesson reminders all share the `proactive` cause, so the lesson id
+  /// is the discriminator that keeps two lessons on one topic apart while an
+  /// exact repeat of the same lesson stays deduped (#3753).
   static String _dedupeKey(EngagementNudgeModel nudge) {
     final day = nudge.sentAt.dateOnly;
     final cause = nudge.id.split('_').first;
+    final lessonId = nudge.nudgeType == NudgeType.lessonReminder.name
+        ? (PreLessonNudgeId.lessonIdOf(nudge.id) ?? '')
+        : '';
     return '${nudge.studentId}|${nudge.nudgeType}|'
-        '${day.year}-${day.month}-${day.day}|$cause|'
+        '${day.year}-${day.month}-${day.day}|$cause|$lessonId|'
         '${nudge.topicId ?? ''}|${nudge.dayCount ?? ''}';
   }
 

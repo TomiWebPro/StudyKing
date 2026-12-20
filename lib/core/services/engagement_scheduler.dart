@@ -9,6 +9,7 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import '../utils/logger.dart';
 import '../utils/clock.dart';
+import '../utils/prelesson_nudge_id.dart';
 import '../utils/time_utils.dart';
 import '../errors/result.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -1607,6 +1608,13 @@ class EngagementScheduler {
         nudge.id.startsWith('proactive_revision')) {
       return 'proactive_revision_$todayStr';
     }
+    // Pre-lesson reminders are keyed by lesson, not by the localized message:
+    // two lessons can share a topic title and a minute-precision time string,
+    // while a repeat tick of the same lesson must still be deduped (#3753).
+    if (nudge.nudgeType == NudgeType.lessonReminder.name) {
+      final lessonId = PreLessonNudgeId.lessonIdOf(nudge.id);
+      if (lessonId != null) return 'proactive_prelesson_${lessonId}_$todayStr';
+    }
     return 'proactive_${nudge.nudgeType}_${nudge.message.hashCode}_$todayStr';
   }
 
@@ -1721,7 +1729,7 @@ class EngagementScheduler {
   ) async {
     try {
       if (nudge.nudgeType == NudgeType.lessonReminder.name) {
-        final lessonId = _lessonIdFromPreLessonNudgeId(nudge.id);
+        final lessonId = PreLessonNudgeId.lessonIdOf(nudge.id);
         final lesson = lessonId != null ? lessonsById[lessonId] : null;
         if (lesson != null) {
           final title = lesson.tutorMetadata?.topicTitle ??
@@ -1765,15 +1773,6 @@ class EngagementScheduler {
       _logger.w('Proactive nudge notify failed', e);
       return Result.failure(e.toString());
     }
-  }
-
-  String? _lessonIdFromPreLessonNudgeId(String nudgeId) {
-    const prefix = 'proactive_prelesson_';
-    if (!nudgeId.startsWith(prefix)) return null;
-    final rest = nudgeId.substring(prefix.length);
-    final sep = rest.lastIndexOf('_');
-    if (sep <= 0) return null;
-    return rest.substring(0, sep);
   }
 
   /// Arms OS one-shot alarms for imminent lessons so pre-lesson nudges fire

@@ -1052,6 +1052,44 @@ void main() {
     );
 
     test(
+      'two lessons on one topic are each notified once, not merged',
+      () async {
+        // #3753: the in-memory dedupe key must be per lesson, not per
+        // localized message - two lessons can share topic, title and
+        // minute-precision start time.
+        final now = DateTime(2026, 3, 30, 9);
+        final start = now.add(const Duration(hours: 5));
+        Session lesson(String id) => Session(
+              id: id,
+              studentId: 's1',
+              topicId: 'topic-shared',
+              startTime: start,
+              status: SessionStatus.planned,
+              tutorMetadata: TutorMetadata(topicTitle: 'Shared topic'),
+            );
+        final planner = _FakePlannerService()
+          ..lessons = [lesson('l1'), lesson('l2')];
+        final nudges = _FakeSchedulerNudgeRepo();
+        final notif = _FakeSchedulerNotificationService();
+        final scheduler = buildScheduler(
+          sessions: _FakeSessionRepository(),
+          spaced: _FakeSpacedRepetitionService(),
+          planner: planner,
+          nudges: nudges,
+          notif: notif,
+          now: now,
+        );
+
+        await scheduler.sendProactiveTriggerNudges();
+        expect(notif.lessons, hasLength(2));
+
+        // A repeated tick must not stack duplicates.
+        await scheduler.sendProactiveTriggerNudges();
+        expect(notif.lessons, hasLength(2));
+      },
+    );
+
+    test(
       'morning check fires proactive nudges without a direct send call',
       () async {
         final now = DateTime(2026, 3, 30, 9);
