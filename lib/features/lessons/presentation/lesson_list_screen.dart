@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,7 +8,7 @@ import '../../../core/data/models/session_model.dart';
 import '../../../core/routes/app_router.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/providers/service_providers.dart'
-    show studentIdProvider, studentIdValueProvider;
+    show StudentIdResolver;
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/responsive.dart';
 import '../../../core/widgets/widgets.dart';
@@ -30,6 +31,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   final Map<String, LessonStatusDisplay> _statusCache = {};
   bool _isLoading = true;
   bool _loadFailed = false;
+  bool _isRetrying = false;
   bool _statusLoadFailed = false;
 
   @override
@@ -40,11 +42,9 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   }
 
   Future<void> _loadLessons() async {
-    if (_loadFailed) {
-      setState(() {
-        _loadFailed = false;
-        _isLoading = true;
-      });
+    final retrying = _loadFailed;
+    if (retrying) {
+      setState(() => _isRetrying = true);
     }
     try {
       final repo = ref.read(lessonRepositoryProvider);
@@ -62,6 +62,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
       if (!mounted) return;
       setState(() {
         _lessons = all.where((l) => l.topicId == widget.args.topicId).toList();
+        _loadFailed = false;
         _isLoading = false;
       });
     } catch (e) {
@@ -71,19 +72,19 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
         _loadFailed = true;
         _isLoading = false;
       });
+    } finally {
+      if (retrying && mounted) {
+        setState(() => _isRetrying = false);
+      }
     }
   }
 
   Future<void> _loadTutorSessionStatuses() async {
     try {
       final repo = ref.read(sessionRepositoryProvider);
-      // studentIdValueProvider is '' until the async load resolves on a
-      // fresh launch; await the future so the first action is attributed
-      // to the real student id, never '' (#765).
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      // The first action on a fresh launch must be attributed to the real
+      // student id, never '' (#765).
+      final studentId = await ref.requireStudentId();
       final result = await repo.getByStudent(studentId);
       if (result.isFailure) {
         _logger.w('Failed to load tutor session statuses', result.error);
@@ -129,9 +130,21 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   static const int _defaultDurationMinutes =
       Timeouts.defaultLessonDurationMinutes;
 
-  void _openTutorMode() {
+  /// Re-runs both one-shot loads so approvals/completions, tutor-session
+  /// statuses and newly generated lessons made in a pushed screen show on
+  /// return instead of the stale [initState] snapshot (#2346). Failures keep
+  /// the existing surfacing: lessons failures show the error-retry screen
+  /// and status failures show the inline retry banner, never a silent
+  /// empty/no-status list.
+  Future<void> _reloadAfterReturn() async {
+    await _loadLessons();
     if (!mounted) return;
-    Navigator.pushNamed(
+    await _loadTutorSessionStatuses();
+  }
+
+  Future<void> _openTutorMode() async {
+    if (!mounted) return;
+    await Navigator.pushNamed(
       context,
       AppRoutes.tutor,
       arguments: TutorArgs(
@@ -141,6 +154,23 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
         durationMinutes: _defaultDurationMinutes,
       ),
     );
+    if (!mounted) return;
+    await _reloadAfterReturn();
+  }
+
+  Future<void> _openLessonDetail(Lesson lesson) async {
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.lessonDetail,
+      arguments: LessonDetailArgs(
+        lessonId: lesson.id,
+        topicId: widget.args.topicId,
+        topicTitle: widget.args.topicTitle,
+        subjectId: widget.args.subjectId ?? '',
+      ),
+    );
+    if (!mounted) return;
+    await _reloadAfterReturn();
   }
 
   @override
@@ -163,6 +193,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
         ),
         body: ErrorRetryWidget(
           title: l10n.lessonsLoadFailed,
+          retrying: _isRetrying,
           onRetry: _loadLessons,
         ),
       );
@@ -177,7 +208,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
           icon: Icons.school_outlined,
           title: l10n.noLessonsYet,
           actionLabel: l10n.startAiTutoring,
-          onAction: _openTutorMode,
+          onAction: () => _openTutorMode(),
         ),
       );
     }
@@ -189,7 +220,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
           AppBarAction(
             Icons.smart_toy_outlined,
             l10n.startAiTutoring,
-            _openTutorMode,
+            () => _openTutorMode(),
             primary: true,
           ),
         ],
@@ -237,16 +268,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
                     subjectId: widget.args.subjectId,
                     topicId: widget.args.topicId,
                     status: status,
-                    onTap: () => Navigator.pushNamed(
-                      context,
-                      AppRoutes.lessonDetail,
-                      arguments: LessonDetailArgs(
-                        lessonId: l.id,
-                        topicId: widget.args.topicId,
-                        topicTitle: widget.args.topicTitle,
-                        subjectId: widget.args.subjectId ?? '',
-                      ),
-                    ),
+                    onTap: () => _openLessonDetail(l),
                   ),
                 );
               },

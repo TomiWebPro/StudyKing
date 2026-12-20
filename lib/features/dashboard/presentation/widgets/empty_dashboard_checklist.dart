@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -10,29 +12,29 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-class EmptyDashboardChecklist extends StatefulWidget {
+class EmptyDashboardChecklist extends ConsumerStatefulWidget {
   final ChecklistProgress progress;
+
+  /// Called when the celebration's "Get Started" action is tapped, so the
+  /// host can hide the checklist once the one-time celebration is dismissed.
+  final VoidCallback? onCelebrationDismissed;
 
   const EmptyDashboardChecklist({
     super.key,
     this.progress = const ChecklistProgress(),
+    this.onCelebrationDismissed,
   });
 
   @override
-  State<EmptyDashboardChecklist> createState() =>
+  ConsumerState<EmptyDashboardChecklist> createState() =>
       _EmptyDashboardChecklistState();
 }
 
-class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
+class _EmptyDashboardChecklistState
+    extends ConsumerState<EmptyDashboardChecklist> {
+  // Only an incomplete -> complete transition celebrates; a completed
+  // checklist at mount (app restart) never repeats the celebration.
   bool _showCelebration = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.progress.isComplete) {
-      _showCelebration = true;
-    }
-  }
 
   @override
   void didUpdateWidget(EmptyDashboardChecklist oldWidget) {
@@ -96,7 +98,10 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
               _buildSuggestionChip(context, Icons.auto_awesome, l10n.mentor),
               const SizedBox(height: 24),
               FilledButton(
-                onPressed: () => setState(() => _showCelebration = false),
+                onPressed: () {
+                  setState(() => _showCelebration = false);
+                  widget.onCelebrationDismissed?.call();
+                },
                 child: Text(l10n.getStarted),
               ),
             ],
@@ -129,7 +134,8 @@ class _EmptyDashboardChecklistState extends State<EmptyDashboardChecklist> {
         subtitle: l10n.takePracticeQuizDesc,
         hint: l10n.uploadMaterial,
         stepNumber: 3,
-        onTap: () => Navigator.pushNamed(context, AppRoutes.subjectSelection),
+        onTap: () =>
+            ref.read(shellTabProvider.notifier).state = ShellTab.practice,
         completed: widget.progress.hasPracticeSessions,
       ),
       _ChecklistData(
