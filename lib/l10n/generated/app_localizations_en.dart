@@ -9,6 +9,55 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get lessonByCall => 'Lesson by call';
+
+  @override
+  String get callConsent =>
+      'Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.';
+
+  @override
+  String get liveMute => 'Mute';
+
+  @override
+  String get liveUnmute => 'Unmute';
+
+  @override
+  String get liveMuted => 'Muted · Call time is still billed.';
+
+  @override
+  String get liveVoice => 'Live voice';
+
+  @override
+  String get liveUnavailable =>
+      'Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.';
+
+  @override
+  String get liveConsent =>
+      'Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.';
+
+  @override
+  String get liveConnecting => 'Connecting microphone…';
+
+  @override
+  String get liveActive => 'Microphone on · Speak whenever you’re ready.';
+
+  @override
+  String get liveFailed =>
+      'Live voice stopped. Check microphone permissions, connection and API limits.';
+
+  @override
+  String get liveDenied => 'Check your API key and model access.';
+
+  @override
+  String get liveEnd => 'End call';
+
+  @override
+  String get liveEnded => 'Call ended';
+
+  @override
+  String get liveBusy => 'Stop recording before starting live voice.';
+
+  @override
   String get lessonsLoadFailed => 'Could not load lessons.';
 
   @override
