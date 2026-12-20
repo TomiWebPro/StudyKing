@@ -988,6 +988,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Nothing was restored: every selected record was skipped.';
 
   @override
+  String importRestoredWithMigrationError(String error) {
+    return 'Data restored, but legacy sessions could not be migrated: $error. A restart may be needed.';
+  }
+
+  @override
   String clearStudyDataFailed(String error) {
     return 'Could not clear study data: $error';
   }
