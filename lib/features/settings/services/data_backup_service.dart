@@ -1,6 +1,6 @@
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'dart:convert';
-import 'dart:io' show Directory, File, FileSystemException;
+import 'dart:io' show Directory, File, FileSystemException, gzip;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -120,6 +120,30 @@ class DataBackupService {
   static const passwordRequired = 'Backup_password_required';
   static const decryptionFailed = 'Decryption_failed';
   static const newerSchema = 'Backup_from_newer_schema';
+  static const backupTooLarge = 'Backup_too_large';
+
+  /// Ceiling for the on-disk (compressed/encrypted) backup size. Checked via
+  /// [File.length] before any bytes are read into memory.
+  static const defaultMaxCompressedBackupBytes = 64 * 1024 * 1024;
+
+  /// Ceiling for the decompressed JSON payload. Enforced chunk-by-chunk
+  /// while gunzipping so a small gzip bomb cannot expand unboundedly.
+  static const defaultMaxDecompressedBackupBytes = 256 * 1024 * 1024;
+
+  final int maxCompressedBackupBytes;
+  final int maxDecompressedBackupBytes;
+
+  DataBackupService({
+    this.maxCompressedBackupBytes = defaultMaxCompressedBackupBytes,
+    this.maxDecompressedBackupBytes = defaultMaxDecompressedBackupBytes,
+  }) : assert(
+         maxCompressedBackupBytes > 0,
+         'Compressed backup size limit must be positive',
+       ),
+       assert(
+         maxDecompressedBackupBytes > 0,
+         'Decompressed backup size limit must be positive',
+       );
 
   /// Envelope marker added at export to records whose restore type cannot be
   /// derived from the box name alone. The settings box mixes a SettingsBox
@@ -410,12 +434,6 @@ class DataBackupService {
       }
       await _applyRestoreWrites(writes, merge: merge);
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
-      if (migrated.isFailure) {
-        return Result.failure(
-          'Backup restored, but legacy data could not be migrated: '
-          '${migrated.error}',
-        );
-      }
       return Result.success(
         RestoreOutcome(
           appliedBoxes:
@@ -425,6 +443,9 @@ class DataBackupService {
             (int total, write) => total + write.records.length,
           ),
           skippedRecords: skippedRecords,
+          // The restore itself is applied; report the migration failure as a
+          // partial success so the caller can still refresh its state.
+          migrationError: migrated.isFailure ? migrated.error : null,
         ),
       );
     } catch (e, stackTrace) {
@@ -762,6 +783,22 @@ class DataBackupService {
       );
       return shareResult;
     }
+    // Only the default temporary slot owns disposable generations. Never
+    // remove persistent backup history or infer siblings of custom names.
+    final file = File(filePath);
+    final name = path.basename(filePath);
+    if (name == 'studyking_backup.skbak' || name == 'studyking_backup.json') {
+      try {
+        final temp = await getTemporaryDirectory();
+        if (!path.equals(file.parent.path, temp.path)) return shareResult;
+        for (var i = 1; i < backupRetentionCount; i++) {
+          await _deleteBackupFile(_generationFile(file, i).path);
+        }
+      } catch (e) {
+        _logger.w('Could not verify temporary backup directory', e);
+        return shareResult;
+      }
+    }
     await _deleteBackupFile(filePath);
     return shareResult;
   }
@@ -991,11 +1028,31 @@ class DataBackupService {
         return Result.failure('Backup_not_found: $filePath');
       }
 
+      // Reject oversized files by their declared on-disk size before reading
+      // or expanding anything (gzip bombs expand far beyond their file size).
+      final isSkbak = filePath.toLowerCase().endsWith('.skbak');
+      final declaredSize = await file.length();
+      if (isSkbak && declaredSize > maxCompressedBackupBytes) {
+        _logger.w(
+          'Backup too large: $declaredSize bytes exceeds '
+          '$maxCompressedBackupBytes byte compressed limit',
+        );
+        return Result.failure(backupTooLarge);
+      }
+      if (!isSkbak && declaredSize > maxDecompressedBackupBytes) {
+        _logger.w(
+          'Backup too large: $declaredSize bytes exceeds '
+          '$maxDecompressedBackupBytes byte decompressed limit',
+        );
+        return Result.failure(backupTooLarge);
+      }
+
       late Map<String, dynamic> data;
-      if (filePath.toLowerCase().endsWith('.skbak')) {
+      if (isSkbak) {
         var bytes = await file.readAsBytes();
         final isGzip =
             bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+        final Uint8List decompressed;
         if (_isEncryptedBackup(bytes) || !isGzip) {
           final password = encryptionPassword;
           if (password == null || password.isEmpty) {
@@ -1007,9 +1064,34 @@ class DataBackupService {
             _logger.w('Failed to decrypt backup data', e, stackTrace);
             return Result.failure(decryptionFailed);
           }
+          if (bytes.length > maxDecompressedBackupBytes) {
+            _logger.w(
+              'Backup too large: decrypted ${bytes.length} bytes exceeds '
+              '$maxDecompressedBackupBytes byte decompressed limit',
+            );
+            return Result.failure(backupTooLarge);
+          }
+          final decoded =
+              await _decodeGzipWithLimit(Stream<List<int>>.value(bytes));
+          if (decoded == null) {
+            _logger.w(
+              'Backup decompressed payload exceeds '
+              '$maxDecompressedBackupBytes byte limit',
+            );
+            return Result.failure(backupTooLarge);
+          }
+          decompressed = decoded;
+        } else {
+          final decoded = await _decodeGzipWithLimit(file.openRead());
+          if (decoded == null) {
+            _logger.w(
+              'Backup decompressed payload exceeds '
+              '$maxDecompressedBackupBytes byte limit',
+            );
+            return Result.failure(backupTooLarge);
+          }
+          decompressed = decoded;
         }
-
-        final decompressed = GZipDecoder().decodeBytes(bytes);
         final jsonStr = utf8.decode(decompressed);
         data = jsonDecode(jsonStr) as Map<String, dynamic>;
       } else {
@@ -1056,6 +1138,20 @@ class DataBackupService {
       _logger.w('Failed to restore backup', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Gunzips [input] chunk by chunk, aborting as soon as the decompressed
+  /// total exceeds [maxDecompressedBackupBytes] instead of expanding the
+  /// whole payload into memory first. Returns null when the limit is hit.
+  Future<Uint8List?> _decodeGzipWithLimit(Stream<List<int>> input) async {
+    final builder = BytesBuilder(copy: false);
+    var total = 0;
+    await for (final chunk in input.transform(gzip.decoder)) {
+      total += chunk.length;
+      if (total > maxDecompressedBackupBytes) return null;
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
   }
 
   static Object? _decodeBackupValue(
@@ -1329,6 +1425,7 @@ class RestoreOutcome {
     required this.appliedBoxes,
     required this.appliedRecords,
     required this.skippedRecords,
+    this.migrationError,
   });
 
   /// Boxes that received at least one record.
@@ -1339,6 +1436,11 @@ class RestoreOutcome {
 
   /// Records left untouched because merge mode already had their key.
   final int skippedRecords;
+
+  /// Set when the restore writes succeeded but the follow-up legacy session
+  /// migration failed. The data is in place, so this is not a failed restore:
+  /// callers must still refresh their state, but word it as partial success.
+  final String? migrationError;
 
   /// True when merge mode left every record untouched: nothing was written
   /// and something was skipped, so reporting a full success would hide it.

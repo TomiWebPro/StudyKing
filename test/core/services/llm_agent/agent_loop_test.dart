@@ -91,6 +91,50 @@ class _FakeLlmService extends LlmService {
   }
 }
 
+/// Fake that behaves like the real [LlmService] after a provider rebuild:
+/// once [dispose] is called (closing the HTTP client), any further chat throws
+/// the same "Client is already closed" error the running agent turn used to
+/// hit (#2168).
+class _DisposableFakeLlmService extends _FakeLlmService {
+  bool _closed = false;
+
+  _DisposableFakeLlmService(super._scriptedResponses);
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) {
+    if (_closed) {
+      throw StateError('Client is already closed');
+    }
+    return super.chat(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    super.dispose();
+  }
+}
+
 /// Fake LLM service that also registers and completes tasks on a shared
 /// [LlmTaskManager], mirroring how the real [LlmService.chat] creates a
 /// per-call task via [LlmTaskManager.createTask] and completes it via
@@ -414,6 +458,31 @@ class _EchoTool extends AgentTool {
     executeCount++;
     receivedArgs.add(Map<String, dynamic>.from(args));
     return {'echo': args};
+  }
+}
+
+/// Fake `switch_provider` tool that runs a side effect simulating a provider
+/// rebuild: the previous [LlmService] is disposed and replaced (#2168).
+class _SwitchingProviderTool extends AgentTool {
+  _SwitchingProviderTool(this.onSwitch);
+
+  final void Function() onSwitch;
+
+  @override
+  String get name => 'switch_provider';
+
+  @override
+  String get description => 'Switch the active AI provider';
+
+  @override
+  Map<String, dynamic> get parameters => {
+        'provider': {'type': 'string'},
+      };
+
+  @override
+  Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
+    onSwitch();
+    return {'success': true, 'provider': args['provider']};
   }
 }
 
@@ -905,6 +974,46 @@ void main() {
       for (final entry in fakeLlm.historyCalls[1]) {
         expect(entry['content'], isNot(contains(rawKey)));
       }
+    });
+  });
+
+  group('provider switch mid-turn (#2168)', () {
+    test(
+        'resolves the live LlmService before each iteration instead of '
+        'reusing the disposed one', () async {
+      final oldService = _DisposableFakeLlmService([
+        'TOOL_CALL: switch_provider\nARGUMENTS: {"provider":"ollama"}',
+      ]);
+      final newService = _FakeLlmService(['Switched to Ollama.']);
+
+      LlmService liveService = oldService;
+      final registry = ToolRegistry()
+        ..register(_SwitchingProviderTool(() {
+          // What the llmServiceProvider rebuild does mid-turn: the previous
+          // LlmService is disposed (its HTTP client closed) and a new one
+          // takes its place.
+          oldService.dispose();
+          liveService = newService;
+        }));
+
+      final loop = AgentLoop(
+        llmService: oldService,
+        llmServiceResolver: () => liveService,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Switch to Ollama',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.error, isNull,
+          reason: 'the iteration after the switch must use the live service, '
+              'not the disposed one (would throw "Client is already closed")');
+      expect(response.content, 'Switched to Ollama.');
+      expect(newService.messageCalls, hasLength(1));
     });
   });
 

@@ -22,9 +22,23 @@ class AgentLoop {
   static const int _maxIterations = maxIterations;
 
   final LlmService _llmService;
+
+  /// Optional live resolver for the [LlmService] to use on the next LLM call.
+  ///
+  /// A `switch_provider` tool call rebuilds the provider that owns the
+  /// service and disposes the previous instance (closing its HTTP client), so
+  /// the loop must not keep calling the instance it was constructed with
+  /// (#2168). When wired, this is re-read before every chat/chatStream call;
+  /// the in-flight call always completes on the service it started with.
+  final LlmService Function()? _llmServiceResolver;
+
   final String _modelId;
   final ToolRegistry _toolRegistry;
   final LlmTaskManager? _taskManager;
+
+  /// The service to use for the next LLM call: the live one when a resolver
+  /// is wired, otherwise the instance this loop was built with.
+  LlmService get _liveLlmService => _llmServiceResolver?.call() ?? _llmService;
 
   /// Optional [IdleExecutor] used to defer [PrepTool] invocations to off-period
   /// execution (Vision Next-Term §4.1–§4.2). When non-null, any tool resolved
@@ -36,11 +50,13 @@ class AgentLoop {
 
   AgentLoop({
     required LlmService llmService,
+    LlmService Function()? llmServiceResolver,
     required String modelId,
     required ToolRegistry toolRegistry,
     LlmTaskManager? taskManager,
     IdleExecutor? idleExecutor,
   })  : _llmService = llmService,
+        _llmServiceResolver = llmServiceResolver,
         _modelId = modelId,
         _toolRegistry = toolRegistry,
         _taskManager = taskManager,
@@ -91,7 +107,7 @@ class AgentLoop {
     try {
       while (iteration < _maxIterations) {
         iteration++;
-        final result = await _llmService.chat(
+        final result = await _liveLlmService.chat(
           message: messages.last['content']!,
           modelId: _modelId,
           systemPrompt: _buildAgentSystemPrompt(systemPrompt),
@@ -388,7 +404,7 @@ class AgentLoop {
         // marker -> tool name -> ARGUMENTS -> JSON grammar completes.
         final parser = ToolCallStreamParser(collectAllCalls: true);
 
-        await for (final chunk in _llmService.chatStream(
+        await for (final chunk in _liveLlmService.chatStream(
           message: messages.last['content']!,
           modelId: _modelId,
           systemPrompt: _buildAgentSystemPrompt(systemPrompt),
