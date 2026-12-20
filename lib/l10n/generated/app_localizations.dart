@@ -752,6 +752,12 @@ abstract class AppLocalizations {
   /// **'Submit Answer'**
   String get submitAnswer;
 
+  /// Announced while a submitted answer is being graded
+  ///
+  /// In en, this message translates to:
+  /// **'Grading your answer…'**
+  String get gradingAnswer;
+
   /// Feedback message for correct answer
   ///
   /// In en, this message translates to:
