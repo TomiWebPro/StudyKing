@@ -1136,10 +1136,9 @@ class EngagementScheduler {
         // (`PlannerService.getMissedLessons` / `dismissAllMissed`), which
         // requires `endTime == null` to surface it for rescheduling.
         // Scheduled lessons are tutoring sessions
-        // (`PlannerService.scheduleLesson`); focus/practice sessions are
-        // only persisted once started (`StudyTimerService.startSession`,
-        // `FocusPracticeService.startPracticeSession`), so a legacy
-        // planned-status focus/practice record is a started orphan
+        // (`PlannerService.scheduleLesson`); focus sessions are only
+        // persisted once started (`StudyTimerService.startSession`), so a
+        // legacy planned-status focus/practice record is a started orphan
         // persisted before those writers set `inProgress` (#1029), not a
         // never-started lesson.
         final isStarted = session.status == SessionStatus.inProgress ||
