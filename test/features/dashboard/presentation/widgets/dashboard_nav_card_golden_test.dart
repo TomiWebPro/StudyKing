@@ -47,7 +47,7 @@ void main() {
       (locale, mode, scale) =>
           visualApp(buildCard(locale), locale, mode, scale),
       sizes: const [Size(375, 120), Size(1200, 120)],
-      sweep: const [Size(375, 120)],
+      sweep: const [Size(375, 120), Size(1200, 120)],
     );
 
     // Enabled: the interactive affordance (chevron, ink) must be golden too,
