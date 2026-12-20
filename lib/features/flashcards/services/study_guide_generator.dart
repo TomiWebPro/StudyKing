@@ -51,7 +51,8 @@ class StudyGuideGenerator {
         sourceId: sourceId,
         topicId: topicId,
         subjectId: subjectId,
-        title: 'Study Guide: $topicTitle',
+        // Data-only title: the UI renders it under a localized section header.
+        title: topicTitle,
         content: guideContent,
         createdAt: DateTime.now(),
       );

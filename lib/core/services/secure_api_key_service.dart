@@ -44,8 +44,13 @@ class SecureApiKeyService {
 
   Future<Result<void>> saveForService(String service, String key) =>
       Result.capture(() async {
-        if (service != 'default') await _write('$_prefix$service', key);
-        await _write(_primary, key);
+        // Each service owns its own slot: saving a per-service credential
+        // (e.g. Jev) must never overwrite the active primary key.
+        if (service == 'default') {
+          await _write(_primary, key);
+        } else {
+          await _write('$_prefix$service', key);
+        }
       }, context: 'saveForService');
 
   Future<Result<String?>> getForService(String service) => Result.capture(
@@ -88,6 +93,19 @@ class SecureApiKeyService {
 final class ApiCredential {
   final String _secret;
   const ApiCredential(this._secret);
+
+  /// Resolves a credential [read] against the [previous] credential.
+  ///
+  /// A failed read keeps [previous]: the credential may exist but be
+  /// unreadable (a locked keyring, a migration error), so a failure must never
+  /// be masked as an empty key. A successful read is authoritative, including
+  /// an intentionally empty one - absent is not unreadable.
+  static ApiCredential resolve(Result<String?> read, ApiCredential previous) =>
+      read.when(
+        success: (value) => ApiCredential(value ?? ''),
+        failure: (_) => previous,
+      );
+
   String reveal()=>_secret;
   bool get isEmpty=>_secret.isEmpty;
   bool get isNotEmpty=>_secret.isNotEmpty;
