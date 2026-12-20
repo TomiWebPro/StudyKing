@@ -58,8 +58,95 @@ void main() {
       test('completes without error in non-release mode', () {
         expect(() => BuildConfig.validateOrThrow(), returnsNormally);
       });
+    });
 
+    group('validate (pure release-mode branch)', () {
+      // Regression (#988): the project's real version/build (pubspec
+      // 1.0.0+1, also the String.fromEnvironment defaults) was treated as
+      // "unset", so every release build threw before runApp.
+      test('release + production + project version/build passes', () {
+        final result = BuildConfig.validate(
+          version: '1.0.0',
+          buildNumber: '1',
+          environment: AppEnvironment.production,
+          isRelease: true,
+        );
+        expect(result.isSuccess, isTrue);
+      });
 
+      test('release + production + compiled-in defaults pass', () {
+        final result = BuildConfig.validate(
+          version: BuildConfig.appVersion,
+          buildNumber: BuildConfig.appBuildNumber,
+          environment: AppEnvironment.production,
+          isRelease: true,
+        );
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('release + staging + valid version/build passes', () {
+        final result = BuildConfig.validate(
+          version: '2.3.4',
+          buildNumber: '42',
+          environment: AppEnvironment.staging,
+          isRelease: true,
+        );
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('release + empty version fails fast with clear message', () {
+        final result = BuildConfig.validate(
+          version: '',
+          buildNumber: '1',
+          environment: AppEnvironment.production,
+          isRelease: true,
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('APP_VERSION must be set'));
+      });
+
+      test('release + whitespace-only version fails fast', () {
+        final result = BuildConfig.validate(
+          version: '   ',
+          buildNumber: '1',
+          environment: AppEnvironment.production,
+          isRelease: true,
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('APP_VERSION must be set'));
+      });
+
+      test('release + empty build number fails fast with clear message', () {
+        final result = BuildConfig.validate(
+          version: '1.0.0',
+          buildNumber: '',
+          environment: AppEnvironment.production,
+          isRelease: true,
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('APP_BUILD_NUMBER must be set'));
+      });
+
+      test('release + development env fails even with valid version', () {
+        final result = BuildConfig.validate(
+          version: '1.0.0',
+          buildNumber: '1',
+          environment: AppEnvironment.development,
+          isRelease: true,
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('development'));
+      });
+
+      test('non-release skips all release checks', () {
+        final result = BuildConfig.validate(
+          version: '',
+          buildNumber: '',
+          environment: AppEnvironment.development,
+          isRelease: false,
+        );
+        expect(result.isSuccess, isTrue);
+      });
     });
 
     group('environment guard behavior', () {
