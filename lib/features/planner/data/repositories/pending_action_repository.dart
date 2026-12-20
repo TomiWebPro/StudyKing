@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -8,10 +9,51 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   static final Logger _logger = const Logger('PendingActionRepository');
   PendingActionRepository() : super(boxName: HiveBoxNames.pendingActions);
 
+  /// Ids claimed by this process through [markExecuting] and not yet
+  /// released. The crash-recovery sweep must never reset these: a row left
+  /// `executing` after a failed completion is deliberately non-pending so it
+  /// cannot be executed again, and a concurrent `init()` (every planner load,
+  /// accept or dismiss) must not resurrect an in-flight accept. A process
+  /// restart starts with an empty set, which is exactly when rows left by the
+  /// dead process should become retryable again.
+  static final Set<String> _claimsInProcess = {};
+
+  /// Clears the in-process claim registry. Test-only: production code never
+  /// needs it because a real restart starts from an empty set.
+  @visibleForTesting
+  static void clearInProcessClaims() => _claimsInProcess.clear();
+
   Future<Result<void>> init() async {
-    return Result.capture(() async {
+    final openResult = await Result.capture(() async {
       await openBox(HiveBoxNames.pendingActions);
     }, context: 'PendingActionRepository.init');
+    if (openResult.isFailure) return openResult;
+    return resetStaleExecutingActions();
+  }
+
+  /// Crash recovery: rows left in `executing` by a process that died between
+  /// claim and completion are reset to `pending` so they surface as retryable
+  /// again instead of being stranded outside [getPending] forever.
+  ///
+  /// Claims held by this process are skipped - see [_claimsInProcess].
+  Future<Result<void>> resetStaleExecutingActions() async {
+    try {
+      final stale = filterBy((a) => a.status, 'executing').toList();
+      for (final action in stale) {
+        if (_claimsInProcess.contains(action.id)) continue;
+        final pending = action.copyWith(status: 'pending');
+        final result = await super.save(action.id, pending);
+        if (result.isFailure) {
+          _logger.w('Failed to reset stale executing action ${action.id}',
+              result.error);
+          return result;
+        }
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to reset stale executing actions', e);
+      return Result.failure(e.toString());
+    }
   }
 
   Future<Result<void>> create(PendingActionModel action) async {
@@ -70,6 +112,7 @@ class PendingActionRepository extends Repository<PendingActionModel> {
     try {
       final action = box.get(id);
       if (action == null) {
+        _claimsInProcess.remove(id);
         _logger.w('Pending action $id not found for status $toStatus');
         return Result.failure('Pending action $id not found');
       }
@@ -85,6 +128,10 @@ class PendingActionRepository extends Repository<PendingActionModel> {
       if (result.isFailure) {
         _logger.w(
             'Failed to set pending action $id to $toStatus', result.error);
+      } else if (toStatus == 'executing') {
+        _claimsInProcess.add(id);
+      } else {
+        _claimsInProcess.remove(id);
       }
       return result;
     } catch (e) {
