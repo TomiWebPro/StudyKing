@@ -118,7 +118,7 @@ class _ScriptedGetSubjectRepository extends SubjectRepository {
   String? getFailure;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Subject?>> get(String id) async {

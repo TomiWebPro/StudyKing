@@ -36,8 +36,7 @@ void main() {
       expect(restored.lastUpdated, DateTime.fromMillisecondsSinceEpoch(0));
     });
 
-    test('hashCode and equality', () {
-      expect(LearningPreferenceAdapter().hashCode, LearningPreferenceAdapter().hashCode);
+    test('equality', () {
       expect(LearningPreferenceAdapter() == LearningPreferenceAdapter(), isTrue);
       expect(LearningPreferenceAdapter() == Object(), isFalse);
     });

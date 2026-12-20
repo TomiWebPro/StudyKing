@@ -135,38 +135,6 @@ Widget buildApp(
   );
 }
 
-class _SubjectList extends SubjectRepository {
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<List<Subject>>> getAll() async => Result.success([
-    Subject(id: 's', name: 'Algebra', topicIds: [], createdAt: DateTime(2026)),
-  ]);
-}
-
-class _RecoveringSubjectRepository extends SubjectRepository {
-  int calls = 0;
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<List<Subject>>> getAll() async {
-    if (++calls == 1) return Result.failure('connection interrupted');
-    return Result.success([]);
-  }
-}
-
-class _ThrowingSubjectRepository extends SubjectRepository {
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<List<Subject>>> getAll() async {
-    throw Exception('Failed to load subjects');
-  }
-}
-
 final _algebra = Subject(
   id: 's',
   name: 'Algebra',
