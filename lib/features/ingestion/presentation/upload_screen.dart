@@ -1053,7 +1053,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${_selectedFiles.length} file(s) selected',
+                        l10n.selectedFilesCount(_selectedFiles.length),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 8),

@@ -464,6 +464,10 @@
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
   },
+  "selectSyllabusToPracticeWeakAreas": "Select a syllabus to practice all your weak areas together.",
+  "@selectSyllabusToPracticeWeakAreas": {
+    "description": "Message when the weak areas span several subjects and a practice session needs one subject"
+  },
   "noQuestionsAvailable": "No Questions Available",
   "@noQuestionsAvailable": {
     "description": "Dialog title when no questions available"
@@ -500,6 +504,10 @@
   "submitAnswer": "Submit Answer",
   "@submitAnswer": {
     "description": "Button label to submit answer"
+  },
+  "gradingAnswer": "Grading your answer…",
+  "@gradingAnswer": {
+    "description": "Announced while a submitted answer is being graded"
   },
   "correctFeedback": "Correct!",
   "@correctFeedback": {
@@ -1165,6 +1173,15 @@
   "importNothingRestored": "Nothing was restored: every selected record was skipped.",
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "importRestoredWithMigrationError": "Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.",
+  "@importRestoredWithMigrationError": {
+    "description": "Shown when the restore wrote data but the follow-up legacy session migration failed",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
   },
   "clearStudyDataFailed": "Could not clear study data: {error}",
   "@clearStudyDataFailed": {
@@ -2209,6 +2226,18 @@
   "@mastered": {
     "description": "Label for mastered count"
   },
+  "masteredOfTotal": "Mastered {mastered} / {total}",
+  "@masteredOfTotal": {
+    "description": "Mastered topics out of the total; both counts are preformatted for the locale",
+    "placeholders": {
+      "mastered": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
   "topics": "Topics",
   "@topics": {
     "description": "Label for topics count"
@@ -2354,6 +2383,15 @@
     "placeholders": {
       "error": {
         "type": "String"
+      }
+    }
+  },
+  "selectedFilesCount": "{count, plural, =1{1 file selected} other{{count} files selected}}",
+  "@selectedFilesCount": {
+    "description": "Number of files picked for upload",
+    "placeholders": {
+      "count": {
+        "type": "int"
       }
     }
   },
@@ -2998,18 +3036,6 @@
   "semanticsMessageInput": "Message input for Quick Guide",
   "@semanticsMessageInput": {
     "description": "Semantic label for message input field"
-  },
-  "fallbackExplainResponse": "Sure! I can help explain concepts. What topic would you like me to explain?",
-  "@fallbackExplainResponse": {
-    "description": "Fallback AI response when user asks for explanation"
-  },
-  "fallbackQuizResponse": "I can help with questions! Ask away and I'll do my best.",
-  "@fallbackQuizResponse": {
-    "description": "Fallback AI response when user asks for quiz"
-  },
-  "fallbackMathResponse": "I'd be happy to help with math! What specific problem or topic would you like to work on?",
-  "@fallbackMathResponse": {
-    "description": "Fallback AI response when user asks for math help"
   },
   "fallbackGeneralResponse": "That's an interesting question! Let me help you understand it better.",
   "@fallbackGeneralResponse": {
@@ -4045,6 +4071,35 @@
   "resume": "Resume",
   "@resume": {
     "description": "Button label to resume a paused timer"
+  },
+  "resumeSessionTitle": "Resume session?",
+  "@resumeSessionTitle": {
+    "description": "Title of the dialog offering to resume an interrupted practice or exam session"
+  },
+  "resumeSessionBody": "You have an unfinished session with {answered} of {total} questions answered. Resume where you left off?",
+  "@resumeSessionBody": {
+    "description": "Body of the dialog offering to resume an interrupted session",
+    "placeholders": {
+      "answered": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "examDraftExpiredTitle": "Exam draft expired",
+  "@examDraftExpiredTitle": {
+    "description": "Title of the dialog shown when an interrupted exam draft is older than the exam time limit"
+  },
+  "examDraftExpiredBody": "This unfinished exam is older than its {minutes}-minute time limit, so it cannot be resumed. {answered} of {total} questions were answered. View the result, or discard the draft?",
+  "@examDraftExpiredBody": {
+    "description": "Body of the dialog shown when an interrupted exam draft has expired",
+    "placeholders": {
+      "answered": { "type": "int" },
+      "total": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "viewResults": "View results",
+  "@viewResults": {
+    "description": "Button label to open the result report of an expired exam draft"
   },
   "pause": "Pause",
   "@pause": {
@@ -6287,6 +6342,15 @@
     "description": "Warning shown before exporting a backup that skipped unopened data boxes",
     "placeholders": {
       "boxes": {
+        "type": "String"
+      }
+    }
+  },
+  "backupUnreadableRecordsWarning": "These records could not be read and will be missing from this backup: {records}. Export anyway?",
+  "@backupUnreadableRecordsWarning": {
+    "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
+    "placeholders": {
+      "records": {
         "type": "String"
       }
     }
@@ -9073,6 +9137,15 @@
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
   },
+  "slideThumbnailLabel": "Slide {number}",
+  "@slideThumbnailLabel": {
+    "description": "Semantics label for a slide thumbnail button in the slide grid",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
   "subjectAlreadyInPlan": "Subject already in plan",
   "@subjectAlreadyInPlan": {
     "description": "Error when adding a subject that is already in the study plan"
@@ -9550,6 +9623,14 @@
       "failed": { "type": "int" }
     }
   },
+  "questionTextRequired": "Question text is required",
+  "@questionTextRequired": {
+    "description": "Validation message shown when a question is saved with an empty stem"
+  },
+  "optionCannotBeEmpty": "Option cannot be empty",
+  "@optionCannotBeEmpty": {
+    "description": "Validation message shown on a blank choice option when saving a question"
+  },
   "transcriptionUnavailable": "Transcription is not available. Configure a speech-recognition or AI model in Settings.",
   "@transcriptionUnavailable": {
     "description": "Error when no ASR or LLM service is configured for transcription"
@@ -9604,5 +9685,42 @@
         "type": "int"
       }
     }
+  },
+  "resetLocalData": "Reset local data",
+  "@resetLocalData": {
+    "description": "Button on the startup error screen that deletes unusable local data after confirmation"
+  },
+  "resetLocalDataTitle": "Reset local data?",
+  "@resetLocalDataTitle": {
+    "description": "Title of the destructive confirmation dialog shown when the storage key is permanently unusable"
+  },
+  "resetLocalDataBody": "This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.",
+  "@resetLocalDataBody": {
+    "description": "Explanation in the destructive reset confirmation dialog"
+  },
+  "resetLocalDataTypeToConfirm": "Type {word} to confirm.",
+  "@resetLocalDataTypeToConfirm": {
+    "description": "Instruction above the confirmation text field",
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
+  "resetLocalDataConfirmWord": "RESET",
+  "@resetLocalDataConfirmWord": {
+    "description": "Exact word the user must type to enable the destructive reset action"
+  },
+  "resetLocalDataFailed": "Could not reset local data. Try again or restart the app.",
+  "@resetLocalDataFailed": {
+    "description": "Shown on the startup error screen when the confirmed local-data reset fails or times out"
+  },
+  "localDataResetRestoreHint": "Local data was reset. You can restore a backup if you have one.",
+  "@localDataResetRestoreHint": {
+    "description": "Snackbar shown after a reset-initiated startup succeeds"
+  },
+  "restoreBackup": "Restore backup",
+  "@restoreBackup": {
+    "description": "Action label that opens the backup import"
   }
 }

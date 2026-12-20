@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -64,6 +65,10 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   List<AiModel> _availableModels = const [];
   bool _isLoadingModels = false;
   String? _modelLoadError;
+
+  /// Monotonic id of the latest model listing request: a completion from an
+  /// older request must not touch state owned by a newer one.
+  int _modelRequestId = 0;
 
   static String _providerLabel(LlmProvider provider, AppLocalizations l10n) {
     switch (provider) {
@@ -259,9 +264,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         );
       }
 
-      // Capture each Result: a failure does not throw, so ignoring them made
-      // the screen report success and pop even though nothing was persisted
-      // (#1373).
+      // Persist first: the repository writes keys to secure storage and the
+      // rest to Hive. Capture the Result: a failure does not throw, so
+      // ignoring it made the screen report success and pop even though
+      // nothing was persisted (#1373). Only mutate the in-memory providers
+      // after every write succeeds, so a persistence failure never leaves
+      // providers showing unsaved values.
       final settingsSaved =
           await ref.read(settingsProvider.notifier).updateSettings(
                 SettingsUpdate(
@@ -281,6 +289,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
 
+      // updateSettings persisted the primary and backup keys to secure
+      // storage (Hive record + default service), but the per-provider
+      // service-scoped keys are written by the switch controller, and the
+      // Jev classifier key lives outside the repository, so both are saved
+      // here - still before any in-memory provider is mutated.
       final secureService = ref.read(secureApiKeyServiceProvider);
       final switchController = ref.read(providerSwitchControllerProvider);
       final apiKeySaved = await switchController.persistKey(
@@ -488,19 +501,30 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
   Future<void> _loadModels() async {
     final l10n = AppLocalizations.of(context)!;
+    // Snapshot the request identity: a slow listing must not be applied to a
+    // provider/URL/key the user has since changed.
+    final requestProvider = _selectedProvider;
+    final requestBaseUrl = _baseUrlController.text.trim();
+    final requestApiKey = _apiKeyController.text.trim();
+    final requestId = ++_modelRequestId;
+    bool isCurrentRequest() =>
+        requestId == _modelRequestId &&
+        _selectedProvider == requestProvider &&
+        _baseUrlController.text.trim() == requestBaseUrl &&
+        _apiKeyController.text.trim() == requestApiKey;
     setState(() {
       _isLoadingModels = true;
       _modelLoadError = null;
     });
     try {
       final service = ModelListingService(
-        apiKey: _apiKeyController.text.trim(),
-        baseUrl: _baseUrlController.text.trim(),
-        provider: _selectedProvider,
+        apiKey: requestApiKey,
+        baseUrl: requestBaseUrl,
+        provider: requestProvider,
       );
       final result =
           await service.fetchAvailableModels().timeout(Timeouts.apiCall);
-      if (!mounted) return;
+      if (!mounted || !isCurrentRequest()) return;
       if (result.isFailure) {
         setState(() => _modelLoadError = l10n.somethingWentWrong);
         return;
@@ -510,9 +534,15 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       setState(() => _availableModels = models);
     } catch (e) {
       _logger.w('Failed to load models', e);
-      if (mounted) setState(() => _modelLoadError = l10n.somethingWentWrong);
+      if (mounted && isCurrentRequest()) {
+        setState(() => _modelLoadError = l10n.somethingWentWrong);
+      }
     } finally {
-      if (mounted) setState(() => _isLoadingModels = false);
+      // Only the latest request owns the spinner: clearing it from a stale
+      // completion would hide a newer in-flight load.
+      if (mounted && requestId == _modelRequestId) {
+        setState(() => _isLoadingModels = false);
+      }
     }
   }
 
@@ -1053,7 +1083,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         Semantics(
           header: true,
           child: Text(
-            l10n.aiModel,
+            l10n.backupProvider,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: AppWeight.emphasis,
             ),
@@ -1074,6 +1104,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           }).toList(),
           onChanged: (value) async {
             if (value == null || value == _selectedBackupProvider) return;
+
+            // One controller owns the provider-scoped state (#417): the
+            // outgoing provider's key is remembered and the incoming one is
+            // restored; the model and endpoint reset with the switch.
+            final hadModelOrKey = _backupModelController.text.isNotEmpty ||
+                _backupApiKeyController.text.trim().isNotEmpty;
             final switched = await ref
                 .read(providerSwitchControllerProvider)
                 .switchProvider(
@@ -1108,6 +1144,24 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               _backupBaseUrlController.text = resolved.baseUrl;
             });
             _updateUnsavedChanges();
+
+            // Mirror the primary section (#439): warn when a previously
+            // entered model or key was replaced by the switch.
+            if (hadModelOrKey) {
+              unawaited(showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(l10n.providerChangedTitle),
+                  content: Text(l10n.providerChangedBody),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(l10n.ok),
+                    ),
+                  ],
+                ),
+              ));
+            }
           },
         ),
         const SizedBox(height: 8),
