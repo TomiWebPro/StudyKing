@@ -1,12 +1,14 @@
-import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -33,7 +35,13 @@ class LessonAgentService {
         _lessonRepository = lessonRepository,
         _taskManager = taskManager;
 
-  Future<Lesson?> generateLesson({
+  /// Generates and persists a lesson.
+  ///
+  /// Returns `Result.failure` — never a placeholder lesson — when the LLM
+  /// call fails, returns unparsable/empty blocks, or the repository create
+  /// fails (#2743), so callers can distinguish a real lesson from a
+  /// failure and must not announce a failed generation as ready.
+  Future<Result<Lesson>> generateLesson({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -50,74 +58,119 @@ class LessonAgentService {
         '';
     _taskManager?.startTask(taskId);
 
-    // Snapshot task IDs before the call so we can aggregate tokens from
-    // the LLM service's per-call task after it completes.
-    final preRunIds = _taskManager != null
-        ? Set<String>.from(_taskManager.tasks.map((t) => t.id))
-        : const <String>{};
+    // Run-scoped attribution id: stamped (via the ambient [prepAttributionKey]
+    // zone value, exactly like IdleExecutor #575) as the default sessionId on
+    // every per-call LlmTask created during this run, so the aggregation below
+    // can never sweep in a concurrent tutor/prep task (#2242).
+    final attributionId = taskId.isNotEmpty ? taskId : 'lesson_${const Uuid().v4()}';
 
     try {
-      final blocks = await _generateLessonBlocks(subjectId, topicTitle, localeName, feature, taskType);
-
-      final lessonId = const Uuid().v4();
-      final lesson = Lesson(
-        id: lessonId,
-        subjectId: subjectId,
-        title: topicTitle,
-        topicId: topicId,
-        blocks: _withOwnerIds(blocks, lessonId, subjectId),
-        difficulty: 3,
-        generatedBy: GeneratedBy.ai,
-        createdAt: DateTime.now(),
-        // AI-generated lessons are not yet reviewed — flag for validation
-        // until a human/validator approves (vision_next_term.md §4.3).
-        validationStatus: ValidationStatus.pending,
+      final blocksResult = await runZoned(
+        () => _generateLessonBlocks(
+          subjectId,
+          topicId,
+          topicTitle,
+          localeName,
+          feature,
+          taskType,
+        ),
+        zoneValues: {prepAttributionKey: attributionId},
       );
-
-      final createResult = await _lessonRepository.create(lesson);
-      if (createResult.isFailure) {
-        _taskManager?.failTask(taskId, createResult.error!);
-        return null;
+      if (blocksResult.isFailure) {
+        _taskManager?.failTask(
+          taskId,
+          blocksResult.error ?? 'Lesson generation failed',
+        );
+        return Result.failure(blocksResult.error);
       }
 
-      // Aggregate tokens from the LLM-service task created during this run.
+      final saveResult = await _stampAndSaveLesson(
+        subjectId: subjectId,
+        topicId: topicId,
+        topicTitle: topicTitle,
+        blocks: blocksResult.data!,
+        difficulty: 3,
+      );
+      if (saveResult.isFailure) {
+        _taskManager?.failTask(
+          taskId,
+          saveResult.error ?? 'Failed to save lesson',
+        );
+        return Result.failure(saveResult.error);
+      }
+      final lesson = saveResult.data!;
+
+      // Aggregate tokens from LLM-service tasks attributed to THIS run only
+      // (matched by the attribution id above), then finish the parent with
+      // [LlmTaskManager.completeAggregatedTask] so portal totals count the
+      // per-call children once instead of parent + children (#889, #2242).
       var totalTokens = 0;
       var totalCost = 0.0;
       if (_taskManager != null) {
         for (final t in _taskManager.tasks) {
-          if (preRunIds.contains(t.id) || t.id == taskId) continue;
+          if (t.id == taskId || t.sessionId != attributionId) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
         }
       }
-      _taskManager?.completeTask(
+      _taskManager?.completeAggregatedTask(
         taskId,
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
       );
-      return lesson;
+      return Result.success(lesson);
     } catch (e) {
       _logger.w('Failed to generate lesson', e);
       _taskManager?.failTask(taskId, e.toString());
-      return null;
+      return Result.failure(e.toString());
     }
   }
 
-  // Blocks are stamped with placeholder owner ids while parsing; the
-  // owning Lesson id only exists once the Lesson is constructed, so
-  // backfill the real lesson/subject ids before persisting (#842).
-  List<LessonBlock> _withOwnerIds(
-    List<LessonBlock> blocks,
-    String lessonId,
-    String subjectId,
-  ) {
-    return blocks
-        .map((b) => b.copyWith(lessonId: lessonId, subjectId: subjectId))
+  /// Shared save path for both lesson entry points (#2743): stamps every
+  /// block with the new lesson's id, builds the AI-generated (pending
+  /// validation) lesson and persists it, propagating repository errors
+  /// instead of collapsing them to `null`.
+  Future<Result<Lesson>> _stampAndSaveLesson({
+    required String subjectId,
+    required String topicId,
+    required String topicTitle,
+    required List<LessonBlock> blocks,
+    int difficulty = 1,
+  }) async {
+    final lessonId = const Uuid().v4();
+    final stampedBlocks = blocks
+        .map((b) => b.copyWith(lessonId: lessonId))
         .toList();
+    final lesson = Lesson(
+      id: lessonId,
+      subjectId: subjectId,
+      title: topicTitle,
+      topicId: topicId,
+      blocks: stampedBlocks,
+      difficulty: difficulty,
+      generatedBy: GeneratedBy.ai,
+      createdAt: DateTime.now(),
+      // AI-generated lessons are not yet reviewed — flag for validation
+      // until a human/validator approves (vision_next_term.md §4.3).
+      validationStatus: ValidationStatus.pending,
+    );
+
+    final createResult = await _lessonRepository.create(lesson);
+    if (createResult.isFailure) {
+      _logger.w(
+        'Failed to persist generated lesson ${lesson.id}',
+        createResult.error,
+      );
+      return Result.failure(createResult.error ?? 'Failed to save lesson');
+    }
+    return Result.success(lesson);
   }
 
-  Future<List<LessonBlock>> _generateLessonBlocks(
+  /// LLM block generation for [generateLesson]. A failed/unparsable LLM
+  /// response is a failure, never placeholder blocks (#2743).
+  Future<Result<List<LessonBlock>>> _generateLessonBlocks(
     String subjectId,
+    String topicId,
     String topicTitle,
     String localeName,
     String feature,
@@ -135,217 +188,136 @@ class LessonAgentService {
 
     if (result.isFailure || result.data == null) {
       _logger.w('LLM lesson generation failed: ${result.error}');
-      return _fallbackBlocks(subjectId, topicTitle, localeName);
+      return Result.failure(result.error ?? 'LLM lesson generation failed');
     }
 
     final blocks = _parseBlocks(result.data!, subjectId);
     if (blocks.isEmpty) {
-      return _fallbackBlocks(subjectId, topicTitle, localeName);
+      _logger.w('LLM lesson generation produced no blocks');
+      return Result.failure('LLM lesson generation produced no blocks');
     }
 
-    return blocks;
+    return Result.success(blocks);
   }
 
   List<LessonBlock> _parseBlocks(String llmResponse, String subjectId) {
-    final trimmed = llmResponse.trim();
-    if (trimmed.isEmpty) return const [];
-
-    // Candidate JSON payloads, in priority order (#947):
-    // 1. a fence wrapping the whole response (any language tag; greedy so
-    //    slide content may itself contain Markdown fences for plots),
-    // 2. any fenced block anywhere in surrounding prose,
-    // 3. the first balanced JSON array/object extracted from prose.
-    final candidates = <String>[];
-    void addCandidate(String? value) {
-      final candidate = value?.trim();
-      if (candidate == null || candidate.isEmpty) return;
-      if (!candidates.contains(candidate)) candidates.add(candidate);
-    }
-
-    final anchored = RegExp(
-      r'^```[\w-]*\s*\n(.*)\n\s*```$',
-      caseSensitive: false,
-      dotAll: true,
-    ).firstMatch(trimmed);
-    addCandidate(anchored?.group(1));
-
-    String? firstFence;
-    for (final match in RegExp(
-      r'```[\w-]*\s*\n(.*?)```',
-      caseSensitive: false,
-      dotAll: true,
-    ).allMatches(trimmed)) {
-      firstFence ??= match.group(1);
-      addCandidate(match.group(1));
-    }
-
-    for (final candidate in _extractBalancedJsonCandidates(trimmed)) {
-      addCandidate(candidate);
-    }
-
-    Object? lastError;
-    for (final candidate in candidates) {
-      try {
-        final data = jsonDecode(candidate);
-        if (data is List) {
-          return data
-              .map((item) => _parseBlock(item, subjectId))
-              .whereType<LessonBlock>()
-              .toList();
-        }
-        if (data is Map && data['blocks'] is List) {
-          return (data['blocks'] as List)
-              .map((item) => _parseBlock(item, subjectId))
-              .whereType<LessonBlock>()
-              .toList();
-        }
-        // Valid JSON but scalar / without a blocks list: unparseable.
-        // Return empty so callers use localized fallback blocks instead
-        // of persisting the raw response (e.g. the literal `null`).
-        _logger.w(
-          'LLM lesson JSON has unexpected shape (expected a block list), using fallback',
-        );
-        return const [];
-      } catch (e) {
-        lastError = e;
-        continue;
-      }
-    }
-
-    // The whole response may itself be scalar JSON (`null`, `42`, ...),
-    // which has no fence/brackets and so was not a candidate above.
-    try {
-      jsonDecode(trimmed);
-      _logger.w('LLM lesson JSON is scalar/unexpected shape, using fallback');
-      return const [];
-    } catch (e) {
-      lastError = e;
-    }
-
-    _logger.w(
-      'Failed to parse LLM lesson blocks, trying text fallback',
-      lastError,
+    // Shared envelope decoder (architect redirect on #2540): unwraps an outer
+    // fence without truncating inner ones, and a wrongly shaped wrapper is a
+    // failure instead of a silent empty list.
+    final itemsResult = LlmJson.decodeItems(
+      llmResponse,
+      itemsKey: 'blocks',
+      context: 'LessonAgentService',
     );
-    // Reuse the unwrapped fence content for the text fallback (#947)
-    // rather than persisting prose + fences as one raw-text block.
-    final textSource = anchored?.group(1) ?? firstFence ?? llmResponse;
-    return _parseBlocksFromText(textSource, subjectId);
+    if (itemsResult.isFailure) {
+      // Only prose that is not JSON at all may use the text fallback: a valid
+      // JSON payload of the wrong shape (scalar, object without the items
+      // key) must never be persisted as one raw-text block (#947). The
+      // shared decoder is the single judge of "is this JSON".
+      final decoded = LlmJson.decode(
+        llmResponse,
+        context: 'LessonAgentService',
+      );
+      if (decoded.isSuccess) {
+        _logger.w(
+          'LLM lesson JSON has an unexpected shape, not using it as text: '
+          '${itemsResult.error}',
+        );
+        return const <LessonBlock>[];
+      }
+      _logger.w(
+        'Failed to parse LLM lesson blocks, trying text fallback: '
+        '${itemsResult.error}',
+      );
+      return _parseBlocksFromText(llmResponse, subjectId);
+    }
+
+    final blocksResult = LlmJson.mapItems<LessonBlock>(
+      itemsResult.data!,
+      context: 'LessonAgentService',
+      parse: (item) => _parseBlock(item, subjectId),
+    );
+    // All items malformed means no blocks: the caller reports generation
+    // failure instead of text-parsing the raw JSON as prose.
+    return blocksResult.data ?? const <LessonBlock>[];
   }
 
-  /// Extracts balanced `[...]` / `{...}` substrings from [text], respecting
-  /// JSON string literals, so prose-wrapped JSON can still be decoded.
-  List<String> _extractBalancedJsonCandidates(String text) {
-    final results = <String>[];
-    var start = 0;
-    while (start < text.length) {
-      final opening = text[start];
-      if (opening != '[' && opening != '{') {
-        start++;
-        continue;
-      }
-      final stack = <String>[];
-      var inString = false;
-      var escaped = false;
-      var end = -1;
-      for (var i = start; i < text.length; i++) {
-        final char = text[i];
-        if (inString) {
-          if (escaped) {
-            escaped = false;
-          } else if (char == '\\') {
-            escaped = true;
-          } else if (char == '"') {
-            inString = false;
-          }
-          continue;
-        }
-        if (char == '"') {
-          inString = true;
-        } else if (char == '[') {
-          stack.add(']');
-        } else if (char == '{') {
-          stack.add('}');
-        } else if (char == ']' || char == '}') {
-          if (stack.isEmpty || stack.last != char) {
-            end = -1;
-            break;
-          }
-          stack.removeLast();
-          if (stack.isEmpty) {
-            end = i;
-            break;
-          }
-        }
-      }
-      if (end >= start) {
-        results.add(text.substring(start, end + 1));
-        start = end + 1;
-      } else {
-        start++;
-      }
+  /// One anchored block-marker match, reused for both detection and
+  /// stripping (#2744): a single optional `#`, the marker name, then a
+  /// colon/whitespace/end boundary. Applied to the left-trimmed line so
+  /// indented and colon-less markers (`  #slide: x`, `#slide x`) strip
+  /// cleanly instead of leaking into block content. Interim bridge until
+  /// structured lesson output replaces prose markers (architect redirect).
+  // Branch 1: optional `#` but a colon is required (`slide: x`, `#slide: x`).
+  // Branch 2: `#` required, colon optional (`#slide x`, `#slide`).
+  // A bare `analogy text` line is content, not a marker.
+  static final RegExp _blockMarkerPattern = RegExp(
+    r'^(?:#?(slide|quiz|exercise|summary|example|visual|analogy)\s*:\s*|#(slide|quiz|exercise|summary|example|visual|analogy)(?:\s+|$))',
+    caseSensitive: false,
+  );
+
+  static LessonBlockType? _blockTypeForMarker(String name) {
+    switch (name.normalized) {
+      case 'slide':
+        return LessonBlockType.slide;
+      case 'quiz':
+        return LessonBlockType.quiz;
+      case 'exercise':
+        return LessonBlockType.exercise;
+      case 'summary':
+        return LessonBlockType.summary;
+      case 'example':
+        return LessonBlockType.example;
+      case 'visual':
+        return LessonBlockType.visual;
+      case 'analogy':
+        return LessonBlockType.analogy;
     }
-    return results;
+    return null;
   }
 
   List<LessonBlock> _parseBlocksFromText(String text, String subjectId) {
-    const markerTypes = <String, LessonBlockType>{
-      'slide': LessonBlockType.slide,
-      'quiz': LessonBlockType.quiz,
-      'exercise': LessonBlockType.exercise,
-      'summary': LessonBlockType.summary,
-      'example': LessonBlockType.example,
-      'visual': LessonBlockType.visual,
-      'analogy': LessonBlockType.analogy,
-    };
-    // Hash markers may omit the colon (`#slide Intro`); bare markers
-    // require a colon (`slide: Intro`) as before (#948).
-    final markerRe = RegExp(
-      r'^(?:#(slide|quiz|exercise|summary|example|visual|analogy)(?:\s*:\s*|\s+|$)'
-      r'|(slide|quiz|exercise|summary|example|visual|analogy)\s*:\s*)',
-      caseSensitive: false,
-    );
-    final fenceRe = RegExp(r'^```[\w-]*$');
-
     final blocks = <LessonBlock>[];
+    final lines = text.split('\n');
     var order = 0;
     final buffer = StringBuffer();
+
     LessonBlockType? currentType;
 
     void flush() {
-      if (currentType == null) return;
+      // An empty buffer must not become an empty block (#948), and the
+      // content is trimmed before the emptiness check so whitespace-only
+      // segments are dropped too.
       final content = buffer.toString().trim();
       buffer.clear();
-      if (content.isEmpty) return;
-      blocks.add(
-        LessonBlock(
-          id: const Uuid().v4(),
-          subjectId: subjectId,
-          lessonId: '',
-          type: currentType,
-          content: content,
-          order: order++,
-        ),
-      );
+      if (currentType == null || content.isEmpty) return;
+      blocks.add(LessonBlock(
+        id: const Uuid().v4(),
+        subjectId: subjectId,
+        lessonId: '',
+        type: currentType,
+        content: content,
+        order: order++,
+      ));
     }
 
-    for (final line in text.split('\n')) {
-      final trimmed = line.trim();
-      // Ignore fence-only lines so an outer ``` fence is not glued to
-      // the first/last block (#948).
-      if (fenceRe.hasMatch(trimmed.normalized)) continue;
+    // Fence-only lines are markdown delimiters, not content: gluing them to
+    // the first/last block contaminates it (#948).
+    final fencePattern = RegExp(r'^```[\w-]*\s*$');
 
-      final marker = markerRe.firstMatch(trimmed);
-      final markerName = marker == null
+    for (final line in lines) {
+      final leftTrimmed = line.trimLeft();
+      if (fencePattern.hasMatch(leftTrimmed)) continue;
+      final marker = _blockMarkerPattern.firstMatch(leftTrimmed);
+      final markerType = marker == null
           ? null
-          : (marker.group(1) ?? marker.group(2))?.normalized;
-      final markerType = markerName == null ? null : markerTypes[markerName];
+          : _blockTypeForMarker(marker.group(1) ?? marker.group(2)!);
       if (marker != null && markerType != null) {
         flush();
         currentType = markerType;
-        // Strip the marker from the trimmed line (preserving case) so
-        // indented and colon-less markers do not leak into content.
-        final remainder = trimmed.substring(marker.end).trim();
-        if (remainder.isNotEmpty) buffer.writeln(remainder);
+        // Same match strips the marker (plus its colon/whitespace
+        // separator) so detection and stripping can never drift apart.
+        buffer.writeln(leftTrimmed.substring(marker.end));
       } else {
         currentType ??= LessonBlockType.text;
         buffer.writeln(line);
@@ -356,12 +328,18 @@ class LessonAgentService {
     return blocks;
   }
 
+  /// LLM JSON field types vary (`123` vs `"123"`, `"2"` vs `2`); each field is
+  /// coerced so one badly typed value does not discard the whole block
+  /// (#2540), matching the slide parser's policy (#709).
   LessonBlock? _parseBlock(dynamic item, String subjectId) {
     try {
-      final map = item as Map<String, dynamic>;
-      final typeStr = map['type'] as String? ?? 'text';
+      if (item is! Map<String, dynamic>) {
+        _logger.w('Skipping malformed lesson block: $item');
+        return null;
+      }
+      final typeStr = _coerceText(item['type']) ?? 'text';
       final type = LessonBlockType.values.firstWhere(
-        (t) => t.name == typeStr,
+        (t) => t.name == typeStr.normalized,
         orElse: () => LessonBlockType.text,
       );
       return LessonBlock(
@@ -369,8 +347,10 @@ class LessonAgentService {
         subjectId: subjectId,
         lessonId: '',
         type: type,
-        content: map['content'] as String? ?? '',
-        order: (map['order'] as num?)?.toInt() ?? 0,
+        content: _coerceText(item['content']) ?? '',
+        order: _coerceOrder(item['order']) ?? 0,
+        answerKey: _coerceText(item['answerKey']) ?? '',
+        options: _coerceOptions(item['options']),
       );
     } catch (e) {
       _logger.w('Skipping malformed lesson block', e);
@@ -378,28 +358,38 @@ class LessonAgentService {
     }
   }
 
-  List<LessonBlock> _fallbackBlocks(String subjectId, String topicTitle, String localeName) {
-    final l10n = lookupAppLocalizations(Locale(localeName));
-    // lessonId is a placeholder here; callers backfill the real lesson
-    // id via _withOwnerIds once the Lesson exists (#842).
-    return [
-      LessonBlock(
-        id: const Uuid().v4(),
-        subjectId: subjectId,
-        lessonId: '',
-        type: LessonBlockType.text,
-        content: '${l10n.lessonFallbackTitle}: $topicTitle',
-        order: 0,
-      ),
-      LessonBlock(
-        id: const Uuid().v4(),
-        subjectId: subjectId,
-        lessonId: '',
-        type: LessonBlockType.text,
-        content: l10n.lessonFallbackContent(topicTitle),
-        order: 1,
-      ),
-    ];
+  /// Coerces the LLM `options` field into a list of choice labels.
+  ///
+  /// The prompt asks for a JSON array; a bare string is tolerated as a
+  /// single option so a badly typed field does not silently turn a
+  /// multiple-choice quiz into a short-answer one. Anything else means the
+  /// producer declared no options, which the UI treats as authoritative
+  /// (no dash-line guessing).
+  static List<String> _coerceOptions(dynamic value) {
+    if (value is List) {
+      return value
+          .map((option) => option?.toString().trim() ?? '')
+          .where((option) => option.isNotEmpty)
+          .toList();
+    }
+    if (value is String && value.trim().isNotEmpty) {
+      return [value.trim()];
+    }
+    return const [];
+  }
+
+  static String? _coerceText(dynamic value) {
+    if (value == null) return null;
+    return value is String ? value : value.toString();
+  }
+
+  static int? _coerceOrder(dynamic value) {
+    if (value is num) return value.isFinite ? value.toInt() : null;
+    if (value is String) {
+      final parsed = int.tryParse(value) ?? double.tryParse(value);
+      if (parsed is num && parsed.isFinite) return parsed.toInt();
+    }
+    return null;
   }
 
   String _buildLessonPrompt(String topicTitle, String localeName) {
@@ -410,7 +400,12 @@ class LessonAgentService {
     return '${lookupAppLocalizations(Locale(localeName)).lessonSystemPrompt(localeName)}\n$studyVisualGuide';
   }
 
-  Future<Lesson?> generateLessonFromSource({
+  /// Generates a lesson grounded in [sourceContent] (#2743).
+  ///
+  /// LLM failure, empty parse and save failure all surface as
+  /// `Result.failure` with the underlying cause; nothing is persisted
+  /// for a failed generation.
+  Future<Result<Lesson>> generateLessonFromSource({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -419,37 +414,40 @@ class LessonAgentService {
     String feature = 'lesson_agent',
     String? taskType,
   }) async {
-    final prompt = lookupAppLocalizations(Locale(localeName)).lessonBuildPromptFromSource(sourceContent, topicTitle, localeName);
+    try {
+      final prompt = lookupAppLocalizations(Locale(localeName))
+          .lessonBuildPromptFromSource(sourceContent, topicTitle, localeName);
 
-    final result = await _llmService.chat(
-      message: prompt,
-      modelId: _modelId,
-      systemPrompt: _lessonSystemPrompt(localeName),
-      feature: feature,
-      taskType: taskType,
-    );
+      final result = await _llmService.chat(
+        message: prompt,
+        modelId: _modelId,
+        systemPrompt: _lessonSystemPrompt(localeName),
+        feature: feature,
+        taskType: taskType,
+      );
 
-    if (result.isFailure || result.data == null) return null;
+      if (result.isFailure || result.data == null) {
+        _logger.w(
+          'LLM lesson generation from source failed: ${result.error}',
+        );
+        return Result.failure(result.error ?? 'LLM lesson generation failed');
+      }
 
-    final blocks = _parseBlocks(result.data!, subjectId);
-    if (blocks.isEmpty) return null;
+      final blocks = _parseBlocks(result.data!, subjectId);
+      if (blocks.isEmpty) {
+        _logger.w('LLM lesson generation from source produced no blocks');
+        return Result.failure('LLM lesson generation produced no blocks');
+      }
 
-    final lessonId = const Uuid().v4();
-    final lesson = Lesson(
-      id: lessonId,
-      subjectId: subjectId,
-      title: topicTitle,
-      topicId: topicId,
-      blocks: _withOwnerIds(blocks, lessonId, subjectId),
-      generatedBy: GeneratedBy.ai,
-      createdAt: DateTime.now(),
-      // Source-grounded lessons are AI-generated and unreviewed until
-      // validated (vision_next_term.md §4.3).
-      validationStatus: ValidationStatus.pending,
-    );
-
-    final createResult = await _lessonRepository.create(lesson);
-    if (createResult.isFailure) return null;
-    return lesson;
+      return await _stampAndSaveLesson(
+        subjectId: subjectId,
+        topicId: topicId,
+        topicTitle: topicTitle,
+        blocks: blocks,
+      );
+    } catch (e) {
+      _logger.w('Failed to generate lesson from source', e);
+      return Result.failure(e.toString());
+    }
   }
 }

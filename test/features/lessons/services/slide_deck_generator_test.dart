@@ -474,7 +474,7 @@ void main() {
               {'slideType': 'formula', 'content': 'E=mc^2', 'sectionTitle': 'Sec1', 'sectionOrder': 2},
               {'slideType': 'example', 'content': 'Example', 'sectionTitle': 'Sec2', 'sectionOrder': 3},
               {'slideType': 'summary', 'content': 'Summary', 'sectionTitle': '', 'sectionOrder': 4},
-              {'slideType': 'quiz', 'content': 'Quiz?', 'sectionTitle': '', 'sectionOrder': 5, 'answerKey': 'A'},
+              {'slideType': 'quiz', 'content': 'Quiz?', 'sectionTitle': '', 'sectionOrder': 5, 'answerKey': 'A', 'options': ['A', 'B', 'C']},
             ]));
           }
           return Result.success('');
@@ -502,6 +502,7 @@ void main() {
         expect(chapterLesson.blocks[5].slideType, SlideType.quiz);
         expect(chapterLesson.blocks[5].type, LessonBlockType.quiz);
         expect(chapterLesson.blocks[5].answerKey, 'A');
+        expect(chapterLesson.blocks[5].options, ['A', 'B', 'C']);
       });
 
       test('generates table of contents with chapter listing', () async {
@@ -662,6 +663,7 @@ void main() {
                 'slideType': 'quiz',
                 'content': 'Q',
                 'answerKey': ['A', 'B'],
+                'options': 42,
                 'sectionOrder': 2,
               },
               {
@@ -690,6 +692,7 @@ void main() {
         expect(chapter.blocks[1].content, 'Q');
         expect(chapter.blocks[1].sectionOrder, 2);
         expect(chapter.blocks[1].answerKey, 'A||B');
+        expect(chapter.blocks[1].options, isEmpty);
         expect(chapter.blocks[2].slideType, SlideType.concept);
         expect(chapter.blocks[2].content, '123');
         expect(chapter.blocks[2].sectionTitle, '7');
@@ -912,6 +915,297 @@ void main() {
       });
     });
 
+    group('regressions #839 #949 #1093 #1094', () {
+      test('inverted chapter range does not fail the whole deck (#839)', () async {
+        final chapterPrompts = <String>[];
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {'title': 'Good', 'sections': [], 'startIndex': 0, 'endIndex': 50},
+                {'title': 'Inverted', 'sections': [], 'startIndex': 90, 'endIndex': 10},
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            chapterPrompts.add(message);
+            return Result.success(jsonEncode([
+              {'slideType': 'concept', 'content': 'Slide', 'sectionTitle': '', 'sectionOrder': 0},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'x' * 100,
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue,
+            reason: 'an inverted range must not fail the whole deck');
+        final titles = result.data!.map((l) => l.title).toList();
+        expect(titles, contains('Good'));
+        expect(chapterPrompts.length, 2);
+        expect(
+          chapterPrompts.every((m) => m.contains('Chapter content:\nxx')),
+          isTrue,
+          reason: 'every chapter must be sent a non-empty slice',
+        );
+      });
+
+      test('chapters without offsets get a non-empty proportional slice (#839)', () async {
+        final chapterPrompts = <String>[];
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {'title': 'NoOffsets', 'sections': []},
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            chapterPrompts.add(message);
+            return Result.success(jsonEncode([
+              {'slideType': 'concept', 'content': 'Slide', 'sectionTitle': '', 'sectionOrder': 0},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'y' * 40,
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final titles = result.data!.map((l) => l.title).toList();
+        expect(titles, contains('NoOffsets'));
+        expect(
+          chapterPrompts.single.contains('Chapter content:\nyyyy'),
+          isTrue,
+          reason: 'a chapter without offsets must receive a non-empty slice, not empty content',
+        );
+      });
+
+      test('LLM outage for a chapter does not persist placeholder slides (#949)', () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {'title': 'Only', 'sections': [], 'startIndex': 0, 'endIndex': 100},
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            return Result.failure('LLM outage');
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'z' * 100,
+          localeName: 'en',
+        );
+
+        expect(result.isFailure, isTrue,
+            reason: 'a failed chapter must not be reported as a successful deck');
+        final stored = (await fakeLessonRepo.getAll()).data!;
+        expect(stored, isEmpty,
+            reason: 'no placeholder lesson may be persisted on LLM failure');
+        expect(fakeLessonRepo.createCallCount, 0);
+      });
+
+      test('a failing chapter is skipped while other chapters still generate (#949)', () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {'title': 'Good', 'sections': [], 'startIndex': 0, 'endIndex': 50},
+                {'title': 'Bad', 'sections': [], 'startIndex': 50, 'endIndex': 100},
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            if (message.contains('Bad')) {
+              return Result.failure('LLM outage');
+            }
+            return Result.success(jsonEncode([
+              {'slideType': 'concept', 'content': 'Real slide', 'sectionTitle': '', 'sectionOrder': 0},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'w' * 100,
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final titles = result.data!.map((l) => l.title).toList();
+        expect(titles, contains('Good'));
+        expect(titles, isNot(contains('Bad')));
+        final allContents = result.data!.expand((l) => l.blocks).map((b) => b.content);
+        expect(
+          allContents.any((c) => c.contains('Content for')),
+          isFalse,
+          reason: 'failed chapters must not become placeholder content',
+        );
+      });
+
+      test('one malformed chapter entry does not discard valid chapters (#1093)', () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {'title': 'Valid1', 'sections': [], 'startIndex': 0, 'endIndex': 50},
+                'this is not a chapter object',
+                {'title': 'Valid2', 'sections': [], 'startIndex': 50, 'endIndex': 100},
+                {'title': 42, 'sections': 'oops', 'startIndex': '100', 'endIndex': 150},
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            return Result.success(jsonEncode([
+              {'slideType': 'concept', 'content': 'Slide', 'sectionTitle': '', 'sectionOrder': 0},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test Topic',
+          sourceContent: 'v' * 100,
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final titles = result.data!.map((l) => l.title).toList();
+        expect(titles, contains('Valid1'),
+            reason: 'valid chapters before the malformed entry must be kept');
+        expect(titles, contains('Valid2'),
+            reason: 'valid chapters after the malformed entry must be kept');
+        expect(titles, contains('42'),
+            reason: 'badly typed fields are coerced, not fatal');
+      });
+
+      test('chapter longer than 6000 chars produces slides covering content past the first chunk (#1094)', () async {
+        const tailMarker = 'TAILMARKER';
+        final sourceContent = '${'a' * 6500}$tailMarker${'b' * 500}';
+        final chapterPrompts = <String>[];
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {
+                  'title': 'Long',
+                  'sections': [],
+                  'startIndex': 0,
+                  'endIndex': sourceContent.length,
+                },
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            chapterPrompts.add(message);
+            final content = message.contains(tailMarker) ? 'tail slide' : 'head slide';
+            return Result.success(jsonEncode([
+              {'slideType': 'concept', 'content': content, 'sectionTitle': '', 'sectionOrder': 0},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: sourceContent,
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(chapterPrompts.length, greaterThanOrEqualTo(2),
+            reason: 'a long chapter must be split into multiple slide-generation calls');
+        expect(chapterPrompts.any((m) => m.contains(tailMarker)), isTrue,
+            reason: 'content past the first 6000 chars must reach the LLM');
+        final chapter = result.data!.firstWhere((l) => l.title == 'Long');
+        final contents = chapter.blocks.map((b) => b.content).toList();
+        expect(contents, contains('head slide'));
+        expect(contents, contains('tail slide'));
+        expect(chapter.blocks.map((b) => b.order).toList(), [0, 1],
+            reason: 'merged chunk blocks must be renumbered sequentially');
+      });
+    });
+
     group('#842 block owner ids', () {
       ChatHandler chapterHandler({bool failChapter = false}) {
         return ({
@@ -983,7 +1277,7 @@ void main() {
         expect(toc.blocks.single.lessonId, toc.id);
       });
 
-      test('fallback slide blocks also carry owning ids', () async {
+      test('a failed chapter persists no placeholder slides to mis-own', () async {
         fakeLlm.setHandler(chapterHandler(failChapter: true));
 
         final result = await generator.generateSlideDeck(
@@ -994,13 +1288,12 @@ void main() {
           localeName: 'en',
         );
 
-        expect(result.isSuccess, isTrue);
-        for (final lesson in result.data!) {
-          for (final block in lesson.blocks) {
-            expect(block.lessonId, lesson.id);
-            expect(block.subjectId, 'sub-1');
-          }
-        }
+        // Master persists no fallback slides (#949), so there is nothing
+        // that could carry a placeholder owner id: a deck whose only chapter
+        // fails is a failure and nothing is stored.
+        expect(result.isFailure, isTrue);
+        expect((await fakeLessonRepo.getAll()).data, isEmpty);
+        expect(fakeLessonRepo.createCallCount, 0);
       });
     });
 
