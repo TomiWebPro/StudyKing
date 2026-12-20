@@ -318,18 +318,40 @@ void main() {
         httpClient: client,
       );
       addTearDown(service.dispose);
-      for (final format in ['wav', 'mp4']) {
+      for (final format in ['mp3', 'wav']) {
         final result = await service.transcribeMedia(modelId: 'media', format: format, bytes: [1,2,3]);
-        expect(result.isSuccess, isTrue);
+        expect(result.isSuccess, isTrue, reason: format);
         final body = jsonDecode(client.lastBody!);
         final parts = body['messages'].last['content'];
         expect(parts.first['text'], isNot(contains('AQID')));
-        if (format == 'wav') {
-          expect(parts.last['input_audio'], {'format':'wav', 'data':'AQID'});
-        } else {
-          expect(parts.last['video_url']['url'], 'data:video/mp4;base64,AQID');
-        }
+        expect(parts.last['input_audio'], {'format': format, 'data':'AQID'});
       }
+      for (final format in ['mp4', 'webm']) {
+        final result = await service.transcribeMedia(modelId: 'media', format: format, bytes: [1,2,3]);
+        expect(result.isSuccess, isTrue, reason: format);
+        final body = jsonDecode(client.lastBody!);
+        final parts = body['messages'].last['content'];
+        expect(parts.first['text'], isNot(contains('AQID')));
+        expect(parts.last['video_url']['url'], 'data:video/$format;base64,AQID');
+      }
+    });
+
+    test('unsupported audio containers fail typed with zero provider calls', () async {
+      final client = _FakeHttpClient();
+      final service = LlmService(
+        config: const LlmConfiguration(provider: LlmProvider.openRouter, apiKey: 'test'),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+      // Everything the upload picker or the recorder can produce beyond the
+      // chat-completions allow-list: m4a/ogg from the picker, aac/flac/opus
+      // from the extractor.
+      for (final format in ['m4a', 'ogg', 'aac', 'flac', 'opus']) {
+        final result = await service.transcribeMedia(modelId: 'media', format: format, bytes: [1,2,3]);
+        expect(result.isFailure, isTrue, reason: format);
+        expect(result.error, contains(format), reason: format);
+      }
+      expect(client.callCount, 0);
     });
 
     test('defaultSystemPrompt is defined', () {

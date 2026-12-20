@@ -36,7 +36,8 @@ String transcriptionFailureMessage(
     TranscriptionErrorCode.emptyResult ||
     TranscriptionErrorCode.chunkedAsrEmpty =>
       l10n?.transcriptionNoSpeech ?? 'No speech was detected in the recording.',
-    TranscriptionErrorCode.audioChunkFailed =>
+    TranscriptionErrorCode.audioChunkFailed ||
+    TranscriptionErrorCode.llmMediaFormatUnsupported =>
       l10n?.transcriptionUnsupportedFormat ??
           'Unsupported audio format. Convert the recording to MP3 or WAV, '
               'or split it into shorter segments.',

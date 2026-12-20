@@ -46,6 +46,7 @@ enum TranscriptionErrorCode {
   llmNotConfigured,
   modelNotConfigured,
   llmFailed,
+  llmMediaFormatUnsupported,
   emptyResult,
   extractorException,
 
@@ -147,6 +148,11 @@ class TranscriptionExtractor {
   /// `WebScraper`'s use of [Timeouts.apiCall] for the same pattern.
   final Duration httpTimeout;
   static final Logger _logger = const Logger('TranscriptionExtractor');
+
+  /// Formats the chat-completions media API can consume: mp3/wav as
+  /// `input_audio`, mp4/webm as `video_url`. Everything else must stay on
+  /// the ASR path.
+  static const _llmMediaFormats = {'mp3', 'wav', 'mp4', 'webm'};
 
   TranscriptionExtractor({
     LlmService? llmService,
@@ -289,6 +295,23 @@ class TranscriptionExtractor {
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'file_not_found',
+        );
+      }
+
+      // Only mp3/wav (audio) and mp4/webm (video) can reach the
+      // chat-completions media API: other containers (m4a/ogg/aac/flac/
+      // opus) are valid for the ASR path, but the LLM fallback would only
+      // fail after an expensive provider round-trip. Fail typed and
+      // localized first, without reading the bytes.
+      final format = filePath.split('.').last.toLowerCase();
+      if (!_llmMediaFormats.contains(format)) {
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'transcription_llm_unsupported_format',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.llmMediaFormatUnsupported,
+            params: {'format': format},
+          ),
         );
       }
 

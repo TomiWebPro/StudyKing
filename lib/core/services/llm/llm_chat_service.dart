@@ -2110,9 +2110,15 @@ class LlmService {
         modelId.trim().isEmpty || bytes.isEmpty) {
       return Result.failure('Native media input requires a configured OpenRouter model');
     }
+    // The chat-completions media schema accepts only wav/mp3 audio (and
+    // mp4/webm video): other containers must fail honestly here instead of
+    // after a provider round-trip.
     final video = const {'mp4', 'webm'}.contains(format);
-    if (!video && !const {'mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac', 'opus'}.contains(format)) {
-      return Result.failure('Unsupported media format');
+    if (!video && !const {'mp3', 'wav'}.contains(format)) {
+      return Result.failure(
+        'Unsupported audio format "$format" for the chat-completions media API '
+        '(audio: mp3, wav; video: mp4, webm)',
+      );
     }
     final encoded = base64Encode(bytes);
     final part = video
