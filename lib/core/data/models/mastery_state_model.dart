@@ -106,7 +106,11 @@ class MasteryState extends HiveObject {
       studentId: studentId,
       topicId: topicId,
       subjectId: subjectId,
-      lastAttempt: now,
+      // Epoch sentinel, never `now`: a never-attempted state must not look
+      // like fresh activity to streak, recency or urgency walks (#2450).
+      // A real attempt stamps `lastAttempt` in
+      // MasteryCalculationService.recordAttempt.
+      lastAttempt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
       lastUpdated: now,
     );
   }

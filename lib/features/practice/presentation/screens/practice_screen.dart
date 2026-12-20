@@ -19,6 +19,7 @@ import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -51,40 +52,29 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 
 /// Consecutive days with practice activity ending on [now]'s
-/// calendar day (today counts as day 0, so a streak of 1
-/// means "only today").
+/// calendar day under the canonical study-streak anchor
+/// (today-or-yesterday grace, see [currentStreakDays]).
 ///
-/// Activity is a completed [Session] or a [MasteryState]
-/// attempt on the same calendar day. Candidate days are built
-/// with calendar arithmetic: `today.subtract(Duration(days: i))`
-/// is an absolute 24h×i span that lands on 23:00 (spring-forward)
-/// or 01:00 (fall-back) of the *previous* calendar day when the
-/// span contains a DST transition, so the transition day is never
-/// tested and every older day is tested one day early. Constructing
-/// the date directly (the local DateTime constructor normalizes day
-/// overflow) keeps every candidate on the intended calendar day in
-/// every timezone. Same class as the fixed
-/// `SessionRepository.getConsecutiveStudyDays` and
-/// `adherenceSummaryProvider` walks.
+/// A day counts as activity when it holds a qualifying study
+/// [Session] ([sessionQualifiesForStudyStreak]) or a [MasteryState]
+/// with a real attempt ([MasteryState.totalAttempts] > 0). A
+/// never-attempted mastery row must not count: `MasteryState.initial`
+/// used to stamp `lastAttempt: now`, so merely viewing or planning a
+/// topic counted today as practiced and the streak broke the next
+/// day (#2450). Day stepping, the anchor and the qualification rules
+/// live in `study_streak.dart` - do not copy them back here.
 int computePracticeStreak({
   required DateTime now,
   required List<Session> sessions,
   required List<MasteryState> allMastery,
 }) {
-  final today = now.dateOnly;
-  int streak = 0;
-  for (var i = 0; i < 365; i++) {
-    final day = DateTime(today.year, today.month, today.day - i);
-    final hasActivity =
-        sessions.any((s) => s.startTime.isSameDay(day) && s.completed) ||
-        (allMastery.any((ms) => ms.lastAttempt.isSameDay(day)));
-    if (hasActivity) {
-      streak++;
-    } else {
-      break;
+  final qualifyingDays = qualifyingStudyDays(sessions);
+  for (final mastery in allMastery) {
+    if (mastery.totalAttempts > 0) {
+      qualifyingDays.add(mastery.lastAttempt.dateOnly);
     }
   }
-  return streak;
+  return currentStreakLength(qualifyingDays, now);
 }
 
 class PracticeScreen extends ConsumerStatefulWidget {
