@@ -1,10 +1,12 @@
-import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
+import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 /// Refresh mastery analysis as an off-period prep task (Vision Next-Term
 /// §4.1, §4.3).
@@ -59,10 +61,20 @@ class RefreshMasteryTool extends PrepTool {
       };
 
   @override
-  int get estimatedInputTokens => 500;
-
-  @override
-  int get estimatedOutputTokens => 500;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) {
+    // Light task: the payload is the student scope plus the mastery summary
+    // the service reads; no LLM call is made.
+    return TokenEstimator.estimateCall(
+      input: {
+        'tool': name,
+        'schema': parameters,
+        'arguments': args,
+      },
+    );
+  }
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.light;
@@ -72,24 +84,10 @@ class RefreshMasteryTool extends PrepTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final explicitStudentId = AgentTool.stringArg(args, 'studentId') ?? '';
-    String studentId;
-    if (explicitStudentId.isNotEmpty) {
-      studentId = explicitStudentId;
-    } else {
-      final idResult = _studentIdService.getStudentId();
-      if (idResult.isFailure) {
-        _logger.w(
-          'Mastery refresh failed to resolve student ID: ${idResult.error}',
-          idResult.error,
-        );
-        return {
-          'success': false,
-          'error': idResult.error ?? 'Failed to resolve student ID',
-        };
-      }
-      studentId = idResult.data ?? '';
-    }
+    final explicitStudentId = args['studentId'] as String? ?? '';
+    final studentId = explicitStudentId.isNotEmpty
+        ? explicitStudentId
+        : (_studentIdService.getStudentId().data ?? '');
 
     if (studentId.isEmpty) {
       return {'success': false, 'error': 'No student ID available'};
@@ -99,80 +97,58 @@ class RefreshMasteryTool extends PrepTool {
     // proceed even when a category cap is exhausted — the check is advisory
     // — but we log so the student can see budget pressure in the task manager.
     final budget = _budgetService;
-    if (budget != null && !budget.canSpend(prepCategory, estimatedTotalTokens)) {
+    if (budget != null && !budget.canSpend(prepCategory, estimateTokens(args).total)) {
       _logger.d(
         'Mastery refresh proceeding despite budget pressure for '
         '${prepCategory.taskTypeKey} (light task, no LLM call)',
       );
     }
 
-    final taskId = _taskManager?.createTask(
-          feature: 'mastery_refresh',
-          modelId: 'background',
-          taskType: prepCategory.taskTypeKey,
-        ) ??
-        '';
-    if (taskId.isNotEmpty) _taskManager?.startTask(taskId);
-
     try {
-      final weakResult = await _masteryService.getWeakTopics(studentId);
-      final atRiskResult =
-          await _masteryService.getAtRiskQuestions(studentId);
-
-      if (weakResult.isFailure) {
-        _logger.w(
-          'Mastery refresh failed to load weak topics: ${weakResult.error}',
-          weakResult.error,
-        );
-        if (taskId.isNotEmpty) {
-          _taskManager?.failTask(
-            taskId,
-            weakResult.error ?? 'Failed to load weak topics',
+      // #405: one shared completion contract. Both mastery reads are checked:
+      // a failed read fails the task instead of being rendered as an empty
+      // result (failure-as-empty), and success settles the task with the
+      // actual usage (0 for this light tool, which makes no LLM call).
+      final refreshResult = await runPrepTask(
+        taskManager: _taskManager,
+        feature: 'mastery_refresh',
+        modelId: 'background',
+        body: () async {
+          final weakResult = await _masteryService.getWeakTopics(studentId);
+          if (weakResult.isFailure) {
+            return Result.failure(
+              weakResult.error ?? 'Failed to read weak topics',
+            );
+          }
+          final atRiskResult = await _masteryService.getAtRiskQuestions(
+            studentId,
           );
-        }
-        return {
-          'success': false,
-          'error': weakResult.error ?? 'Failed to load weak topics',
-        };
-      }
-      if (atRiskResult.isFailure) {
-        _logger.w(
-          'Mastery refresh failed to load at-risk questions: '
-          '${atRiskResult.error}',
-          atRiskResult.error,
-        );
-        if (taskId.isNotEmpty) {
-          _taskManager?.failTask(
-            taskId,
-            atRiskResult.error ?? 'Failed to load at-risk questions',
-          );
-        }
-        return {
-          'success': false,
-          'error': atRiskResult.error ?? 'Failed to load at-risk questions',
-        };
-      }
+          if (atRiskResult.isFailure) {
+            return Result.failure(
+              atRiskResult.error ?? 'Failed to read at-risk questions',
+            );
+          }
+          return Result.success((
+            weakTopics: weakResult.data ?? const [],
+            atRiskQuestions: atRiskResult.data ?? const [],
+          ));
+        },
+      );
 
-      final weakTopics = weakResult.data ?? [];
-      final atRiskQuestions = atRiskResult.data ?? [];
-
-      if (taskId.isNotEmpty) {
-        _taskManager?.completeTask(
-          taskId,
-          tokensUsed: 0,
-        );
+      if (refreshResult.isFailure) {
+        return {'success': false, 'error': refreshResult.error};
       }
+      final stats = refreshResult.data!;
 
       return {
         'success': true,
         'studentId': studentId,
-        'weakTopicCount': weakTopics.length,
-        'atRiskQuestionCount': atRiskQuestions.length,
-        'needsReviewTopics': weakTopics.length,
+        'weakTopicCount': stats.weakTopics.length,
+        'atRiskQuestionCount': stats.atRiskQuestions.length,
+        'needsReviewTopics': stats.weakTopics.length,
       };
     } catch (e) {
       _logger.w('Mastery refresh failed: $e', e);
-      if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
     }
   }

@@ -1,10 +1,11 @@
+import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
-import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 class GetWeakTopicsTool extends AgentTool {
-  static final Logger _logger = const Logger('GetWeakTopicsTool');
   final MasteryGraphService _masteryService;
   final StudentIdService _studentIdService;
 
@@ -35,55 +36,43 @@ class GetWeakTopicsTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final idResult = _studentIdService.getStudentId();
-    if (idResult.isFailure) {
-      _logger.w(
-        'get_weak_topics failed to resolve student ID: ${idResult.error}',
-        idResult.error,
-      );
-      return {
-        'success': false,
-        'error': idResult.error ?? 'Failed to resolve student ID',
-      };
-    }
-    final studentId = idResult.data ?? '';
-    if (studentId.isEmpty) {
-      return {'success': false, 'error': 'No student ID available'};
-    }
-    final subjectId = AgentTool.stringArg(args, 'subjectId');
-    final weakResult = await _masteryService.getWeakTopics(
-      studentId,
-      subjectId: subjectId != null && subjectId.isNotEmpty ? subjectId : null,
+    // A failed/empty student id is an error, never a query id: answering for
+    // '' would silently report a nonexistent student as healthy (#2295).
+    final (:studentId, :error) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
     );
-    if (weakResult.isFailure) {
-      _logger.w(
-        'get_weak_topics failed to load weak topics: ${weakResult.error}',
-        weakResult.error,
-      );
-      return {
-        'success': false,
-        'error': weakResult.error ?? 'Failed to load weak topics',
-      };
-    }
-    final atRiskResult = await _masteryService.getAtRiskQuestions(studentId);
-    if (atRiskResult.isFailure) {
-      _logger.w(
-        'get_weak_topics failed to load at-risk questions: '
-        '${atRiskResult.error}',
-        atRiskResult.error,
-      );
-      return {
-        'success': false,
-        'error': atRiskResult.error ?? 'Failed to load at-risk questions',
-      };
-    }
+    if (error != null) return error;
 
-    final weakTopics = weakResult.data ?? [];
-    final atRiskQuestions = atRiskResult.data ?? [];
+    // Normalize so padded/case-variant ids (" math ", "Math") match the
+    // exact-match repository filter; empty means all subjects.
+    final normalizedSubjectId =
+        (args['subjectId']?.toString() ?? '').normalized;
+
+    final (value: weakTopics, error: weakTopicsError) = AgentTool.readResult(
+      await _masteryService.getWeakTopics(
+        studentId!,
+        subjectId: normalizedSubjectId.isEmpty ? null : normalizedSubjectId,
+      ),
+      tool: name,
+      context: 'loading weak topics',
+    );
+    if (weakTopicsError != null) return weakTopicsError;
+
+    final (value: atRiskQuestions, error: atRiskError) = AgentTool.readResult(
+      await _masteryService.getAtRiskQuestions(studentId),
+      tool: name,
+      context: 'loading at-risk questions',
+    );
+    if (atRiskError != null) return atRiskError;
+
+    final weak = weakTopics ?? const <MasteryState>[];
+    final atRisk = atRiskQuestions ?? const <QuestionMasteryState>[];
 
     return {
-      'weakTopicCount': weakTopics.length,
-      'weakTopics': weakTopics
+      'success': true,
+      'weakTopicCount': weak.length,
+      'weakTopics': weak
           .map((t) => {
         'topicId': t.topicId,
         'subjectId': t.subjectId,
@@ -92,7 +81,7 @@ class GetWeakTopicsTool extends AgentTool {
         'readinessScore': t.readinessScore,
       })
           .toList(),
-      'atRiskQuestionCount': atRiskQuestions.length,
+      'atRiskQuestionCount': atRisk.length,
     };
   }
 }

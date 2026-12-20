@@ -15,40 +15,48 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class _FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions;
   final bool shouldThrow;
+  final bool shouldFail;
 
-  _FakeSessionRepository(this._sessions, {this.shouldThrow = false});
+  _FakeSessionRepository(this._sessions, {this.shouldThrow = false, this.shouldFail = false});
 
   @override
   Future<Result<List<Session>>> getAll() async {
     if (shouldThrow) throw Exception('test error');
+    if (shouldFail) return Result.failure('sessions box broken');
     return Result.success(_sessions);
   }
 }
 
 class _FakeTopicRepository extends TopicRepository {
   final List<Topic> _topics;
+  final bool shouldFail;
 
-  _FakeTopicRepository([this._topics = const []]);
+  _FakeTopicRepository([this._topics = const [], this.shouldFail = false]);
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
-      Result.success(_topics.where((t) => t.subjectId == subjectId).toList());
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    if (shouldFail) return Result.failure('topics box broken');
+    return Result.success(_topics.where((t) => t.subjectId == subjectId).toList());
+  }
 }
 
 class _FakeMasteryStateRepository extends MasteryStateRepository {
   final List<MasteryState> _states;
+  final bool shouldFail;
 
-  _FakeMasteryStateRepository([this._states = const []]);
+  _FakeMasteryStateRepository([this._states = const [], this.shouldFail = false]);
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async =>
-      Result.success(_states.where((s) => s.studentId == studentId).toList());
+  Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async {
+    if (shouldFail) return Result.failure('mastery box broken');
+    return Result.success(_states.where((s) => s.studentId == studentId).toList());
+  }
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -64,12 +72,14 @@ SubjectStatsTab _createTab(
   SessionRepository repo, {
   List<Topic> topics = const [],
   List<MasteryState> masteryStates = const [],
+  bool topicsShouldFail = false,
+  bool masteryShouldFail = false,
 }) {
   return SubjectStatsTab(
     subjectId: subjectId,
     sessionRepository: repo,
-    topicRepository: _FakeTopicRepository(topics),
-    masteryStateRepository: _FakeMasteryStateRepository(masteryStates),
+    topicRepository: _FakeTopicRepository(topics, topicsShouldFail),
+    masteryStateRepository: _FakeMasteryStateRepository(masteryStates, masteryShouldFail),
     studentIdService: _FakeStudentIdService(),
   );
 }
@@ -77,13 +87,15 @@ SubjectStatsTab _createTab(
 Session _session({
   required String id,
   required String subjectId,
+  // Matches _FakeStudentIdService below, which _createTab injects.
+  String studentId = 'test-student-id',
   int questionsAnswered = 10,
   int correctAnswers = 8,
   int timeSpentMs = 3600000,
 }) {
   return Session(
     id: id,
-    studentId: 'student-1',
+    studentId: studentId,
     subjectId: subjectId,
     type: SessionType.practice,
     startTime: DateTime(2024, 6, 15, 10, 30),
@@ -95,10 +107,11 @@ Session _session({
   );
 }
 
-Widget _buildTestApp(Widget child) {
+Widget _buildTestApp(Widget child, {Locale locale = const Locale('en')}) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
+    locale: locale,
     home: Scaffold(body: child),
   );
 }
@@ -164,6 +177,61 @@ void main() {
 
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       expect(find.byIcon(Icons.refresh), findsOneWidget);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+    });
+
+    testWidgets('shows error state when session repo returns Result.failure', (tester) async {
+      final repo = _FakeSessionRepository([], shouldFail: true);
+      await tester.pumpWidget(_buildTestApp(_createTab(testSubjectId, repo)));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.text('Sessions'), findsNothing);
+      expect(find.text('0.0%'), findsNothing);
+    });
+
+    testWidgets('surfaces failing mastery read instead of 0 mastered', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final repo = _FakeSessionRepository([]);
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(
+            testSubjectId,
+            repo,
+            topics: [_topic('topic-1', testSubjectId), _topic('topic-2', testSubjectId)],
+            masteryShouldFail: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mastered 0 / 2'), findsNothing);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsWidgets);
+    });
+
+    testWidgets('surfaces failing topics read instead of empty syllabus', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final repo = _FakeSessionRepository([]);
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(
+            testSubjectId,
+            repo,
+            topics: [_topic('topic-1', testSubjectId)],
+            topicsShouldFail: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mastered 0 / 1'), findsNothing);
       expect(find.text('An error occurred. Please try again.'), findsOneWidget);
     });
 
@@ -259,6 +327,25 @@ void main() {
 
       expect(find.text('10'), findsOneWidget);
       expect(find.text('1'), findsOneWidget);
+    });
+
+    testWidgets('aggregates only the current student\'s sessions (#1774)', (tester) async {
+      final repo = _FakeSessionRepository([
+        _session(id: 's1', subjectId: testSubjectId, questionsAnswered: 10, correctAnswers: 8),
+        _session(id: 's2', subjectId: testSubjectId, studentId: 'other-student', questionsAnswered: 100, correctAnswers: 100),
+      ]);
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(testSubjectId, repo),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Only s1 (current student) counts: 1 session, 10 questions, 80%.
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('10'), findsOneWidget);
+      expect(find.text('110'), findsNothing);
+      expect(find.text('80.0%'), findsAtLeast(1));
     });
 
     testWidgets('renders MetricCard widgets', (tester) async {
@@ -760,6 +847,44 @@ void main() {
       expect(find.text('Mastered 2 / 2'), findsOneWidget);
       expect(find.text('100%'), findsOneWidget);
       expect(find.text('250%'), findsNothing);
+    });
+
+    testWidgets('formats the mastered counts for the locale (es)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final repo = _FakeSessionRepository([]);
+      final topics = List.generate(
+        2000,
+        (i) => _topic('topic-$i', testSubjectId),
+      );
+      final masteryStates = List.generate(
+        1500,
+        (i) => _masteryState(
+          studentId: 'test-student-id',
+          topicId: 'topic-$i',
+          masteryLevel: MasteryLevel.proficient,
+        ),
+      );
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(
+            testSubjectId,
+            repo,
+            topics: topics,
+            masteryStates: masteryStates,
+          ),
+          locale: const Locale('es'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // es groups thousands with '.', so a comma-decimal locale must not see
+      // the raw "1500 / 2000".
+      expect(find.text('Dominados 1.500 / 2.000'), findsOneWidget);
+      expect(find.text('Mastered 1500 / 2000'), findsNothing);
     });
   });
 }

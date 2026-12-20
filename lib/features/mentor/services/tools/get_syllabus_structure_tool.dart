@@ -6,11 +6,9 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
-import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 
 class GetSyllabusStructureTool extends AgentTool {
-  static final Logger _logger = const Logger('GetSyllabusStructureTool');
   final SubjectRepository _subjectRepo;
   final TopicRepository _topicRepo;
   final MasteryGraphService _masteryService;
@@ -59,7 +57,12 @@ class GetSyllabusStructureTool extends AgentTool {
           'includeProgress': {
             'type': 'boolean',
             'default': true,
-            'description': 'Whether to include mastery and progress data.',
+            'description':
+                'Whether to include mastery and progress data. '
+                'Readiness (isReady/blockedBy) is always evaluated against '
+                'completed topics when prerequisites are requested, even '
+                'when includeProgress is false; progress fields themselves '
+                'are still omitted in that case.',
           },
         },
         'required': [],
@@ -67,24 +70,11 @@ class GetSyllabusStructureTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final subjectId = AgentTool.stringArg(args, 'subjectId');
-    final topicId = AgentTool.stringArg(args, 'topicId');
-    final includePrerequisites =
-        AgentTool.boolArg(args, 'includePrerequisites') ?? true;
-    final includeProgress = AgentTool.boolArg(args, 'includeProgress') ?? true;
-    final idResult = _studentIdService.getStudentId();
-    if (idResult.isFailure && includeProgress) {
-      _logger.w(
-        'get_syllabus_structure failed to resolve student ID: '
-        '${idResult.error}',
-        idResult.error,
-      );
-      return {
-        'success': false,
-        'error': idResult.error ?? 'Failed to resolve student ID',
-      };
-    }
-    final studentId = idResult.data ?? '';
+    final subjectId = args['subjectId'] as String?;
+    final topicId = args['topicId'] as String?;
+    final includePrerequisites = args['includePrerequisites'] as bool? ?? true;
+    final includeProgress = args['includeProgress'] as bool? ?? true;
+    final studentId = _studentIdService.getStudentId().data ?? '';
 
     if (subjectId == null) {
       return _listAllSubjects(
@@ -117,17 +107,29 @@ class GetSyllabusStructureTool extends AgentTool {
   }) async {
     final subjectsResult = await _subjectRepo.getAll();
     if (subjectsResult.isFailure) {
-      _logger.w(
-        'get_syllabus_structure failed to load subjects: '
-        '${subjectsResult.error}',
-        subjectsResult.error,
-      );
       return {
-        'success': false,
-        'error': subjectsResult.error ?? 'Failed to load subjects',
+        'error': 'Failed to list subjects: '
+            '${subjectsResult.error ?? 'Unknown error'}',
       };
     }
     final subjects = subjectsResult.data ?? [];
+
+    // One mastery scan per call: getAllTopicMastery scans the whole Hive box
+    // and filters by student, so it returns the same list for every subject.
+    // Reading it inside the loop repeated an identical full scan per subject
+    // (#2065).
+    List<MasteryState> allMastery = const [];
+    if (includeProgress && subjects.any((s) => s.topicIds.isNotEmpty)) {
+      final masteryResult =
+          await _masteryService.getAllTopicMastery(studentId);
+      if (masteryResult.isFailure) {
+        return {
+          'error': 'Failed to load topic mastery: '
+              '${masteryResult.error ?? 'Unknown error'}',
+        };
+      }
+      allMastery = masteryResult.data ?? const [];
+    }
 
     final subjectEntries = <Map<String, dynamic>>[];
     for (final subject in subjects) {
@@ -138,29 +140,13 @@ class GetSyllabusStructureTool extends AgentTool {
       };
 
       if (includeProgress && subject.topicIds.isNotEmpty) {
-        final masteryResult =
-            await _masteryService.getAllTopicMastery(studentId);
-        if (masteryResult.isFailure) {
-          _logger.w(
-            'get_syllabus_structure failed to load mastery: '
-            '${masteryResult.error}',
-            masteryResult.error,
-          );
-          return {
-            'success': false,
-            'error': masteryResult.error ?? 'Failed to load mastery',
-          };
-        }
-        final allMastery = masteryResult.data ?? [];
         final subjectMastery = allMastery
             .where((m) => subject.topicIds.contains(m.topicId))
             .toList();
         final completedCount =
             subjectMastery.where((m) => m.readinessScore >= 0.8).length;
         entry['completedTopics'] = completedCount;
-        entry['overallProgress'] = subject.topicIds.isNotEmpty
-            ? completedCount / subject.topicIds.length
-            : 0.0;
+        entry['overallProgress'] = completedCount / subject.topicIds.length;
       }
 
       subjectEntries.add(entry);
@@ -180,14 +166,9 @@ class GetSyllabusStructureTool extends AgentTool {
   }) async {
     final subjectResult = await _subjectRepo.get(subjectId);
     if (subjectResult.isFailure) {
-      _logger.w(
-        'get_syllabus_structure failed to load subject $subjectId: '
-        '${subjectResult.error}',
-        subjectResult.error,
-      );
       return {
-        'success': false,
-        'error': subjectResult.error ?? 'Failed to load subject',
+        'error': 'Failed to load subject $subjectId: '
+            '${subjectResult.error ?? 'Unknown error'}',
       };
     }
     final subject = subjectResult.data;
@@ -197,31 +178,25 @@ class GetSyllabusStructureTool extends AgentTool {
 
     final topicsResult = await _topicRepo.getBySubject(subjectId);
     if (topicsResult.isFailure) {
-      _logger.w(
-        'get_syllabus_structure failed to load topics for $subjectId: '
-        '${topicsResult.error}',
-        topicsResult.error,
-      );
       return {
-        'success': false,
-        'error': topicsResult.error ?? 'Failed to load topics',
+        'error': 'Failed to load topics for subject $subjectId: '
+            '${topicsResult.error ?? 'Unknown error'}',
       };
     }
     final topics = topicsResult.data ?? [];
 
-    Result<List<MasteryState>>? masteryResult;
     Map<String, MasteryState> masteryMap = {};
-    if (includeProgress) {
-      masteryResult = await _masteryService.getAllTopicMastery(studentId);
+    // Readiness needs completed-topic data whenever prerequisites are
+    // requested; gating this load on includeProgress alone would mark
+    // every dependent topic blocked even when its prerequisites are
+    // already mastered. Progress fields stay gated in _buildTopicEntry.
+    if (includeProgress || includePrerequisites) {
+      final masteryResult =
+          await _masteryService.getAllTopicMastery(studentId);
       if (masteryResult.isFailure) {
-        _logger.w(
-          'get_syllabus_structure failed to load mastery: '
-          '${masteryResult.error}',
-          masteryResult.error,
-        );
         return {
-          'success': false,
-          'error': masteryResult.error ?? 'Failed to load mastery',
+          'error': 'Failed to load topic mastery: '
+              '${masteryResult.error ?? 'Unknown error'}',
         };
       }
       final allMastery = masteryResult.data ?? [];
@@ -234,14 +209,9 @@ class GetSyllabusStructureTool extends AgentTool {
     if (includePrerequisites) {
       final allDepsResult = await _dependencyRepo.getAllDependencies();
       if (allDepsResult.isFailure) {
-        _logger.w(
-          'get_syllabus_structure failed to load dependencies: '
-          '${allDepsResult.error}',
-          allDepsResult.error,
-        );
         return {
-          'success': false,
-          'error': allDepsResult.error ?? 'Failed to load dependencies',
+          'error': 'Failed to load topic dependencies: '
+              '${allDepsResult.error ?? 'Unknown error'}',
         };
       }
       final allDeps = allDepsResult.data ?? [];
@@ -334,14 +304,9 @@ class GetSyllabusStructureTool extends AgentTool {
   }) async {
     final topicsResult = await _topicRepo.getBySubject(subjectId);
     if (topicsResult.isFailure) {
-      _logger.w(
-        'get_syllabus_structure failed to load topics for $subjectId: '
-        '${topicsResult.error}',
-        topicsResult.error,
-      );
       return {
-        'success': false,
-        'error': topicsResult.error ?? 'Failed to load topics',
+        'error': 'Failed to load topics for subject $subjectId: '
+            '${topicsResult.error ?? 'Unknown error'}',
       };
     }
     final topics = topicsResult.data ?? [];
@@ -354,14 +319,9 @@ class GetSyllabusStructureTool extends AgentTool {
     if (includeProgress) {
       masteryResult = await _masteryService.getTopicMastery(studentId, topicId);
       if (masteryResult.isFailure) {
-        _logger.w(
-          'get_syllabus_structure failed to load topic mastery: '
-          '${masteryResult.error}',
-          masteryResult.error,
-        );
         return {
-          'success': false,
-          'error': masteryResult.error ?? 'Failed to load topic mastery',
+          'error': 'Failed to load mastery for topic $topicId: '
+              '${masteryResult.error ?? 'Unknown error'}',
         };
       }
     }
@@ -371,32 +331,24 @@ class GetSyllabusStructureTool extends AgentTool {
       final depResult =
           await _dependencyRepo.getTopicDependency(topicId);
       if (depResult.isFailure) {
-        _logger.w(
-          'get_syllabus_structure failed to load topic dependency: '
-          '${depResult.error}',
-          depResult.error,
-        );
         return {
-          'success': false,
-          'error': depResult.error ?? 'Failed to load topic dependency',
+          'error': 'Failed to load prerequisites for topic $topicId: '
+              '${depResult.error ?? 'Unknown error'}',
         };
       }
       dependency = depResult.data;
     }
 
     final completedTopicIds = <String>[];
-    if (includeProgress) {
+    // Same readiness-load rule as _getSubjectTopicTree: prerequisite
+    // readiness must be evaluated even when progress display is off.
+    if (includeProgress || includePrerequisites) {
       final allMasteryResult =
           await _masteryService.getAllTopicMastery(studentId);
       if (allMasteryResult.isFailure) {
-        _logger.w(
-          'get_syllabus_structure failed to load mastery: '
-          '${allMasteryResult.error}',
-          allMasteryResult.error,
-        );
         return {
-          'success': false,
-          'error': allMasteryResult.error ?? 'Failed to load mastery',
+          'error': 'Failed to load topic mastery: '
+              '${allMasteryResult.error ?? 'Unknown error'}',
         };
       }
       final allMastery = allMasteryResult.data ?? [];
@@ -434,16 +386,21 @@ class GetSyllabusStructureTool extends AgentTool {
       'description': topic.description,
     };
 
-    if (includePrerequisites && dependency != null) {
-      entry['prerequisites'] = dependency.prerequisites;
-      entry['downstreamTopics'] = dependency.downstreamTopics;
-      entry['estimatedMinutes'] = dependency.estimatedMinutes;
-      final isReady = dependency.isReady(completedTopicIds, null);
-      entry['isReady'] = isReady;
-      if (!isReady && dependency.prerequisites.isNotEmpty) {
-        entry['blockedBy'] = dependency.prerequisites
-            .where((p) => !completedTopicIds.contains(p))
-            .toList();
+    if (includePrerequisites) {
+      if (dependency != null) {
+        entry['prerequisites'] = dependency.prerequisites;
+        entry['downstreamTopics'] = dependency.downstreamTopics;
+        entry['estimatedMinutes'] = dependency.estimatedMinutes;
+        final isReady = dependency.isReady(completedTopicIds, null);
+        entry['isReady'] = isReady;
+        if (!isReady && dependency.prerequisites.isNotEmpty) {
+          entry['blockedBy'] = dependency.prerequisites
+              .where((p) => !completedTopicIds.contains(p))
+              .toList();
+        }
+      } else {
+        // No dependency record means no prerequisites: the topic is ready.
+        entry['isReady'] = true;
       }
     }
 
@@ -475,7 +432,8 @@ class GetSyllabusStructureTool extends AgentTool {
       }
 
       if (hasAnyPrerequisites) {
-        if (entry['isReady'] == true) {
+        // A missing isReady (no dependency record) means no prerequisites.
+        if ((entry['isReady'] as bool?) ?? true) {
           final explanation =
               'Ready to study — all prerequisites for $topicId are complete.';
           return {'topicId': topicId, 'explanation': explanation};

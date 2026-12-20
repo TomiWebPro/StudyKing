@@ -2,6 +2,7 @@ import '../../../core/errors/result.dart';
 import '../../../core/data/database_service.dart';
 import '../../../core/data/models/session_model.dart';
 import '../../../core/data/models/topic_model.dart';
+import '../../../core/utils/study_time.dart';
 
 class SessionQueryService {
   final DatabaseService _database;
@@ -30,6 +31,7 @@ class SessionQueryService {
     final topics = <Topic>[];
     for (final id in topicIds) {
       final topicResult = await _database.topicRepository.get(id);
+      if (topicResult.isFailure) return Result.failure(topicResult.error);
       final topic = topicResult.data;
       if (topic != null) {
         topics.add(topic);
@@ -64,12 +66,15 @@ class SessionQueryService {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
     final lessons = lessonsResult.data!;
-    return Result.success(lessons.fold<int>(0, (sum, s) {
-      final duration = s.endTime != null
-          ? s.endTime!.difference(s.startTime).inMinutes
-          : (s.plannedDurationMinutes ?? 0);
-      return sum + duration;
-    }));
+    // Canonical study-time rule (#2562 architect-marker:
+    // canonical-study-time, folding in #2241): see
+    // [creditedStudyDurationMs]. A dismissed never-started lesson credits
+    // 0, a running session only its capped elapsed time, and planned
+    // minutes are never studied minutes.
+    final now = DateTime.now();
+    final totalMs = lessons.fold<int>(
+        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
+    return Result.success(totalMs ~/ Duration.millisecondsPerMinute);
   }
 
   Future<Result<int>> getRemainingLessonCount(
@@ -111,8 +116,15 @@ class SessionQueryService {
       String studentId, {int limit = 5}) async {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
-    final lessons = lessonsResult.data!;
-    lessons.sort((a, b) => b.startTime.compareTo(a.startTime));
+    final now = DateTime.now();
+    // "Recent" means lessons that already happened: never a booking for
+    // tomorrow (getUpcomingLessons owns future sessions) and never a
+    // cancelled one.
+    final lessons = lessonsResult.data!
+        .where((s) =>
+            !s.startTime.isAfter(now) && s.status != SessionStatus.cancelled)
+        .toList()
+      ..sort((a, b) => b.startTime.compareTo(a.startTime));
     return Result.success(lessons.take(limit).toList());
   }
 

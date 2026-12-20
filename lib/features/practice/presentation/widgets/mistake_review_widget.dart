@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/theme/app_theme.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
@@ -35,7 +38,7 @@ class MistakeReviewWidget extends StatelessWidget {
     this.onScheduleLesson,
   });
 
-  static void show(
+  static Future<void> show(
     BuildContext context, {
     required List<MistakeEntry> mistakes,
     VoidCallback? onRedo,
@@ -43,7 +46,7 @@ class MistakeReviewWidget extends StatelessWidget {
     void Function(MistakeEntry mistake)? onTryVariant,
     void Function(MistakeEntry mistake)? onScheduleLesson,
   }) {
-    showModalBottomSheet(
+    return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: AppTheme.bottomSheetShape,
@@ -172,6 +175,15 @@ class _MistakeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final isMultiChoice = mistake.question.type == QuestionType.multiChoice;
+    final correctAnswer = isMultiChoice
+        ? MultiAnswerCodec.display(mistake.correctAnswer)
+        : mistake.correctAnswer;
+    final userAnswer = isMultiChoice && mistake.attempt != null
+        ? MultiAnswerCodec.display(mistake.attempt!.userAnswer)
+        : mistake.attempt?.userAnswer;
+    final userAnswerIsBinary =
+        !isMultiChoice && userAnswer != null && isBinaryAnswer(userAnswer);
     return Card(
       child: Padding(
         padding: ResponsiveUtils.cardPadding(context),
@@ -237,8 +249,10 @@ class _MistakeCard extends StatelessWidget {
             _buildAnswerRow(
               context,
               l10n.yourAnswer,
-              mistake.attempt?.userAnswer.isNotEmpty == true
-                  ? mistake.attempt!.userAnswer
+              userAnswerIsBinary
+                  ? l10n.binaryAnswerPlaceholder
+                  : userAnswer?.isNotEmpty == true
+                  ? userAnswer!
                   : l10n.noAnswerProvided,
               isIncorrect: true,
             ),
@@ -246,7 +260,7 @@ class _MistakeCard extends StatelessWidget {
             _buildAnswerRow(
               context,
               l10n.correctAnswer,
-              mistake.correctAnswer,
+              correctAnswer,
               isCorrect: true,
             ),
             if (mistake.explanation != null && mistake.explanation!.isNotEmpty) ...[

@@ -5,6 +5,8 @@ import 'package:uuid/uuid.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 
+import 'agent_tool.dart';
+
 /// Single-use, argument-bound confirmation tokens for agent tools that mutate a
 /// student's commitments.
 ///
@@ -98,15 +100,39 @@ class ConfirmationGate {
       return value.map(_canonical).toList();
     }
     if (value is String) {
-      return value.trim();
+      final trimmed = value.trim();
+      // Models routinely emit numbers as strings ("40" instead of 40; see
+      // agent_tool.dart). A numeric string that is already spelled
+      // canonically denotes the number it spells, with the same tolerance
+      // granted to 40 vs 40.0 below, so re-sending the displayed proposal
+      // with string-encoded numbers still confirms. Non-canonical spellings
+      // ("1.10", "007", "1e3") stay strings: collapsing them onto their
+      // parsed value would make distinct argument sets fingerprint
+      // identically and let a token proposed for one confirm the other
+      // (#2218).
+      final numeric = LlmNum.tryNum(trimmed);
+      if (numeric != null && _canonicalSpelling(numeric) == trimmed) {
+        return _canonicalNumber(numeric);
+      }
+      return trimmed;
     }
-    // Treat 40 and 40.0 as the same proposal: models routinely switch between
-    // integer and decimal JSON representations of the same number.
     if (value is num) {
-      return value % 1 == 0 ? value.toInt() : value.toDouble();
+      // JSON cannot encode NaN/Infinity, so fingerprint their spelling
+      // instead of letting jsonEncode throw from propose() (#2218).
+      if (!value.isFinite) return value.toString();
+      return _canonicalNumber(value);
     }
     return value;
   }
+
+  /// Treat 40 and 40.0 as the same proposal: models routinely switch between
+  /// integer and decimal JSON representations of the same number.
+  static num _canonicalNumber(num value) =>
+      value % 1 == 0 ? value.toInt() : value.toDouble();
+
+  /// The one string form a number is allowed to be coerced from.
+  static String _canonicalSpelling(num value) =>
+      _canonicalNumber(value).toString();
 
   void _prune() {
     final now = _clock.now();

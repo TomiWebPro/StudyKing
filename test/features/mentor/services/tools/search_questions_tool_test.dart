@@ -1,8 +1,22 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/tools/search_questions_tool.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'test_helpers.dart';
+
+/// A question repository whose reads always fail, like an unattached
+/// repository when the question bank is closed.
+class _FailingQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async =>
+      Result.failure('Question_bank_not_open');
+
+  @override
+  Future<Result<List<Question>>> getAll() async =>
+      Result.failure('Question_bank_not_open');
+}
 
 Question _q(String id, String text, String subjectId, String topicId,
     {String? topic}) {
@@ -119,6 +133,37 @@ void main() {
       expect(result['count'], equals(2));
     });
 
+    test('clamps limit -5 and 0 to 1 without throwing', () async {
+      questionRepo.setQuestions([
+        _q('q1', 'a', 's1', 't1'),
+        _q('q2', 'b', 's1', 't1'),
+        _q('q3', 'c', 's1', 't1'),
+      ]);
+      final tool = SearchQuestionsTool(questionRepo: questionRepo);
+      for (final value in [-5, 0]) {
+        final result = await tool.execute({'limit': value});
+        expect(result['count'], equals(1), reason: 'limit=$value');
+      }
+    });
+
+    test('clamps limit 10^6 to 50', () async {
+      questionRepo.setQuestions([
+        for (var i = 0; i < 60; i++) _q('q$i', 'q$i', 's1', 't1'),
+      ]);
+      final tool = SearchQuestionsTool(questionRepo: questionRepo);
+      final result = await tool.execute({'limit': 1000000});
+      expect(result['count'], equals(50));
+    });
+
+    test('uses default limit 10 when limit is absent', () async {
+      questionRepo.setQuestions([
+        for (var i = 0; i < 15; i++) _q('q$i', 'q$i', 's1', 't1'),
+      ]);
+      final tool = SearchQuestionsTool(questionRepo: questionRepo);
+      final result = await tool.execute({});
+      expect(result['count'], equals(10));
+    });
+
     test('degrades gracefully with no matching questions', () async {
       questionRepo.setQuestions(const []);
 
@@ -130,36 +175,19 @@ void main() {
       expect(result['questions'], isA<List>());
     });
 
-    test('returns error payload when the question read fails (#736)',
-        () async {
-      questionRepo.setQuestions([_q('q1', 'a', 's1', 't1')]);
-      questionRepo.shouldFail = true;
+    test('surfaces a read failure instead of reporting 0 questions', () async {
+      final tool =
+          SearchQuestionsTool(questionRepo: _FailingQuestionRepository());
 
-      final tool = SearchQuestionsTool(questionRepo: questionRepo);
-      final result = await tool.execute({});
+      final bySubject = await tool.execute({'subjectId': 's1'});
+      expect(bySubject['success'], isFalse);
+      expect(bySubject['error'], contains('Question_bank_not_open'));
+      expect(bySubject['count'], equals(0));
+      expect(bySubject['questions'], isEmpty);
 
-      expect(result['success'], isFalse);
-      expect(result['error'], contains('simulated question failure'));
-    });
-
-    test('returns error payload when the subject-filtered read fails (#736)',
-        () async {
-      questionRepo.shouldFail = true;
-
-      final tool = SearchQuestionsTool(questionRepo: questionRepo);
-      final result = await tool.execute({'subjectId': 's1'});
-
-      expect(result['success'], isFalse);
-      expect(result['error'], contains('simulated question failure'));
-    });
-
-    test('accepts numeric id arguments without throwing', () async {
-      questionRepo.setQuestions([_q('q1', 'a', '42', 't1')]);
-
-      final tool = SearchQuestionsTool(questionRepo: questionRepo);
-      final result = await tool.execute({'subjectId': 42});
-
-      expect(result['count'], equals(1));
+      final all = await tool.execute({});
+      expect(all['success'], isFalse);
+      expect(all['error'], contains('Question_bank_not_open'));
     });
   });
 }

@@ -50,6 +50,12 @@ class _AdherenceSnapshot {
 class GetAdherenceTrendsTool extends AgentTool {
   static final Logger _logger = const Logger('GetAdherenceTrendsTool');
 
+  /// Bounds for the `days` window: a day of history minimum, a year
+  /// maximum. Negative or zero values would otherwise query a future or
+  /// empty window and print a nonsensical "-30 days" to the model.
+  static const int minDays = 1;
+  static const int maxDays = 365;
+
   final PlanAdherenceOrchestrator _orchestrator;
   final StudentIdService _studentIdService;
 
@@ -75,7 +81,10 @@ class GetAdherenceTrendsTool extends AgentTool {
           'days': {
             'type': 'integer',
             'description':
-                'Number of past days to analyze (default 14). Use 7 for weekly, 30 for monthly trends.',
+                'Number of past days to analyze (default 14, clamped to '
+                '$minDays-$maxDays). Use 7 for weekly, 30 for monthly trends.',
+            'minimum': minDays,
+            'maximum': maxDays,
           },
         },
         'required': [],
@@ -83,20 +92,10 @@ class GetAdherenceTrendsTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final days = AgentTool.intArg(args, 'days') ?? 14;
-    final idResult = _studentIdService.getStudentId();
-    if (idResult.isFailure) {
-      _logger.w(
-        'get_adherence_trends failed to resolve student ID: '
-        '${idResult.error}',
-        idResult.error,
-      );
-      return {
-        'success': false,
-        'error': idResult.error ?? 'Failed to resolve student ID',
-      };
-    }
-    final studentId = idResult.data ?? '';
+    final days = (AgentTool.intArg(args, 'days') ?? 14)
+        .clamp(minDays, maxDays)
+        .toInt();
+    final studentId = _studentIdService.getStudentId().data ?? '';
 
     final repo = _orchestrator.adherenceRepository;
     await repo.init();
@@ -105,14 +104,20 @@ class GetAdherenceTrendsTool extends AgentTool {
     final start = now.subtract(Duration(days: days));
     final recordsResult = await repo.getByDateRange(studentId, start, now);
     if (recordsResult.isFailure) {
+      // A read failure is not "the student did nothing": report it as an
+      // error so the model never tells the student they had no activity.
       _logger.w(
-        'get_adherence_trends failed to load adherence records: '
-        '${recordsResult.error}',
+        'Failed to load adherence records for the past $days days',
         recordsResult.error,
       );
       return {
         'success': false,
-        'error': recordsResult.error ?? 'Failed to load adherence records',
+        'error': 'Failed to load adherence records: '
+            '${recordsResult.error ?? 'unknown error'}',
+        'recommendation':
+            'Could not read adherence data for the past $days days. This is '
+            'a read failure, not an absence of activity - do not tell the '
+            'student they had no activity; retry or report the failure.',
       };
     }
     final records = recordsResult.data ?? [];
@@ -190,10 +195,13 @@ class GetAdherenceTrendsTool extends AgentTool {
     }
 
     final days = byDay.entries.map((entry) {
-      final dayRecords = entry.value;
-      // Plan targets are constant within a day; the latest record
-      // carries the day's final snapshot. Actuals are summed across
+      // The repository returns records newest-first, but the plan target is
+      // NOT constant within a day (regeneration or a pace adjustment can
+      // change it mid-day). Sort explicitly so the latest record always
+      // carries the day's final target snapshot; actuals are summed across
       // the day's sessions.
+      final dayRecords = [...entry.value]
+        ..sort((a, b) => a.date.compareTo(b.date));
       final plannedQuestions = dayRecords.last.plannedQuestions;
       final plannedMinutes = dayRecords.last.plannedMinutes;
       final actualQuestions = dayRecords.fold<int>(

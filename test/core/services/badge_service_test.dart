@@ -187,6 +187,40 @@ void main() {
         final result = await service.checkAndUnlockBadges('student1');
         expect(result.isFailure, isTrue);
       });
+
+      test('accuracy_gold unlocks at 90% but not at a rounded-up 89.5% '
+          '(#1264)', () async {
+        Future<Result<Map<String, dynamic>>> statsAt(double exact) async =>
+            Result.success({
+              'totalAttempts': 200,
+              'correctAttempts': (exact * 2).round(),
+              'accuracy': 90,
+              'accuracyExact': exact,
+              'totalStudyTimeHours': 1.0,
+              'weeklyActivity': 1,
+              'dailyActivity': 1,
+              'topicsStudied': 1,
+            });
+
+        final belowService = BadgeService(
+          repository: mockRepo,
+          getStats: (_) => statsAt(89.5),
+          notificationService: null,
+        );
+        final below = await belowService.checkAndUnlockBadges('student1');
+        expect(
+          below.data!.map((b) => b.id),
+          isNot(contains('accuracy_gold_student1')),
+        );
+
+        final atService = BadgeService(
+          repository: mockRepo,
+          getStats: (_) => statsAt(90.0),
+          notificationService: null,
+        );
+        final at = await atService.checkAndUnlockBadges('student1');
+        expect(at.data!.map((b) => b.id), contains('accuracy_gold_student1'));
+      });
     });
 
     group('checkAndUnlockBadges persistence', () {
@@ -469,6 +503,52 @@ void main() {
           notif.unlocked.first.description,
           equals('Answered your first question!'),
         );
+      });
+    });
+
+    group('badge notification ids', () {
+      test('badgeNotificationId is deterministic, int32-bounded and distinct per badge', () {
+        final first = BadgeService.badgeNotificationId('first_attempt_student1');
+        final again = BadgeService.badgeNotificationId('first_attempt_student1');
+        final century = BadgeService.badgeNotificationId('century_student1');
+
+        expect(again, equals(first));
+        expect(first, greaterThanOrEqualTo(0));
+        expect(first, lessThanOrEqualTo(0x7FFFFFFF));
+        expect(century, greaterThanOrEqualTo(0));
+        expect(century, lessThanOrEqualTo(0x7FFFFFFF));
+        expect(century, isNot(equals(first)));
+      });
+
+      test('every badge unlocked in one run gets a distinct int32 id', () async {
+        final notif = _FakeNotificationService();
+        final allBadgesService = BadgeService(
+          repository: mockRepo,
+          getStats: (studentId) async => Result.success({
+            'totalAttempts': 150,
+            'correctAttempts': 140,
+            'accuracy': 95,
+            'accuracyExact': 95.0,
+            'totalStudyTimeHours': 11.0,
+            'weeklyActivity': 7,
+            'dailyActivity': 5,
+            'topicsStudied': 3,
+          }),
+          notificationService: notif,
+        );
+
+        final result = await allBadgesService.checkAndUnlockBadges('student1');
+
+        expect(result.isSuccess, isTrue);
+        // Stats satisfy every definition, so several badges unlock in one run.
+        expect(notif.unlocked.length, greaterThanOrEqualTo(2));
+        expect(notif.unlocked.length, equals(result.data!.length));
+        for (final entry in notif.unlocked) {
+          expect(entry.id, greaterThanOrEqualTo(0));
+          expect(entry.id, lessThanOrEqualTo(0x7FFFFFFF));
+        }
+        final ids = notif.unlocked.map((e) => e.id).toList();
+        expect(ids.toSet(), hasLength(ids.length));
       });
     });
   });

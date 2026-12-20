@@ -223,10 +223,12 @@ void main() {
         'enabled': false,
       });
 
-      // When disabling, the callback is still called — the time is just
-      // recorded without HH:MM format validation.
+      // When disabling, the callback is still called without HH:MM
+      // validation: the persistence layer ignores the time on disable and
+      // keeps the stored one (#2022), so a garbage value is harmless here.
       expect(result['success'], isTrue);
       expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first['enabled'], isFalse);
     });
 
     test('reports failure when persistence callback fails', () async {

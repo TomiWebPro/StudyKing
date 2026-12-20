@@ -1,12 +1,13 @@
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
-import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 
 class GetLessonHistoryTool extends AgentTool {
-  static final Logger _logger = const Logger('GetLessonHistoryTool');
   final LessonRepository _lessonRepository;
   final TutorSessionRepository _tutorSessionRepository;
   final StudentIdService _studentIdService;
@@ -61,108 +62,90 @@ class GetLessonHistoryTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final idResult = _studentIdService.getStudentId();
-    if (idResult.isFailure) {
-      _logger.w(
-        'get_lesson_history failed to resolve student ID: ${idResult.error}',
-        idResult.error,
-      );
-      return {
-        'success': false,
-        'error': idResult.error ?? 'Failed to resolve student ID',
-      };
-    }
-    final studentId = idResult.data ?? '';
-    final subjectId = AgentTool.stringArg(args, 'subjectId');
-    final topicId = AgentTool.stringArg(args, 'topicId');
-    final daysBack = AgentTool.intArg(args, 'daysBack') ?? 30;
-    final limit = AgentTool.intArg(args, 'limit') ?? 5;
-    final includeContent = AgentTool.boolArg(args, 'includeContent') ?? false;
+    // Normalize once: empty/whitespace-only ids from the LLM mean
+    // "no filter", not a filter for a nonexistent subject/topic.
+    final normalizedSubjectId = (args['subjectId'] as String?)?.normalized;
+    final subjectId =
+        (normalizedSubjectId == null || normalizedSubjectId.isEmpty)
+            ? null
+            : normalizedSubjectId;
+    final normalizedTopicId = (args['topicId'] as String?)?.normalized;
+    final topicId = (normalizedTopicId == null || normalizedTopicId.isEmpty)
+        ? null
+        : normalizedTopicId;
+    final daysBack = AgentTool.boundedIntArg(
+      args,
+      'daysBack',
+      fallback: 30,
+      min: 1,
+      max: 365,
+    );
+    final limit = AgentTool.boundedIntArg(
+      args,
+      'limit',
+      fallback: 5,
+      min: 1,
+      max: 50,
+    );
+    final includeContent = args['includeContent'] as bool? ?? false;
 
     final cutoff = DateTime.now().subtract(Duration(days: daysBack));
 
-    List<Lesson> lessons;
+    // Every lesson read goes through the shared Result helper: a repository
+    // failure must surface as a tool error, never as "No lessons found".
+    final Future<Result<List<Lesson>>> Function() readLessons;
+    final String readContext;
     if (subjectId != null && topicId != null) {
-      final result =
-          await _lessonRepository.getBySubjectAndTopic(subjectId, topicId);
-      if (result.isFailure) {
-        _logger.w(
-          'get_lesson_history failed to load lessons: ${result.error}',
-          result.error,
-        );
-        return {
-          'success': false,
-          'error': result.error ?? 'Failed to load lessons',
-        };
-      }
-      lessons = result.data ?? [];
+      readLessons = () => _lessonRepository.getBySubjectAndTopic(subjectId, topicId);
+      readContext = 'loading lessons for subject "$subjectId" and topic "$topicId"';
     } else if (subjectId != null) {
-      final result = await _lessonRepository.getBySubject(subjectId);
-      if (result.isFailure) {
-        _logger.w(
-          'get_lesson_history failed to load lessons: ${result.error}',
-          result.error,
-        );
-        return {
-          'success': false,
-          'error': result.error ?? 'Failed to load lessons',
-        };
-      }
-      lessons = result.data ?? [];
+      readLessons = () => _lessonRepository.getBySubject(subjectId);
+      readContext = 'loading lessons for subject "$subjectId"';
     } else if (topicId != null) {
-      final result = await _lessonRepository.getByTopic(topicId);
-      if (result.isFailure) {
-        _logger.w(
-          'get_lesson_history failed to load lessons: ${result.error}',
-          result.error,
-        );
-        return {
-          'success': false,
-          'error': result.error ?? 'Failed to load lessons',
-        };
-      }
-      lessons = result.data ?? [];
+      readLessons = () => _lessonRepository.getByTopic(topicId);
+      readContext = 'loading lessons for topic "$topicId"';
     } else {
-      final result = await _lessonRepository.getAll();
-      if (result.isFailure) {
-        _logger.w(
-          'get_lesson_history failed to load lessons: ${result.error}',
-          result.error,
-        );
-        return {
-          'success': false,
-          'error': result.error ?? 'Failed to load lessons',
-        };
-      }
-      lessons = result.data ?? [];
+      readLessons = _lessonRepository.getAll;
+      readContext = 'loading lessons';
     }
 
+    final (value: loadedLessons, error: lessonsError) = AgentTool.readResult(
+      await readLessons(),
+      tool: name,
+      context: readContext,
+    );
+    if (lessonsError != null) return lessonsError;
+
+    var lessons = loadedLessons ?? const <Lesson>[];
     lessons = lessons.where((l) => l.createdAt.isAfter(cutoff)).toList();
     lessons.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     lessons = lessons.take(limit).toList();
 
     if (lessons.isEmpty) {
       return {
+        'success': true,
         'lessons': <Map<String, dynamic>>[],
         'totalFound': 0,
         'message': 'No lessons found matching the criteria.',
       };
     }
 
-    final sessionsResult =
-        await _tutorSessionRepository.getStudentSessions(studentId);
-    if (sessionsResult.isFailure) {
-      _logger.w(
-        'get_lesson_history failed to load tutor sessions: '
-        '${sessionsResult.error}',
-        sessionsResult.error,
-      );
-      return {
-        'success': false,
-        'error': sessionsResult.error ?? 'Failed to load tutor sessions',
-      };
-    }
-    final allSessions = sessionsResult.data ?? [];
+    // The session read is where performance data comes from: a failure here
+    // must be surfaced, not silently stripped from otherwise-returned lessons.
+    final (studentId: id, error: studentIdError) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (studentIdError != null) return studentIdError;
+
+    final (value: sessions, error: sessionsError) = AgentTool.readResult(
+      await _tutorSessionRepository.getStudentSessions(id!),
+      tool: name,
+      context: 'loading tutor sessions for student "$id"',
+    );
+    if (sessionsError != null) return sessionsError;
+
+    final allSessions = sessions ?? const <TutorSession>[];
     final sessionMap = <String, dynamic>{};
     for (final session in allSessions) {
       if (session.lessonId != null) {
@@ -191,7 +174,10 @@ class GetLessonHistoryTool extends AgentTool {
           'questionsAsked': session.questionsAsked,
           'questionsCorrect': session.questionsCorrect,
           'accuracy': session.accuracy,
-          'elapsedMinutes': session.elapsedMinutes,
+          // Actual session length, not wall-clock age: elapsedMinutes on
+          // the model is now-relative and grows forever for past sessions.
+          'elapsedMinutes':
+              session.endTime?.difference(session.startTime).inMinutes,
         };
         if (session.tutorNotes != null && session.tutorNotes!.isNotEmpty) {
           data['summary'] = session.tutorNotes;
@@ -211,6 +197,7 @@ class GetLessonHistoryTool extends AgentTool {
     }).toList();
 
     return {
+      'success': true,
       'lessons': lessonData,
       'totalFound': lessonData.length,
     };

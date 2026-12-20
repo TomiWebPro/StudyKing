@@ -6,10 +6,17 @@ import 'package:studyking/core/data/repositories/question_lookup.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/serialized_write_queue.dart';
 
-class QuestionRepository extends Repository<Question> implements QuestionLookup {
+class QuestionRepository extends Repository<Question>
+    implements QuestionLookup {
   QuestionRepository() : super(boxName: HiveBoxNames.questions);
   static final Logger _logger = const Logger('QuestionRepository');
+
+  /// One queue shared by every repository instance: the Hive box is global,
+  /// so per-instance queues would still race across app entry points
+  /// (screen, mentor tools, planner services) (#2892).
+  static final SerializedWriteQueue _variantWrites = SerializedWriteQueue();
 
   Future<void> init() async {
     await openBox(HiveBoxNames.questions);
@@ -62,8 +69,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
       return Result.success(filterBy((q) => q.topicId, topicId));
     } catch (e) {
       _logger.w('Error getting questions by topic', e);
-      return Result.failure(
-            e.toString());
+      return Result.failure(e.toString());
     }
   }
 
@@ -89,7 +95,8 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
       }
       final bySubject = filterBy((q) => q.subjectId, subjectId);
       return Result.success(
-          bySubject.where((q) => q.topicId == topicId).toList());
+        bySubject.where((q) => q.topicId == topicId).toList(),
+      );
     } catch (e) {
       _logger.w('Error getting questions by subject and topic', e);
       return Result.failure(e.toString());
@@ -125,29 +132,32 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   }
 
   Future<Result<List<QuestionWithMarkscheme>>> getQuestionsWithMarkschemes(
-      String subjectId) async {
+    String subjectId,
+  ) async {
     try {
       if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       final questions = box.values.toList();
-      final filtered = questions
-          .where((q) => q.subjectId == subjectId && q.markscheme != null)
-          .toList();
-
-      if (filtered.isEmpty) {
-        return Result.failure(
-            'No_markscheme_for_subject: $subjectId');
+      final pairs = <QuestionWithMarkscheme>[];
+      for (final q in questions) {
+        if (q.subjectId != subjectId) {
+          continue;
+        }
+        final markscheme = q.markscheme;
+        if (markscheme == null) {
+          continue;
+        }
+        pairs.add(
+          QuestionWithMarkscheme(question: q, markscheme: markscheme),
+        );
       }
 
-      return Result.success(
-        filtered
-            .map((q) => QuestionWithMarkscheme(
-                  question: q,
-                  markscheme: q.markscheme!,
-                ))
-            .toList(),
-      );
+      if (pairs.isEmpty) {
+        return Result.failure('No_markscheme_for_subject: $subjectId');
+      }
+
+      return Result.success(pairs);
     } catch (e) {
       _logger.w('Error getting questions with markscheme', e);
       return Result.failure(e.toString());
@@ -178,12 +188,23 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   /// Returns the variant family of [questionId]: the question itself plus every
   /// other question that links to it via [Question.variantIds] or shares its
   /// [Question.variantGroupId].
+  ///
+  /// A failed read propagates its original error; `Question_not_found` is only
+  /// reported when the read succeeded and the question genuinely does not
+  /// exist.
   Future<Result<List<Question>>> getVariantFamily(String questionId) async {
     try {
       if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       final baseResult = await get(questionId);
+      if (baseResult.isFailure) {
+        _logger.w(
+          'getVariantFamily failed to read question $questionId',
+          baseResult.error,
+        );
+        return Result.failure(baseResult.error);
+      }
       final base = baseResult.data;
       if (base == null) {
         return Result.failure('Question_not_found: $questionId');
@@ -207,61 +228,160 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
     }
   }
 
+  /// Atomically unions [variantIds] into [sourceId]'s
+  /// [Question.variantIds] and assigns [groupId] when the source has none yet.
+  ///
+  /// This is the single owner of variant links: the read, the union and the
+  /// write happen inside one serialized critical section, so two concurrent
+  /// generations can never overwrite each other from a stale snapshot. Returns
+  /// the updated source question (unchanged when there was nothing to add).
+  Future<Result<Question>> addVariantLinks(
+    String sourceId, {
+    required List<String> variantIds,
+    String? groupId,
+  }) {
+    return _variantWrites.run(sourceId, () async {
+      try {
+        if (!isOpen) {
+          return Result<Question>.failure('Question_bank_not_open');
+        }
+        final source = box.get(sourceId);
+        if (source == null) {
+          return Result<Question>.failure('Question_not_found: $sourceId');
+        }
+
+        final merged = <String>[...source.variantIds];
+        for (final id in variantIds) {
+          if (id != sourceId && !merged.contains(id)) merged.add(id);
+        }
+        final effectiveGroup = source.variantGroupId.isNotEmpty
+            ? source.variantGroupId
+            : (groupId ?? '');
+
+        if (_sameIds(merged, source.variantIds) &&
+            effectiveGroup == source.variantGroupId) {
+          return Result<Question>.success(source);
+        }
+
+        final updated = source.copyWith(
+          variantIds: merged,
+          variantGroupId: effectiveGroup,
+        );
+        final saveResult = await save(sourceId, updated);
+        if (saveResult.isFailure) {
+          return Result<Question>.failure(saveResult.error);
+        }
+        return Result<Question>.success(updated);
+      } catch (e) {
+        _logger.w('Error adding variant links to $sourceId', e);
+        return Result<Question>.failure(e.toString());
+      }
+    });
+  }
+
   /// Cross-links a generated [variantId] to its [baseId] so they form a variant
   /// family. Updates the base question's [Question.variantIds], sets the
   /// variant's [Question.variantGroupId] to [groupId], and adds the base id to
-  /// the variant's [Question.variantIds]. Both records are persisted.
+  /// the variant's [Question.variantIds]. Both records are persisted inside
+  /// one serialized critical section and their id lists are unioned, never
+  /// duplicated.
   Future<Result<void>> linkVariant({
     required String baseId,
     required String variantId,
     required String groupId,
-  }) async {
-    try {
-      if (!isOpen) {
-        return Result.failure('Question_bank_not_open');
-      }
-      if (baseId == variantId) {
-        return Result.failure('Cannot link a question to itself');
-      }
-      final base = box.get(baseId);
-      if (base == null) {
-        return Result.failure('Question_not_found: $baseId');
-      }
-      final variant = box.get(variantId);
-      if (variant == null) {
-        return Result.failure('Question_not_found: $variantId');
-      }
+  }) {
+    return _variantWrites.run(baseId, () async {
+      try {
+        if (!isOpen) {
+          return Result.failure('Question_bank_not_open');
+        }
+        if (baseId == variantId) {
+          return Result.failure('Cannot link a question to itself');
+        }
+        final base = box.get(baseId);
+        if (base == null) {
+          return Result.failure('Question_not_found: $baseId');
+        }
+        final variant = box.get(variantId);
+        if (variant == null) {
+          return Result.failure('Question_not_found: $variantId');
+        }
 
-      final updatedBase = base.copyWith(
-        variantIds: [...base.variantIds, variantId],
-        variantGroupId: groupId,
-      );
-      final updatedVariant = variant.copyWith(
-        variantGroupId: groupId,
-        variantIds: [...variant.variantIds, baseId]
-          ..removeWhere((id) => id == variantId),
-      );
+        final updatedBase = base.copyWith(
+          variantIds: _unionIds(base.variantIds, [variantId], exclude: baseId),
+          variantGroupId: groupId,
+          updatedAt: DateTime.now(),
+        );
+        final updatedVariant = variant.copyWith(
+          variantGroupId: groupId,
+          variantIds: _unionIds(variant.variantIds, [
+            baseId,
+          ], exclude: variantId),
+          updatedAt: DateTime.now(),
+        );
 
-      final baseSave = await save(updatedBase.id, updatedBase);
-      if (baseSave.isFailure) return Result.failure(baseSave.error);
-      final variantSave = await save(updatedVariant.id, updatedVariant);
-      if (variantSave.isFailure) return Result.failure(variantSave.error);
+        // Persist the variant first so a variant write failure leaves the base
+        // record untouched. If the base write then fails, roll the variant back
+        // to its previous snapshot so neither half of the link survives alone.
+        final variantSave = await save(updatedVariant.id, updatedVariant);
+        if (variantSave.isFailure) return Result.failure(variantSave.error);
+        final baseSave = await save(updatedBase.id, updatedBase);
+        if (baseSave.isFailure) {
+          final rollback = await save(variant.id, variant);
+          if (rollback.isFailure) {
+            _logger.w(
+              'Failed to roll back variant ${variant.id} after base link failure',
+              rollback.error,
+            );
+          }
+          return Result.failure(baseSave.error);
+        }
 
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Error linking variant', e);
-      return Result.failure(e.toString());
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Error linking variant', e);
+        return Result.failure(e.toString());
+      }
+    });
+  }
+
+  /// Appends [ids] to [existing], skipping duplicates and [exclude].
+  static List<String> _unionIds(
+    List<String> existing,
+    List<String> ids, {
+    String? exclude,
+  }) {
+    final merged = <String>[...existing];
+    for (final id in ids) {
+      if (id != exclude && !merged.contains(id)) merged.add(id);
     }
+    return merged;
+  }
+
+  /// Content comparison for variant id lists. `List ==` checks identity, so
+  /// it would always report a change and force a redundant write.
+  static bool _sameIds(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   Future<Result<void>> updateMarkscheme(
-      String questionId, Markscheme markscheme) async {
+    String questionId,
+    Markscheme markscheme,
+  ) async {
     try {
       final question = box.get(questionId);
       if (question == null) {
         return Result.failure('Question_not_found: $questionId');
       }
-      final updated = question.copyWith(markscheme: markscheme);
+      final updated = question.copyWith(
+        markscheme: markscheme,
+        updatedAt: DateTime.now(),
+      );
       await box.put(questionId, updated);
       return Result.success(null);
     } catch (e) {
