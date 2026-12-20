@@ -9571,5 +9571,31 @@
   "resetLocalDataConfirmWord": "BORRAR",
   "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
   "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
-  "restoreBackup": "Restaurar copia"
+  "restoreBackup": "Restaurar copia",
+  "insertMathSymbol": "Insertar {name}",
+  "@insertMathSymbol": {
+    "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mathSymbolPower": "potencia",
+  "mathSymbolSubscript": "subíndice",
+  "mathSymbolSquareRoot": "raíz cuadrada",
+  "mathSymbolPi": "pi",
+  "mathSymbolTheta": "theta",
+  "mathSymbolAlpha": "alfa",
+  "mathSymbolBeta": "beta",
+  "mathSymbolInfinity": "infinito",
+  "mathSymbolSum": "sumatoria",
+  "mathSymbolIntegral": "integral",
+  "mathSymbolFraction": "fracción",
+  "mathSymbolPlusMinus": "más menos",
+  "mathSymbolTimes": "multiplicación",
+  "mathSymbolRightArrow": "flecha a la derecha",
+  "mathSymbolGreaterOrEqual": "mayor o igual que",
+  "mathSymbolLessOrEqual": "menor o igual que",
+  "mathSymbolNotEqual": "distinto de"
 }
