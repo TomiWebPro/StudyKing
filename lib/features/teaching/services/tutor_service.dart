@@ -428,9 +428,17 @@ class TutorService {
       // the live plan-generation LLM call. When no pre-generated lesson is
       // available (lessonReady false, no ids, or lesson missing), fall back
       // to live generation below.
-      final preGenerated = openedLesson == null && scheduledSession != null
+      final preGeneratedResult = openedLesson == null && scheduledSession != null
           ? await _loadPreGeneratedLesson(scheduledSession)
-          : null;
+          : Result<Lesson?>.success(null);
+      if (preGeneratedResult.isFailure) {
+        final message =
+            preGeneratedResult.error ?? 'Failed to load pre-generated lesson';
+        _logger.w('Pre-generated lesson load failed for scheduled session', message);
+        await _rollbackFailedLessonStart(session, scheduledSessionId, StateError(message));
+        return Result.failure(message);
+      }
+      final preGenerated = preGeneratedResult.data;
 
       if (openedLesson != null) {
         // Reuse the lesson the student opened: no fresh LLM call and no
@@ -1405,12 +1413,15 @@ class TutorService {
   /// from the [LessonRepository] so [startLesson] can reuse its blocks
   /// instead of synthesising a plan from scratch (Vision Next-Term §4.3).
   ///
-  /// Returns null when the session is not lesson-ready, has no lesson ids,
-  /// or the lesson cannot be found — signalling the caller to fall back to
-  /// live generation.
-  Future<Lesson?> _loadPreGeneratedLesson(Session scheduledSession) async {
+  /// Returns [Result.success] with null when the session is not lesson-ready,
+  /// has no lesson ids, or the lesson cannot be found - signalling the caller
+  /// to fall back to live generation. A storage/init failure is a
+  /// [Result.failure]: silently regenerating would pay for a live lesson the
+  /// persisted prep was supposed to avoid (architect marker
+  /// init-throws-contract).
+  Future<Result<Lesson?>> _loadPreGeneratedLesson(Session scheduledSession) async {
     if (!scheduledSession.lessonReady || scheduledSession.lessonIds.isEmpty) {
-      return null;
+      return Result.success(null);
     }
     try {
       final initResult = await _lessonRepository.init();
@@ -1419,25 +1430,27 @@ class TutorService {
           'Failed to initialize lesson repository for pre-generated lesson',
           initResult.error,
         );
-        return null;
+        return Result.failure(
+          initResult.error ?? 'Failed to initialize lesson repository',
+        );
       }
       for (final lessonId in scheduledSession.lessonIds) {
         final result = await _lessonRepository.get(lessonId);
         if (result.isSuccess && result.data != null) {
-          return result.data;
+          return Result.success(result.data);
         }
       }
       _logger.w(
         'Pre-generated lesson not found for session '
         '${scheduledSession.id} (ids: ${scheduledSession.lessonIds.join(', ')})',
       );
-      return null;
+      return Result.success(null);
     } catch (e) {
       _logger.w(
         'Failed to load pre-generated lesson for session ${scheduledSession.id}',
         e,
       );
-      return null;
+      return Result.failure(e.toString());
     }
   }
 
