@@ -3251,6 +3251,96 @@ void main() {
       executor.dispose();
     });
   });
+
+  group('IdleExecutor enqueue visibility while running (#576)', () {
+    // The task portal (PrepQueueService) only rebuilds from executor
+    // notifications. Enqueuing behind a running task mutates and persists the
+    // queue, but _tryExecuteNext early-returns on _isExecuting - so without a
+    // notification the queued job stays invisible until the running one ends.
+    test(
+      'enqueue behind a running task notifies listeners immediately',
+      () async {
+        final executor = IdleExecutor();
+        final gate = Completer<void>();
+        final run = executor.enqueue('running task', () async {
+          await gate.future;
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          executor.queue.single.isRunning,
+          isTrue,
+          reason: 'precondition: the long task must be running',
+        );
+
+        var notifications = 0;
+        executor.addListener(() => notifications++);
+
+        await executor.enqueue('queued behind the running task', () async {});
+
+        expect(
+          notifications,
+          greaterThanOrEqualTo(1),
+          reason:
+              'a task queued behind a running one must be visible '
+              'immediately, not only when the running task finishes',
+        );
+        expect(
+          executor.queuedTasks.map((t) => t.description),
+          contains('queued behind the running task'),
+        );
+
+        gate.complete();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        await run;
+        executor.dispose();
+      },
+    );
+
+    test(
+      'enqueuePrepTool behind a running task notifies listeners immediately',
+      () async {
+        final executor = IdleExecutor();
+        final gate = Completer<void>();
+        final run = executor.enqueue('running task', () async {
+          await gate.future;
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          executor.queue.single.isRunning,
+          isTrue,
+          reason: 'precondition: the long task must be running',
+        );
+
+        var notifications = 0;
+        executor.addListener(() => notifications++);
+
+        await executor.enqueuePrepTool(
+          'prep behind the running task',
+          () async => {'success': true},
+          requiresHeavy: false,
+          feature: 'lesson_prep',
+          taskType: 'lesson_prep',
+        );
+
+        expect(
+          notifications,
+          greaterThanOrEqualTo(1),
+          reason: 'prep queued behind a running job must reach the portal too',
+        );
+        expect(
+          executor.queuedTasks.map((t) => t.description),
+          contains('prep behind the running task'),
+        );
+
+        gate.complete();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        await run;
+        executor.dispose();
+      },
+    );
+  });
 }
 
 /// Hand-written, mutable fake [SystemMonitorService] for deterministic testing

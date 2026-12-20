@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
@@ -250,6 +252,45 @@ void main() {
       expect(ran, isFalse);
       expect(service.queuedTasks, hasLength(1));
     });
+
+    // Issue #576: a task queued behind a running prep job must reach the
+    // portal listener at enqueue time, not only when the running job ends.
+    test(
+      'a task enqueued behind a running one reaches the portal listener',
+      () async {
+        final executor = IdleExecutor();
+        addTearDown(executor.dispose);
+        final service = PrepQueueService(executors: [executor]);
+        addTearDown(service.dispose);
+
+        final gate = Completer<void>();
+        await executor.enqueue('running prep', () async {
+          await gate.future;
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(executor.queue.single.isRunning, isTrue);
+
+        var notifications = 0;
+        service.addListener(() => notifications++);
+
+        await executor.enqueue('waiting prep', () async {});
+
+        expect(
+          notifications,
+          greaterThanOrEqualTo(1),
+          reason:
+              'the portal must render the waiting task while the first runs',
+        );
+        expect(
+          service.queuedTasks.map((t) => t.description),
+          contains('waiting prep'),
+        );
+
+        gate.complete();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+      },
+    );
 
     test('dispose stops listening to the executors', () async {
       final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);

@@ -676,6 +676,11 @@ class IdleExecutor with InitGate {
     ));
     _evictOverflow();
     _persist();
+    // The queue changed: notify even when a task is already running, because
+    // _tryExecuteNext returns early then and the running task's finally is the
+    // only other notification - the portal would never see this task until the
+    // running one finishes (issue #576).
+    _notify();
     _tryExecuteNext();
   }
 
@@ -711,6 +716,8 @@ class IdleExecutor with InitGate {
     ));
     _evictOverflow();
     _persist();
+    // Same visibility guarantee as [enqueue] (issue #576).
+    _notify();
     _tryExecuteNext();
   }
 
