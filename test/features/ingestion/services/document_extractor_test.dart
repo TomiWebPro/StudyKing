@@ -3297,4 +3297,126 @@ void main() {
       }
     });
   });
+
+  group('DocumentExtractor iWork packages (#3357)', () {
+    /// Minimal uncompressed PDF with one text-bearing page, matching what the
+    /// real PdfExtractor can parse (same shape as the pdf_extractor tests).
+    Uint8List previewPdf(String text) {
+      const fontNum = 5;
+      final content = 'BT /F1 12 Tf 72 720 Td ($text) Tj ET';
+      final buffer = StringBuffer('%PDF-1.4\n');
+      buffer.writeln('1 0 obj');
+      buffer.writeln('<< /Type /Catalog /Pages 2 0 R >>');
+      buffer.writeln('endobj');
+      buffer.writeln('2 0 obj');
+      buffer.writeln('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+      buffer.writeln('endobj');
+      buffer.writeln('3 0 obj');
+      buffer.writeln('<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+          '/Resources << /Font << /F1 $fontNum 0 R >> >> >>');
+      buffer.writeln('endobj');
+      buffer.writeln('4 0 obj');
+      buffer.writeln('<< /Length ${content.length} >>');
+      buffer.writeln('stream');
+      buffer.write(content);
+      buffer.writeln();
+      buffer.writeln('endstream');
+      buffer.writeln('endobj');
+      buffer.writeln('$fontNum 0 obj');
+      buffer.writeln(
+          '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+      buffer.writeln('endobj');
+      buffer.writeln('trailer');
+      buffer.writeln('<< /Root 1 0 R >>');
+      buffer.writeln('startxref');
+      buffer.writeln('0');
+      buffer.writeln('%%EOF');
+      return Uint8List.fromList(buffer.toString().codeUnits);
+    }
+
+    Future<ExtractionResult> extractIwork(
+      Archive archive,
+      String fileName, {
+      bool realPdf = false,
+    }) async {
+      final dir = await Directory.systemTemp.createTemp('sk_iwork');
+      try {
+        final path = '${dir.path}/$fileName';
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        await File(path).writeAsBytes(zipBytes!);
+        final extractor = realPdf
+            ? buildExtractorWithRealPdf()
+            : buildExtractor(
+                const OcrExtractionResult(text: '', extractionMethod: 'x'),
+              );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('extracts text from a legacy package (index.xml)', () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'index.xml',
+          utf8.encode(
+            '<document><body><t>Legacy Pages Heading</t>'
+            '<t>Legacy body paragraph.</t></body></document>',
+          ).length,
+          utf8.encode(
+            '<document><body><t>Legacy Pages Heading</t>'
+            '<t>Legacy body paragraph.</t></body></document>',
+          ),
+        ));
+
+      final result = await extractIwork(archive, 'legacy.pages');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Legacy Pages Heading'));
+      expect(result.extractionMethod, 'pages_parsed');
+    });
+
+    test('extracts the QuickLook preview PDF of a modern package', () async {
+      final pdf = previewPdf('Modern Preview Text');
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'Index/Document.iwa',
+          4,
+          Uint8List.fromList([1, 2, 3, 4]),
+        ))
+        ..addFile(ArchiveFile('QuickLook/Preview.pdf', pdf.length, pdf));
+
+      final result =
+          await extractIwork(archive, 'modern.pages', realPdf: true);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Modern Preview Text'));
+      expect(result.extractionMethod, 'pages_parsed');
+    });
+
+    test('a modern package without a preview gets a precise error', () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'Index/Document.iwa',
+          4,
+          Uint8List.fromList([1, 2, 3, 4]),
+        ));
+
+      final result = await extractIwork(archive, 'modern.key');
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'key_no_text');
+      expect(result.errorMessage, contains('modern iWork package'));
+      expect(result.errorMessage, contains('export'));
+      expect(
+        result.errorMessage,
+        isNot(contains('empty, corrupt, or in an unsupported format')),
+      );
+    });
+  });
 }

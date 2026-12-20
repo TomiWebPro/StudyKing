@@ -573,7 +573,8 @@ class DocumentExtractor {
           if (isZip) {
             final extension = _extensionOf(filePath);
             try {
-              final (text, figures) = _extractFromZip(bytes, extension);
+              final (:text, :figures, :error) =
+                  await _extractFromZip(bytes, extension);
               if (text.isNotEmpty || figures.isNotEmpty) {
                 final chunks = _chunkContent(text);
                 return ExtractionResult(
@@ -582,6 +583,14 @@ class DocumentExtractor {
                   pageCount: chunks.isNotEmpty ? chunks.length : null,
                   chunks: chunks,
                   figures: figures,
+                );
+              }
+              if (error != null) {
+                _logger.w('No text extracted from $extension archive: $error');
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: '${extension}_no_text',
+                  errorMessage: error,
                 );
               }
             } catch (e) {
@@ -1399,19 +1408,24 @@ class DocumentExtractor {
     return lines.join('\n\n');
   }
 
-  (String, List<SourceFigure>) _extractFromZip(List<int> bytes, String extension) {
+  Future<({String text, List<SourceFigure> figures, String? error})>
+      _extractFromZip(List<int> bytes, String extension) async {
     final archive = ZipDecoder().decodeBytes(bytes);
+    ({String text, List<SourceFigure> figures, String? error}) wrap(
+      (String, List<SourceFigure>) extracted,
+    ) =>
+        (text: extracted.$1, figures: extracted.$2, error: null);
     switch (extension) {
       case 'docx':
-        return _extractDocx(archive);
+        return wrap(_extractDocx(archive));
       case 'epub':
-        return _extractEpub(archive);
+        return wrap(_extractEpub(archive));
       case 'xlsx':
-        return _extractXlsx(archive);
+        return wrap(_extractXlsx(archive));
       case 'pptx':
-        return _extractPptx(archive);
+        return wrap(_extractPptx(archive));
       case 'odt':
-        return _extractOdt(archive);
+        return wrap(_extractOdt(archive));
       case 'pages':
         return _extractIwork(archive, 'pages');
       case 'numbers':
@@ -1419,7 +1433,7 @@ class DocumentExtractor {
       case 'key':
         return _extractIwork(archive, 'keynote');
       default:
-        return ('', const []);
+        return (text: '', figures: const <SourceFigure>[], error: null);
     }
   }
 
@@ -2512,7 +2526,8 @@ class DocumentExtractor {
     return lines.join('\n\n');
   }
 
-  (String, List<SourceFigure>) _extractIwork(Archive archive, String type) {
+  Future<({String text, List<SourceFigure> figures, String? error})>
+      _extractIwork(Archive archive, String type) async {
     String readFile(String path) {
       final file = archive.files.firstWhere(
         (f) => f.name == path,
@@ -2522,40 +2537,86 @@ class DocumentExtractor {
       return utf8.decode(file.content);
     }
 
+    Uint8List? readBytes(String path) {
+      final file = archive.files.firstWhere(
+        (f) => f.name == path,
+        orElse: () => ArchiveFile('', 0, 0),
+      );
+      if (file.size == 0) return null;
+      final content = file.content;
+      if (content is! List<int>) return null;
+      final bytes = Uint8List.fromList(content);
+      return bytes.isEmpty ? null : bytes;
+    }
+
     try {
       final indexXml = readFile('index.xml');
-      if (indexXml.isEmpty) return ('', const []);
+      if (indexXml.isNotEmpty) {
+        final document = XmlDocument.parse(indexXml);
+        final buffer = StringBuffer();
 
-      final document = XmlDocument.parse(indexXml);
-      final buffer = StringBuffer();
-
-      for (final text in document.findAllElements('t')) {
-        final content = text.innerText;
-        if (content.isNotEmpty) {
-          buffer.write(content);
-          buffer.write(' ');
+        for (final text in document.findAllElements('t')) {
+          final content = text.innerText;
+          if (content.isNotEmpty) {
+            buffer.write(content);
+            buffer.write(' ');
+          }
         }
+
+        for (final text in document.findAllElements('text')) {
+          final content = text.innerText;
+          if (content.isNotEmpty && content.length > 2) {
+            buffer.writeln(content);
+          }
+        }
+
+        final result = buffer.toString().trim();
+        if (result.isNotEmpty) {
+          return (text: result, figures: const <SourceFigure>[], error: null);
+        }
+
+        final allText = document.toXmlString();
+        final textOnly = allText.replaceAll(RegExp(r'<[^>]+>'), ' ');
+        final cleaned = textOnly
+            .split(RegExp(r'\s+'))
+            .where((w) => w.length > 2)
+            .join(' ');
+        return (text: cleaned, figures: const <SourceFigure>[], error: null);
       }
 
-      for (final text in document.findAllElements('text')) {
-        final content = text.innerText;
-        if (content.isNotEmpty && content.length > 2) {
-          buffer.writeln(content);
+      // Modern iWork packages (2013+) carry no index.xml: the body is binary
+      // IWA protobuf. The QuickLook preview, however, is a real PDF holding
+      // the visible text, so reuse the PDF extractor on it (#3357).
+      final previewPdf = readBytes('QuickLook/Preview.pdf');
+      if (previewPdf != null) {
+        final pdfResult = await _pdfExtractor.extractFromBytes(previewPdf);
+        final previewText = pdfResult.fold((data) => data.text, (_) => '');
+        if (previewText.trim().isNotEmpty) {
+          _logger.w(
+            'Read $type text from the QuickLook preview PDF '
+            '(modern iWork package has no index.xml)',
+          );
+          return (text: previewText, figures: const <SourceFigure>[], error: null);
         }
+        return (
+          text: '',
+          figures: const <SourceFigure>[],
+          error: 'This $type file is a modern iWork package and its '
+              'QuickLook preview PDF has no readable text. Export the '
+              'document as a PDF and upload that instead.',
+        );
       }
 
-      final result = buffer.toString().trim();
-      if (result.isNotEmpty) return (result, const []);
-
-      final allText = document.toXmlString();
-      final textOnly = allText.replaceAll(RegExp(r'<[^>]+>'), ' ');
-      final cleaned = textOnly.split(RegExp(r'\s+'))
-          .where((w) => w.length > 2)
-          .join(' ');
-      return (cleaned, const []);
+      return (
+        text: '',
+        figures: const <SourceFigure>[],
+        error: 'This $type file is a modern iWork package, which cannot be '
+            'read directly. Only legacy iWork packages are supported - '
+            'export the document as a PDF and upload that instead.',
+      );
     } catch (e) {
       _logger.w('$type extraction failed: $e');
-      return ('', const []);
+      return (text: '', figures: const <SourceFigure>[], error: null);
     }
   }
 
