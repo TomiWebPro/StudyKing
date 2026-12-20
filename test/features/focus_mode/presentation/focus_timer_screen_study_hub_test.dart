@@ -270,9 +270,10 @@ class _GatedMasteryGraphService extends MasteryGraphService {
   }
 }
 
-/// Returns immediately on the first call (the pre-practice snapshot)
-/// and blocks every later call until [gate] completes, so a test can pop
-/// the screen while inline-practice completion is in flight (#1620).
+/// Returns immediately on the first mastery read (the pre-practice
+/// snapshot) and blocks every later read until [gate] completes, so a
+/// test can pop the screen while inline-practice completion is in
+/// flight (#1620). The screen snapshots via [getAllTopicMastery].
 class _SecondCallGatedMasteryGraphService extends MasteryGraphService {
   final Completer<void> gate = Completer<void>();
   final List<MasteryState> weakTopics;
@@ -281,7 +282,7 @@ class _SecondCallGatedMasteryGraphService extends MasteryGraphService {
   _SecondCallGatedMasteryGraphService(this.weakTopics);
 
   @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
     callCount++;
     if (callCount > 1) {
       await gate.future;
@@ -1544,6 +1545,10 @@ void main() {
 
       await answerAndCompleteInlinePractice(tester);
 
+      // Non-silent unknown state (#1152): a failed capture is surfaced to
+      // the student, not turned into an empty success.
+      expect(find.text('Mastery changes unavailable for this session'),
+          findsOneWidget);
       // The pre-practice capture failed, so there is no baseline: the
       // saved session must not report t1's absolute 0.5 accuracy (or a
       // delta against a previous session's snapshot) as a change.
@@ -1766,7 +1771,7 @@ void main() {
         focusSessionRepo: focusSessionRepo,
       ));
 
-      // Start inline practice: the first getWeakTopics call (baseline
+      // Start inline practice: the first getAllTopicMastery call (baseline
       // snapshot) resolves immediately.
       await tester.tap(find.text('Math'));
       await tester.pump();
@@ -1789,7 +1794,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       // Close starts the completion, which blocks on the second
-      // getWeakTopics call.
+      // getAllTopicMastery call.
       await tester.tap(find.widgetWithText(FilledButton, 'Close'));
       await tester.pump();
       expect(mastery.callCount, 2);
@@ -1845,7 +1850,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       // Close starts the completion, which blocks on the second
-      // getWeakTopics call.
+      // getAllTopicMastery call.
       await tester.tap(find.widgetWithText(FilledButton, 'Close'));
       await tester.pump();
       expect(mastery.callCount, 2);
