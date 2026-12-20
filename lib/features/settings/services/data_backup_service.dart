@@ -564,14 +564,14 @@ class DataBackupService {
             planIds.contains(fallback)) {
           await planContext.put(studentId, fallback);
           _logger.w(
-            'Restored active plan $planId for $studentId does not exist; '
-            'kept previous plan $fallback',
+            'Restored active plan $planId for ${redactIdentifier(studentId)} '
+            'does not exist; kept previous plan $fallback',
           );
         } else {
           await planContext.delete(studentId);
           _logger.w(
-            'Dropped restored active plan $planId for $studentId: '
-            'plan does not exist after restore',
+            'Dropped restored active plan $planId for '
+            '${redactIdentifier(studentId)}: plan does not exist after restore',
           );
         }
       }
