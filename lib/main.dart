@@ -288,9 +288,17 @@ Future<void> _performAutoBackupCheck({
       outputDir: BackupDirectory.persistent,
     );
     if (result.isSuccess) {
-      box.put('lastAutoBackupDate', current.toIso8601String());
-      box.put('lastAutoBackupPath', result.data);
-      _mainLogger.i('Auto-backup completed: ${result.data}');
+      // Await both stamp writes (#604): dropped futures hide write errors and
+      // the timestamp might not be persisted before shutdown. Path first:
+      // the date is the due-predicate, so a failed write must leave the next
+      // check due instead of skipping the missing path forever.
+      try {
+        await box.put('lastAutoBackupPath', result.data);
+        await box.put('lastAutoBackupDate', current.toIso8601String());
+        _mainLogger.i('Auto-backup completed: ${result.data}');
+      } catch (e) {
+        _mainLogger.w('Auto-backup timestamp write failed', e);
+      }
     } else {
       _mainLogger.w('Auto-backup export failed: ${result.error}');
     }
