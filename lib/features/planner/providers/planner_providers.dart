@@ -66,6 +66,7 @@ class PlannerState {
   final bool missedLessonsFailed;
   final AdherenceDeviation? adherenceDeviation;
   final int activeTab;
+  final Set<String> acceptingActionIds;
 
   const PlannerState({
     this.plan,
@@ -80,7 +81,12 @@ class PlannerState {
     this.missedLessonsFailed = false,
     this.adherenceDeviation,
     this.activeTab = 0,
+    this.acceptingActionIds = const {},
   });
+
+  /// Sentinel for [_replace] so `null` can mean "clear" instead of its
+  /// [copyWith] meaning "keep the current value".
+  static const Object _unset = Object();
 
   PlannerState copyWith({
     PersonalLearningPlan? plan,
@@ -95,26 +101,62 @@ class PlannerState {
     bool? missedLessonsFailed,
     AdherenceDeviation? adherenceDeviation,
     int? activeTab,
+    Set<String>? acceptingActionIds,
   }) {
     return PlannerState(
       plan: plan ?? this.plan,
       roadmaps: roadmaps ?? this.roadmaps,
       isGenerating: isGenerating ?? this.isGenerating,
       isLoadingRoadmaps: isLoadingRoadmaps ?? this.isLoadingRoadmaps,
-      error: error,
-      successMessage: successMessage,
+      // Null means "keep": an unrelated update must not wipe a message that
+      // has not been shown yet (#2052). Use clearError/clearMessages to reset.
+      error: error ?? this.error,
+      successMessage: successMessage ?? this.successMessage,
       pendingActions: pendingActions ?? this.pendingActions,
       scheduledLessons: scheduledLessons ?? this.scheduledLessons,
       missedLessons: missedLessons ?? this.missedLessons,
       missedLessonsFailed: missedLessonsFailed ?? this.missedLessonsFailed,
       adherenceDeviation: adherenceDeviation ?? this.adherenceDeviation,
       activeTab: activeTab ?? this.activeTab,
+      acceptingActionIds: acceptingActionIds ?? this.acceptingActionIds,
     );
   }
 
-  PlannerState clearMessages() {
-    return copyWith(error: null, successMessage: null);
+  /// Like [copyWith], but passing `null` clears the field instead of keeping
+  /// it. Only the fields that need an explicit clear are exposed.
+  PlannerState _replace({
+    Object? plan = _unset,
+    Object? adherenceDeviation = _unset,
+    Object? error = _unset,
+    Object? successMessage = _unset,
+  }) {
+    return PlannerState(
+      plan: identical(plan, _unset) ? this.plan : plan as PersonalLearningPlan?,
+      roadmaps: roadmaps,
+      isGenerating: isGenerating,
+      isLoadingRoadmaps: isLoadingRoadmaps,
+      error: identical(error, _unset) ? this.error : error as String?,
+      successMessage: identical(successMessage, _unset)
+          ? this.successMessage
+          : successMessage as String?,
+      pendingActions: pendingActions,
+      scheduledLessons: scheduledLessons,
+      missedLessons: missedLessons,
+      missedLessonsFailed: missedLessonsFailed,
+      adherenceDeviation: identical(adherenceDeviation, _unset)
+          ? this.adherenceDeviation
+          : adherenceDeviation as AdherenceDeviation?,
+      activeTab: activeTab,
+    );
   }
+
+  PlannerState clearError() => _replace(error: null);
+
+  PlannerState clearMessages() => _replace(error: null, successMessage: null);
+
+  PlannerState clearPlan() => _replace(plan: null);
+
+  PlannerState clearDeviation() => _replace(adherenceDeviation: null);
 }
 
 class PlannerNotifier extends StateNotifier<PlannerState> {
@@ -218,16 +260,20 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         return;
       }
       final plan = planResult.data;
-      if (plan != null) {
-        final recordsResult = await _service.getAdherenceRecords();
-        final records = recordsResult.data ?? [];
-        final annotatedPlans = plan.dailyPlans.map((day) {
-          final record = records.where((r) => r.date.dateOnly == day.date.dateOnly).firstOrNull;
-          final isCompleted = record != null && record.adherenceScore >= 0.5;
-          return day.copyWith(isCompleted: isCompleted);
-        }).toList();
-        state = state.copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));
+      if (plan == null) {
+        // No plan exists (deleted or switched away): drop the stale one
+        // instead of leaving the previous plan on screen (#2052).
+        state = state.clearPlan();
+        return;
       }
+      final recordsResult = await _service.getAdherenceRecords();
+      final records = recordsResult.data ?? [];
+      final annotatedPlans = plan.dailyPlans.map((day) {
+        final record = records.where((r) => r.date.dateOnly == day.date.dateOnly).firstOrNull;
+        final isCompleted = record != null && record.adherenceScore >= 0.5;
+        return day.copyWith(isCompleted: isCompleted);
+      }).toList();
+      state = state.copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));
     } catch (e) {
       _logger.w('Failed to load existing plan', e);
       state = state.copyWith(error: 'failedToLoadPlan');
@@ -285,9 +331,10 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       final result = await _service.dismissAllMissed();
       // #367: a failed save can leave the lessons before it already
       // dismissed, so reload on both outcomes to show what persisted.
-      // The reload resets the message fields through copyWith, so the
-      // outcome message must be set after it.
+      // copyWith keeps the message fields (#2052), so clear them
+      // explicitly before setting the outcome message.
       await loadMissedLessons();
+      state = state.clearMessages();
       if (result.isFailure) {
         _logger.w('Failed to dismiss all missed lessons', result.error);
         state = state.copyWith(error: l10n.failedToDismissMissed);
@@ -304,7 +351,14 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<void> checkAdherence() async {
     try {
       final deviationResult = await _service.planOrchestrator.checkAdherence(_service.studentId);
-      state = state.copyWith(adherenceDeviation: deviationResult.data);
+      if (deviationResult.isFailure) {
+        _logger.w('Failed to check adherence', deviationResult.error);
+        return;
+      }
+      final deviation = deviationResult.data;
+      state = deviation == null
+          ? state.clearDeviation()
+          : state.copyWith(adherenceDeviation: deviation);
     } catch (e) {
       _logger.w('Failed to check adherence', e);
     }
@@ -317,7 +371,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     required AppLocalizations l10n,
     String? name,
   }) async {
-    state = state.copyWith(isGenerating: true, error: null, successMessage: null);
+    state = state.clearMessages().copyWith(isGenerating: true);
 
     try {
       final planResult = await _service.generatePlan(
@@ -366,7 +420,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       return;
     }
 
-    state = state.copyWith(isGenerating: true, error: null, successMessage: null);
+    state = state.clearMessages().copyWith(isGenerating: true);
 
     try {
       final oldPlan = state.plan;
@@ -464,9 +518,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         l10n: l10n,
         subjectId: subjectId,
       );
-      // #367: reload first - it resets the message fields through
-      // copyWith - then report the actual outcome.
+      // #367: reload first, then report the actual outcome. copyWith keeps
+      // the message fields (#2052), so clear them explicitly before
+      // setting the new one.
       await loadRoadmaps();
+      state = state.clearMessages();
       if (result.isFailure) {
         _logger.w('Failed to update roadmap', result.error);
         state = state.copyWith(error: l10n.failedToCreateRoadmap);
@@ -524,6 +580,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   }
 
   Future<void> acceptPendingAction(String actionId, AppLocalizations l10n) async {
+    // Drop double-taps while an accept is in flight so one action can never
+    // execute twice; the service adds its own claim for the same reason.
+    if (state.acceptingActionIds.contains(actionId)) return;
+    state = state.copyWith(
+      acceptingActionIds: {...state.acceptingActionIds, actionId},
+    );
     try {
       final successResult = await _service.acceptPendingAction(actionId);
       await loadPendingActions();
@@ -540,17 +602,35 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
       state = state.copyWith(error: l10n.failedToAcceptAction);
+    } finally {
+      // copyWith clears messages when they are not passed; preserve them.
+      final error = state.error;
+      final successMessage = state.successMessage;
+      state = state.copyWith(
+        error: error,
+        successMessage: successMessage,
+        acceptingActionIds: state.acceptingActionIds
+            .where((id) => id != actionId)
+            .toSet(),
+      );
     }
   }
 
   Future<void> dismissPendingAction(String actionId, AppLocalizations l10n) async {
     try {
       final result = await _service.dismissPendingAction(actionId);
-      // #367: reload first - it resets the message fields through
-      // copyWith - then report the actual outcome.
+      // #367: a failed save can leave partial state, so reload on every
+      // outcome to show what persisted. #2369/#2052: copyWith keeps the
+      // message fields now, so the reload no longer resets them - clear
+      // explicitly and then surface the real outcome instead of silently
+      // re-rendering the still-pending card.
       await loadPendingActions();
+      state = state.clearMessages();
       if (result.isFailure) {
         _logger.w('Failed to dismiss pending action', result.error);
+        state = state.copyWith(error: l10n.failedToDismissAction);
+      } else if (!(result.data ?? false)) {
+        _logger.w('Pending action $actionId was not dismissed');
         state = state.copyWith(error: l10n.failedToDismissAction);
       }
     } catch (e) {
@@ -810,7 +890,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         return;
       }
 
-      state = state.copyWith(isGenerating: true, error: null, successMessage: null);
+      state = state.clearMessages().copyWith(isGenerating: true);
       final result = await _service.addSubjectToPlan(
         newGoal: newGoal,
         existingPlan: existingPlan,
