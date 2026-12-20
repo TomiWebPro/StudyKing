@@ -69,6 +69,17 @@ void main() {
         expect(reasons, contains('correct answer not in options'));
       });
 
+      test('key differing only by case/space matches an option', () {
+        final reasons = validator.validateData({
+          'text': 'Which organelle makes ATP?',
+          'type': 'singleChoice',
+          'correctAnswer': ' mitochondria ',
+          'options': ['Mitochondria', 'Nucleus'],
+          'explanation': 'Because.',
+        });
+        expect(reasons, isNot(contains('correct answer not in options')));
+      });
+
       test('extra validator rejection is flagged', () {
         final reasons = validator.validateData({
           'text': 'What is 2 + 2?',
@@ -104,6 +115,16 @@ void main() {
         final reasons =
             validator.validateQuestion(_question(correctAnswer: '5'));
         expect(reasons, contains('correct answer not in options'));
+      });
+
+      test('key differing only by case/space is not dangling', () {
+        final reasons = validator.validateQuestion(
+          _question(
+            options: const ['Mitochondria', 'Nucleus'],
+            correctAnswer: ' mitochondria ',
+          ),
+        );
+        expect(reasons, isNot(contains('correct answer not in options')));
       });
 
       test('duplicate normalized text is flagged against the seen set', () {

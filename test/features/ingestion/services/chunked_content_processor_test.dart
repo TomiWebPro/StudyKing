@@ -812,6 +812,47 @@ void main() {
       expect(result.length, 5);
     });
   });
+
+  group('ChunkedContentProcessor.isStructurallyValidQuestion', () {
+    Map<String, dynamic> singleChoice({required String key}) => {
+          'text': 'Which organelle makes ATP?',
+          'type': 'singleChoice',
+          'correctAnswer': key,
+          'options': ['Mitochondria', 'Nucleus'],
+          'explanation': 'Mitochondria are the powerhouse.',
+        };
+
+    test('accepts a single-choice key differing only by case/space', () {
+      expect(
+        ChunkedContentProcessor.isStructurallyValidQuestion(
+          singleChoice(key: ' mitochondria '),
+        ),
+        isTrue,
+      );
+    });
+
+    test('still rejects a genuinely missing single-choice key', () {
+      expect(
+        ChunkedContentProcessor.isStructurallyValidQuestion(
+          singleChoice(key: 'Ribosome'),
+        ),
+        isFalse,
+      );
+    });
+
+    test('keeps exact multi-choice membership valid', () {
+      expect(
+        ChunkedContentProcessor.isStructurallyValidQuestion({
+          'text': 'Select the organelles.',
+          'type': 'multiChoice',
+          'correctAnswer': 'Mitochondria',
+          'options': ['Mitochondria', 'Nucleus'],
+          'explanation': 'One of them.',
+        }),
+        isTrue,
+      );
+    });
+  });
 }
 
 /// Builds a JSON array of [n] minimal, valid question objects for cap tests.

@@ -65,7 +65,19 @@ class ChunkedContentProcessor {
     if (!_defaultAllowedTypes.contains(typeStr)) return false;
     switch (typeStr) {
       case 'singleChoice':
+        final options =
+            (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
+        if (options.length < 2) return false;
+        final correctAnswer = qData['correctAnswer'] as String? ?? '';
+        if (correctAnswer.isEmpty) return false;
+        if (!options.any((o) => o.normalized == correctAnswer.normalized)) {
+          return false;
+        }
+        break;
       case 'multiChoice':
+        // Multi-answer keys are separator-joined; their normalization is
+        // owned by the multi-answer pipeline (#1967), so keep exact
+        // membership here until that lands.
         final options =
             (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
         if (options.length < 2) return false;
