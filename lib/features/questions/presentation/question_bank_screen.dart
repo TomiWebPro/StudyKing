@@ -317,6 +317,43 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     return questionTypeLabel(QuestionType.values[parsed], l10n);
   }
 
+  /// Keeps every owning source's [Source.generatedQuestionIds] index in sync
+  /// with the question bank after [question] is deleted ([linked] false) or
+  /// restored by undo ([linked] true) (#3754).
+  ///
+  /// The index is a denormalized backlink, so a failed source write is logged
+  /// and skipped - it never rolls back the question change that already
+  /// succeeded. [_allSources] is updated in place so filter chips and source
+  /// names reflect the pruned index without another disk read.
+  Future<void> _syncSourceQuestionIndex(
+    Question question, {
+    required bool linked,
+  }) async {
+    for (final sourceId in question.sourceIds) {
+      final index = _allSources.indexWhere((s) => s.id == sourceId);
+      if (index == -1) continue;
+      final source = _allSources[index];
+      final hasQuestion = source.generatedQuestionIds.contains(question.id);
+      if (hasQuestion == linked) continue;
+      final updatedIds = linked
+          ? [...source.generatedQuestionIds, question.id]
+          : source.generatedQuestionIds
+              .where((id) => id != question.id)
+              .toList();
+      final updated = source.copyWith(generatedQuestionIds: updatedIds);
+      final saveResult = await _sourceRepo.save(source.id, updated);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to ${linked ? 're-link' : 'prune'} question '
+          '${question.id} in source ${source.id}',
+          saveResult.error,
+        );
+        continue;
+      }
+      _allSources[index] = updated;
+    }
+  }
+
   Future<void> _deleteQuestion(Question question) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showConfirmationDialog(context,
@@ -339,6 +376,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       }
       return;
     }
+    await _syncSourceQuestionIndex(question, linked: false);
     if (mounted) {
       setState(() {
         _allQuestions.removeWhere((q) => q.id == question.id);
@@ -359,6 +397,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 }
                 return;
               }
+              await _syncSourceQuestionIndex(question, linked: true);
               if (mounted) setState(() => _allQuestions.add(question));
             },
           ),
@@ -457,6 +496,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       } else {
         deletedIds.add(id);
       }
+    }
+    // Prune every source index that advertised a deleted question. Bulk
+    // delete has no undo, so this is the only chance to keep the backlinks
+    // honest (#3754).
+    final deletedQuestions =
+        _allQuestions.where((q) => deletedIds.contains(q.id)).toList();
+    for (final question in deletedQuestions) {
+      await _syncSourceQuestionIndex(question, linked: false);
     }
     if (mounted) {
       setState(() {
