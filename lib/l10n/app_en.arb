@@ -492,6 +492,10 @@
   "@yourAnswer": {
     "description": "Label for answer input field"
   },
+  "binaryAnswerPlaceholder": "Drawing or image answer",
+  "@binaryAnswerPlaceholder": {
+    "description": "Shown instead of the raw payload when the answer was a drawing or image"
+  },
   "yourAnswerCharacters": "Your Answer ({count} characters)",
   "@yourAnswerCharacters": {
     "description": "Label for essay answer input with character count",

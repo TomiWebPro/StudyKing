@@ -740,6 +740,12 @@ abstract class AppLocalizations {
   /// **'Your Answer'**
   String get yourAnswer;
 
+  /// Shown instead of the raw payload when the answer was a drawing or image
+  ///
+  /// In en, this message translates to:
+  /// **'Drawing or image answer'**
+  String get binaryAnswerPlaceholder;
+
   /// Label for essay answer input with character count
   ///
   /// In en, this message translates to:
