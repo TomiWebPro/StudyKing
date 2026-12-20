@@ -147,6 +147,14 @@ class DataBackupService {
   /// database cannot destroy the last known-good copy (#1487).
   static const int backupRetentionCount = 3;
 
+  /// Matches the files [exportAllData] writes for the default backup slot:
+  /// `studyking_backup.skbak` plus the `studyking_backup.1.skbak` /
+  /// `studyking_backup.2.skbak` generations (and the `.json` form written
+  /// when compression is off).
+  static final RegExp _backupFilePattern = RegExp(
+    r'^studyking_backup(\.\d+)?\.(skbak|json)$',
+  );
+
   /// Boxes whose String records are JSON documents embedding the owning
   /// student id. A cross-student restore must rewrite the id inside the
   /// value too, not just the storage key (#1600).
@@ -533,6 +541,33 @@ class DataBackupService {
     if (failure == null) return Result.success(null);
     _logger.w('Could not clear study data', failure.error);
     return Result.failure('Could not clear study data: ${failure.message}');
+  }
+
+  /// Deletes the auto-backup files and stale export staging directories from
+  /// the application documents directory.
+  ///
+  /// Account deletion calls this before [clearStorageKey]: automatic backups
+  /// are gzipped but unencrypted by default, so leaving them on disk would
+  /// keep the study data readable after the user asked to permanently delete
+  /// it (#3715).
+  Future<Result<void>> purgeBackupFiles() async {
+    // Auto-backup is not supported on web (see [exportAllData]), so there is
+    // nothing on disk to purge there.
+    if (kIsWeb) return Result.success(null);
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      await for (final entity in dir.list()) {
+        if (entity is File &&
+            _backupFilePattern.hasMatch(path.basename(entity.path))) {
+          await entity.delete();
+        }
+      }
+      await _sweepStaleStagingDirs(dir);
+      return Result.success(null);
+    } catch (e, stackTrace) {
+      _logger.w('Could not purge backup files', e, stackTrace);
+      return Result.failure('Could not purge backup files: $e');
+    }
   }
 
   /// Deletes the Hive data key and encrypted box files after the study data

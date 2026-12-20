@@ -1291,6 +1291,83 @@ void main() {
       });
     });
 
+    group('purgeBackupFiles', () {
+      Directory documentsDir() =>
+          Directory(path.join(tempDir.path, 'documents'));
+
+      test(
+        'deletes every auto-backup generation and keeps other files (#3715)',
+        () async {
+          final docs = documentsDir();
+          await docs.create(recursive: true);
+          final backups = [
+            File(path.join(docs.path, 'studyking_backup.skbak')),
+            File(path.join(docs.path, 'studyking_backup.1.skbak')),
+            File(path.join(docs.path, 'studyking_backup.2.skbak')),
+            File(path.join(docs.path, 'studyking_backup.json')),
+          ];
+          for (final file in backups) {
+            await file.writeAsBytes([1, 2, 3]);
+          }
+          final unrelated = File(path.join(docs.path, 'notes.txt'));
+          await unrelated.writeAsString('keep me');
+
+          final result = await service.purgeBackupFiles();
+
+          expect(result.isSuccess, isTrue);
+          for (final file in backups) {
+            expect(await file.exists(), isFalse, reason: file.path);
+          }
+          expect(
+            await unrelated.exists(),
+            isTrue,
+            reason: 'only the auto-backup slot is purged',
+          );
+        },
+      );
+
+      test('succeeds when no backup file exists', () async {
+        final result = await service.purgeBackupFiles();
+
+        expect(result.isSuccess, isTrue);
+      });
+
+      test(
+        'removes stale staging directories holding plaintext fragments',
+        () async {
+          final docs = documentsDir();
+          await docs.create(recursive: true);
+          final stale = Directory(
+            path.join(docs.path, '.studyking-backup-killed'),
+          );
+          await stale.create();
+          await File(
+            path.join(stale.path, 'backup'),
+          ).writeAsString('{"plaintext":true}');
+
+          final result = await service.purgeBackupFiles();
+
+          expect(result.isSuccess, isTrue);
+          expect(await stale.exists(), isFalse);
+        },
+      );
+
+      test(
+        'returns a failure instead of throwing when the directory is unavailable',
+        () async {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(pathChannel, (MethodCall call) async {
+                throw PlatformException(code: 'unavailable');
+              });
+
+          final result = await service.purgeBackupFiles();
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('Could not purge backup files'));
+        },
+      );
+    });
+
     group('clearStorageKey', () {
       test('deletes the Hive data key and the encrypted box files', () async {
         const storage = HiveInitializer.dataKeyStorage;

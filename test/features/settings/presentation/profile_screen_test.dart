@@ -117,6 +117,12 @@ class _FakeSettingsRepository extends SettingsRepository {
 class _FakeDataBackupService extends DataBackupService {
   bool clearStudyDataCalled = false;
   bool shouldFail = false;
+  bool purgeBackupFilesCalled = false;
+  bool shouldFailPurge = false;
+
+  /// Names of the purge steps in the order delete-account ran them, to prove
+  /// the backup purge precedes the storage-key deletion (#3715).
+  final purgeOrder = <String>[];
 
   @override
   Future<Result<void>> clearStudyData() async {
@@ -125,11 +131,22 @@ class _FakeDataBackupService extends DataBackupService {
     return Result.success(null);
   }
 
+  @override
+  Future<Result<void>> purgeBackupFiles() async {
+    purgeBackupFilesCalled = true;
+    purgeOrder.add('backup files');
+    if (shouldFailPurge) {
+      return Result.failure('Simulated purge backup files error');
+    }
+    return Result.success(null);
+  }
+
   bool clearStorageKeyCalled = false;
 
   @override
   Future<Result<void>> clearStorageKey() async {
     clearStorageKeyCalled = true;
+    purgeOrder.add('storage key');
     return Result.success(null);
   }
 }
@@ -836,6 +853,18 @@ void main() {
 
         // Every promised purge step ran, not just the profile clear.
         expect(_fakeBackupService.clearStudyDataCalled, isTrue);
+        expect(
+          _fakeBackupService.purgeBackupFilesCalled,
+          isTrue,
+          reason:
+              'the unencrypted auto-backup generations are deleted too (#3715)',
+        );
+        expect(
+          _fakeBackupService.purgeOrder,
+          equals(['backup files', 'storage key']),
+          reason:
+              'backups must be purged before the storage key makes them unreadable',
+        );
         expect(_fakeBackupService.clearStorageKeyCalled, isTrue,
             reason: 'the Hive data key is deleted with the account (#1184)');
         expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
@@ -910,6 +939,55 @@ void main() {
         expect(profileResult.data!.name, equals('Purge Fail Test'),
             reason: 'profile is untouched when an earlier purge step fails');
       });
+
+      testWidgets(
+        'failed backup purge keeps the dialog open and skips the storage key (#3715)',
+        (tester) async {
+          _fakeBackupService.shouldFailPurge = true;
+          await fakeRepo.saveProfileData(
+            UserProfile(
+              id: 'purge-backup-fail-test',
+              name: 'Purge Backup Fail Test',
+            ),
+          );
+
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
+
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pumpAndSettle();
+
+          expect(
+            find.textContaining('Are you sure'),
+            findsOneWidget,
+            reason: 'dialog stays open on purge failure',
+          );
+          expect(find.text('Something went wrong'), findsOneWidget);
+          expect(
+            _fakeBackupService.clearStorageKeyCalled,
+            isFalse,
+            reason:
+                'the storage key is only deleted after the backups are gone',
+          );
+          final profileResult = await fakeRepo.getProfileData();
+          expect(
+            profileResult.data!.name,
+            equals('Purge Backup Fail Test'),
+            reason: 'profile is untouched when an earlier purge step fails',
+          );
+        },
+      );
 
       testWidgets('failing clearProfile shows localized error and keeps dialog open (#858)', (tester) async {
         fakeRepo.setThrowOnClear(true);
