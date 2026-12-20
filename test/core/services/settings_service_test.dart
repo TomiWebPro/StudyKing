@@ -33,6 +33,14 @@ void main() {
       expect(SettingsService.getMentorCheckinFrequency(), 1);
     });
 
+    test('mentor check-in accessors degrade gracefully when Hive is not open',
+        () async {
+      expect(SettingsService.getMentorLastCheckin(), isNull);
+      expect(await SettingsService.setMentorLastCheckin(DateTime(2026, 6, 1)),
+          isFalse);
+      expect(await SettingsService.setMentorCheckinFrequency(7), isFalse);
+    });
+
     test('getScheduleDurationMinutes returns default when Hive is not open', () {
       final result = SettingsService.getScheduleDurationMinutes();
       expect(result, greaterThan(0));
@@ -40,8 +48,66 @@ void main() {
       expect(result, 30);
     });
 
-    test('getTeachingDurationMinutes returns 45 when Hive is not open', () {
-      expect(SettingsService.getTeachingDurationMinutes(), 45);
+    test('getTeachingDurationMinutes returns default when Hive is not open', () {
+      expect(SettingsService.getTeachingDurationMinutes(), 30);
+    });
+
+    group('session duration (#1287)', () {
+      test('schedule and teaching durations read the persisted Session Duration', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', {'sessionDurationMinutes': 45});
+        expect(SettingsService.getScheduleDurationMinutes(), 45);
+        expect(SettingsService.getTeachingDurationMinutes(), 45);
+        await box.deleteFromDisk();
+      });
+
+      test('legacy top-level sessionDurationMinutes is honoured before migration', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', <String, dynamic>{});
+        await box.put('sessionDurationMinutes', 40);
+        expect(SettingsService.getScheduleDurationMinutes(), 40);
+        expect(SettingsService.getTeachingDurationMinutes(), 40);
+        await box.deleteFromDisk();
+      });
+
+      test('dead defaultScheduleDuration/defaultTeachingDuration keys are ignored', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('defaultScheduleDuration', 45);
+        await box.put('defaultTeachingDuration', 60);
+        // No Session Duration setting stored: both fall back to the
+        // SettingsBox default instead of the retired keys.
+        expect(SettingsService.getScheduleDurationMinutes(), 30);
+        expect(SettingsService.getTeachingDurationMinutes(), 30);
+        await box.deleteFromDisk();
+      });
+
+      test('unreadable stored value defaults and logs', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', {'sessionDurationMinutes': 'not-an-int'});
+        expect(SettingsService.getScheduleDurationMinutes(), 30);
+        expect(SettingsService.getTeachingDurationMinutes(), 30);
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('sessionDurationMinutes')),
+          isTrue,
+        );
+        await box.deleteFromDisk();
+      });
+
+      test('out-of-range stored value defaults and logs', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', {'sessionDurationMinutes': 500});
+        expect(SettingsService.getScheduleDurationMinutes(), 30);
+        expect(SettingsService.getTeachingDurationMinutes(), 30);
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('out of range')),
+          isTrue,
+        );
+        await box.deleteFromDisk();
+      });
     });
 
     group('wellbeing reminders', () {
@@ -231,6 +297,43 @@ void main() {
       });
     });
 
+    group('mentor check-in persistence (#317)', () {
+      test('frequency setter round-trips through the settings box', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+
+        expect(await SettingsService.setMentorCheckinFrequency(7), isTrue);
+        expect(SettingsService.getMentorCheckinFrequency(), 7);
+
+        await box.deleteFromDisk();
+      });
+
+      test('last check-in setter round-trips an ISO timestamp', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        final at = DateTime(2026, 6, 1, 9, 30);
+
+        expect(await SettingsService.setMentorLastCheckin(at), isTrue);
+        expect(SettingsService.getMentorLastCheckin(), at);
+
+        await box.deleteFromDisk();
+      });
+
+      test('unparsable last check-in reads as null and logs', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put(SettingsService.mentorLastCheckinKey, 'not-a-date');
+
+        expect(SettingsService.getMentorLastCheckin(), isNull);
+        expect(
+          _capturedLogs
+              .any((l) => l.contains('[W]') && l.contains('mentor_last_checkin')),
+          isTrue,
+        );
+
+        await box.deleteFromDisk();
+      });
+    });
+
     group('failure logging and graceful defaults', () {
       test('logs and defaults when stored values fail to cast', () async {
         _installLogCapture();
@@ -240,8 +343,6 @@ void main() {
           // #1758: unreadable cap falls back to conservative non-zero cap.
           ('dailyCapMinutes', SettingsService.getDailyCapMinutes, SettingsService.conservativeDailyCapMinutes, 'getDailyCapMinutes'),
           ('mentorCheckinFrequencyDays', SettingsService.getMentorCheckinFrequency, 1, 'getMentorCheckinFrequency'),
-          ('defaultScheduleDuration', SettingsService.getScheduleDurationMinutes, 30, 'getScheduleDurationMinutes'),
-          ('defaultTeachingDuration', SettingsService.getTeachingDurationMinutes, 45, 'getTeachingDurationMinutes'),
         ];
 
         for (final (key, getter, expected, logSubstring) in cases) {

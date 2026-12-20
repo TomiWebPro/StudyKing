@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/adapters/plan_adherence_model_adapter.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -74,11 +75,23 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   @override
   Future<Result<double>> getAverageAdherence(String studentId) async {
     final result = await getByStudent(studentId);
-    if (result.isFailure) return Result.success(0.0);
+    if (result.isFailure) return Result.failure(result.error);
     final metrics = result.data!;
     if (metrics.isEmpty) return Result.success(0.0);
-    return Result.success(metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
-        metrics.length);
+    // Mirror of the real implementation: one mean per calendar day, then
+    // the day-weighted average (#521).
+    final dayTotals = <DateTime, double>{};
+    final dayCounts = <DateTime, int>{};
+    for (final metric in metrics) {
+      final day = DateTime(metric.date.year, metric.date.month, metric.date.day);
+      dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
+      dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+    }
+    final dayScores = [
+      for (final day in dayTotals.keys) dayTotals[day]! / dayCounts[day]!,
+    ];
+    return Result.success(
+        dayScores.fold<double>(0.0, (sum, v) => sum + v) / dayScores.length);
   }
 
   @override
@@ -397,6 +410,20 @@ void main() {
           (await repository.getConsecutiveLowAdherenceDays('s1')).data, 0);
       });
 
+      test('low streak ending yesterday still counts (#351 canonical '
+          'today-or-yesterday anchor)', () async {
+        // Fixed clock is 2024-06-03; no record today (06-03), low
+        // days on 06-02 and 06-01.
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', date: DateTime(2024, 6, 2),
+          adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', date: DateTime(2024, 6, 1),
+          adherenceScore: 0.3));
+        expect(
+          (await repository.getConsecutiveLowAdherenceDays('s1')).data, 2);
+      });
+
       test('stale low days with no record today do not count', () async {
         await repository.create(createTestAdherence(
           id: 'a1', studentId: 's1', date: DateTime(2024, 6, 1),
@@ -493,12 +520,13 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test('getAverageAdherence returns 0.0 when box throws', () async {
+    test('getAverageAdherence returns failure when box throws', () async {
       final repo = PlanAdherenceRepository();
       repo.attachBox(_ThrowingAdherenceBox());
       final result = await repo.getAverageAdherence('test');
-      expect(result.isSuccess, isTrue);
-      expect(result.data, 0.0);
+      // A failed read is unknown adherence, never a valid 0.0 (#521).
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
     });
 
     test('getConsecutiveLowAdherenceDays returns failure when box throws',
@@ -606,11 +634,15 @@ void main() {
       expect(result.data!.first.id, 'd2');
     });
 
-    test('getWeekly returns last 7 days', () async {
+    test('getWeekly returns this calendar week', () async {
+      // Calendar-week relative (Monday-based), not "now minus N days": the
+      // window is now the current calendar week (#1148), so the fixtures
+      // must be positioned against its start to be stable on any weekday.
+      final weekStart = startOfWeek(DateTime.now());
       await repository.create(createTestAdherence(
-        id: 'w1', studentId: 's1', date: DateTime.now().subtract(const Duration(days: 2))));
+        id: 'w1', studentId: 's1', date: weekStart.add(const Duration(hours: 12))));
       await repository.create(createTestAdherence(
-        id: 'w2', studentId: 's1', date: DateTime.now().subtract(const Duration(days: 14))));
+        id: 'w2', studentId: 's1', date: weekStart.subtract(const Duration(days: 8))));
       final result = await repository.getWeekly('s1');
       expect(result.data!.length, 1);
       expect(result.data!.first.id, 'w1');
@@ -621,6 +653,24 @@ void main() {
       await repository.create(createTestAdherence(id: 'avg2', studentId: 's1', adherenceScore: 0.6));
       final avg = await repository.getAverageAdherence('s1');
       expect(avg.data, closeTo(0.7, 0.001));
+    });
+
+    test('getAverageAdherence weights each calendar day once, not each '
+        'session', () async {
+      // Regression for #521: a day with three sessions must not outweigh a
+      // day with one. Raw-row mean would be 0.375; the canonical day mean is
+      // (0.9 + 0.2) / 2 = 0.55. This runs against the real Hive-backed
+      // repository so it fails on the pre-fix aggregation.
+      final dayA = DateTime(2024, 6, 1);
+      final dayB = DateTime(2024, 6, 2);
+      await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', date: dayA, adherenceScore: 0.9));
+      for (final id in ['b1', 'b2', 'b3']) {
+        await repository.create(createTestAdherence(
+            id: id, studentId: 's1', date: dayB, adherenceScore: 0.2));
+      }
+      final avg = await repository.getAverageAdherence('s1');
+      expect(avg.data, closeTo(0.55, 0.001));
     });
 
     test('getConsecutiveLowAdherenceDays counts correctly', () async {
@@ -741,6 +791,18 @@ void main() {
     tearDown(() async {
       await repository.box.close();
       await Hive.deleteBoxFromDisk('plan_adherence');
+    });
+
+    test('getWeekly uses the calendar week of the fixed clock', () async {
+      // Clock is Monday 2026-10-26; the week is Oct 26 - Nov 2. The Sunday
+      // record is one day old but belongs to the previous week.
+      await repository.create(createTestAdherence(
+        id: 'monday', studentId: 's1', date: DateTime(2026, 10, 26, 8, 0)));
+      await repository.create(createTestAdherence(
+        id: 'sunday', studentId: 's1', date: DateTime(2026, 10, 25, 8, 0)));
+      final result = await repository.getWeekly('s1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.map((m) => m.id).toList(), ['monday']);
     });
 
     test('three low records on one day return 1', () async {

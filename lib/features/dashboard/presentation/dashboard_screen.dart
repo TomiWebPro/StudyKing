@@ -41,6 +41,7 @@ import 'package:studyking/features/flashcards/providers/flashcard_providers.dart
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/features/planner/presentation/widgets/syllabus_progress_card.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
@@ -92,6 +93,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
     final dailyTrendAsync = ref.watch(dashboardDailyTrendProvider(studentId));
     final focusStatsAsync = ref.watch(dashboardFocusStatsProvider(studentId));
+    final weeklyFocusMsAsync = ref.watch(
+      dashboardWeeklyFocusMsProvider(studentId),
+    );
+    // The focus card shows both reads, so a retry must refresh both.
+    void retryFocusCard() {
+      ref.invalidate(dashboardFocusStatsProvider(studentId));
+      ref.invalidate(dashboardWeeklyFocusMsProvider(studentId));
+    }
     final adherenceAsync = ref.watch(dashboardAdherenceDataProvider(studentId));
     final topicNamesAsync = ref.watch(dashboardTopicNamesProvider(studentId));
     final badgesAsync = ref.watch(dashboardBadgesProvider(studentId));
@@ -120,11 +129,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final lastFocusSession = lastFocusSessionAsync.valueOrNull;
     final learningInsightsData = learningInsightsAsync.valueOrNull;
 
+    // #1255: the providers resolve to non-null for a brand-new student
+    // (MasterySnapshot/OverallStats zero objects, and getDailyTrend fills
+    // every day), so checking presence alone made isFirstRun unreachable.
+    // Require actual content/activity instead.
     final hasAnyData =
         allMasteryData.isNotEmpty ||
-        snapshotData != null ||
-        overallStatsData != null ||
-        dailyTrendData.isNotEmpty ||
+        (snapshotData != null && !snapshotData.isEmpty) ||
+        (overallStatsData != null && !overallStatsData.isEmpty) ||
+        dailyTrendData.any(
+          (d) => d.attempts > 0 || d.sessions > 0 || d.focusSeconds > 0,
+        ) ||
         focusStatsData != null ||
         !adherenceData.isEmpty ||
         topicNamesData.isNotEmpty ||
@@ -251,10 +266,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 DashboardCard(
                   key: const ValueKey('dashboard-focus'),
                   asyncValue: focusStatsAsync,
-                  onRetry: _onRetry(dashboardFocusStatsProvider(studentId)),
+                  onRetry: retryFocusCard,
                   errorWidget: ErrorRetryWidget(
                     title: l10n.dashboardLoadFailed,
-                    onRetry: _onRetry(dashboardFocusStatsProvider(studentId)),
+                    onRetry: retryFocusCard,
                   ),
                   loadingSkeleton: _cardSkeleton(
                     ResponsiveUtils.breakpointOf(context).isXs ? 270 : 155,
@@ -269,6 +284,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                         children: [
                           Expanded(
                             child: SessionSummaryCard(
+                              weeklyMs: weeklyFocusMsAsync.valueOrNull ?? 0,
                               todayStats: focusStatsData != null
                                   ? {
                                       'totalSeconds':
@@ -286,6 +302,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     }
                                   : null,
                               lastPracticeSession: lastFocusSession,
+                              topicTitles: ref
+                                      .watch(topicTitlesProvider)
+                                      .valueOrNull ??
+                                  const {},
                             ),
                           ),
                           DirectionalChevron(
@@ -354,6 +374,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     false,
                               )
                               .toList(),
+                    syllabusTotalTopics: selectedSyllabus == null
+                        ? null
+                        : syllabusBreakdown
+                              .where((b) => b.subjectId == selectedSyllabus)
+                              .firstOrNull
+                              ?.totalTopics,
                     subjectTitle: selectedSyllabus == null
                         ? null
                         : syllabusBreakdown
