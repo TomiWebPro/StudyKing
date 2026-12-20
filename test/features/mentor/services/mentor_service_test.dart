@@ -2145,7 +2145,10 @@ void main() {
       test('returns conflict message when scheduling conflict detected', () async {
         final fakePlanner = FakePlannerService();
         fakePlanner.setHasConflict(true);
-        final service = createMentorService(plannerService: fakePlanner);
+        final service = serviceWithTopic(
+          topicTitle: 'general',
+          fakePlanner: fakePlanner,
+        );
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
