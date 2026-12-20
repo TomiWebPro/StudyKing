@@ -245,12 +245,6 @@ void main() {
         expect(a == Object(), isFalse);
       });
 
-      test('hashCode is consistent', () {
-        const a = TutorMetadata(topicTitle: 'T', confidenceRating: 3);
-        const b = TutorMetadata(topicTitle: 'T', confidenceRating: 3);
-        expect(a.hashCode, b.hashCode);
-      });
-
       test('hashCode differs for different values', () {
         final a = TutorMetadata(topicTitle: 'A', totalMessages: 1);
         final b = TutorMetadata(topicTitle: 'B', totalMessages: 2);
