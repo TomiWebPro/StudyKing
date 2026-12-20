@@ -174,7 +174,7 @@ class FakeSettingsRepository extends SettingsRepository {
 }
 
 class FakeSettingsController extends SettingsController {
-  FakeSettingsController() : super(FakeSettingsRepository());
+  FakeSettingsController({super.initialSettings}) : super(FakeSettingsRepository());
 }
 
 class FakeTopicRepository extends TopicRepository {
@@ -357,10 +357,11 @@ Widget sessionApp({
   Clock? clock,
   LlmAnswerEvaluator? llmEvaluator,
   SessionDraftRepository? draftRepo,
+  SettingsController? settingsController,
 }) {
   return ProviderScope(
     overrides: [
-      settingsProvider.overrideWith((ref) => FakeSettingsController()),
+      settingsProvider.overrideWith((ref) => settingsController ?? FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(
         questionRepository ?? FakeQuestionRepository(result),
       ),

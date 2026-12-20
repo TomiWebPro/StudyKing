@@ -1851,6 +1851,9 @@ class ContentPipeline {
       }
 
       final createdIds = <String>[];
+      // First persistence error, surfaced when no listed topic survived
+      // (#3714): a source must not complete cleanly with zero topics.
+      String? firstPersistenceError;
       await _topicRepository.init();
       final existingResult = await _topicRepository.getAll();
       if (existingResult.isFailure) {
@@ -1879,6 +1882,7 @@ class ContentPipeline {
               'Failed to link existing syllabus topic "$name" to subject $subjectId',
               reuseLink.error,
             );
+            firstPersistenceError ??= reuseLink.error;
             continue;
           }
           createdIds.add(existingMatch.id);
@@ -1899,6 +1903,7 @@ class ContentPipeline {
           );
           // Skip topics that were not persisted; their ids must not be
           // linked to the subject or returned to the caller.
+          firstPersistenceError ??= createResult.error;
           continue;
         }
         final linkResult = await _subjectRepository.addTopicToSubject(
@@ -1912,10 +1917,24 @@ class ContentPipeline {
           );
           // The topic was created but never linked; do not report it as
           // an extracted topic for this subject (#340).
+          firstPersistenceError ??= linkResult.error;
           continue;
         }
         createdIds.add(topic.id);
         _logger.i('Auto-created syllabus topic "$name" under subject $subjectId');
+      }
+
+      // #3714: names were listed but none persisted. Report a failure so the
+      // caller records the stage problem instead of a clean empty success;
+      // partial success keeps returning the topics that did survive.
+      if (createdIds.isEmpty && uniqueNames.isNotEmpty) {
+        _logger.w(
+          'No syllabus topics could be persisted for subject $subjectId '
+          '(${uniqueNames.length} listed)',
+        );
+        return Result.failure(
+          firstPersistenceError ?? 'No syllabus topics could be persisted',
+        );
       }
 
       return Result.success(createdIds);

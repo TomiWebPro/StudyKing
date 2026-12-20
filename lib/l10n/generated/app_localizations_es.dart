@@ -459,12 +459,18 @@ class AppLocalizationsEs extends AppLocalizations {
   String get yourAnswer => 'Su respuesta';
 
   @override
+  String get binaryAnswerPlaceholder => 'Respuesta de dibujo o imagen';
+
+  @override
   String yourAnswerCharacters(int count) {
     return 'Su Respuesta ($count caracteres)';
   }
 
   @override
   String get submitAnswer => 'Enviar respuesta';
+
+  @override
+  String get gradingAnswer => 'Calificando su respuesta…';
 
   @override
   String get correctFeedback => '¡Correcto!';
@@ -1789,6 +1795,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mastered => 'Dominados';
 
   @override
+  String masteredOfTotal(String mastered, String total) {
+    return 'Dominados $mastered / $total';
+  }
+
+  @override
   String get topics => 'Temas';
 
   @override
@@ -1900,6 +1911,17 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String uploadFailed(String error) {
     return 'Error al cargar: $error';
+  }
+
+  @override
+  String selectedFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count archivos seleccionados',
+      one: '1 archivo seleccionado',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -7080,6 +7102,17 @@ class AppLocalizationsEs extends AppLocalizations {
   String get fullScreenTooltip => 'Pantalla completa';
 
   @override
+  String get slideAnswerCorrect => 'Respuesta correcta desde las diapositivas';
+
+  @override
+  String get slideAnswerIncorrect =>
+      'Respuesta incorrecta desde las diapositivas';
+
+  @override
+  String get slideAnswerUngraded =>
+      'No se pudo calificar la respuesta de la diapositiva';
+
+  @override
   String get slideGridTooltip => 'Cuadrícula de diapositivas';
 
   @override
@@ -7478,6 +7511,12 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get questionTextRequired => 'El texto de la pregunta es obligatorio';
+
+  @override
+  String get optionCannotBeEmpty => 'La opción no puede estar vacía';
 
   @override
   String get transcriptionUnavailable =>

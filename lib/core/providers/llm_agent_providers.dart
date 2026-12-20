@@ -414,7 +414,17 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       progressTracker: progressTracker,
       studentIdService: studentIdService,
     ),
-    GenerateLessonBlocksTool(lessonAgentService: lessonAgentService, localeName: localeName),
+    // #3750: same prep-gated implementation as pre_generate_lesson below,
+    // under the mentor-facing name, so budget, per-subject opt-in and
+    // deferral apply to it too.
+    GenerateLessonBlocksTool(
+      lessonAgentService: lessonAgentService,
+      localeName: localeName,
+      taskManager: taskManager,
+      usageMeter: usageMeter,
+      budgetService: budgetService,
+      notificationService: notificationService,
+    ),
     // The proposal is persisted as a PendingAction the student confirms in the
     // Planner UI; sharing the planner's repository keeps it in the same box.
     CreatePlanTool(
