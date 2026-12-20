@@ -638,7 +638,63 @@ void main() {
           expect(plannerService.scheduleCalled, isFalse);
         });
 
-        test('returns failure when topicId is missing in reschedule', () async {
+        test('resolves session id from the action when payload lacks it',
+            () async {
+          final action = createAction(
+            actionType: 'reschedule',
+            sessionId: 'session-1',
+            payload: {
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': _futureIso(),
+              'durationMinutes': 60,
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isTrue);
+          expect(plannerService.rescheduleCalled, isTrue);
+          expect(plannerService.lastRescheduleSessionId, 'session-1');
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.scheduleCalled, isFalse);
+        });
+
+        test('returns failure without cancelling when original is missing',
+            () async {
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'gone-session',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': '2026-06-02T14:00:00.000',
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.scheduleCalled, isFalse);
+        });
+
+        test('failed move reports failure without booking a replacement',
+            () async {
+          plannerService.rescheduleShouldFail = true;
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'session-1',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': _futureIso(),
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse);
+          expect(plannerService.scheduleCalled, isFalse);
+        });
+
+        test('validates payload before cancelling the original', () async {
           final action = createAction(
             actionType: 'reschedule',
             payload: {
@@ -653,7 +709,27 @@ void main() {
           expect(plannerService.scheduleCalled, isFalse);
         });
 
-        test('returns failure when scheduledTime is invalid in reschedule', () async {
+        test('failed in-place move leaves the original untouched', () async {
+          plannerService.rescheduleShouldFail = true;
+          final action = createAction(
+            actionType: 'reschedule',
+            payload: {
+              'sessionId': 'session-1',
+              'topicId': 'topic-1',
+              'subjectId': 'subject-1',
+              'scheduledTime': _futureIso(),
+            },
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue);
+          expect(plannerService.cancelCalled, isFalse,
+              reason: 'the original is moved atomically, never cancelled first');
+          expect(plannerService.sessionTimes.containsKey('session-1'), isFalse,
+              reason: 'a failed move must not rewrite the original session');
+        });
+
+        test('returns failure when scheduledTime is invalid in reschedule',
+            () async {
           final action = createAction(
             actionType: 'reschedule',
             payload: {
