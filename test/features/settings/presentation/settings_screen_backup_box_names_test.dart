@@ -29,6 +29,17 @@ Map<String, List<Map<String, dynamic>>> _boxDataWithOneRecordPerBox() => {
       HiveBoxNames.studentId: [{'id': 'sid-1'}],
       HiveBoxNames.dashboardLayoutPrefs: [{'id': 'dlp-1'}],
       HiveBoxNames.dbVersion: [{'id': 'dv-1'}],
+      // Every box that used to fall back to its raw storage key (#1160).
+      HiveBoxNames.bulkIngestionJobs: [{'id': 'bij-1'}],
+      HiveBoxNames.conceptMaps: [{'id': 'cm-1'}],
+      HiveBoxNames.flashcards: [{'id': 'fc-1'}],
+      HiveBoxNames.idleTasks: [{'id': 'it-1'}],
+      HiveBoxNames.learningPreferences: [{'id': 'lp-1'}],
+      HiveBoxNames.lessonFeedback: [{'id': 'lf-1'}],
+      HiveBoxNames.lessonRecaps: [{'id': 'lr-1'}],
+      HiveBoxNames.planAdvisorSuggestions: [{'id': 'pas-1'}],
+      HiveBoxNames.planContext: [{'id': 'pc-1'}],
+      HiveBoxNames.studyGuides: [{'id': 'sg-1'}],
     };
 
 Future<void> _openExportSummaryDialog(WidgetTester tester, String exportTileText) async {
@@ -64,6 +75,16 @@ void main() {
       expect(find.text('ID del estudiante: 1 registro'), findsOneWidget);
       expect(find.text('Diseño del panel: 1 registro'), findsOneWidget);
       expect(find.text('Versión de la BD: 1 registro'), findsOneWidget);
+      expect(find.text('Ingesta masiva: 1 registro'), findsOneWidget);
+      expect(find.text('Mapas conceptuales: 1 registro'), findsOneWidget);
+      expect(find.text('Tarjetas de repaso: 1 registro'), findsOneWidget);
+      expect(find.text('Tareas en segundo plano: 1 registro'), findsOneWidget);
+      expect(find.text('Preferencias de aprendizaje: 1 registro'), findsOneWidget);
+      expect(find.text('Comentarios de lecciones: 1 registro'), findsOneWidget);
+      expect(find.text('Resúmenes de clases: 1 registro'), findsOneWidget);
+      expect(find.text('Sugerencias del asesor de planes: 1 registro'), findsOneWidget);
+      expect(find.text('Contexto del plan: 1 registro'), findsOneWidget);
+      expect(find.text('Guías de estudio: 1 registro'), findsOneWidget);
 
       // The five previously-hardcoded English names must not leak into the
       // Spanish UI.
@@ -72,6 +93,14 @@ void main() {
       expect(find.text('Student ID'), findsNothing);
       expect(find.text('Dashboard Layout'), findsNothing);
       expect(find.text('DB Version'), findsNothing);
+
+      // Raw storage keys must never reach the user. Exhaustive coverage of
+      // allBackupBoxes lives in backup_box_labels_test.dart; here every box
+      // rendered by the fake is checked.
+      for (final box in _boxDataWithOneRecordPerBox().keys) {
+        expect(find.textContaining('$box: '), findsNothing,
+            reason: '$box leaked its raw storage key into the export summary');
+      }
 
       await tester.tap(find.text('Cancelar'));
       await tester.pumpAndSettle();
@@ -90,6 +119,16 @@ void main() {
       expect(find.text('Student ID: 1 record'), findsOneWidget);
       expect(find.text('Dashboard Layout: 1 record'), findsOneWidget);
       expect(find.text('DB Version: 1 record'), findsOneWidget);
+      expect(find.text('Bulk Ingestion: 1 record'), findsOneWidget);
+      expect(find.text('Concept Maps: 1 record'), findsOneWidget);
+      expect(find.text('Flashcards: 1 record'), findsOneWidget);
+      expect(find.text('Idle Tasks: 1 record'), findsOneWidget);
+      expect(find.text('Learning Preferences: 1 record'), findsOneWidget);
+      expect(find.text('Lesson Feedback: 1 record'), findsOneWidget);
+      expect(find.text('Lesson Recaps: 1 record'), findsOneWidget);
+      expect(find.text('Plan Advisor Suggestions: 1 record'), findsOneWidget);
+      expect(find.text('Plan Context: 1 record'), findsOneWidget);
+      expect(find.text('Study Guides: 1 record'), findsOneWidget);
 
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();

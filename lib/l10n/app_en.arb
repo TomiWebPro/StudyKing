@@ -6512,6 +6512,46 @@
   "@backupBoxDbVersion": {
     "description": "Backup box display name for database version"
   },
+  "backupBoxBulkIngestionJobs": "Bulk Ingestion",
+  "@backupBoxBulkIngestionJobs": {
+    "description": "Backup box display name for bulk ingestion jobs"
+  },
+  "backupBoxConceptMaps": "Concept Maps",
+  "@backupBoxConceptMaps": {
+    "description": "Backup box display name for concept maps"
+  },
+  "backupBoxFlashcards": "Flashcards",
+  "@backupBoxFlashcards": {
+    "description": "Backup box display name for flashcards"
+  },
+  "backupBoxIdleTasks": "Idle Tasks",
+  "@backupBoxIdleTasks": {
+    "description": "Backup box display name for idle background tasks"
+  },
+  "backupBoxLearningPreferences": "Learning Preferences",
+  "@backupBoxLearningPreferences": {
+    "description": "Backup box display name for learning preferences"
+  },
+  "backupBoxLessonFeedback": "Lesson Feedback",
+  "@backupBoxLessonFeedback": {
+    "description": "Backup box display name for lesson feedback"
+  },
+  "backupBoxLessonRecaps": "Lesson Recaps",
+  "@backupBoxLessonRecaps": {
+    "description": "Backup box display name for lesson recaps"
+  },
+  "backupBoxPlanAdvisorSuggestions": "Plan Advisor Suggestions",
+  "@backupBoxPlanAdvisorSuggestions": {
+    "description": "Backup box display name for plan advisor suggestions"
+  },
+  "backupBoxPlanContext": "Plan Context",
+  "@backupBoxPlanContext": {
+    "description": "Backup box display name for the active plan selection"
+  },
+  "backupBoxStudyGuides": "Study Guides",
+  "@backupBoxStudyGuides": {
+    "description": "Backup box display name for study guides"
+  },
   "apiKeyPlaintextWarning": "Your API keys will be readable as plaintext in the backup file. Anyone with access to this file can use your API keys.",
   "@apiKeyPlaintextWarning": {
     "description": "Warning when exporting backup with sensitive data included"
