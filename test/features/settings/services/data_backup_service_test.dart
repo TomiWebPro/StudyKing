@@ -1997,6 +1997,82 @@ void main() {
       });
     });
 
+    group('listLocalBackupGenerations (#3772)', () {
+      late Directory backupDir;
+
+      setUp(() async {
+        backupDir = await Directory.systemTemp.createTemp(
+          'studyking_local_backups_',
+        );
+      });
+
+      tearDown(() async {
+        if (await backupDir.exists()) await backupDir.delete(recursive: true);
+      });
+
+      Future<File> writeBackup(String name, DateTime modified) async {
+        final file = File(path.join(backupDir.path, name));
+        await file.writeAsString('backup');
+        await file.setLastModified(modified);
+        return file;
+      }
+
+      test('lists the default slot and its generations newest first', () async {
+        final newest = DateTime.utc(2026, 12, 20, 10);
+        final middle = newest.subtract(const Duration(hours: 1));
+        final oldest = newest.subtract(const Duration(hours: 2));
+        // Written out of order so the result cannot come from listing order.
+        await writeBackup('studyking_backup.2.skbak', oldest);
+        await writeBackup('studyking_backup.skbak', newest);
+        await writeBackup('studyking_backup.1.json', middle);
+
+        final result = await service.listLocalBackupGenerations(
+          directory: backupDir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((backup) => backup.name), [
+          'studyking_backup.skbak',
+          'studyking_backup.1.json',
+          'studyking_backup.2.skbak',
+        ]);
+        expect(
+          result.data!.first.path,
+          path.join(backupDir.path, 'studyking_backup.skbak'),
+        );
+      });
+
+      test('ignores unrelated files and staging directories', () async {
+        final modified = DateTime.utc(2026, 12, 20);
+        await writeBackup('studyking_backup.skbak', modified);
+        await writeBackup('notes.json', modified);
+        await writeBackup('studyking_backup_old.skbak', modified);
+        await writeBackup('my_studyking_backup.1.skbak', modified);
+        await Directory(path.join(backupDir.path, '.studyking-backup-killed'))
+            .create();
+
+        final result = await service.listLocalBackupGenerations(
+          directory: backupDir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((backup) => backup.name), [
+          'studyking_backup.skbak',
+        ]);
+      });
+
+      test('missing directory lists as empty instead of failing', () async {
+        final missing = Directory(path.join(backupDir.path, 'gone'));
+
+        final result = await service.listLocalBackupGenerations(
+          directory: missing,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+      });
+    });
+
     group('embedded student id remap (#1600)', () {
       test('restored focus sessions are readable by the current student',
           () async {

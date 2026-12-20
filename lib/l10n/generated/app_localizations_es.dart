@@ -7562,4 +7562,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restaurar copia';
+
+  @override
+  String get noLocalBackupsFound =>
+      'No se encontraron copias de seguridad automáticas en este dispositivo.';
+
+  @override
+  String get latestBackupLabel => 'Más reciente';
+
+  @override
+  String get browseFiles => 'Explorar archivos';
 }

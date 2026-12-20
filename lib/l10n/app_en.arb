@@ -9673,5 +9673,17 @@
   "restoreBackup": "Restore backup",
   "@restoreBackup": {
     "description": "Action label that opens the backup import"
+  },
+  "noLocalBackupsFound": "No automatic backups were found on this device.",
+  "@noLocalBackupsFound": {
+    "description": "Empty state of the post-reset restore chooser when the app documents directory holds no backup generations"
+  },
+  "latestBackupLabel": "Latest",
+  "@latestBackupLabel": {
+    "description": "Suffix marking the newest of the listed local backup generations"
+  },
+  "browseFiles": "Browse files",
+  "@browseFiles": {
+    "description": "Action that opens the system file picker instead of a listed local backup"
   }
 }

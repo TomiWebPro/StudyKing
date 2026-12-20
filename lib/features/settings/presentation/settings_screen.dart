@@ -115,10 +115,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     super.initState();
     if (widget.openBackupImport) {
       // Route argument from the post-reset restore entry (#3403): the
-      // picker needs a mounted context and an inherited navigator, so
+      // chooser needs a mounted context and an inherited navigator, so
       // start it after the first frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_importBackup());
+        if (mounted) unawaited(_offerLocalBackups());
       });
     }
   }
@@ -1762,23 +1762,97 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
   }
 
-  Future<void> _importBackup() async {
+  /// Dialog sentinel returned by the local-backup chooser when the user
+  /// wants the system picker instead of a listed generation. Not a file
+  /// path.
+  static const String _browseBackupsChoice = '\u0000browse';
+
+  /// Post-reset restore entry (#3403, #3772): the auto-backup pointer lived
+  /// in the settings box, which the key-loss reset deletes, and on mobile
+  /// the system picker cannot reach the app-private documents directory.
+  /// Offer the app's own backup generations first; an empty list is shown
+  /// explicitly instead of opening a picker that cannot find them. Falls
+  /// back to the picker when the directory cannot be listed.
+  Future<void> _offerLocalBackups() async {
+    final l10n = AppLocalizations.of(context)!;
+    final backupService = ref.read(dataBackupServiceProvider);
+    final listed = await backupService.listLocalBackupGenerations();
+    if (!mounted) return;
+    if (listed.isFailure) {
+      _logger.w('Could not list local backup generations', listed.error);
+      await _importBackup();
+      return;
+    }
+    final backups = listed.data!;
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.restoreBackup),
+        content: backups.isEmpty
+            ? Text(l10n.noLocalBackupsFound)
+            : SizedBox(
+                width: double.maxFinite,
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: backups.length,
+                  itemBuilder: (ctx, index) {
+                    final backup = backups[index];
+                    final date = DateFormat.yMd(l10n.localeName)
+                        .add_jm()
+                        .format(backup.modified);
+                    return ListTile(
+                      leading: const Icon(Icons.restore_page),
+                      title: Text(date),
+                      subtitle: Text(
+                        index == 0
+                            ? '${backup.name} · ${l10n.latestBackupLabel}'
+                            : backup.name,
+                      ),
+                      onTap: () => Navigator.pop(ctx, backup.path),
+                    );
+                  },
+                ),
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _browseBackupsChoice),
+            child: Text(l10n.browseFiles),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || selected == null) return;
+    if (selected == _browseBackupsChoice) {
+      await _importBackup();
+    } else {
+      await _importBackup(filePath: selected);
+    }
+  }
+
+  Future<void> _importBackup({String? filePath}) async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      final pickResult = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['json', 'skbak'],
-        dialogTitle: l10n.selectBackupFile,
-      );
-      if (pickResult == null || pickResult.files.isEmpty) return;
-      final filePath = pickResult.files.single.path;
-      if (filePath == null) return;
+      var selectedPath = filePath;
+      if (selectedPath == null) {
+        final pickResult = await FilePicker.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: ['json', 'skbak'],
+          dialogTitle: l10n.selectBackupFile,
+        );
+        if (pickResult == null || pickResult.files.isEmpty) return;
+        selectedPath = pickResult.files.single.path;
+        if (selectedPath == null) return;
+      }
       // The picker can stay pending arbitrarily long; the screen may have
       // been popped while it was open, so `ref` is no longer usable here.
       if (!mounted) return;
 
       final backupService = ref.read(dataBackupServiceProvider);
-      var result = await backupService.restoreData(filePath);
+      var result = await backupService.restoreData(selectedPath);
       if (result.error == DataBackupService.passwordRequired) {
         if (!mounted) return;
         var password = '';
@@ -1807,7 +1881,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
         if (enteredPassword == null || !mounted) return;
         result = await backupService.restoreData(
-          filePath,
+          selectedPath,
           encryptionPassword: enteredPassword,
         );
       }
