@@ -436,6 +436,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'No hay preguntas disponibles para sus áreas por mejorar.';
 
   @override
+  String get selectSyllabusToPracticeWeakAreas =>
+      'Selecciona un plan de estudios para practicar todas tus áreas por mejorar.';
+
+  @override
   String get noQuestionsAvailable => 'No hay preguntas disponibles';
 
   @override
@@ -455,12 +459,18 @@ class AppLocalizationsEs extends AppLocalizations {
   String get yourAnswer => 'Su respuesta';
 
   @override
+  String get binaryAnswerPlaceholder => 'Respuesta de dibujo o imagen';
+
+  @override
   String yourAnswerCharacters(int count) {
     return 'Su Respuesta ($count caracteres)';
   }
 
   @override
   String get submitAnswer => 'Enviar respuesta';
+
+  @override
+  String get gradingAnswer => 'Calificando su respuesta…';
 
   @override
   String get correctFeedback => '¡Correcto!';
@@ -994,6 +1004,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'No se restauró nada: todos los registros seleccionados se omitieron.';
+
+  @override
+  String importRestoredWithMigrationError(String error) {
+    return 'Datos restaurados, pero no se pudieron migrar las sesiones anteriores: $error. Puede que necesite reiniciar.';
+  }
 
   @override
   String clearStudyDataFailed(String error) {
@@ -1780,6 +1795,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get mastered => 'Dominados';
 
   @override
+  String masteredOfTotal(String mastered, String total) {
+    return 'Dominados $mastered / $total';
+  }
+
+  @override
   String get topics => 'Temas';
 
   @override
@@ -1891,6 +1911,17 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String uploadFailed(String error) {
     return 'Error al cargar: $error';
+  }
+
+  @override
+  String selectedFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count archivos seleccionados',
+      one: '1 archivo seleccionado',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -2349,18 +2380,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get semanticsMessageInput => 'Campo de mensaje para guía rápida';
-
-  @override
-  String get fallbackExplainResponse =>
-      '¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?';
-
-  @override
-  String get fallbackQuizResponse =>
-      '¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.';
-
-  @override
-  String get fallbackMathResponse =>
-      '¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?';
 
   @override
   String get fallbackGeneralResponse =>
@@ -3166,6 +3185,25 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get resume => 'Reanudar';
+
+  @override
+  String get resumeSessionTitle => '¿Reanudar la sesión?';
+
+  @override
+  String resumeSessionBody(int answered, int total) {
+    return 'Tiene una sesión sin terminar con $answered de $total preguntas respondidas. ¿Desea continuar donde la dejó?';
+  }
+
+  @override
+  String get examDraftExpiredTitle => 'Borrador de examen caducado';
+
+  @override
+  String examDraftExpiredBody(int answered, int total, int minutes) {
+    return 'Este examen sin terminar es más antiguo que su límite de $minutes minutos, así que no se puede reanudar. Se respondieron $answered de $total preguntas. ¿Ver el resultado o descartar el borrador?';
+  }
+
+  @override
+  String get viewResults => 'Ver resultados';
 
   @override
   String get pause => 'Pausar';
@@ -4840,6 +4878,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupPartialWarning(String boxes) {
     return 'No se pudieron abrir estas secciones de datos y faltarán en esta copia: $boxes. ¿Exportar de todos modos?';
+  }
+
+  @override
+  String backupUnreadableRecordsWarning(String records) {
+    return 'No se pudieron leer estos registros y faltarán en esta copia: $records. ¿Exportar de todos modos?';
   }
 
   @override
@@ -6925,6 +6968,15 @@ class AppLocalizationsEs extends AppLocalizations {
   String get masteryProgress => 'Progreso de dominio';
 
   @override
+  String lessonsRange(int min, int max) {
+    return '~$min-$max lecciones';
+  }
+
+  @override
+  String get lessonPaceAssumed =>
+      'Se asume un ritmo típico: practica más para una estimación personal';
+
+  @override
   String get activeStudyPlan => 'Plan de estudio activo';
 
   @override
@@ -7061,6 +7113,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get slideGridTooltip => 'Cuadrícula de diapositivas';
+
+  @override
+  String slideThumbnailLabel(int number) {
+    return 'Diapositiva $number';
+  }
 
   @override
   String get subjectAlreadyInPlan => 'La materia ya está en el plan';
@@ -7455,6 +7512,12 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get questionTextRequired => 'El texto de la pregunta es obligatorio';
+
+  @override
+  String get optionCannotBeEmpty => 'La opción no puede estar vacía';
+
+  @override
   String get transcriptionUnavailable =>
       'La transcripción no está disponible. Configure un modelo de reconocimiento de voz o de IA en Ajustes.';
 
@@ -7505,4 +7568,33 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get resetLocalData => 'Restablecer datos locales';
+
+  @override
+  String get resetLocalDataTitle => '¿Restablecer los datos locales?';
+
+  @override
+  String get resetLocalDataBody =>
+      'Esto elimina permanentemente la clave de almacenamiento local y todos los datos de estudio locales de este dispositivo. No se puede deshacer. Si tiene una copia de seguridad, téngala lista para restaurarla después.';
+
+  @override
+  String resetLocalDataTypeToConfirm(String word) {
+    return 'Escriba $word para confirmar.';
+  }
+
+  @override
+  String get resetLocalDataConfirmWord => 'BORRAR';
+
+  @override
+  String get resetLocalDataFailed =>
+      'No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.';
+
+  @override
+  String get localDataResetRestoreHint =>
+      'Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.';
+
+  @override
+  String get restoreBackup => 'Restaurar copia';
 }

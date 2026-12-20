@@ -458,6 +458,10 @@
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
   },
+  "selectSyllabusToPracticeWeakAreas": "Selecciona un plan de estudios para practicar todas tus áreas por mejorar.",
+  "@selectSyllabusToPracticeWeakAreas": {
+    "description": "Message when the weak areas span several subjects and a practice session needs one subject"
+  },
   "noQuestionsAvailable": "No hay preguntas disponibles",
   "@noQuestionsAvailable": {
     "description": "Dialog title when no questions available"
@@ -482,6 +486,10 @@
   "@yourAnswer": {
     "description": "Label for answer input field"
   },
+  "binaryAnswerPlaceholder": "Respuesta de dibujo o imagen",
+  "@binaryAnswerPlaceholder": {
+    "description": "Shown instead of the raw payload when the answer was a drawing or image"
+  },
   "yourAnswerCharacters": "Su Respuesta ({count} caracteres)",
   "@yourAnswerCharacters": {
     "description": "Label for essay answer input with character count",
@@ -494,6 +502,10 @@
   "submitAnswer": "Enviar respuesta",
   "@submitAnswer": {
     "description": "Button label to submit answer"
+  },
+  "gradingAnswer": "Calificando su respuesta…",
+  "@gradingAnswer": {
+    "description": "Announced while a submitted answer is being graded"
   },
   "correctFeedback": "¡Correcto!",
   "@correctFeedback": {
@@ -1159,6 +1171,15 @@
   "importNothingRestored": "No se restauró nada: todos los registros seleccionados se omitieron.",
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "importRestoredWithMigrationError": "Datos restaurados, pero no se pudieron migrar las sesiones anteriores: {error}. Puede que necesite reiniciar.",
+  "@importRestoredWithMigrationError": {
+    "description": "Shown when the restore wrote data but the follow-up legacy session migration failed",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
   },
   "clearStudyDataFailed": "No se pudieron borrar los datos de estudio: {error}",
   "@clearStudyDataFailed": {
@@ -2203,6 +2224,7 @@
   "@mastered": {
     "description": "Label for mastered count"
   },
+  "masteredOfTotal": "Dominados {mastered} / {total}",
   "topics": "Temas",
   "@topics": {
     "description": "Label for topics count"
@@ -2351,6 +2373,7 @@
       }
     }
   },
+  "selectedFilesCount": "{count, plural, =1{1 archivo seleccionado} other{{count} archivos seleccionados}}",
   "planSummary": "Resumen del plan",
   "@planSummary": {
     "description": "Section title for plan summary"
@@ -2992,18 +3015,6 @@
   "semanticsMessageInput": "Campo de mensaje para guía rápida",
   "@semanticsMessageInput": {
     "description": "Semantic label for message input field"
-  },
-  "fallbackExplainResponse": "¡Claro! Puedo ayudar a explicar conceptos. ¿Qué tema le gustaría que explique?",
-  "@fallbackExplainResponse": {
-    "description": "Fallback AI response when user asks for explanation"
-  },
-  "fallbackQuizResponse": "¡Puedo ayudar con preguntas! Pregunte lo que quiera y haré lo mejor posible.",
-  "@fallbackQuizResponse": {
-    "description": "Fallback AI response when user asks for quiz"
-  },
-  "fallbackMathResponse": "¡Estaré encantado de ayudar con matemáticas! ¿Qué problema o tema específico le gustaría trabajar?",
-  "@fallbackMathResponse": {
-    "description": "Fallback AI response when user asks for math help"
   },
   "fallbackGeneralResponse": "¡Esa es una pregunta interesante! Déjeme ayudarle a entenderla mejor.",
   "@fallbackGeneralResponse": {
@@ -4010,6 +4021,11 @@
   "@resume": {
     "description": "Button label to resume a paused timer"
   },
+  "resumeSessionTitle": "¿Reanudar la sesión?",
+  "resumeSessionBody": "Tiene una sesión sin terminar con {answered} de {total} preguntas respondidas. ¿Desea continuar donde la dejó?",
+  "examDraftExpiredTitle": "Borrador de examen caducado",
+  "examDraftExpiredBody": "Este examen sin terminar es más antiguo que su límite de {minutes} minutos, así que no se puede reanudar. Se respondieron {answered} de {total} preguntas. ¿Ver el resultado o descartar el borrador?",
+  "viewResults": "Ver resultados",
   "sessionCompleted": "Sesión completada: {minutes}m",
   "@sessionCompleted": {
     "description": "Label showing completed session duration in minutes",
@@ -6260,6 +6276,15 @@
     "description": "Warning shown before exporting a backup that skipped unopened data boxes",
     "placeholders": {
       "boxes": {
+        "type": "String"
+      }
+    }
+  },
+  "backupUnreadableRecordsWarning": "No se pudieron leer estos registros y faltarán en esta copia: {records}. ¿Exportar de todos modos?",
+  "@backupUnreadableRecordsWarning": {
+    "description": "Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys",
+    "placeholders": {
+      "records": {
         "type": "String"
       }
     }
@@ -8853,6 +8878,22 @@
   "@masteryProgress": {
     "description": "Label for the mastery progress percentage"
   },
+  "lessonsRange": "~{min}-{max} lecciones",
+  "@lessonsRange": {
+    "description": "Estimated lessons remaining as a range from pace uncertainty",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "lessonPaceAssumed": "Se asume un ritmo típico: practica más para una estimación personal",
+  "@lessonPaceAssumed": {
+    "description": "Label shown when the question pace is an assumption (new learner or sparse data)"
+  },
   "activeStudyPlan": "Plan de estudio activo",
   "@activeStudyPlan": {
     "description": "Label for the active study plan switcher"
@@ -9028,6 +9069,15 @@
   "slideGridTooltip": "Cuadrícula de diapositivas",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
+  },
+  "slideThumbnailLabel": "Diapositiva {number}",
+  "@slideThumbnailLabel": {
+    "description": "Semantics label for a slide thumbnail button in the slide grid",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "subjectAlreadyInPlan": "La materia ya está en el plan",
   "@subjectAlreadyInPlan": {
@@ -9486,6 +9536,8 @@
       "failed": { "type": "int" }
     }
   },
+  "questionTextRequired": "El texto de la pregunta es obligatorio",
+  "optionCannotBeEmpty": "La opción no puede estar vacía",
   "transcriptionUnavailable": "La transcripción no está disponible. Configure un modelo de reconocimiento de voz o de IA en Ajustes.",
   "transcriptionFileUnreadable": "No se pudo leer el archivo de audio.",
   "transcriptionServiceFailed": "El servicio de transcripción falló. Inténtelo de nuevo más tarde.",
@@ -9496,5 +9548,13 @@
   "transcriptionDownloadTooLarge": "La URL de audio supera el límite de descarga de {limit} MB. Descargue un segmento más corto o importe el archivo localmente.",
   "transcriptionDownloadTimeout": "Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo.",
   "mentorCheckinFrequency": "Frecuencia de contacto del mentor",
-  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Desactivado} =1{Cada día} other{Cada {count} días}}"
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Desactivado} =1{Cada día} other{Cada {count} días}}",
+  "resetLocalData": "Restablecer datos locales",
+  "resetLocalDataTitle": "¿Restablecer los datos locales?",
+  "resetLocalDataBody": "Esto elimina permanentemente la clave de almacenamiento local y todos los datos de estudio locales de este dispositivo. No se puede deshacer. Si tiene una copia de seguridad, téngala lista para restaurarla después.",
+  "resetLocalDataTypeToConfirm": "Escriba {word} para confirmar.",
+  "resetLocalDataConfirmWord": "BORRAR",
+  "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
+  "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
+  "restoreBackup": "Restaurar copia"
 }

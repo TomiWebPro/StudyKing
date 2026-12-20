@@ -130,7 +130,7 @@ class DocumentExtractor {
         // A `file://` URI (e.g. a picked .txt upload) is not readable content
         // either (#2327): read the referenced file instead of storing its path.
         if (_isFileUri(rawContent)) {
-          result = _extractTextFile(rawContent);
+          result = await _extractTextFile(rawContent);
         } else {
           result = _looksLikeUrl(rawContent)
               ? ExtractionResult(
@@ -229,11 +229,34 @@ class DocumentExtractor {
   /// the URI path as `extractedText`.
   static bool _isFileUri(String value) => value.startsWith('file://');
 
+  /// Rejects a local file above [maxInputBytes] before any of its bytes are
+  /// buffered (#494, #3355). Returns null when the file is within the ceiling.
+  /// The caller must have checked that [file] exists; a stat failure
+  /// propagates to the caller's error handling.
+  Future<ExtractionResult?> _rejectOversizedFile(
+    File file,
+    String filePath,
+  ) async {
+    final fileLength = await file.length();
+    if (fileLength <= maxInputBytes) return null;
+    _logger.w(
+      'Rejecting "$filePath": $fileLength bytes exceeds the '
+      '$maxInputBytes-byte ingestion ceiling',
+    );
+    return ExtractionResult(
+      text: '',
+      extractionMethod: 'file_too_large',
+      errorMessage: 'This file is ${_formatBytes(fileLength)}, above '
+          'the ${_formatBytes(maxInputBytes)} limit for a single '
+          'source. Split or compress it and try again.',
+    );
+  }
+
   /// Reads the plain-text file referenced by the `file://` URI [rawContent]
   /// (#2327). Short files are returned verbatim — there is no minimum-length
   /// gate — while a missing, empty, or unreadable file yields an explicit
   /// error result with empty text rather than the URI itself.
-  ExtractionResult _extractTextFile(String rawContent) {
+  Future<ExtractionResult> _extractTextFile(String rawContent) async {
     if (kIsWeb) {
       return ExtractionResult(
         text: '',
@@ -254,8 +277,12 @@ class DocumentExtractor {
       );
     }
     try {
+      // #3355: the same ceiling as every other local file path - a .txt pick
+      // must not bypass the #494 guard by reading its bytes before any cap.
+      final oversized = await _rejectOversizedFile(file, filePath);
+      if (oversized != null) return oversized;
       final content = _decodeTextBytes(
-        file.readAsBytesSync(),
+        await file.readAsBytes(),
         context: 'Text file "$filePath"',
       );
       if (content.trim().isEmpty) {
@@ -536,20 +563,8 @@ class DocumentExtractor {
         try {
           // #494: reject oversized inputs before buffering the whole file
           // (and before the PDF parser makes its second full copy).
-          final fileLength = await file.length();
-          if (fileLength > maxInputBytes) {
-            _logger.w(
-              'Rejecting "$filePath": $fileLength bytes exceeds the '
-              '$maxInputBytes-byte ingestion ceiling',
-            );
-            return ExtractionResult(
-              text: '',
-              extractionMethod: 'file_too_large',
-              errorMessage: 'This file is ${_formatBytes(fileLength)}, above '
-                  'the ${_formatBytes(maxInputBytes)} limit for a single '
-                  'source. Split or compress it and try again.',
-            );
-          }
+          final oversized = await _rejectOversizedFile(file, filePath);
+          if (oversized != null) return oversized;
           final bytes = await file.readAsBytes();
           final isZip = bytes.length >= 4 &&
               bytes[0] == 0x50 && bytes[1] == 0x4B &&
@@ -559,7 +574,7 @@ class DocumentExtractor {
             final extension = _extensionOf(filePath);
             try {
               final (text, figures) = _extractFromZip(bytes, extension);
-              if (text.isNotEmpty || figures.isNotEmpty) {
+              if (text.isNotEmpty) {
                 final chunks = _chunkContent(text);
                 return ExtractionResult(
                   text: stripImagePlaceholders(text),
@@ -567,6 +582,24 @@ class DocumentExtractor {
                   pageCount: chunks.isNotEmpty ? chunks.length : null,
                   chunks: chunks,
                   figures: figures,
+                );
+              }
+              if (figures.isNotEmpty) {
+                // Figures alone are not a successful text extraction (#3712):
+                // reporting success with empty text made ContentPipeline fall
+                // back to the `file://` URI as the material for classification
+                // and chunking. Keep the figures on the failed result instead.
+                _logger.w(
+                  'No text extracted from $extension archive '
+                  '(${figures.length} figures only); treating as failure',
+                );
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: '${extension}_figures_only',
+                  figures: figures,
+                  errorMessage: 'No readable text could be extracted from this '
+                      '$extension file: it contains images or figures only. '
+                      'Use a text-based version or paste the text directly.',
                 );
               }
             } catch (e) {

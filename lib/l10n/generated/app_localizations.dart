@@ -698,6 +698,12 @@ abstract class AppLocalizations {
   /// **'No questions available for your weak areas.'**
   String get noWeakAreasQuestions;
 
+  /// Message when the weak areas span several subjects and a practice session needs one subject
+  ///
+  /// In en, this message translates to:
+  /// **'Select a syllabus to practice all your weak areas together.'**
+  String get selectSyllabusToPracticeWeakAreas;
+
   /// Dialog title when no questions available
   ///
   /// In en, this message translates to:
@@ -734,6 +740,12 @@ abstract class AppLocalizations {
   /// **'Your Answer'**
   String get yourAnswer;
 
+  /// Shown instead of the raw payload when the answer was a drawing or image
+  ///
+  /// In en, this message translates to:
+  /// **'Drawing or image answer'**
+  String get binaryAnswerPlaceholder;
+
   /// Label for essay answer input with character count
   ///
   /// In en, this message translates to:
@@ -745,6 +757,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Submit Answer'**
   String get submitAnswer;
+
+  /// Announced while a submitted answer is being graded
+  ///
+  /// In en, this message translates to:
+  /// **'Grading your answer…'**
+  String get gradingAnswer;
 
   /// Feedback message for correct answer
   ///
@@ -1633,6 +1651,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Nothing was restored: every selected record was skipped.'**
   String get importNothingRestored;
+
+  /// Shown when the restore wrote data but the follow-up legacy session migration failed
+  ///
+  /// In en, this message translates to:
+  /// **'Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.'**
+  String importRestoredWithMigrationError(String error);
 
   /// Shown when clearing study data failed, with the boxes that could not be recovered
   ///
@@ -3022,6 +3046,12 @@ abstract class AppLocalizations {
   /// **'Mastered'**
   String get mastered;
 
+  /// Mastered topics out of the total; both counts are preformatted for the locale
+  ///
+  /// In en, this message translates to:
+  /// **'Mastered {mastered} / {total}'**
+  String masteredOfTotal(String mastered, String total);
+
   /// Label for topics count
   ///
   /// In en, this message translates to:
@@ -3213,6 +3243,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Upload failed: {error}'**
   String uploadFailed(String error);
+
+  /// Number of files picked for upload
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file selected} other{{count} files selected}}'**
+  String selectedFilesCount(int count);
 
   /// Section title for plan summary
   ///
@@ -3939,24 +3975,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Message input for Quick Guide'**
   String get semanticsMessageInput;
-
-  /// Fallback AI response when user asks for explanation
-  ///
-  /// In en, this message translates to:
-  /// **'Sure! I can help explain concepts. What topic would you like me to explain?'**
-  String get fallbackExplainResponse;
-
-  /// Fallback AI response when user asks for quiz
-  ///
-  /// In en, this message translates to:
-  /// **'I can help with questions! Ask away and I\'ll do my best.'**
-  String get fallbackQuizResponse;
-
-  /// Fallback AI response when user asks for math help
-  ///
-  /// In en, this message translates to:
-  /// **'I\'d be happy to help with math! What specific problem or topic would you like to work on?'**
-  String get fallbackMathResponse;
 
   /// Fallback AI response for general questions
   ///
@@ -5211,6 +5229,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Resume'**
   String get resume;
+
+  /// Title of the dialog offering to resume an interrupted practice or exam session
+  ///
+  /// In en, this message translates to:
+  /// **'Resume session?'**
+  String get resumeSessionTitle;
+
+  /// Body of the dialog offering to resume an interrupted session
+  ///
+  /// In en, this message translates to:
+  /// **'You have an unfinished session with {answered} of {total} questions answered. Resume where you left off?'**
+  String resumeSessionBody(int answered, int total);
+
+  /// Title of the dialog shown when an interrupted exam draft is older than the exam time limit
+  ///
+  /// In en, this message translates to:
+  /// **'Exam draft expired'**
+  String get examDraftExpiredTitle;
+
+  /// Body of the dialog shown when an interrupted exam draft has expired
+  ///
+  /// In en, this message translates to:
+  /// **'This unfinished exam is older than its {minutes}-minute time limit, so it cannot be resumed. {answered} of {total} questions were answered. View the result, or discard the draft?'**
+  String examDraftExpiredBody(int answered, int total, int minutes);
+
+  /// Button label to open the result report of an expired exam draft
+  ///
+  /// In en, this message translates to:
+  /// **'View results'**
+  String get viewResults;
 
   /// Button label to pause a running timer
   ///
@@ -7873,6 +7921,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
   String backupPartialWarning(String boxes);
+
+  /// Warning shown before exporting a backup that skipped individual unreadable records, listed as box: keys
+  ///
+  /// In en, this message translates to:
+  /// **'These records could not be read and will be missing from this backup: {records}. Export anyway?'**
+  String backupUnreadableRecordsWarning(String records);
 
   /// Error message when backup file format is invalid with details
   ///
@@ -11141,6 +11195,18 @@ abstract class AppLocalizations {
   /// **'Mastery progress'**
   String get masteryProgress;
 
+  /// Estimated lessons remaining as a range from pace uncertainty
+  ///
+  /// In en, this message translates to:
+  /// **'~{min}-{max} lessons'**
+  String lessonsRange(int min, int max);
+
+  /// Label shown when the question pace is an assumption (new learner or sparse data)
+  ///
+  /// In en, this message translates to:
+  /// **'Assuming a typical pace - practice more for a personal estimate'**
+  String get lessonPaceAssumed;
+
   /// Label for the active study plan switcher
   ///
   /// In en, this message translates to:
@@ -11362,6 +11428,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Slide grid'**
   String get slideGridTooltip;
+
+  /// Semantics label for a slide thumbnail button in the slide grid
+  ///
+  /// In en, this message translates to:
+  /// **'Slide {number}'**
+  String slideThumbnailLabel(int number);
 
   /// Error when adding a subject that is already in the study plan
   ///
@@ -11945,6 +12017,18 @@ abstract class AppLocalizations {
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
 
+  /// Validation message shown when a question is saved with an empty stem
+  ///
+  /// In en, this message translates to:
+  /// **'Question text is required'**
+  String get questionTextRequired;
+
+  /// Validation message shown on a blank choice option when saving a question
+  ///
+  /// In en, this message translates to:
+  /// **'Option cannot be empty'**
+  String get optionCannotBeEmpty;
+
   /// Error when no ASR or LLM service is configured for transcription
   ///
   /// In en, this message translates to:
@@ -12010,6 +12094,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count,plural,=0{Off} =1{Every day} other{Every {count} days}}'**
   String mentorCheckinFrequencyDaysValue(int count);
+
+  /// Button on the startup error screen that deletes unusable local data after confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Reset local data'**
+  String get resetLocalData;
+
+  /// Title of the destructive confirmation dialog shown when the storage key is permanently unusable
+  ///
+  /// In en, this message translates to:
+  /// **'Reset local data?'**
+  String get resetLocalDataTitle;
+
+  /// Explanation in the destructive reset confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'This permanently deletes the local storage key and all local study data on this device. It cannot be undone. If you have a backup, keep it ready to restore afterwards.'**
+  String get resetLocalDataBody;
+
+  /// Instruction above the confirmation text field
+  ///
+  /// In en, this message translates to:
+  /// **'Type {word} to confirm.'**
+  String resetLocalDataTypeToConfirm(String word);
+
+  /// Exact word the user must type to enable the destructive reset action
+  ///
+  /// In en, this message translates to:
+  /// **'RESET'**
+  String get resetLocalDataConfirmWord;
+
+  /// Shown on the startup error screen when the confirmed local-data reset fails or times out
+  ///
+  /// In en, this message translates to:
+  /// **'Could not reset local data. Try again or restart the app.'**
+  String get resetLocalDataFailed;
+
+  /// Snackbar shown after a reset-initiated startup succeeds
+  ///
+  /// In en, this message translates to:
+  /// **'Local data was reset. You can restore a backup if you have one.'**
+  String get localDataResetRestoreHint;
+
+  /// Action label that opens the backup import
+  ///
+  /// In en, this message translates to:
+  /// **'Restore backup'**
+  String get restoreBackup;
 }
 
 class _AppLocalizationsDelegate

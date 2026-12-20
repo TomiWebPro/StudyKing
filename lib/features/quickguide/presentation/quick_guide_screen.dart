@@ -6,7 +6,6 @@ import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -261,7 +260,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
     } catch (e) {
       _logger.w('QuickGuide error', e);
-      _appendStreamError(buffer, text, l10n);
+      _appendStreamError(buffer, l10n);
     }
 
     var persisted = false;
@@ -298,20 +297,14 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   /// [buffer]: keep the partial answer instead of silently concatenating the
   /// canned fallback onto it; only use the fallback when nothing arrived
   /// (#2528).
-  void _appendStreamError(StringBuffer buffer, String text, AppLocalizations l10n) {
+  void _appendStreamError(StringBuffer buffer, AppLocalizations l10n) {
     if (buffer.isEmpty) {
-      buffer.write(_fallbackResponse(text, l10n));
+      // One localized general fallback: intent is never guessed from
+      // keywords in the user text (#2015).
+      buffer.write(l10n.fallbackGeneralResponse);
     } else {
       buffer.write('\n\n${l10n.responseInterrupted}');
     }
-  }
-
-  String _fallbackResponse(String text, AppLocalizations l10n) {
-    final lower = text.normalized;
-    if (lower.contains('explain')) return l10n.fallbackExplainResponse;
-    if (lower.contains('quiz') || lower.contains('question')) return l10n.fallbackQuizResponse;
-    if (lower.contains('math') || lower.contains('calculate')) return l10n.fallbackMathResponse;
-    return l10n.fallbackGeneralResponse;
   }
 
   static Future<String?> _summarizeMessages(

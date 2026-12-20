@@ -1426,6 +1426,27 @@ void main() {
         expect(find.byType(ProfileScreen), findsOneWidget);
       });
 
+      testWidgets('delete failure surfaces an error snackbar', (tester) async {
+        fakeRepo.setThrowOnClear(true);
+
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'delete-fail-snackbar',
+          name: 'Delete Fail Snackbar',
+        ));
+
+        await pumpProfileScreen(tester, repo: fakeRepo);
+
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        final confirmDelete = find.widgetWithText(FilledButton, 'Delete');
+        await tester.tap(confirmDelete);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.byType(ProfileScreen), findsOneWidget);
+      });
+
       testWidgets('delete confirmation shows cancel button', (tester) async {
         await pumpProfileScreen(tester, repo: fakeRepo);
 
