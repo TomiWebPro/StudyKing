@@ -70,7 +70,7 @@ while IFS=':' read -r file line content; do
   [ -z "$file" ] && continue
   # Skip lines using l10n or AppLocalizations
   case "$content" in
-    *l10n.*|*AppLocalizations.of*) continue ;;
+    *l10n.*|*l10n?.*|*AppLocalizations.of*) continue ;;
   esac
   echo "  WARN: $file:$line — ${2:-hardcoded string}: $content"
   HARDCODED=true
@@ -79,7 +79,7 @@ done < <(grep -rnP 'Text\([^)]*["'"'"']' lib/features/ lib/core/ 2>/dev/null || 
 while IFS=':' read -r file line content; do
   [ -z "$file" ] && continue
   case "$content" in
-    *l10n.*|*AppLocalizations.of*) continue ;;
+    *l10n.*|*l10n?.*|*AppLocalizations.of*) continue ;;
   esac
   echo "  WARN: $file:$line — hardcoded string in Semantics(label:): $content"
   HARDCODED=true
@@ -88,7 +88,7 @@ done < <(grep -rnP 'Semantics\([^)]*label:\s*["'"'"']' lib/features/ lib/core/ 2
 while IFS=':' read -r file line content; do
   [ -z "$file" ] && continue
   case "$content" in
-    *l10n.*|*AppLocalizations.of*) continue ;;
+    *l10n.*|*l10n?.*|*AppLocalizations.of*) continue ;;
   esac
   echo "  WARN: $file:$line — hardcoded string in tooltip:: $content"
   HARDCODED=true
@@ -133,27 +133,15 @@ fi
 
 # ──────────────────────────────────────────────
 # Section 4: Detect dead ARB keys (unreferenced in .dart)
+# Enforced by scripts/check_i18n_dead_keys.sh (#907): a receiver-agnostic
+# reference scan diffed against scripts/i18n_dead_keys_baseline.json.
 # ──────────────────────────────────────────────
 echo ""
 echo "Checking for unused ARB keys (dead translations)..."
-DEAD_KEYS=false
-while IFS= read -r key; do
-  [ -z "$key" ] && continue
-  # Skip metadata keys starting with @
-  case "$key" in
-    @*) continue ;;
-  esac
-  # Count references in .dart files (l10n.keyName or l10n[keyName] or "keyName" in ARB context)
-  ref_count=$(grep -r "l10n\.$key\b" lib/ 2>/dev/null | wc -l || true)
-  if [ "$ref_count" -eq 0 ]; then
-    echo "  UNUSED: $key (no l10n.$key reference in lib/)"
-    DEAD_KEYS=true
-  fi
-done <<< "$TEMPLATE_KEYS"
-
-if [ "$DEAD_KEYS" = true ]; then
+if ! bash "$(dirname "$0")/check_i18n_dead_keys.sh"; then
   echo ""
-  echo "WARNING: Some ARB keys have no corresponding l10n.* usage in Dart code (may be dead translations)."
+  echo "ERROR: dead ARB key check failed (new dead key or stale baseline entry)."
+  exit 1
 fi
 
 echo ""

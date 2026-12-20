@@ -104,6 +104,11 @@ jobs:
       - name: Future-lint baseline gate (#2688)
         run: bash scripts/check_lint_baseline.sh
 
+      # Blocking: fails on a NEW dead ARB key and when the baseline in
+      # scripts/i18n_dead_keys_baseline.json grows or goes stale (#907).
+      - name: i18n dead-key baseline gate (#907)
+        run: bash scripts/check_i18n_dead_keys.sh
+
       # Report-only: check 3 still reports ~90 Hive.init() files (#2847).
       # Ratchet deadline 2027-06-30, tracked in #908.
       - name: Test convention checks (report-only ratchet, #908)

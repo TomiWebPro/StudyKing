@@ -9001,12 +9001,6 @@ abstract class AppLocalizations {
   /// **'No extracted text available'**
   String get noExtractedText;
 
-  /// Section header for structured source chunks/pages
-  ///
-  /// In en, this message translates to:
-  /// **'Source Content'**
-  String get sourceContentSection;
-
   /// Section header for source content with chunk count
   ///
   /// In en, this message translates to:
@@ -11783,18 +11777,6 @@ abstract class AppLocalizations {
   /// **'Background Queue'**
   String get backgroundQueue;
 
-  /// Empty state for the background queue section
-  ///
-  /// In en, this message translates to:
-  /// **'No background jobs in progress'**
-  String get noBackgroundJobs;
-
-  /// Placeholder when the file list is empty
-  ///
-  /// In en, this message translates to:
-  /// **'No files selected'**
-  String get noFilesSelected;
-
   /// Tooltip for the remove-file icon in the multi-file list
   ///
   /// In en, this message translates to:
@@ -11824,12 +11806,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Show answer'**
   String get flashcardShowAnswer;
-
-  /// Hint shown on the front of a flashcard before it is revealed
-  ///
-  /// In en, this message translates to:
-  /// **'Tap the card to reveal the answer'**
-  String get flashcardTapToReveal;
 
   /// Recall grade meaning the student forgot the card
   ///
@@ -11950,30 +11926,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enter model ID'**
   String get enterModelId;
-
-  /// No description provided for @secureEndpointRequired.
-  ///
-  /// In en, this message translates to:
-  /// **'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.'**
-  String get secureEndpointRequired;
-
-  /// No description provided for @confirmEndpoint.
-  ///
-  /// In en, this message translates to:
-  /// **'Send a test request to this endpoint?'**
-  String get confirmEndpoint;
-
-  /// No description provided for @localHttpWarning.
-  ///
-  /// In en, this message translates to:
-  /// **'HTTP sends your study data without encryption. Use only a trusted local network.'**
-  String get localHttpWarning;
-
-  /// No description provided for @webSessionKeys.
-  ///
-  /// In en, this message translates to:
-  /// **'In a browser, API keys are kept only for this session.'**
-  String get webSessionKeys;
 
   /// Label for the optional acceptable answers field for non-choice questions
   ///

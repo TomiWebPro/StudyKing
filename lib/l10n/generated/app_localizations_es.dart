@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -3613,8 +3614,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count temas que necesitan mejorar. Concéntrese en fortalecer estas áreas.',
-      one:
-          'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
+      one: 'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
     );
     return '$_temp0';
   }
@@ -4296,8 +4296,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Noté que tuvo $count sesiones de estudio nocturnas. ¡Recuerde que descansar es importante para aprender efectivamente!',
-      one:
-          'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
+      one: 'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
     );
     return '$_temp0';
   }
@@ -4309,8 +4308,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count preguntas próximas a su fecha de revisión. ¡Es hora de una sesión de repaso!',
-      one:
-          'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
+      one: 'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
     );
     return '$_temp0';
   }
@@ -5540,9 +5538,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get noExtractedText => 'No hay texto extraído disponible';
-
-  @override
-  String get sourceContentSection => 'Contenido de la fuente';
 
   @override
   String sourceContentCount(int count) {
@@ -7344,12 +7339,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backgroundQueue => 'Cola de segundo plano';
 
   @override
-  String get noBackgroundJobs => 'No hay trabajos en segundo plano en progreso';
-
-  @override
-  String get noFilesSelected => 'No se han seleccionado archivos';
-
-  @override
   String get removeFile => 'Eliminar';
 
   @override
@@ -7372,10 +7361,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get flashcardShowAnswer => 'Mostrar respuesta';
-
-  @override
-  String get flashcardTapToReveal =>
-      'Toque la tarjeta para revelar la respuesta';
 
   @override
   String get flashcardAgain => 'Otra vez';
@@ -7457,22 +7442,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get enterModelId => 'Introduzca el ID del modelo';
-
-  @override
-  String get secureEndpointRequired =>
-      'Introduce un destino HTTPS. Solo se permite HTTP para Ollama en localhost o una IP privada.';
-
-  @override
-  String get confirmEndpoint =>
-      '¿Enviar una solicitud de prueba a este destino?';
-
-  @override
-  String get localHttpWarning =>
-      'HTTP envía tus datos de estudio sin cifrar. Usa solo una red local de confianza.';
-
-  @override
-  String get webSessionKeys =>
-      'En el navegador, las claves de API se guardan solo durante esta sesión.';
 
   @override
   String get acceptableAnswersLabel =>
