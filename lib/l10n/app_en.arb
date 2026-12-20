@@ -501,6 +501,10 @@
   "@submitAnswer": {
     "description": "Button label to submit answer"
   },
+  "gradingAnswer": "Grading your answer…",
+  "@gradingAnswer": {
+    "description": "Announced while a submitted answer is being graded"
+  },
   "correctFeedback": "Correct!",
   "@correctFeedback": {
     "description": "Feedback message for correct answer"
