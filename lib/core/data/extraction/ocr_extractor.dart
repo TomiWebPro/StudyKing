@@ -6,7 +6,9 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/llm_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ml_kit_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 
@@ -62,6 +64,15 @@ class OcrExtractor {
   final http.Client _httpClient;
   final OcrHostResolver _hostResolver;
 
+  /// Idle gap bound for the image request send and body read; a stalled
+  /// server fails the download instead of holding it open.
+  final Duration _downloadChunkTimeout;
+
+  /// Total wall-clock deadline for the image body read. The per-chunk
+  /// timeout restarts on every chunk, so a slow-drip server needs this
+  /// deadline to be bounded (#3478).
+  final Duration _downloadDeadline;
+
   /// Whether [_httpClient] was created internally (and must be closed by
   /// [dispose]) rather than injected by the caller.
   final bool _ownsClient;
@@ -76,7 +87,11 @@ class OcrExtractor {
     double lowConfidenceThreshold = 0.6,
     http.Client? httpClient,
     OcrHostResolver? hostResolver,
+    Duration? downloadTimeout,
+    Duration? downloadDeadline,
   }) : _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
+       _downloadChunkTimeout = downloadTimeout ?? Timeouts.apiCall,
+       _downloadDeadline = downloadDeadline ?? Timeouts.fiveMinutes,
        _mlKitEngine = mlKitEngine ?? MlKitOcrEngine(),
        _llmEngine =
            llmEngine ??
@@ -423,6 +438,7 @@ class OcrExtractor {
       client: _httpClient,
       allowedSchemes: const {'https'},
       hostResolver: _hostResolver,
+      timeout: _downloadChunkTimeout,
     );
     if (guarded.isFailure) {
       if (guarded.error?.startsWith(SsrfGuard.blockedHostFailure) ?? false) {
@@ -440,7 +456,11 @@ class OcrExtractor {
       throw _OversizeDownload();
     }
     final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response.stream) {
+    await for (final chunk in boundedBodyStream(
+      response.stream,
+      chunkTimeout: _downloadChunkTimeout,
+      deadline: _downloadDeadline,
+    )) {
       if (bytes.length + chunk.length > maxImageBytes) {
         throw _OversizeDownload();
       }
