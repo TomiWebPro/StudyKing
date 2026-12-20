@@ -1734,6 +1734,77 @@ void main() {
         });
       });
     });
+
+    group('retry wait does not accrue elapsed (#204 gate-3)', () {
+      test('failed boundary completion freezes elapsed while awaiting retry',
+          () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10));
+        final repo = _SaveFailingRepository();
+        final svc = StudyTimerService(repository: repo, clock: clock);
+        addTearDown(svc.dispose);
+
+        final started = await svc.startSession(plannedDurationMinutes: 1);
+        expect(started.isSuccess, isTrue);
+        clock.advance(const Duration(seconds: 60));
+        repo.failOnSave = true;
+
+        // Reach the boundary: completion starts, the save fails and the
+        // service restores the session for the bounded backoff retry.
+        svc.reconcileElapsedMs(60000);
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        expect(svc.hasActiveSession, isTrue);
+        expect(svc.elapsedMs, 120000);
+
+        // While the retry waits no tick timer runs and no time is studied:
+        // the restored segment must stay frozen. At the buggy head it kept
+        // running and elapsed grew to 720000 without any tick.
+        clock.advance(const Duration(minutes: 10));
+        expect(svc.elapsedMs, 120000);
+      });
+
+      test('retry exhaustion pauses and freezes the measurement', () {
+        fakeAsync((async) {
+          final clock = _FakeClock(DateTime(2026, 1, 1, 10));
+          final repo = _SaveFailingRepository();
+          final svc = StudyTimerService(repository: repo, clock: clock);
+          Session? completed;
+          svc.addOnSessionComplete((s) => completed = s);
+
+          unawaited(svc.startSession(plannedDurationMinutes: 1));
+          async.flushMicrotasks();
+          clock.advance(const Duration(seconds: 60));
+          repo.failOnSave = true;
+          svc.reconcileElapsedMs(60000);
+          async.flushMicrotasks();
+
+          // Exhaust the 3 bounded backoff retries (2s + 4s + 8s).
+          async.elapse(const Duration(seconds: 2));
+          async.flushMicrotasks();
+          async.elapse(const Duration(seconds: 4));
+          async.flushMicrotasks();
+          async.elapse(const Duration(seconds: 8));
+          async.flushMicrotasks();
+          expect(svc.isPaused, isTrue);
+
+          final frozen = svc.elapsedMs;
+          clock.advance(const Duration(minutes: 5));
+          expect(svc.elapsedMs, frozen);
+
+          // A manual retry after the repository recovers records exactly
+          // the pre-failure elapsed, never the waiting time.
+          repo.failOnSave = false;
+          Result<Session>? manual;
+          unawaited(svc.completeSession().then((r) => manual = r));
+          async.flushMicrotasks();
+          expect(manual!.isSuccess, isTrue);
+          expect(completed!.actualDurationMs, frozen);
+
+          unawaited(svc.dispose());
+          async.flushMicrotasks();
+        });
+      });
+    });
   });
 }
 

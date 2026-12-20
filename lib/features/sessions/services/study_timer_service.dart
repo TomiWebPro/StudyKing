@@ -416,7 +416,13 @@ class StudyTimerService {
         'Automatic session completion failed $_maxAutoCompleteRetries times; '
         'leaving the session paused for a manual retry',
       );
-      if (_currentSession != null) _isPaused = true;
+      if (_currentSession != null) {
+        _isPaused = true;
+        // Pausing the flag alone would leave the measurement running: with
+        // no tick timer, elapsed would keep growing until the manual retry
+        // persisted the inflated duration (#204 gate-3).
+        _activeElapsed.pause();
+      }
       return;
     }
     _autoCompleteFailures++;
@@ -455,6 +461,12 @@ class StudyTimerService {
     final plannedMs = (session.plannedDurationMinutes ?? 25) * msPerMinute;
     if (_activeElapsed.elapsed.inMilliseconds < plannedMs) {
       _startTimer();
+    } else {
+      // The boundary is already reached: the bounded backoff retry owns
+      // the next completion attempt, and no tick timer runs meanwhile.
+      // Freeze the restored segment or it keeps accruing unobserved
+      // waiting time into the retried actualDurationMs (#204 gate-3).
+      _activeElapsed.pause();
     }
   }
 
