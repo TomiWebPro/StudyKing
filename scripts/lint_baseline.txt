@@ -62,7 +62,7 @@ lib/features/teaching/presentation/tutor_screen.dart 13
 lib/features/teaching/presentation/widgets/voice_bar.dart 4
 lib/features/teaching/services/conversation_manager.dart 3
 lib/features/teaching/services/tutor_service.dart 3
-lib/main.dart 6
+lib/main.dart 4
 packages/flutter_to_image/lib/src/golden_matrix.dart 1
 test/core/services/engagement_scheduler_test.dart 3
 test/core/services/llm/llm_chat_service_test.dart 5
