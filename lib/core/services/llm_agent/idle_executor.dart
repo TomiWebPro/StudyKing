@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'package:studyking/core/data/box_memory_owner.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show VoidCallback;
@@ -216,7 +217,7 @@ class IdleTask {
       );
 }
 
-class IdleExecutor with InitGate {
+class IdleExecutor with InitGate implements BoxMemoryOwner {
   static final Logger _logger = const Logger('IdleExecutor');
   final LlmTaskManager? _llmTaskManager;
   final SystemMonitorService? _systemMonitor;
@@ -430,7 +431,7 @@ class IdleExecutor with InitGate {
     _shouldDeferForQuietHours = budget.shouldDeferForQuietHours;
   }
 
-  void _loadFromBox() {
+  void _loadFromBox({bool replace = false}) {
     final box = _box;
     if (box == null || !box.isOpen) return;
     // Merge restored tasks by id instead of clearing the live queue
@@ -439,6 +440,12 @@ class IdleExecutor with InitGate {
     // live tasks must survive the restore. A live task wins over a
     // persisted snapshot with the same id because it carries the
     // executable closure (and may currently be running).
+    //
+    // [replace] is the external-mutation reload (#3773): the box is
+    // authoritative (cleared or restored behind our back), so the stale
+    // mirror is dropped first. Running tasks are dropped too: keeping
+    // them would let the next save write them back into a cleared box.
+    if (replace) _queue.clear();
     final knownIds = {for (final task in _queue) task.id};
     var restoredCount = 0;
     for (final entry in box.values) {
@@ -476,6 +483,38 @@ class IdleExecutor with InitGate {
       }).fold(0, (a, b) => a > b ? a : b);
       if (maxId > _counter) _counter = maxId;
     }
+  }
+
+  @override
+  Set<String> get ownedBoxNames => {HiveBoxNames.idleTasks};
+
+  /// Runs an external mutation of the idle-tasks box (sign-out clear, backup
+  /// restore) between saves and reloads the in-memory queue afterwards, so
+  /// the next save cannot resurrect cleared tasks or overwrite restored ones
+  /// (#3773).
+  @override
+  Future<T> runWithBoxQuiesced<T>(Future<T> Function() action) {
+    final result = Completer<T>();
+    _saveChain = _saveChain.then((_) async {
+      T? value;
+      Object? error;
+      StackTrace? stackTrace;
+      try {
+        value = await action();
+      } catch (e, st) {
+        error = e;
+        stackTrace = st;
+      }
+      await ready;
+      _loadFromBox(replace: true);
+      _notify();
+      if (error != null) {
+        result.completeError(error, stackTrace);
+      } else {
+        result.complete(value as T);
+      }
+    });
+    return result.future;
   }
 
   Future<void> _saveToBox() async {
