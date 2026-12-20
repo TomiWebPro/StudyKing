@@ -577,6 +577,22 @@
   "@examAutoSubmitted": {
     "description": "Message shown when exam is auto-submitted due to time"
   },
+  "examTimeFiveMinutesRemaining": "Quedan 5 minutos",
+  "@examTimeFiveMinutesRemaining": {
+    "description": "Live-region announcement when an exam has 5 minutes left"
+  },
+  "examTimeOneMinuteRemaining": "Queda 1 minuto",
+  "@examTimeOneMinuteRemaining": {
+    "description": "Live-region announcement when an exam has 1 minute left"
+  },
+  "examTimeUpSubmitting": "Se agotó el tiempo. Enviando su examen.",
+  "@examTimeUpSubmitting": {
+    "description": "Live-region announcement when the exam timer expires and the exam is auto-submitted"
+  },
+  "examTimeCritical": "Tiempo crítico",
+  "@examTimeCritical": {
+    "description": "Semantic label for the warning icon shown when less than 5 minutes remain in an exam"
+  },
   "topicBreakdown": "Desglose por tema",
   "@topicBreakdown": {
     "description": "Heading for topic breakdown section in results"

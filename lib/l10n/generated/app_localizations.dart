@@ -854,6 +854,30 @@ abstract class AppLocalizations {
   /// **'Exam was auto-submitted when time ran out.'**
   String get examAutoSubmitted;
 
+  /// Live-region announcement when an exam has 5 minutes left
+  ///
+  /// In en, this message translates to:
+  /// **'5 minutes remaining'**
+  String get examTimeFiveMinutesRemaining;
+
+  /// Live-region announcement when an exam has 1 minute left
+  ///
+  /// In en, this message translates to:
+  /// **'1 minute remaining'**
+  String get examTimeOneMinuteRemaining;
+
+  /// Live-region announcement when the exam timer expires and the exam is auto-submitted
+  ///
+  /// In en, this message translates to:
+  /// **'Time is up. Submitting your exam.'**
+  String get examTimeUpSubmitting;
+
+  /// Semantic label for the warning icon shown when less than 5 minutes remain in an exam
+  ///
+  /// In en, this message translates to:
+  /// **'Time critical'**
+  String get examTimeCritical;
+
   /// Heading for topic breakdown section in results
   ///
   /// In en, this message translates to:

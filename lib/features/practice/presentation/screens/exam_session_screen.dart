@@ -83,6 +83,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   bool _isLoadingConfig = true;
   bool _isReloadingQuestions = false;
   bool _isExamActive = false;
+  // Threshold-only time announcements for the live region (#3672): the
+  // label changes at 5 min, 1 min and expiry, never on intermediate ticks
+  // (per-second announcements were #3349's failure).
+  String _timeAnnouncement = '';
+  Duration? _lastTimeRemaining;
 
   final List<ExamQuestionResult> _results = [];
   ExamResult? _examResult;
@@ -105,6 +110,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     _studentIdService = ref.read(studentIdServiceProvider);
     _draftRepo = ref.read(sessionDraftRepositoryProvider);
     WidgetsBinding.instance.addObserver(this);
+    _lastTimeRemaining = _examService.timeRemainingNotifier.value;
     _examService.timeRemainingNotifier.addListener(_onTimeChanged);
     unawaited(_loadQuestions());
   }
@@ -123,10 +129,39 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
 
   void _onTimeChanged() {
     if (!mounted) return;
+    final remaining = _examService.timeRemainingNotifier.value;
+    final previous = _lastTimeRemaining;
+    _lastTimeRemaining = remaining;
+    if (previous != null && remaining > previous) {
+      // A (re)started exam: drop any announcement from the previous run.
+      _timeAnnouncement = '';
+    } else if (!_isFinishingExam) {
+      // Only real countdown ticks announce thresholds. finishExam zeroes the
+      // notifier synchronously; that is not a 5-minute/1-minute crossing.
+      final threshold = _crossedThreshold(previous, remaining);
+      if (threshold != null) _timeAnnouncement = threshold;
+    }
     if (_examService.isTimeUp() && _isExamActive && !_isFinishingExam) {
       _autoSubmitExam();
     }
     setState(() {});
+  }
+
+  /// The 5-minute/1-minute live-region message when [remaining] crosses one
+  /// of them, else null. Expiry is announced by [_autoSubmitExam] itself, so
+  /// an early-returning submission is never announced (#3672).
+  String? _crossedThreshold(Duration? previous, Duration remaining) {
+    if (previous == null || remaining >= previous) return null;
+    final l10n = AppLocalizations.of(context)!;
+    if (previous > const Duration(minutes: 1) &&
+        remaining <= const Duration(minutes: 1)) {
+      return l10n.examTimeOneMinuteRemaining;
+    }
+    if (previous > const Duration(minutes: 5) &&
+        remaining <= const Duration(minutes: 5)) {
+      return l10n.examTimeFiveMinutesRemaining;
+    }
+    return null;
   }
 
   @override
@@ -709,6 +744,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   Future<void> _autoSubmitExam() async {
     if (_config == null || !_isExamActive || _isFinishingExam) return;
     _isFinishingExam = true;
+    // The submission really starts here: announce it once. The early
+    // returns above must never announce a submission that did not
+    // happen (#3672); the caller's setState renders this label.
+    _timeAnnouncement = AppLocalizations.of(context)!.examTimeUpSubmitting;
 
     // Timer expiry during an in-flight submit: await that mastery write
     // before snapshotting skipped entries. Without this, _isSubmitted is
@@ -814,6 +853,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     final question = _questions[_currentIndex];
     final progress = (_currentIndex + 1) / _questions.length;
     final timeRemaining = _examService.timeRemainingNotifier.value;
+    final isTimeCritical = timeRemaining.inMinutes < 5;
 
     return PopScope(
       canPop: false,
@@ -856,19 +896,39 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                       Icon(
                         Icons.timer,
                         size: AppIconSize.small,
-                        color: timeRemaining.inMinutes < 5
+                        color: isTimeCritical
                             ? Theme.of(context).colorScheme.error
                             : null,
                       ),
+                      if (isTimeCritical) ...[
+                        const SizedBox(width: 4),
+                        // Non-color cue for low time (#3672): the red tint
+                        // alone is not perceivable by every student.
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          size: AppIconSize.small,
+                          color: Theme.of(context).colorScheme.error,
+                          semanticLabel: l10n.examTimeCritical,
+                        ),
+                      ],
                       const SizedBox(width: 4),
                       Text(
                         formatDurationFromContext(context, timeRemaining),
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           fontWeight: AppWeight.title,
-                          color: timeRemaining.inMinutes < 5
+                          color: isTimeCritical
                               ? Theme.of(context).colorScheme.error
                               : null,
                         ),
+                      ),
+                      // Threshold announcements only (#3672): the label
+                      // changes at 5 min, 1 min and expiry, never per tick,
+                      // so the ticking Text stays out of the live region.
+                      Semantics(
+                        key: const Key('exam_time_live_region'),
+                        liveRegion: true,
+                        label: _timeAnnouncement,
+                        child: const SizedBox.shrink(),
                       ),
                     ],
                   ),

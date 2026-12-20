@@ -522,6 +522,18 @@ class AppLocalizationsEs extends AppLocalizations {
       'El examen se envió automáticamente cuando se agotó el tiempo.';
 
   @override
+  String get examTimeFiveMinutesRemaining => 'Quedan 5 minutos';
+
+  @override
+  String get examTimeOneMinuteRemaining => 'Queda 1 minuto';
+
+  @override
+  String get examTimeUpSubmitting => 'Se agotó el tiempo. Enviando su examen.';
+
+  @override
+  String get examTimeCritical => 'Tiempo crítico';
+
+  @override
   String get topicBreakdown => 'Desglose por tema';
 
   @override

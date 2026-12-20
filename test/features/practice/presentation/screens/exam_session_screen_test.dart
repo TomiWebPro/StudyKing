@@ -1,6 +1,7 @@
 import '../../../../helpers/model_grader.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -436,6 +437,35 @@ class _StartCapturingExamSessionService extends _DeterministicExamSessionService
   void startExam(ExamConfig config, {DateTime? startedAt}) {
     capturedStartConfig = config;
     super.startExam(config, startedAt: startedAt);
+  }
+}
+
+/// Deterministic service whose [finishExam] is held open until [gate]
+/// completes, so a test can inspect the screen (live-region label) in the
+/// window between auto-submit starting and the results screen replacing it.
+class _GatedExamSessionService extends _CapturingExamSessionService {
+  final Completer<void> gate = Completer<void>();
+  int finishCalls = 0;
+
+  _GatedExamSessionService({
+    required super.sessionRepo,
+    required super.studentIdService,
+    super.clock,
+  });
+
+  @override
+  Future<Result<ExamResult>> finishExam({
+    required ExamConfig config,
+    required List<ExamQuestionResult> questionResults,
+    bool autoSubmitted = false,
+  }) async {
+    finishCalls++;
+    await gate.future;
+    return super.finishExam(
+      config: config,
+      questionResults: questionResults,
+      autoSubmitted: autoSubmitted,
+    );
   }
 }
 
@@ -1103,6 +1133,94 @@ void main() {
       expect(retried, hasLength(2));
       expect(retried.map((r) => r.question.id).toList(), ['q1', 'q2']);
       expect(retried.every((r) => r.wasSkipped), isTrue);
+      expect(find.text('Practice Complete!'), findsOneWidget);
+    });
+  });
+
+  group('timer announcements (#3672)', () {
+    Widget buildApp(_GatedExamSessionService service) {
+      return ProviderScope(
+        overrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
+          questionRepositoryProvider.overrideWithValue(
+            _FakeQuestionRepository([_typedQuestion(id: 'q1')]),
+          ),
+          examSessionServiceProvider.overrideWithValue(service),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+          masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
+          studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: const ExamSessionScreen(
+            subjectId: 'sub1',
+            subjectName: 'Mathematics',
+          ),
+        ),
+      );
+    }
+
+    testWidgets('announces only the 5-minute, 1-minute and expiry thresholds',
+        (tester) async {
+      final examService = _GatedExamSessionService(
+        sessionRepo: _FakeSessionRepository(),
+        studentIdService: _FakeStudentIdService(),
+        clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      await tester.pumpWidget(buildApp(examService));
+      await tester.pumpAndSettle();
+      await _startExam(tester);
+
+      SemanticsNode region() =>
+          tester.getSemantics(find.byKey(const Key('exam_time_live_region')));
+
+      // Above 5 minutes: a live region with nothing to announce and no cue.
+      examService.timeRemainingNotifier.value =
+          const Duration(minutes: 5, seconds: 1);
+      await tester.pump();
+      expect(region().flagsCollection.isLiveRegion, isTrue);
+      expect(region().label, isEmpty);
+      expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+
+      // Crossing 5:00 announces once.
+      examService.timeRemainingNotifier.value = const Duration(minutes: 5);
+      await tester.pump();
+      expect(region().label, '5 minutes remaining');
+
+      // Below 5 minutes the non-color cue appears while the label holds.
+      examService.timeRemainingNotifier.value =
+          const Duration(minutes: 4, seconds: 59);
+      await tester.pump();
+      expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+      examService.timeRemainingNotifier.value =
+          const Duration(minutes: 4, seconds: 58);
+      await tester.pump();
+      expect(
+        region().label,
+        '5 minutes remaining',
+        reason: 'intermediate ticks never re-announce',
+      );
+
+      // Crossing 1:00 announces once.
+      examService.timeRemainingNotifier.value =
+          const Duration(minutes: 1, seconds: 1);
+      await tester.pump();
+      expect(region().label, '5 minutes remaining');
+      examService.timeRemainingNotifier.value = const Duration(minutes: 1);
+      await tester.pump();
+      expect(region().label, '1 minute remaining');
+
+      // Expiry is announced because the auto-submit really starts; the
+      // results screen cannot replace the exam until finishExam completes.
+      examService.timeRemainingNotifier.value = Duration.zero;
+      await tester.pump();
+      expect(region().label, 'Time is up. Submitting your exam.');
+      expect(examService.finishCalls, 1);
+
+      examService.gate.complete();
+      await tester.pumpAndSettle();
       expect(find.text('Practice Complete!'), findsOneWidget);
     });
   });

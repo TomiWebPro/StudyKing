@@ -517,6 +517,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get examAutoSubmitted => 'Exam was auto-submitted when time ran out.';
 
   @override
+  String get examTimeFiveMinutesRemaining => '5 minutes remaining';
+
+  @override
+  String get examTimeOneMinuteRemaining => '1 minute remaining';
+
+  @override
+  String get examTimeUpSubmitting => 'Time is up. Submitting your exam.';
+
+  @override
+  String get examTimeCritical => 'Time critical';
+
+  @override
   String get topicBreakdown => 'Topic Breakdown';
 
   @override
