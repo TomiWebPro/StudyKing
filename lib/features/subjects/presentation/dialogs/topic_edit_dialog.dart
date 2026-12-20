@@ -44,7 +44,62 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
     _descriptionController = TextEditingController(text: widget.topic?.description ?? '');
     _syllabusController = TextEditingController(text: widget.topic?.syllabusText ?? '');
     _parentId = widget.topic?.parentId ?? '';
+    // Guard against pre-existing cyclic data (#841): never keep a current
+    // parent that is the edited topic itself or one of its descendants —
+    // saving it would store a parent/child cycle.
+    if (_parentId.isNotEmpty && _forbiddenParentIds().contains(_parentId)) {
+      _parentId = '';
+    }
     _sortOrder = widget.topic?.sortOrder ?? widget.existingTopics.length;
+  }
+
+  /// Ids that must never be offered as the edited topic's parent: the topic
+  /// itself plus every descendant reachable from it (#841). Offering a
+  /// descendant would let `edited.parentId = descendant` while
+  /// `descendant.parentId = edited`, creating a cycle whose parent-chain
+  /// walks never terminate and whose nodes vanish from root listings.
+  ///
+  /// Descendants are found by BFS over both hierarchy links (`parentId`
+  /// and `childTopicIds`); the visited set also terminates the walk if the
+  /// stored data already contains a cycle.
+  Set<String> _forbiddenParentIds() {
+    final editedId = widget.topic?.id;
+    if (editedId == null) return const {};
+    final childrenByParent = <String, Set<String>>{};
+    void link(String? parentId, String childId) {
+      if (parentId == null || parentId.isEmpty) return;
+      childrenByParent.putIfAbsent(parentId, () => <String>{}).add(childId);
+    }
+
+    for (final t in widget.existingTopics) {
+      link(t.parentId, t.id);
+      for (final childId in t.childTopicIds) {
+        link(t.id, childId);
+      }
+    }
+    // The edited topic itself may not be present in [existingTopics].
+    for (final childId in widget.topic!.childTopicIds) {
+      link(editedId, childId);
+    }
+
+    final forbidden = <String>{editedId};
+    final stack = <String>[...?childrenByParent[editedId]];
+    while (stack.isNotEmpty) {
+      final id = stack.removeLast();
+      if (!forbidden.add(id)) continue;
+      stack.addAll(childrenByParent[id] ?? const <String>{});
+    }
+    return forbidden;
+  }
+
+  /// Topics eligible as a parent choice: everything except the edited
+  /// topic and its descendants (#841).
+  List<Topic> _eligibleParentTopics() {
+    final forbidden = _forbiddenParentIds();
+    return [
+      for (final t in widget.existingTopics)
+        if (!forbidden.contains(t.id)) t,
+    ];
   }
 
   @override
@@ -72,6 +127,7 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final eligibleParentTopics = _eligibleParentTopics();
 
     return AlertDialog(
       title: Text(widget.title),
@@ -113,7 +169,7 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
               maxLines: 3,
               textCapitalization: TextCapitalization.sentences,
             ),
-            if (widget.existingTopics.any((t) => t.parentId == null && t.id != widget.topic?.id)) ...[
+            if (eligibleParentTopics.any((t) => t.parentId == null)) ...[
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
                 initialValue: _parentId.isEmpty ? null : _parentId,
@@ -123,8 +179,7 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
                 ),
                 items: [
                   DropdownMenuItem(value: '', child: Text(l10n.rootTopic)),
-                  ...widget.existingTopics
-                    .where((t) => t.id != widget.topic?.id)
+                  ...eligibleParentTopics
                     .map((t) => DropdownMenuItem(
                       value: t.id,
                       child: Text(t.title),

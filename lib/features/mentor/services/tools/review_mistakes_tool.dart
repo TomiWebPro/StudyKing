@@ -144,18 +144,28 @@ class ReviewMistakesTool extends AgentTool {
       };
     }
 
-    final mistakes = (result.data ?? []).take(limit).toList();
+    final allMistakes = result.data ?? const <MistakeEntry>[];
+    final mistakes = allMistakes.take(limit).toList();
+    final hasMore = allMistakes.length > mistakes.length;
 
     return {
       'success': true,
       'subjectId': subjectId,
-      'totalFound': mistakes.length,
+      // totalFound is the pre-truncation count so the mentor can say how
+      // many mistakes actually exist; `returned`/`hasMore` make the
+      // truncation visible instead of silently hiding it (#1420).
+      'totalFound': allMistakes.length,
+      'returned': mistakes.length,
+      'hasMore': hasMore,
       'mistakes': mistakes
           .map((m) => _mistakeEntryToJson(m, studentId))
           .toList(),
-      'message': mistakes.isNotEmpty
-          ? 'Found ${mistakes.length} mistakes with explanations for $subjectId.'
-          : 'No recent mistakes found for $subjectId.',
+      'message': mistakes.isEmpty
+          ? 'No recent mistakes found for $subjectId.'
+          : hasMore
+              ? 'Showing ${mistakes.length} of ${allMistakes.length} mistakes '
+                  'with explanations for $subjectId.'
+              : 'Found ${mistakes.length} mistakes with explanations for $subjectId.',
     };
   }
 
@@ -164,20 +174,20 @@ class ReviewMistakesTool extends AgentTool {
     String studentId,
   ) {
     final question = mistake.question;
+    final topic = question.topic;
+    final markschemePoints = question.markscheme?.markschemePoints;
     return {
       'questionId': question.id,
       'questionText': question.text,
       'concept': question.topicId,
-      if (question.topic != null && question.topic!.isNotEmpty)
-        'topic': question.topic,
+      if (topic != null && topic.isNotEmpty) 'topic': topic,
       'subjectId': question.subjectId,
       'userAnswer': mistake.attempt?.userAnswer ?? '',
       'correctAnswer': mistake.correctAnswer,
       'explanation': mistake.explanation,
       'markschemeExplanation': mistake.explanation,
       'difficulty': question.difficulty,
-      if (question.markscheme?.markschemePoints != null)
-        'points': question.markscheme!.markschemePoints,
+      if (markschemePoints != null) 'points': markschemePoints,
     };
   }
 }

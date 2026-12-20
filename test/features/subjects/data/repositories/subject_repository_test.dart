@@ -1115,6 +1115,26 @@ void main() {
         expect((await repository.get('1')).data!.topicIds, isEmpty);
       });
 
+      test('addTopicToSubject fails for unknown subject (#1519)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        final result = await repository.addTopicToSubject('missing', 'topic-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Subject_not_found: missing');
+      });
+
+      test('removeTopicFromSubject fails for unknown subject (#1519)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        final result = await repository.removeTopicFromSubject('missing', 'topic-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Subject_not_found: missing');
+      });
+
       test('supports getWithTopics after init', () async {
         final repository = SubjectRepository();
         await repository.init();

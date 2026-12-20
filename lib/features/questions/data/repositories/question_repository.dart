@@ -131,23 +131,26 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
         return Result.failure('Question_bank_not_open');
       }
       final questions = box.values.toList();
-      final filtered = questions
-          .where((q) => q.subjectId == subjectId && q.markscheme != null)
-          .toList();
+      final pairs = <QuestionWithMarkscheme>[];
+      for (final q in questions) {
+        if (q.subjectId != subjectId) {
+          continue;
+        }
+        final markscheme = q.markscheme;
+        if (markscheme == null) {
+          continue;
+        }
+        pairs.add(
+          QuestionWithMarkscheme(question: q, markscheme: markscheme),
+        );
+      }
 
-      if (filtered.isEmpty) {
+      if (pairs.isEmpty) {
         return Result.failure(
             'No_markscheme_for_subject: $subjectId');
       }
 
-      return Result.success(
-        filtered
-            .map((q) => QuestionWithMarkscheme(
-                  question: q,
-                  markscheme: q.markscheme!,
-                ))
-            .toList(),
-      );
+      return Result.success(pairs);
     } catch (e) {
       _logger.w('Error getting questions with markscheme', e);
       return Result.failure(e.toString());
@@ -178,12 +181,23 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   /// Returns the variant family of [questionId]: the question itself plus every
   /// other question that links to it via [Question.variantIds] or shares its
   /// [Question.variantGroupId].
+  ///
+  /// A failed read propagates its original error; `Question_not_found` is only
+  /// reported when the read succeeded and the question genuinely does not
+  /// exist.
   Future<Result<List<Question>>> getVariantFamily(String questionId) async {
     try {
       if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       final baseResult = await get(questionId);
+      if (baseResult.isFailure) {
+        _logger.w(
+          'getVariantFamily failed to read question $questionId',
+          baseResult.error,
+        );
+        return Result.failure(baseResult.error);
+      }
       final base = baseResult.data;
       if (base == null) {
         return Result.failure('Question_not_found: $questionId');
@@ -235,17 +249,29 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
       final updatedBase = base.copyWith(
         variantIds: [...base.variantIds, variantId],
         variantGroupId: groupId,
+        updatedAt: DateTime.now(),
       );
       final updatedVariant = variant.copyWith(
         variantGroupId: groupId,
         variantIds: [...variant.variantIds, baseId]
           ..removeWhere((id) => id == variantId),
+        updatedAt: DateTime.now(),
       );
 
-      final baseSave = await save(updatedBase.id, updatedBase);
-      if (baseSave.isFailure) return Result.failure(baseSave.error);
+      // Persist the variant first so a variant write failure leaves the base
+      // record untouched. If the base write then fails, roll the variant back
+      // to its previous snapshot so neither half of the link survives alone.
       final variantSave = await save(updatedVariant.id, updatedVariant);
       if (variantSave.isFailure) return Result.failure(variantSave.error);
+      final baseSave = await save(updatedBase.id, updatedBase);
+      if (baseSave.isFailure) {
+        final rollback = await save(variant.id, variant);
+        if (rollback.isFailure) {
+          _logger.w('Failed to roll back variant ${variant.id} after base link failure',
+              rollback.error);
+        }
+        return Result.failure(baseSave.error);
+      }
 
       return Result.success(null);
     } catch (e) {
@@ -261,7 +287,10 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
       if (question == null) {
         return Result.failure('Question_not_found: $questionId');
       }
-      final updated = question.copyWith(markscheme: markscheme);
+      final updated = question.copyWith(
+        markscheme: markscheme,
+        updatedAt: DateTime.now(),
+      );
       await box.put(questionId, updated);
       return Result.success(null);
     } catch (e) {
