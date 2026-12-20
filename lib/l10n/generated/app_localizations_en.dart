@@ -7444,4 +7444,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restore backup';
+
+  @override
+  String get reorderTopic => 'Reorder topic';
+
+  @override
+  String get moveTopicUp => 'Move up';
+
+  @override
+  String get moveTopicDown => 'Move down';
 }

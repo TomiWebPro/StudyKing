@@ -7526,4 +7526,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restaurar copia';
+
+  @override
+  String get reorderTopic => 'Reordenar tema';
+
+  @override
+  String get moveTopicUp => 'Mover hacia arriba';
+
+  @override
+  String get moveTopicDown => 'Mover hacia abajo';
 }

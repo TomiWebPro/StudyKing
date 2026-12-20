@@ -1418,5 +1418,85 @@ void main() {
       // Subject unlink was not reached after the failed cleanup.
       expect(fakeSubjectRepo.removeTopicCalls, isEmpty);
     });
+
+    testWidgets('reorder drag handle is a labeled button (#3494)',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      fakeTopicRepo.seed(Topic(
+        id: 't-1',
+        subjectId: 'sub-1',
+        title: 'Algebra',
+        description: 'Desc',
+        syllabusText: 'Syllabus',
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // The drag handle must be announced with a name and a button role,
+      // not as a bare 24dp icon only reachable by pointer drag.
+      final handleNode = tester.getSemantics(find.byIcon(Icons.drag_handle));
+      expect(handleNode.label, contains('Reorder topic'));
+      expect(handleNode.getSemanticsData().flagsCollection.isButton, isTrue);
+
+      semantics.dispose();
+    });
+
+    testWidgets('move-up menu action reorders and persists topics (#3494)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-3',
+          subjectId: 'sub-1',
+          title: 'Calculus',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // Open the second row's menu and move it above the first.
+      await tester.tap(find.byType(PopupMenuButton<String>).at(1));
+      await tester.pumpAndSettle();
+      expect(find.text('Move up'), findsOneWidget);
+      expect(find.text('Move down'), findsOneWidget);
+      await tester.tap(find.text('Move up'));
+      await tester.pumpAndSettle();
+
+      final persisted = (await fakeTopicRepo.getAll()).data!.toList()
+        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+      expect(persisted.map((t) => t.id).toList(), ['t-2', 't-1', 't-3']);
+      expect(persisted.map((t) => t.sortOrder).toList(), [0, 1, 2]);
+
+      // On-screen order follows the persisted order.
+      expect(
+        tester.getTopLeft(find.text('Geometry')).dy,
+        lessThan(tester.getTopLeft(find.text('Algebra')).dy),
+      );
+    });
   });
 }

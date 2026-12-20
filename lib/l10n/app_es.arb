@@ -9505,5 +9505,8 @@
   "resetLocalDataConfirmWord": "BORRAR",
   "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
   "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
-  "restoreBackup": "Restaurar copia"
+  "restoreBackup": "Restaurar copia",
+  "reorderTopic": "Reordenar tema",
+  "moveTopicUp": "Mover hacia arriba",
+  "moveTopicDown": "Mover hacia abajo"
 }

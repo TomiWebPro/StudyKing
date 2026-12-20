@@ -12040,6 +12040,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore backup'**
   String get restoreBackup;
+
+  /// Screen-reader label for the drag handle that reorders topics
+  ///
+  /// In en, this message translates to:
+  /// **'Reorder topic'**
+  String get reorderTopic;
+
+  /// Menu action that moves a topic one position up
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get moveTopicUp;
+
+  /// Menu action that moves a topic one position down
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get moveTopicDown;
 }
 
 class _AppLocalizationsDelegate
