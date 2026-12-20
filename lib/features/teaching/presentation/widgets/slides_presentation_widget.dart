@@ -3,6 +3,7 @@ import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter/services.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/presentation/widgets/lesson_block_card.dart';
@@ -26,11 +27,19 @@ class SlidesPresentationWidget extends StatefulWidget {
 }
 
 class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
+  static final Logger _logger = const Logger('SlidesPresentationWidget');
+
   late final PageController _pageController;
   int _currentIndex = 0;
+  int? _focusedThumbnailIndex;
   bool _isFullScreen = false;
   bool _showThumbnailGrid = false;
   bool _showControls = true;
+
+  /// Serializes system UI/orientation updates: each platform-channel call is
+  /// awaited in order, and a dispose-time restore always runs after any
+  /// in-flight full-screen toggle instead of racing it.
+  Future<void> _systemUiUpdates = Future<void>.value();
 
   @override
   void initState() {
@@ -45,28 +54,43 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   void dispose() {
     _pageController.dispose();
     if (_isFullScreen) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      SystemChrome.setPreferredOrientations([]);
+      // dispose() cannot await; queue the restore behind any pending update
+      // and let the chain log failures instead of leaving them unhandled.
+      _queueSystemUiUpdate(enabled: false);
     }
     super.dispose();
   }
 
-  void _toggleFullScreen() {
-    setState(() {
-      _isFullScreen = !_isFullScreen;
-      if (_isFullScreen) {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-        SystemChrome.setPreferredOrientations([
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
-          DeviceOrientation.portraitUp,
-          DeviceOrientation.portraitDown,
-        ]);
-      } else {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-        SystemChrome.setPreferredOrientations([]);
-      }
+  void _queueSystemUiUpdate({required bool enabled}) {
+    _systemUiUpdates = _systemUiUpdates
+        .then((_) => _applySystemUi(enabled: enabled))
+        .catchError((Object error, StackTrace stack) {
+      _logger.w(
+        'Failed to ${enabled ? 'enter' : 'exit'} full-screen system UI',
+        error,
+        stack,
+      );
     });
+  }
+
+  Future<void> _applySystemUi({required bool enabled}) async {
+    if (enabled) {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ]);
+    } else {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      await SystemChrome.setPreferredOrientations([]);
+    }
+  }
+
+  void _toggleFullScreen() {
+    setState(() => _isFullScreen = !_isFullScreen);
+    _queueSystemUiUpdate(enabled: _isFullScreen);
   }
 
   void _toggleThumbnailGrid() {
@@ -240,7 +264,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
         itemBuilder: (context, index) {
           final block = widget.blocks[index];
           final isSelected = index == _currentIndex;
-          return _buildThumbnailItem(block, index, isSelected);
+          return _buildFocusableThumbnail(block, index, isSelected, l10n);
         },
       ),
     );
@@ -254,17 +278,51 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
     return 2;
   }
 
+  /// Wraps a thumbnail in button semantics and keyboard activation so the
+  /// slide grid is usable without a pointer: Tab reaches each thumbnail,
+  /// Enter/Space activates it, and assistive tech announces it as a button.
+  Widget _buildFocusableThumbnail(
+    LessonBlock block,
+    int index,
+    bool isSelected,
+    AppLocalizations l10n,
+  ) {
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: l10n.slideThumbnailLabel(index + 1),
+      onTap: () => _navigateToSlide(index),
+      excludeSemantics: true,
+      child: FocusableActionDetector(
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _navigateToSlide(index);
+              return null;
+            },
+          ),
+        },
+        onShowFocusHighlight: (hasFocus) {
+          if (!mounted) return;
+          setState(() => _focusedThumbnailIndex = hasFocus ? index : null);
+        },
+        child: _buildThumbnailItem(block, index, isSelected),
+      ),
+    );
+  }
+
   Widget _buildThumbnailItem(LessonBlock block, int index, bool isSelected) {
+    final isFocused = index == _focusedThumbnailIndex;
     return GestureDetector(
       onTap: () => _navigateToSlide(index),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         decoration: BoxDecoration(
           border: Border.all(
-            color: isSelected
+            color: isSelected || isFocused
                 ? Theme.of(context).colorScheme.primary
                 : Theme.of(context).dividerColor,
-            width: isSelected ? 3 : 1,
+            width: isSelected ? 3 : (isFocused ? 2 : 1),
           ),
           borderRadius: BorderRadius.circular(AppRadius.sm),
           color: Theme.of(context).colorScheme.surfaceContainerLow,
