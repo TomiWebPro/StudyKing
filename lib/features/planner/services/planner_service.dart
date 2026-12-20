@@ -1798,8 +1798,34 @@ class PlannerService {
         }
         return Result.failure(executedResult.error);
       }
-      final executed = executedResult.data ?? false;
-      if (executed) {
+      final outcome =
+          executedResult.data ?? ActionExecutionOutcome.notExecuted;
+      if (outcome == ActionExecutionOutcome.executedUnconfirmed) {
+        // The side effects already happened (e.g. the lesson was moved) but
+        // a secondary step could not be confirmed (the OS reminder was not
+        // re-armed). Handing the claim back would execute the action twice,
+        // so park it in the terminal manual-resolution state instead.
+        final unconfirmedResult =
+            await pendingActionRepo.markExecutedUnconfirmed(actionId);
+        if (unconfirmedResult.isFailure) {
+          _logger.w(
+            'Pending action $actionId was executed but could not be marked '
+            'executed-unconfirmed; it stays non-pending: '
+            '${unconfirmedResult.error}',
+          );
+          return Result.failure(
+            'Pending action $actionId was executed but its final state could '
+            'not be saved; it is left non-pending for manual review: '
+            '${unconfirmedResult.error}',
+          );
+        }
+        _logger.w(
+          'Pending action $actionId was executed but its confirmation failed; '
+          'it is left executed-unconfirmed for manual review',
+        );
+        return Result.success(true);
+      }
+      if (outcome == ActionExecutionOutcome.executed) {
         final completedResult =
             await pendingActionRepo.markCompleted(actionId);
         if (completedResult.isFailure) {
@@ -1836,7 +1862,7 @@ class PlannerService {
           );
         }
       }
-      return Result.success(executed);
+      return Result.success(outcome == ActionExecutionOutcome.executed);
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
       return Result.failure(e.toString());
