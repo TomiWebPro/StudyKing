@@ -6986,6 +6986,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get slideGridTooltip => 'Slide grid';
 
   @override
+  String slideThumbnailLabel(int number) {
+    return 'Slide $number';
+  }
+
+  @override
   String get subjectAlreadyInPlan => 'Subject already in plan';
 
   @override
