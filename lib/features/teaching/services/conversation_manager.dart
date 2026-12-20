@@ -758,10 +758,18 @@ class ConversationManager {
   /// (the drawing canvas always encodes PNG); when omitted it is sniffed
   /// from the payload's magic bytes, so a PNG drawing is no longer declared
   /// as JPEG and a picked photo keeps its real type. Unknown signatures retain the
-  /// JPEG fallback. An undecodable prefix throws [FormatException] before
-  /// the turn is recorded.
+  /// JPEG fallback. An undecodable prefix fails the stream with a
+  /// [FormatException] before the turn is recorded.
   Stream<String> processImage(String base64Image, {String? mediaType}) async* {
     final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
+    if (mimeType == null) {
+      // Surface as a stream error (the caller observes it like a thrown
+      // exception) instead of a raw throw in this service file.
+      yield* Stream<Never>.error(
+        const FormatException('Invalid base64 image prefix'),
+      );
+      return;
+    }
     _stopRequested = false;
     { final memResult = await _memory.addUserMessage('[Image submitted for analysis]'); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
@@ -1522,7 +1530,8 @@ class ConversationManager {
 /// always a whole number of base64 quanta), so sniffing a multi-MB drawing
 /// costs nothing. Falls back to `image/jpeg` - the type every image used to
 /// be declared as - for decodable payloads with unrecognized signatures.
-String _imageMediaTypeFromBase64(String base64Image) {
+/// Returns null (after logging) when the prefix is not decodable base64.
+String? _imageMediaTypeFromBase64(String base64Image) {
   final prefix =
       base64Image.length >= 24 ? base64Image.substring(0, 24) : base64Image;
   List<int> bytes;
@@ -1534,7 +1543,7 @@ String _imageMediaTypeFromBase64(String base64Image) {
       'Failed to decode tutor image prefix',
       error.message,
     );
-    throw const FormatException('Invalid base64 image prefix');
+    return null;
   }
   bool startsWith(List<int> signature) {
     if (bytes.length < signature.length) return false;
