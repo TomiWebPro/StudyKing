@@ -33,6 +33,8 @@ void main() {
       expect(service, isA<QuestionVariantService>());
 
       // Behavioral assertion: the injected fake repo is used by the service.
+      // seededSource mirrors production: the row exists while variants are
+      // generated (#3441).
       final result = await service.generateVariants(
         seededSource(fakeRepo),
         count: 2,

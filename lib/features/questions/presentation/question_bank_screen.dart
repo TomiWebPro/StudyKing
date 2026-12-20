@@ -22,6 +22,7 @@ import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -230,9 +231,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   /// dialog stores the first correct option in `correctAnswer` with the
   /// rest in `acceptableAnswers`. Matching the whole stored text first
   /// keeps an option whose own text contains a comma intact; only a key
-  /// that matches no option whole falls back to splitting on `','`/`'||'`
-  /// (the variant-service separator), unioned with every
-  /// `acceptableAnswers` entry resolved the same way.
+  /// that matches no option whole falls back to [MultiAnswerCodec.decode]
+  /// (legacy `','`/`'||'` separators and the JSON array form), unioned with
+  /// every `acceptableAnswers` entry resolved the same way.
   Set<int> _multiChoiceCorrectIndices(
     List<String> options,
     Markscheme markscheme,
@@ -247,11 +248,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         indices.add(whole);
         continue;
       }
-      for (final piece
-          in text
-              .split(RegExp(r'\|\||,'))
-              .map((p) => p.trim())
-              .where((p) => p.isNotEmpty)) {
+      for (final piece in MultiAnswerCodec.decode(text)) {
         final idx = _indexOfOption(options, piece);
         if (idx >= 0) indices.add(idx);
       }
@@ -1210,14 +1207,25 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     answerKey: correctAnswerController.text,
                   );
                   // Clearing every option is a legitimate edit (#640): the
-                  // save path then drops the markscheme. Only a blank option
-                  // among filled ones is a draft error (#2890).
+                  // save path then drops the markscheme. Clearing an option
+                  // that is not the answer key is also legitimate - the save
+                  // path drops it and remaps the key (#1004). Only a blank
+                  // option that currently holds the correct answer is a draft
+                  // error (#2890): saving would silently delete the key.
                   final clearingAllOptions =
                       optionControllers.isNotEmpty &&
                       optionControllers.every((c) => c.text.trim().isEmpty);
+                  final blankHoldsKey =
+                      validation.blankOptionIndices.contains(
+                        selectedCorrectOption,
+                      ) ||
+                      validation.blankOptionIndices.any(
+                        selectedCorrectOptions.contains,
+                      );
                   final blockBlankOptions =
                       validation.blankOptionIndices.isNotEmpty &&
-                      !clearingAllOptions;
+                      !clearingAllOptions &&
+                      blankHoldsKey;
                   if (validation.textMissing ||
                       blockBlankOptions ||
                       validation.answerKeyMissing) {

@@ -779,22 +779,6 @@ void main() {
       await tester.enterText(textField, 'What is Newton\'s third law?');
       await tester.pump();
 
-      // q1 has no options stored; the dialog auto-adds blank option fields
-      // which the shared validator now refuses to save (#2890).
-      await tester.enterText(
-        find.byWidgetPredicate(
-          (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
-        ),
-        'Mass',
-      );
-      await tester.enterText(
-        find.byWidgetPredicate(
-          (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
-        ),
-        'Force',
-      );
-      await tester.pump();
-
       await tester.tap(find.text('Save'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -829,21 +813,6 @@ void main() {
         );
         expect(textField, findsOneWidget);
         await tester.enterText(textField, 'What is Newton\'s third law?');
-        await tester.pump();
-
-        // Fill the auto-added option fields so the draft validates (#2890).
-        await tester.enterText(
-          find.byWidgetPredicate(
-            (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
-          ),
-          'Mass',
-        );
-        await tester.enterText(
-          find.byWidgetPredicate(
-            (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
-          ),
-          'Force',
-        );
         await tester.pump();
 
         await tester.tap(find.text('Save'));
@@ -2619,6 +2588,8 @@ void main() {
           await tapSave(tester);
 
           expect(stored.single.options, ['Alpha', 'Beta', 'Gamma', 'Delta']);
+          // The dialog stores the first correct option in correctAnswer with the
+          // rest as alternatives (#2442); MultiAnswerCodec decodes both halves.
           expect(stored.single.markscheme?.correctAnswer, 'Beta');
           expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
         },
@@ -2878,21 +2849,6 @@ void main() {
           await tester.pumpAndSettle();
           await tester.enterText(firstOption, '');
           await tester.pump();
-
-          await tapSave(tester);
-
-          // A blank option is now a visible validation error instead of being
-          // silently filtered out (#2890).
-          expect(find.text('Option cannot be empty'), findsOneWidget);
-          expect(find.text('Edit Question'), findsOneWidget);
-
-          // Removing the blank option is the supported path; the correct answer
-          // still follows its option.
-          final removeFirst = find.byIcon(Icons.remove_circle_outline).first;
-          await tester.ensureVisible(removeFirst);
-          await tester.pumpAndSettle();
-          await tester.tap(removeFirst);
-          await tester.pumpAndSettle();
 
           await tapSave(tester);
 

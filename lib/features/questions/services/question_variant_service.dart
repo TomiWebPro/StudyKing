@@ -194,6 +194,18 @@ class QuestionVariantService {
         groupId: groupId,
       );
       if (linkResult.isFailure) {
+        final error = linkResult.error ?? '';
+        if (error.contains('Question_not_found')) {
+          // The repository reports a missing key as a not-found failure; the
+          // source was deleted while the LLM ran. Never resurrect it (#3441).
+          _logger.w(
+            'Source ${source.id} was deleted during variant generation; '
+            'skipping source link-back',
+          );
+          return Result.failure(
+            'Source question was deleted during variant generation',
+          );
+        }
         _logger.w(
           'Failed to update source variantIds for ${source.id}',
           linkResult.error,

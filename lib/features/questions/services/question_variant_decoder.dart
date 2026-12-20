@@ -4,6 +4,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Field names used in decoder errors.
@@ -138,11 +139,7 @@ class QuestionVariantDecoder {
     var effectiveAnswer = answer;
     if (requiresOptions) {
       final pieces = type == QuestionType.multiChoice
-          ? answer
-                .split(RegExp(r'\|\||,'))
-                .map((piece) => piece.trim())
-                .where((piece) => piece.isNotEmpty)
-                .toList()
+          ? MultiAnswerCodec.decode(answer)
           : [answer];
       final canonical = <String>[];
       var matchesExactlyOneEach = pieces.isNotEmpty;
@@ -164,7 +161,7 @@ class QuestionVariantDecoder {
           ),
         );
       }
-      effectiveAnswer = canonical.join(',');
+      effectiveAnswer = MultiAnswerCodec.encode(canonical);
     }
 
     final acceptableAnswers = _stringListField(raw, 'acceptableAnswers');
