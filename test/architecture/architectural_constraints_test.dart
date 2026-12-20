@@ -798,5 +798,103 @@ Future<void> f() async {
         expect(counts.paths, 1);
       });
     });
+
+    group('Locale formatting gate (#210)', () {
+      // Raw `$int` interpolation and `toStringAsFixed` bypass the
+      // locale-aware helpers in lib/core/utils/number_format_utils.dart, so
+      // comma-decimal locales (es, fr, de) render period decimals and
+      // invariant digits. Presentation is zero tolerance; data/export/log
+      // sites keep a counted baseline. `.trim().toLowerCase()` must go
+      // through the `.normalized` extension instead.
+      final toStringAsFixed = RegExp(r'toStringAsFixed\s*\(');
+      final trimLower = RegExp(
+        r'\.trim\(\)\s*\.toLowerCase\(\)|\.toLowerCase\(\)\s*\.trim\(\)',
+      );
+
+      Map<String, int> countByFile(
+        RegExp pattern, {
+        bool Function(String relative)? where,
+      }) {
+        final counts = <String, int>{};
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final relative = entity.path
+              .replaceAll(r'\', '/')
+              .substring(projectRoot.length + 1);
+          if (where != null && !where(relative)) continue;
+          final count = pattern.allMatches(entity.readAsStringSync()).length;
+          if (count > 0) counts[relative] = count;
+        }
+        return counts;
+      }
+
+      bool isPresentation(String relative) =>
+          relative.contains('/presentation/') ||
+          relative.startsWith('lib/core/widgets/');
+
+      test('no toStringAsFixed in presentation or core widgets', () {
+        final violations =
+            countByFile(toStringAsFixed, where: isPresentation);
+        expect(violations, isEmpty,
+            reason: 'Format with number_format_utils '
+                '(formatDecimal/formatPercent) and l10n.localeName instead '
+                'of toStringAsFixed');
+      });
+
+      test('toStringAsFixed outside presentation stays within the counted '
+          'baseline', () {
+        // Invariant data strings: CSV exports (en per AGENTS.md), LLM-facing
+        // prompts/tool payloads and developer logs. Lower a number when a
+        // file is cleaned; never raise one.
+        const baseline = <String, int>{
+          'lib/core/services/progress_export_service.dart': 3,
+          'lib/core/services/study_progress_tracker.dart': 3,
+          'lib/core/services/system_monitor_service.dart': 1,
+          'lib/features/ingestion/services/content_pipeline.dart': 2,
+          'lib/features/mentor/services/tools/get_adherence_trends_tool.dart':
+              4,
+          'lib/features/planner/services/llm_planner_advisor_strategy.dart': 3,
+          'lib/features/sessions/services/session_export_service.dart': 2,
+          'lib/features/teaching/services/prompts/prompts.dart': 1,
+        };
+        final counts = countByFile(toStringAsFixed,
+            where: (relative) => !isPresentation(relative));
+        for (final entry in counts.entries) {
+          expect(entry.value, lessThanOrEqualTo(baseline[entry.key] ?? 0),
+              reason: '${entry.key} adds toStringAsFixed sites; use '
+                  'number_format_utils or extend the documented baseline');
+        }
+        // Ratchet: an entry that no longer occurs must leave the baseline so
+        // it cannot silently absorb a future regression in the same file.
+        for (final entry in baseline.entries) {
+          expect(counts[entry.key] ?? 0, greaterThan(0),
+              reason: '${entry.key} no longer has toStringAsFixed sites; '
+                  'delete or lower its baseline entry');
+        }
+      });
+
+      test('no trim().toLowerCase() outside the .normalized extension', () {
+        final violations = countByFile(trimLower,
+            where: (relative) =>
+                relative != 'lib/core/utils/string_extensions.dart');
+        expect(violations, isEmpty,
+            reason: 'Use the .normalized extension from '
+                'string_extensions.dart');
+      });
+
+      test('seeded violations are detected (positive control)', () {
+        const seeded = '''
+String f(int n, String s) {
+  final a = n.toStringAsFixed(1);
+  final b = s.trim().toLowerCase();
+  final c = s.toLowerCase().trim();
+  final ok = s.normalized;
+  return '\$a \$b \$c \$ok';
+}
+''';
+        expect(toStringAsFixed.allMatches(seeded), hasLength(1));
+        expect(trimLower.allMatches(seeded), hasLength(2));
+      });
+    });
   });
 }

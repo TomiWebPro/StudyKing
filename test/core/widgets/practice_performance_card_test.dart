@@ -5,8 +5,9 @@ import 'package:studyking/features/focus_mode/data/models/focus_session_model.da
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _buildTestApp(Widget widget) {
+Widget _buildTestApp(Widget widget, {Locale? locale}) {
   return MaterialApp(
+    locale: locale,
     home: Scaffold(body: widget),
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -133,5 +134,46 @@ void main() {
     await tester.pumpWidget(_buildTestApp(
       PracticePerformanceCard(session: session, compact: true),
     ));
+  });
+
+  testWidgets('formats counts with the es locale grouping', (tester) async {
+    final session = _createSession(
+      questionsAnswered: 1234,
+      correctAnswers: 1200,
+      accuracy: 0.97,
+      topicBreakdown: {
+        'topic-1': TopicPerformance(
+          topicId: 'topic-1', correct: 1234, total: 1500,
+          accuracyPercent: 82.3, masteryDelta: 0.05,
+        ),
+      },
+    );
+
+    await tester.pumpWidget(_buildTestApp(
+      PracticePerformanceCard(session: session),
+      locale: const Locale('es'),
+    ));
+
+    // es groups thousands with a period; raw `$int` would render 1234.
+    expect(find.text('1.234'), findsWidgets);
+    expect(find.text('1.200/1.234'), findsOneWidget);
+    expect(find.textContaining('1.234/1.500'), findsOneWidget);
+    expect(find.text('1234'), findsNothing);
+  });
+
+  testWidgets('formats counts with the en locale grouping', (tester) async {
+    final session = _createSession(
+      questionsAnswered: 1234,
+      correctAnswers: 1200,
+      accuracy: 0.97,
+    );
+
+    await tester.pumpWidget(_buildTestApp(
+      PracticePerformanceCard(session: session),
+      locale: const Locale('en'),
+    ));
+
+    expect(find.text('1,234'), findsWidgets);
+    expect(find.text('1,200/1,234'), findsOneWidget);
   });
 }

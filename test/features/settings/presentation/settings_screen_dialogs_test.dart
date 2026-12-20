@@ -232,10 +232,10 @@ void main() {
       await tester.tap(find.text('Min interval'));
       await tester.pumpAndSettle();
 
-      expect(find.text('1 Days'), findsWidgets);
-      expect(find.text('2 Days'), findsOneWidget);
-      expect(find.text('3 Days'), findsOneWidget);
-      expect(find.text('5 Days'), findsOneWidget);
+      expect(find.text('1 day'), findsWidgets);
+      expect(find.text('2 days'), findsOneWidget);
+      expect(find.text('3 days'), findsOneWidget);
+      expect(find.text('5 days'), findsOneWidget);
     });
 
     testWidgets('selecting min interval option closes dialog', (tester) async {
@@ -245,7 +245,7 @@ void main() {
       await tester.tap(find.text('Min interval'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('3 Days').last);
+      await tester.tap(find.text('3 days').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Min interval'), findsOneWidget);
@@ -258,11 +258,11 @@ void main() {
       await tester.tap(find.text('Max interval'));
       await tester.pumpAndSettle();
 
-      expect(find.text('30 Days'), findsOneWidget);
-      expect(find.text('60 Days'), findsOneWidget);
-      expect(find.text('90 Days'), findsOneWidget);
-      expect(find.text('180 Days'), findsOneWidget);
-      expect(find.text('365 Days'), findsWidgets);
+      expect(find.text('30 days'), findsOneWidget);
+      expect(find.text('60 days'), findsOneWidget);
+      expect(find.text('90 days'), findsOneWidget);
+      expect(find.text('180 days'), findsOneWidget);
+      expect(find.text('365 days'), findsWidgets);
     });
 
     testWidgets('selecting max interval option closes dialog', (tester) async {
@@ -272,7 +272,7 @@ void main() {
       await tester.tap(find.text('Max interval'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('90 Days').last);
+      await tester.tap(find.text('90 days').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Max interval'), findsOneWidget);

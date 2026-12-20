@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -159,13 +160,21 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
 
                   final isGapWeek = widget.gapWeeks.contains(day);
                   final gapLabel = l10n?.noActivity ?? 'No activity';
+                  // Grouped digits for the current locale (e.g. 1.234 in es)
+                  // instead of invariant raw ints in labels and semantics.
+                  final countLabel = formatDecimal(
+                    count.toDouble(),
+                    l10n?.localeName ?? 'en',
+                    minFractionDigits: 0,
+                    maxFractionDigits: 0,
+                  );
                   return Semantics(
                     label: widget.semanticsLabelBuilder != null
                         ? widget.semanticsLabelBuilder!(day, count)
                         : isGapWeek
                               ? gapLabel
-                              : '$day: $count ${l10n?.sessionsLabel ?? 'sessions'}',
-                    value: isGapWeek ? gapLabel : '$count',
+                              : '$day: $countLabel ${l10n?.sessionsLabel ?? 'sessions'}',
+                    value: isGapWeek ? gapLabel : countLabel,
                     child: SizedBox(
                       width: barWidth,
                       child: Column(
@@ -174,9 +183,9 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
                         children: [
                           if (widget.showValueTooltips && count > 0)
                             Tooltip(
-                              message: '$count',
+                              message: countLabel,
                               child: Text(
-                                '$count',
+                                countLabel,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(

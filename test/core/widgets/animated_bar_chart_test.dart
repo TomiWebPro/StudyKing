@@ -376,5 +376,37 @@ void main() {
       expect(countText.maxLines, 1);
       expect(countText.overflow, TextOverflow.ellipsis);
     });
+
+    testWidgets('formats values with the es locale in tooltip and semantics (#210)', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(wrapAppLocalized(
+        const Locale('es'),
+        const AnimatedBarChart(
+          data: {'Mon': 1234},
+          accentColor: Colors.blue,
+          reduceMotion: true,
+        ),
+      ));
+
+      // Raw `$int` would render 1234; es groups with a period.
+      expect(find.byTooltip('1.234'), findsOneWidget);
+      expect(find.text('1.234'), findsOneWidget);
+      expect(find.text('1234'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp(r'Mon: 1\.234')), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('formats values with the en locale in tooltip (#210)', (tester) async {
+      await tester.pumpWidget(wrapAppLocalized(
+        const Locale('en'),
+        const AnimatedBarChart(
+          data: {'Mon': 1234},
+          accentColor: Colors.blue,
+          reduceMotion: true,
+        ),
+      ));
+
+      expect(find.byTooltip('1,234'), findsOneWidget);
+    });
   });
 }

@@ -507,10 +507,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             ]),
             _section(l10n.srSectionTitle, [
               _tile(l10n.srMinInterval,
-                  '${_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)} ${l10n.days}',
+                  l10n.daysCount(_getSrValue(SrConfig.keyMinIntervalDays, SrConfig.defaultMinIntervalDays)),
                   Icons.calendar_today, () => _showSrMinIntervalDialog()),
               _tile(l10n.srMaxInterval,
-                  '${_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)} ${l10n.days}',
+                  l10n.daysCount(_getSrValue(SrConfig.keyMaxIntervalDays, SrConfig.defaultMaxIntervalDays)),
                   Icons.date_range, () => _showSrMaxIntervalDialog()),
               _tile(l10n.srDailyReviewLimit,
                   _getDailyReviewLimitLabel(l10n),
@@ -1187,7 +1187,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       builder: (_) => ListView(
         children: options
             .map((d) => ListTile(
-                  title: Text('$d ${l10n.days}'),
+                  title: Text(l10n.daysCount(d)),
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -1210,7 +1210,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       builder: (_) => ListView(
         children: options
             .map((d) => ListTile(
-                  title: Text('$d ${l10n.days}'),
+                  title: Text(l10n.daysCount(d)),
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -2919,7 +2919,7 @@ class _QuietHoursSection extends ConsumerWidget {
                       ),
                       child: DropdownButton<int>(
                         value: budget.quietHoursStart,
-                        items: _hourItems,
+                        items: _hourItems(context),
                         onChanged: enabled
                             ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
                             : null,
@@ -2937,7 +2937,7 @@ class _QuietHoursSection extends ConsumerWidget {
                       ),
                       child: DropdownButton<int>(
                         value: budget.quietHoursEnd,
-                        items: _hourItems,
+                        items: _hourItems(context),
                         onChanged: enabled
                             ? (v) =>
                                 onQuietHoursChanged(budget.quietHoursStart, v)
@@ -2975,19 +2975,26 @@ class _QuietHoursSection extends ConsumerWidget {
     );
   }
 
-  List<DropdownMenuItem<int>> get _hourItems => _hours
+  /// Hour-of-day label in the user's locale: "2:00 PM" in en-US, "14:00"
+  /// in es (24h). A raw `padLeft(2, '0')` always rendered 24h regardless of
+  /// locale (#210).
+  String _hourLabel(BuildContext context, int hour) => DateFormat.jm(
+        AppLocalizations.of(context)!.localeName,
+      ).format(DateTime(2000, 1, 1, hour));
+
+  List<DropdownMenuItem<int>> _hourItems(BuildContext context) => _hours
       .map((h) => DropdownMenuItem(
-          value: h, child: Text('${h.toString().padLeft(2, '0')}:00')))
+          value: h, child: Text(_hourLabel(context, h))))
       .toList();
 
   void _showStartHourPicker(BuildContext context) {
     showModalBottomSheet<int?>(
       context: context,
-      builder: (_) => Column(
+      builder: (sheetContext) => Column(
         mainAxisSize: MainAxisSize.min,
         children: _hours
             .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
+                  title: Text(_hourLabel(sheetContext, h)),
                   onTap: () => Navigator.pop(context, h),
                 ))
             .toList(),
@@ -3002,11 +3009,11 @@ class _QuietHoursSection extends ConsumerWidget {
   void _showEndHourPicker(BuildContext context, int startHour) {
     showModalBottomSheet<int?>(
       context: context,
-      builder: (_) => Column(
+      builder: (sheetContext) => Column(
         mainAxisSize: MainAxisSize.min,
         children: _hours
             .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
+                  title: Text(_hourLabel(sheetContext, h)),
                   onTap: () => Navigator.pop(context, h),
                 ))
             .toList(),

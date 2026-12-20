@@ -107,8 +107,9 @@ Session _session({
   );
 }
 
-Widget _buildTestApp(Widget child) {
+Widget _buildTestApp(Widget child, {Locale? locale}) {
   return MaterialApp(
+    locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(body: child),
@@ -846,6 +847,44 @@ void main() {
       expect(find.text('Mastered 2 / 2'), findsOneWidget);
       expect(find.text('100%'), findsOneWidget);
       expect(find.text('250%'), findsNothing);
+    });
+
+    testWidgets('formats syllabus counts with the es locale grouping (#210)',
+        (tester) async {
+      final repo = _FakeSessionRepository([]);
+      final topics = List.generate(
+        1200,
+        (i) => _topic('topic-$i', testSubjectId),
+      );
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(testSubjectId, repo, topics: topics),
+          locale: const Locale('es'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Raw `$int` would render 1200; es groups with a period.
+      expect(find.text('Dominados 0 / 1.200'), findsOneWidget);
+      expect(find.text('Mastered 0 / 1200'), findsNothing);
+    });
+
+    testWidgets('formats syllabus counts with the en locale grouping (#210)',
+        (tester) async {
+      final repo = _FakeSessionRepository([]);
+      final topics = List.generate(
+        1200,
+        (i) => _topic('topic-$i', testSubjectId),
+      );
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(testSubjectId, repo, topics: topics),
+          locale: const Locale('en'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mastered 0 / 1,200'), findsOneWidget);
     });
   });
 }
