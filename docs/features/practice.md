@@ -77,7 +77,7 @@ Manages review of incorrect answers:
 Pre-session readiness assessment:
 
 - `scoreQuestions(questions)` — Scores a list of questions by urgency (40%), readiness inverse (30%), days since last attempt (20%), confidence gap (10%), and question difficulty (5%)
-- Returns `List<ScoredQuestion>` sorted by descending score for optimal review ordering
+- Returns `Result<List<ScoredQuestion>>` (sorted by descending score for optimal review ordering); the failure carries the mastery-load error so callers can distinguish "no data" from "load failed"
 - Loads topic and question mastery data lazily from `MasteryGraphService`
 
 ### PracticeDataService

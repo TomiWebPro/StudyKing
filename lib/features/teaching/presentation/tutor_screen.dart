@@ -99,6 +99,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   ConversationManager? _manager;
   bool _isInitialized = false;
   bool _showSlides = false;
+
+  /// Block ids already answered in the slides deck, so re-entering the deck
+  /// cannot record the same block twice (#3775).
+  final Set<String> _slideAnsweredBlockIds = {};
   bool _isSending = false;
   bool _initError = false;
 
@@ -165,13 +169,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     // prerequisites: the id namespaces every memory key of `llmAgentProvider`
     // and the prerequisite check needs real mastery data, so a failed read
     // must never silently run the tutor identity-less (#2465).
-    var studentId = ref.read(studentIdValueProvider);
-    if (studentId.isEmpty) {
-      try {
-        studentId = await ref.read(studentIdProvider.future);
-      } catch (e) {
-        _logger.w('Failed to read student id', e);
-      }
+    var studentId = '';
+    try {
+      studentId = await ref.requireStudentId();
+    } catch (e) {
+      _logger.w('Failed to read student id', e);
     }
     if (studentId.isEmpty) {
       _logger.w(
@@ -215,9 +217,16 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       // attempt is still assigned and its TutorSession is still
       // `inProgress` in storage. Cancel it before starting a new lesson so
       // retry does not orphan the first session (#1011). TutorService also
-      // cleans up a stale manager in startLesson as a safeguard.
+      // cleans up a stale manager in startLesson as a safeguard. A failed
+      // cancel keeps the old state (and the screen) so it can be retried
+      // instead of silently orphaning the session (#1583, #2398).
       if (_manager != null) {
-        await _tutorService.cancelActiveSession();
+        final cancelResult = await _tutorService.cancelActiveSession();
+        if (!mounted) return;
+        if (cancelResult.isFailure) {
+          _showCancelSessionFailure(cancelResult, onRetry: _startLesson);
+          return;
+        }
         _timer?.cancel();
         _cancelClosingGraceTimer();
         if (!mounted) return;
@@ -231,17 +240,14 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           // the failed attempt must not survive into the new lesson (#1748).
           _retryMessage = null;
           _showSlides = false;
+          _slideAnsweredBlockIds.clear();
           _ratedMessageIds.clear();
         });
       }
       final l10n = AppLocalizations.of(context)!;
-      // studentIdValueProvider is '' until the async load resolves on a
-      // fresh launch; await the future so the first action is attributed
-      // to the real student id, never '' (#765).
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      // The first action on a fresh launch must be attributed to the real
+      // student id, never '' (#765).
+      final studentId = await ref.requireStudentId();
       final startResult = await _tutorService.startLesson(
         studentId: studentId,
         subjectId: widget.subjectId,
@@ -300,6 +306,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           // Start every lesson with a clean retry/slides state (#1748).
           _retryMessage = null;
           _showSlides = false;
+          _slideAnsweredBlockIds.clear();
           _ratedMessageIds.clear();
         });
 
@@ -408,13 +415,20 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       return;
     }
     _retryMessage = null;
-    await _sendText(text);
+    // The failed turn already persisted this message and graded any exercise
+    // answer; the manager keys the retry to that unfinished turn (#2251).
+    await _sendText(text, isRetry: true);
   }
 
-  Future<void> _sendText(String text) async {
+  /// Sends [text] through the tutor.
+  ///
+  /// [isRetry] is display-only: a retried message is already in the manager
+  /// history, so it must not be rendered twice. The manager keys the retry
+  /// idempotence to the unfinished turn itself (#2251).
+  Future<void> _sendText(String text, {bool isRetry = false}) async {
     setState(() => _isSending = true);
     final buffer = StringBuffer();
-    _beginStreamingExchange(studentContent: text);
+    _beginStreamingExchange(studentContent: isRetry ? null : text);
     setState(() {});
     _scrollToBottom();
     try {
@@ -699,11 +713,28 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
             child: Text(l10n.cancel),
           ),
           FilledButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              _manager!.clearMessages();
-              _displayMessages = List.of(_manager!.messages);
-              setState(() {});
+              // Clear the persisted transcript too, not just memory: a
+              // "cleared" conversation must not come back from Hive (#2190).
+              final clearResult = await _manager!.clearMessages();
+              if (!mounted) return;
+              if (clearResult.isFailure) {
+                _logger.w(
+                  'Failed to clear the conversation: ${clearResult.error}',
+                );
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      l10n.failedToDeleteSession(clearResult.error ?? ''),
+                    ),
+                  ),
+                );
+                return;
+              }
+              setState(() {
+                _displayMessages = List.of(_manager!.messages);
+              });
             },
             child: Text(l10n.clearConversation),
           ),
@@ -749,7 +780,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       // orphaning it as `inProgress` (#1449).
       _cancelRequested = true;
       if (_initError) {
-        await _tutorService.cancelActiveSession();
+        await _cancelAfterInitErrorAndExit();
+        return;
       }
       if (!mounted) return;
       Navigator.of(context).pop();
@@ -779,10 +811,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     );
     if (result == 'cancel' || result == null) return;
     if (result == 'discard') {
-      _cancelClosingGraceTimer();
-      await _tutorService.cancelActiveSession();
-      _manager = null;
-      if (mounted) Navigator.of(context).pop();
+      await _discardAndExit();
       return;
     }
     if (result == 'save') {
@@ -792,6 +821,59 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         if (mounted) Navigator.of(context).pop();
       });
     }
+  }
+
+  /// Discards the active lesson and leaves the screen, but only once the
+  /// cancelled status actually persisted. A failed cancel keeps the screen
+  /// (and the tutor state) so the student can retry instead of leaving an
+  /// orphaned `inProgress` session behind (#1583, #2398).
+  Future<void> _discardAndExit() async {
+    _cancelClosingGraceTimer();
+    final cancelResult = await _tutorService.cancelActiveSession();
+    if (!mounted) return;
+    if (cancelResult.isFailure) {
+      _showCancelSessionFailure(cancelResult, onRetry: _discardAndExit);
+      return;
+    }
+    _manager = null;
+    Navigator.of(context).pop();
+  }
+
+  /// Leaves the error state after a failed init, cancelling the in-progress
+  /// session first. A failed cancel keeps the screen so it can be retried
+  /// (#1583, #2398).
+  Future<void> _cancelAfterInitErrorAndExit() async {
+    final cancelResult = await _tutorService.cancelActiveSession();
+    if (!mounted) return;
+    if (cancelResult.isFailure) {
+      _showCancelSessionFailure(
+        cancelResult,
+        onRetry: _cancelAfterInitErrorAndExit,
+      );
+      return;
+    }
+    Navigator.of(context).pop();
+  }
+
+  /// Surfaces a failed [TutorService.cancelActiveSession] with a retry
+  /// action. The service keeps the tutor state on failure, so retrying the
+  /// same operation is safe and the only way to avoid an orphaned session.
+  void _showCancelSessionFailure(
+    Result<void> result, {
+    required Future<void> Function() onRetry,
+  }) {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    _logger.w('Failed to cancel the active tutor session: ${result.error}');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.failedToSaveSession(result.error ?? '')),
+        action: SnackBarAction(
+          label: l10n.retry,
+          onPressed: () => unawaited(onRetry()),
+        ),
+      ),
+    );
   }
 
   Future<void> _endLesson() async {
@@ -1506,11 +1588,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   List<LessonBlock> get _lessonBlocks =>
       _tutorService.currentLessonBlocks ?? [];
 
+  /// Persists an answer submitted from the slides deck. The deck renders the
+  /// same lesson blocks as the chat, so an answer there is a real in-lesson
+  /// exercise: the manager keeps it for the lesson-end mastery/SM-2
+  /// write-through instead of discarding it (#3775). Block ids are deduped so
+  /// re-entering the deck cannot record one block twice.
+  void _onSlideAnswered(LessonBlock block, bool? isCorrect, String answer) {
+    if (!_slideAnsweredBlockIds.add(block.id)) return;
+    _manager?.recordSlideAnswer(
+      questionText: block.content,
+      studentAnswer: answer,
+      isCorrect: isCorrect,
+    );
+  }
+
   Widget _buildSlidesView() {
     final blocks = _lessonBlocks;
     return SlidesPresentationWidget(
       blocks: blocks,
       onClose: () => setState(() => _showSlides = false),
+      onAnswered: _onSlideAnswered,
     );
   }
 }

@@ -1,16 +1,68 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/weak_areas_card.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show readinessScorerProvider;
+import 'package:studyking/features/practice/services/readiness_scorer.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart'
+    show questionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/fakes.dart';
+import '../../../../helpers/navigator_observer_helper.dart';
 
-Widget _buildTestApp(Widget child) {
-  return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    locale: const Locale('en'),
-    theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
-    home: Scaffold(body: child),
+Widget _buildTestApp(
+  Widget child, {
+  List<Override> overrides = const [],
+  TestNavigatorObserver? navigatorObserver,
+}) {
+  return ProviderScope(
+    overrides: overrides,
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
+      navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
+      routes: {
+        AppRoutes.practiceSession: (_) =>
+            const Scaffold(body: Text('practice-session')),
+      },
+      home: Scaffold(body: child),
+    ),
+  );
+}
+
+class _FakeReadinessScorer extends ReadinessScorer {
+  _FakeReadinessScorer() : super(masteryService: null, studentIdService: null);
+
+  @override
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async =>
+      Result.success(
+        questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+      );
+}
+
+Question _question({
+  required String id,
+  required String topicId,
+  required String subjectId,
+}) {
+  return Question(
+    id: id,
+    text: 'Question $id',
+    type: QuestionType.singleChoice,
+    subjectId: subjectId,
+    topicId: topicId,
+    createdAt: DateTime(2024, 1, 1),
+    updatedAt: DateTime(2024, 1, 1),
   );
 }
 
@@ -201,6 +253,125 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No weak areas found. Keep up the great work!'), findsOneWidget);
+    });
+  });
+
+  group('practice-all respects the selected syllabus (#534)', () {
+    List<Override> actionOverrides(FakeQuestionRepository repo) => [
+          questionRepositoryProvider.overrideWithValue(repo),
+          readinessScorerProvider.overrideWithValue(_FakeReadinessScorer()),
+        ];
+
+    List<Route<dynamic>> practiceRoutes(TestNavigatorObserver observer) =>
+        observer.pushedRoutes
+            .where((r) => r.settings.name == AppRoutes.practiceSession)
+            .toList();
+
+    testWidgets('rows and action use only the selected syllabus', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.9),
+            _state(topicId: 't2', accuracy: 0.3),
+          ],
+          resolveTopicName: _resolveName,
+          syllabusTopicIds: const {'t1'},
+        ),
+        overrides: actionOverrides(FakeQuestionRepository(seed: [
+          _question(id: 'q2', topicId: 't2', subjectId: 's2'),
+        ])),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Geometry'), findsNothing);
+      expect(find.byType(OutlinedButton), findsNothing);
+      expect(find.text('No weak areas found. Keep up the great work!'), findsOneWidget);
+    });
+
+    testWidgets('practice-all never pulls questions from unselected syllabi', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.3),
+            _state(topicId: 't2', accuracy: 0.3),
+          ],
+          resolveTopicName: _resolveName,
+          syllabusTopicIds: const {'t1'},
+        ),
+        overrides: actionOverrides(FakeQuestionRepository(seed: [
+          _question(id: 'q2', topicId: 't2', subjectId: 's2'),
+        ])),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice All Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('No questions available for your weak areas.'), findsOneWidget);
+      expect(practiceRoutes(observer), isEmpty);
+    });
+
+    testWidgets('multi-subject weak questions ask for a syllabus instead of navigating', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.3),
+            _state(topicId: 't2', accuracy: 0.3),
+          ],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: actionOverrides(FakeQuestionRepository(seed: [
+          _question(id: 'q1', topicId: 't1', subjectId: 's1'),
+          _question(id: 'q2', topicId: 't2', subjectId: 's2'),
+        ])),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice All Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.text('Select a syllabus to practice all your weak areas together.'),
+        findsOneWidget,
+      );
+      expect(practiceRoutes(observer), isEmpty);
+    });
+
+    testWidgets('single-subject weak questions start the session with that subject', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.3),
+            _state(topicId: 't2', accuracy: 0.3),
+          ],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: actionOverrides(FakeQuestionRepository(seed: [
+          _question(id: 'q1', topicId: 't1', subjectId: 's1'),
+          _question(id: 'q2', topicId: 't2', subjectId: 's1'),
+        ])),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice All Weak Areas'));
+      await tester.pumpAndSettle();
+
+      final routes = practiceRoutes(observer);
+      expect(routes, hasLength(1));
+      final args = routes.single.settings.arguments as PracticeSessionArgs;
+      expect(args.subjectId, 's1');
+      expect(args.orderedQuestionIds, containsAll(['q1', 'q2']));
+      expect(args.questionCount, 2);
     });
   });
 }

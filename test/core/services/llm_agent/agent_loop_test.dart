@@ -91,6 +91,50 @@ class _FakeLlmService extends LlmService {
   }
 }
 
+/// Fake that behaves like the real [LlmService] after a provider rebuild:
+/// once [dispose] is called (closing the HTTP client), any further chat throws
+/// the same "Client is already closed" error the running agent turn used to
+/// hit (#2168).
+class _DisposableFakeLlmService extends _FakeLlmService {
+  bool _closed = false;
+
+  _DisposableFakeLlmService(super._scriptedResponses);
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) {
+    if (_closed) {
+      throw StateError('Client is already closed');
+    }
+    return super.chat(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    super.dispose();
+  }
+}
+
 /// Fake LLM service that also registers and completes tasks on a shared
 /// [LlmTaskManager], mirroring how the real [LlmService.chat] creates a
 /// per-call task via [LlmTaskManager.createTask] and completes it via
@@ -391,6 +435,31 @@ class _FakeSwitchProviderTool extends AgentTool {
   }
 }
 
+/// Fake `switch_provider` tool that runs a side effect simulating a provider
+/// rebuild: the previous [LlmService] is disposed and replaced (#2168).
+class _SwitchingProviderTool extends AgentTool {
+  _SwitchingProviderTool(this.onSwitch);
+
+  final void Function() onSwitch;
+
+  @override
+  String get name => 'switch_provider';
+
+  @override
+  String get description => 'Switch the active AI provider';
+
+  @override
+  Map<String, dynamic> get parameters => {
+        'provider': {'type': 'string'},
+      };
+
+  @override
+  Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
+    onSwitch();
+    return {'success': true, 'provider': args['provider']};
+  }
+}
+
 void main() {
   group('ToolRegistry integration', () {
     test('searchQuestions tool executes', () async {
@@ -667,6 +736,126 @@ void main() {
       expect(response.toolCalls.first.arguments, {'topic': 'math'});
     });
 
+    test('run: unclosed fence with TOOL_CALL fails closed instead of echoing it',
+        () async {
+      // #2212: the model forgets the closing fence. The marker is neither an
+      // illustration nor a valid invocation, so the turn must not execute it
+      // and must not return the raw marker text as the answer.
+      const scripted = 'An example call looks like this:\n'
+          '```\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"}';
+      final fakeLlm = _FakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'How do tool calls work?',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(response.error, isNotNull);
+      expect(response.content, isNot(contains('TOOL_CALL')));
+      expect(response.content, isNot(contains('ARGUMENTS')));
+    });
+
+    test('run: odd fence in ARGUMENTS payload fails closed', () async {
+      // Architect acceptance for #2212 (text-scraped-tool-call CONVERGE):
+      // fence parity is raw text, so one ``` inside an ARGUMENTS string leaves
+      // an odd count. With another line-anchored TOOL_CALL after it the turn
+      // must deliberately fail closed - neither call executes and no marker
+      // text leaks - rather than "fixing" the heuristic by loosening parity.
+      const scripted = 'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "fences ``` in prose"}\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"}';
+      final fakeLlm = _FakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Find physics questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(response.error, isNotNull);
+      expect(response.content, isNot(contains('TOOL_CALL')));
+      expect(response.content, isNot(contains('ARGUMENTS')));
+    });
+
+    test('run: closed fence after a TOOL_CALL is still an illustration',
+        () async {
+      // Guard the #2212 holdback: once the fence closes the marker is a
+      // quoted example and must be returned as ordinary text, not an error.
+      const scripted = 'Example:\n'
+          '```\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"}\n'
+          '```';
+      final fakeLlm = _FakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'How do tool calls work?',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(response.error, isNull);
+      expect(response.content, scripted);
+    });
+
+    test('runStream: unclosed fence with TOOL_CALL never streams marker text',
+        () async {
+      // #2212: the marker inside the unclosed fence must be withheld from the
+      // student and surfaced as a stream error instead of being streamed.
+      const scripted = 'Example:\n'
+          '```\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"}';
+      final fakeLlm = _StreamingFakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final chunks = <String>[];
+      await expectLater(
+        loop
+            .runStream(
+              userMessage: 'How do tool calls work?',
+              studentId: 's1',
+              systemPrompt: 'You are a tutor.',
+            )
+            .forEach(chunks.add),
+        throwsA(isA<FormatException>()),
+      );
+      expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
+      expect(chunks.any((c) => c.contains('ARGUMENTS')), isFalse);
+    });
+
+    test('runStream: closed fence example is released and shown', () async {
+      // The fence closes in a later chunk: the held text is an illustration
+      // and must be released, not treated as a failure (#2212).
+      const scripted = 'Example:\n'
+          '```\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"}\n'
+          '```';
+      final fakeLlm = _StreamingFakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final chunks = await loop
+          .runStream(
+            userMessage: 'How do tool calls work?',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+          )
+          .toList();
+
+      expect(chunks.join(), contains('TOOL_CALL: searchQuestions'));
+    });
+
     test('runStream: fenced TOOL_CALL example is shown, not executed',
         () async {
       const scripted = 'Example:\n'
@@ -759,6 +948,46 @@ void main() {
       for (final entry in fakeLlm.historyCalls[1]) {
         expect(entry['content'], isNot(contains(rawKey)));
       }
+    });
+  });
+
+  group('provider switch mid-turn (#2168)', () {
+    test(
+        'resolves the live LlmService before each iteration instead of '
+        'reusing the disposed one', () async {
+      final oldService = _DisposableFakeLlmService([
+        'TOOL_CALL: switch_provider\nARGUMENTS: {"provider":"ollama"}',
+      ]);
+      final newService = _FakeLlmService(['Switched to Ollama.']);
+
+      LlmService liveService = oldService;
+      final registry = ToolRegistry()
+        ..register(_SwitchingProviderTool(() {
+          // What the llmServiceProvider rebuild does mid-turn: the previous
+          // LlmService is disposed (its HTTP client closed) and a new one
+          // takes its place.
+          oldService.dispose();
+          liveService = newService;
+        }));
+
+      final loop = AgentLoop(
+        llmService: oldService,
+        llmServiceResolver: () => liveService,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Switch to Ollama',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.error, isNull,
+          reason: 'the iteration after the switch must use the live service, '
+              'not the disposed one (would throw "Client is already closed")');
+      expect(response.content, 'Switched to Ollama.');
+      expect(newService.messageCalls, hasLength(1));
     });
   });
 
