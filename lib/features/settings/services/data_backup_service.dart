@@ -26,7 +26,7 @@ import 'package:studyking/core/data/models/student_attempt_model.dart'
 import 'package:studyking/core/data/models/subject_model.dart' show Subject;
 import 'package:studyking/core/data/models/topic_model.dart' show Topic;
 import 'package:studyking/features/dashboard/data/models/badge_model.dart'
-    show BadgeModel;
+    show BadgeIdCodec, BadgeModel;
 import 'package:studyking/features/settings/data/models/settings_box.dart'
     show SettingsBox;
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
@@ -51,8 +51,6 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart'
     show RoadmapModel;
 import 'package:studyking/features/planner/data/models/student_availability_model.dart'
     show StudentAvailabilityModel;
-import 'package:studyking/features/settings/data/models/settings_box.dart'
-    show SettingsBox;
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart'
     show QuestionEvaluation;
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart'
@@ -473,6 +471,12 @@ class DataBackupService {
       case HiveBoxNames.studentAvailability:
       case HiveBoxNames.learningPreferences:
         return storedKey == previousId ? currentId : storedKey;
+      case HiveBoxNames.badges:
+        return BadgeIdCodec.remapStudent(
+          storedKey,
+          previousId: previousId,
+          currentId: currentId,
+        );
       case HiveBoxNames.masteryStates:
       case HiveBoxNames.questionMasteryStates:
         final prefix = '${previousId}_';
