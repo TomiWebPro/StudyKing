@@ -39,15 +39,36 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
   bool _submitted = false;
   bool _submitting = false;
 
+  /// Whether the student entered anything worth persisting. A valueless
+  /// row (no sentiment, rating, comment or report) is never stored (#2468).
+  bool get _hasInput =>
+      _sentiment != FeedbackSentiment.none ||
+      _starRating > 0 ||
+      _commentController.text.trim().isNotEmpty ||
+      _reported;
+
+  @override
+  void initState() {
+    super.initState();
+    // The submit button's enabled state depends on the comment text, which
+    // does not rebuild the widget on its own.
+    _commentController.addListener(_onCommentChanged);
+  }
+
+  void _onCommentChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _commentController.removeListener(_onCommentChanged);
     _commentController.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     final l10n = AppLocalizations.of(context)!;
-    if (_submitting) return;
+    if (_submitting || !_hasInput) return;
     setState(() => _submitting = true);
     try {
       final repo = ref.read(lessonFeedbackRepositoryProvider);
@@ -183,7 +204,7 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                onPressed: _submitting ? null : _submit,
+                onPressed: (_submitting || !_hasInput) ? null : _submit,
                 icon: _submitting
                     ? const SizedBox(
                         width: 16,

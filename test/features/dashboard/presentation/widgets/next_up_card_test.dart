@@ -18,6 +18,8 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider;
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
@@ -35,12 +37,14 @@ class _FakeMasteryService extends MasteryGraphService {
 
   _FakeMasteryService({this.weakTopics = const []});
 
-
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+  Future<Result<List<MasteryState>>> getWeakTopics(
+    String studentId, {
+    String? subjectId,
+  }) async {
     return Result.success(weakTopics);
   }
 }
@@ -50,9 +54,9 @@ class _FakePlannerService extends PlannerService {
 
   _FakePlannerService({this.scheduledLessons = const []});
 
-
   @override
-  Future<Result<List<Session>>> getScheduledLessons() async => Result.success(scheduledLessons);
+  Future<Result<List<Session>>> getScheduledLessons() async =>
+      Result.success(scheduledLessons);
 }
 
 Session _makeSession({String id = 's1', String topicTitle = 'Algebra 101'}) {
@@ -66,16 +70,57 @@ Session _makeSession({String id = 's1', String topicTitle = 'Algebra 101'}) {
   );
 }
 
+MasteryState _weakTopic({
+  required String topicId,
+  String subjectId = '',
+  double accuracy = 0.4,
+}) {
+  return MasteryState(
+    studentId: 'test',
+    topicId: topicId,
+    subjectId: subjectId,
+    accuracy: accuracy,
+    lastAttempt: DateTime.now(),
+    lastUpdated: DateTime.now(),
+  );
+}
+
+Route<dynamic>? _onGenerateRoute(RouteSettings settings) {
+  if (settings.name == AppRoutes.practiceSession) {
+    return MaterialPageRoute(
+      settings: settings,
+      builder: (_) => const Scaffold(body: Text('Practice Session Page')),
+    );
+  }
+  return null;
+}
+
+List<Route<dynamic>> _pushesTo(
+  TestNavigatorObserver observer,
+  String routeName,
+) {
+  return observer.pushedRoutes
+      .where((route) => route.settings.name == routeName)
+      .toList();
+}
+
 Widget _buildTestApp({
   List<Subject> subjects = const [],
   int dueCount = 0,
+  List<SubjectDueCount> dueBreakdown = const [],
   List<MasteryState> weakTopics = const [],
   List<Session> scheduledLessons = const [],
   Future<DueReviewsData> Function()? dueReviews,
+  Map<String, String> topicTitles = const {},
+  NavigatorObserver? observer,
 }) {
   return ProviderScope(
     overrides: [
-      subjectRepositoryProvider.overrideWith((ref) => _FakeSubjectRepo(subjects)),
+      subjectRepositoryProvider.overrideWith(
+        (ref) => _FakeSubjectRepo(subjects),
+      ),
+      subjectListProvider.overrideWith((ref) async => subjects),
+      topicTitlesProvider.overrideWith((ref) async => topicTitles),
       masteryGraphServiceProvider.overrideWithValue(
         _FakeMasteryService(weakTopics: weakTopics),
       ),
@@ -87,7 +132,7 @@ Widget _buildTestApp({
             ? dueReviews()
             : Future.value(DueReviewsData(
                 totalDue: dueCount,
-                subjectBreakdown: const [],
+                subjectBreakdown: dueBreakdown,
               )),
       ),
     ],
@@ -95,9 +140,9 @@ Widget _buildTestApp({
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
-      home: Scaffold(
-        body: NextUpCard(studentId: 'test'),
-      ),
+      navigatorObservers: [if (observer != null) observer],
+      onGenerateRoute: _onGenerateRoute,
+      home: Scaffold(body: NextUpCard(studentId: 'test')),
     ),
   );
 }
@@ -121,12 +166,16 @@ void main() {
       expect(find.byType(NextUpCard), findsOneWidget);
     });
 
-    testWidgets('renders upcoming lesson tile when lessons exist', (tester) async {
+    testWidgets('renders upcoming lesson tile when lessons exist', (
+      tester,
+    ) async {
       final lessons = [_makeSession()];
-      await tester.pumpWidget(_buildTestApp(
-        subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
-        scheduledLessons: lessons,
-      ));
+      await tester.pumpWidget(
+        _buildTestApp(
+          subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+          scheduledLessons: lessons,
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -140,10 +189,12 @@ void main() {
         _makeSession(id: 's1', topicTitle: 'Algebra 101'),
         _makeSession(id: 's2', topicTitle: 'Geometry'),
       ];
-      await tester.pumpWidget(_buildTestApp(
-        subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
-        scheduledLessons: lessons,
-      ));
+      await tester.pumpWidget(
+        _buildTestApp(
+          subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+          scheduledLessons: lessons,
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -151,10 +202,12 @@ void main() {
     });
 
     testWidgets('renders due review count when dueCount > 0', (tester) async {
-      await tester.pumpWidget(_buildTestApp(
-        subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
-        dueCount: 3,
-      ));
+      await tester.pumpWidget(
+        _buildTestApp(
+          subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+          dueCount: 3,
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -162,65 +215,76 @@ void main() {
       expect(find.text('Due for spaced repetition review'), findsOneWidget);
     });
 
-    testWidgets('renders weak topics count when weak topics exist', (tester) async {
-      await tester.pumpWidget(_buildTestApp(
-        subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
-        weakTopics: [
-          MasteryState(
-            studentId: 'test',
-            topicId: 't1',
-            accuracy: 0.4,
-            lastAttempt: DateTime.now(),
-            lastUpdated: DateTime.now(),
-            reviewUrgency: 0.8,
-            readinessScore: 0.3,
-          ),
-        ],
-      ));
+    testWidgets('renders weak topics count when weak topics exist', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _buildTestApp(
+          subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+          weakTopics: [
+            MasteryState(
+              studentId: 'test',
+              topicId: 't1',
+              accuracy: 0.4,
+              lastAttempt: DateTime.now(),
+              lastUpdated: DateTime.now(),
+              reviewUrgency: 0.8,
+              readinessScore: 0.3,
+            ),
+          ],
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.text('1 weak topic'), findsOneWidget);
     });
 
-    testWidgets('navigates to planner when lesson tile is tapped', (tester) async {
+    testWidgets('navigates to planner when lesson tile is tapped', (
+      tester,
+    ) async {
       final observer = TestNavigatorObserver();
       final lessons = [_makeSession()];
-      await tester.pumpWidget(MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        locale: const Locale('en'),
-        navigatorObservers: [observer],
-        home: ProviderScope(
-          overrides: [
-            subjectRepositoryProvider.overrideWith(
-              (ref) => _FakeSubjectRepo([Subject(id: 's1', name: 'Math', topicIds: [])]),
-            ),
-            masteryGraphServiceProvider.overrideWithValue(
-              _FakeMasteryService(),
-            ),
-            plannerServiceProvider.overrideWith(
-              (ref) => _FakePlannerService(scheduledLessons: lessons),
-            ),
-            dashboardDueReviewsProvider.overrideWith(
-              (ref, id) async => DueReviewsData(
-                totalDue: 0,
-                subjectBreakdown: const [],
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          navigatorObservers: [observer],
+          home: ProviderScope(
+            overrides: [
+              subjectRepositoryProvider.overrideWith(
+                (ref) => _FakeSubjectRepo([
+                  Subject(id: 's1', name: 'Math', topicIds: []),
+                ]),
               ),
-            ),
-          ],
-          child: const NextUpCard(studentId: 'test'),
+              topicTitlesProvider.overrideWith(
+                (ref) async => const <String, String>{},
+              ),
+              masteryGraphServiceProvider.overrideWithValue(
+                _FakeMasteryService(),
+              ),
+              plannerServiceProvider.overrideWith(
+                (ref) => _FakePlannerService(scheduledLessons: lessons),
+              ),
+              dashboardDueReviewsProvider.overrideWith(
+                (ref, id) async =>
+                    DueReviewsData(totalDue: 0, subjectBreakdown: const []),
+              ),
+            ],
+            child: const NextUpCard(studentId: 'test'),
+          ),
+          onGenerateRoute: (settings) {
+            if (settings.name == AppRoutes.planner) {
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const Scaffold(body: Text('Planner Page')),
+              );
+            }
+            return null;
+          },
         ),
-        onGenerateRoute: (settings) {
-          if (settings.name == AppRoutes.planner) {
-            return MaterialPageRoute(
-              settings: settings,
-              builder: (_) => const Scaffold(body: Text('Planner Page')),
-            );
-          }
-          return null;
-        },
-      ));
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -258,5 +322,196 @@ void main() {
       expect(find.byType(NextUpCard), findsOneWidget);
       expect(find.text('All caught up!'), findsNothing);
     });
+
+    testWidgets('due tile navigates to the only subject owning due reviews', (
+      tester,
+    ) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        _buildTestApp(
+          subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+          dueCount: 3,
+          dueBreakdown: [
+            const SubjectDueCount(
+              subjectId: 's1',
+              subjectName: 'Math',
+              dueCount: 3,
+            ),
+          ],
+          observer: observer,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.text('3 reviews due'));
+      await tester.pumpAndSettle();
+
+      final pushes = _pushesTo(observer, AppRoutes.practiceSession);
+      expect(pushes, hasLength(1));
+      final args = pushes.single.settings.arguments as PracticeSessionArgs;
+      expect(args.subjectId, 's1');
+      expect(args.isSpacedRepetition, isTrue);
+      expect(args.topicId, isNull);
+    });
+
+    testWidgets(
+      'due tile with several subjects opens a picker, never the first subject',
+      (tester) async {
+        final observer = TestNavigatorObserver();
+        await tester.pumpWidget(
+          _buildTestApp(
+            subjects: [
+              Subject(id: 's1', name: 'Math', topicIds: []),
+              Subject(id: 's2', name: 'Science', topicIds: []),
+            ],
+            dueCount: 5,
+            dueBreakdown: [
+              const SubjectDueCount(
+                subjectId: 's1',
+                subjectName: 'Math',
+                dueCount: 2,
+              ),
+              const SubjectDueCount(
+                subjectId: 's2',
+                subjectName: 'Science',
+                dueCount: 3,
+              ),
+            ],
+            observer: observer,
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        await tester.tap(find.text('5 reviews due'));
+        await tester.pumpAndSettle();
+
+        expect(_pushesTo(observer, AppRoutes.practiceSession), isEmpty);
+        expect(find.text('Math'), findsOneWidget);
+        expect(find.text('Science'), findsOneWidget);
+        expect(find.text('2 due'), findsOneWidget);
+        expect(find.text('3 due'), findsOneWidget);
+
+        await tester.tap(find.text('Science'));
+        await tester.pumpAndSettle();
+
+        final pushes = _pushesTo(observer, AppRoutes.practiceSession);
+        expect(pushes, hasLength(1));
+        final args = pushes.single.settings.arguments as PracticeSessionArgs;
+        expect(args.subjectId, 's2');
+        expect(args.isSpacedRepetition, isTrue);
+      },
+    );
+
+    testWidgets('due tile without any subject keeps the add-subject message', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_buildTestApp(dueCount: 3));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.text('3 reviews due'));
+      await tester.pump();
+
+      expect(
+        find.text('Add a subject first to start practicing'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+      'weak topics across subjects open a picker grouped by subject and topic',
+      (tester) async {
+        final observer = TestNavigatorObserver();
+        await tester.pumpWidget(
+          _buildTestApp(
+            subjects: [
+              Subject(id: 's1', name: 'Math', topicIds: []),
+              Subject(id: 's2', name: 'Science', topicIds: []),
+            ],
+            weakTopics: [
+              _weakTopic(topicId: 't1', subjectId: 's1'),
+              _weakTopic(topicId: 't2', subjectId: 's2', accuracy: 0.3),
+            ],
+            topicTitles: const {'t1': 'Algebra', 't2': 'Cells'},
+            observer: observer,
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        await tester.tap(find.text('2 weak topics'));
+        await tester.pumpAndSettle();
+
+        expect(_pushesTo(observer, AppRoutes.practiceSession), isEmpty);
+        expect(find.text('Math'), findsOneWidget);
+        expect(find.text('Science'), findsOneWidget);
+        expect(find.text('Algebra'), findsOneWidget);
+        expect(find.text('Cells'), findsOneWidget);
+
+        await tester.tap(find.text('Cells'));
+        await tester.pumpAndSettle();
+
+        final pushes = _pushesTo(observer, AppRoutes.practiceSession);
+        expect(pushes, hasLength(1));
+        final args = pushes.single.settings.arguments as PracticeSessionArgs;
+        expect(args.subjectId, 's2');
+        expect(args.topicId, 't2');
+      },
+    );
+
+    testWidgets('a single weak subject navigates with its only weak topic', (
+      tester,
+    ) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        _buildTestApp(
+          subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+          weakTopics: [_weakTopic(topicId: 't1', subjectId: 's1')],
+          observer: observer,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.text('1 weak topic'));
+      await tester.pumpAndSettle();
+
+      final pushes = _pushesTo(observer, AppRoutes.practiceSession);
+      expect(pushes, hasLength(1));
+      final args = pushes.single.settings.arguments as PracticeSessionArgs;
+      expect(args.subjectId, 's1');
+      expect(args.topicId, 't1');
+      expect(args.isSpacedRepetition, isFalse);
+    });
+
+    testWidgets(
+      'a single weak subject with several topics navigates subject-only',
+      (tester) async {
+        final observer = TestNavigatorObserver();
+        await tester.pumpWidget(
+          _buildTestApp(
+            subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+            weakTopics: [
+              _weakTopic(topicId: 't1', subjectId: 's1'),
+              _weakTopic(topicId: 't2', subjectId: 's1', accuracy: 0.2),
+            ],
+            observer: observer,
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        await tester.tap(find.text('2 weak topics'));
+        await tester.pumpAndSettle();
+
+        final pushes = _pushesTo(observer, AppRoutes.practiceSession);
+        expect(pushes, hasLength(1));
+        final args = pushes.single.settings.arguments as PracticeSessionArgs;
+        expect(args.subjectId, 's1');
+        expect(args.topicId, isNull);
+      },
+    );
   });
 }

@@ -9,6 +9,7 @@ class SectionHeader extends StatelessWidget {
     required this.title,
     this.trailing,
     this.spacing = 8,
+    this.headingLevel = 2,
   });
 
   final IconData icon;
@@ -17,6 +18,13 @@ class SectionHeader extends StatelessWidget {
 
   /// The gap below the header row, in logical pixels.
   final double spacing;
+
+  /// The semantics heading level exposed for [title].
+  ///
+  /// Document outline rule: page titles and full-screen empty/error states
+  /// are level 1, a section is level 2, and a section nested inside a
+  /// level-2 section is level 3. Never skip a level.
+  final int headingLevel;
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +58,10 @@ class SectionHeader extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Semantics(headingLevel: 3, child: Text(title, style: style)),
+            child: Semantics(
+              headingLevel: headingLevel,
+              child: Text(title, style: style),
+            ),
           ),
           if (trailing != null) firstLine(trailing!),
         ],

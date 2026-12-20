@@ -171,6 +171,43 @@ void main() {
         expect(sources[1]['chunkCount'], 1);
       });
 
+      // #2026: hasContent must reflect the effective chunks a read would
+      // return — legacy extractedText-only sources and chunked sources
+      // with empty extractedText both have content.
+      test('hasContent covers legacy extractedText-only and chunked-only sources', () async {
+        sourceRepo.add(_source(
+          'legacy',
+          'Legacy Notes',
+          chunks: '',
+          extractedText: 'abc legacy material',
+        ));
+        sourceRepo.add(_source(
+          'chunked',
+          'Chunked Notes',
+          chunks: _chunksJson([
+            ..._chunkJson(0, 1, 2, 'Atoms'),
+          ]),
+          extractedText: '',
+        ));
+        sourceRepo.add(_source('empty', 'Empty Notes'));
+
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({});
+
+        expect(result['success'], isTrue);
+        final sources = result['sources'] as List;
+        final byId = {for (final s in sources) s['id'] as String: s};
+        expect(byId['legacy']!['chunkCount'], 1);
+        expect(byId['legacy']!['hasContent'], isTrue);
+        expect(byId['chunked']!['chunkCount'], 1);
+        expect(byId['chunked']!['hasContent'], isTrue);
+        expect(byId['empty']!['chunkCount'], 0);
+        expect(byId['empty']!['hasContent'], isFalse);
+      });
+
       test('returns empty list when student has no sources', () async {
         final tool = ReadSourceContentTool(
           sourceRepo: sourceRepo,
@@ -493,6 +530,59 @@ void main() {
         expect(result['success'], isTrue);
         expect(result.containsKey('pageCount'), isFalse);
         expect(result['chunkCount'], 0);
+      });
+
+      // #2026 acceptance: chunks:'' + extractedText:'abc' must not read
+      // back as an empty successful read.
+      test('reads legacy extractedText-only source as a single chunk (#2026)', () async {
+        sourceRepo = FakeSourceRepository()
+          ..add(_source(
+            'legacy',
+            'Legacy',
+            chunks: '',
+            extractedText: 'abc legacy material',
+          ));
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({'sourceId': 'legacy'});
+
+        expect(result['success'], isTrue);
+        expect(result['chunkCount'], 1);
+        expect(result['totalMatched'], 1);
+        final chunks = result['chunks'] as List;
+        expect(chunks.length, 1);
+        expect(chunks[0]['chunkIndex'], 0);
+        expect(chunks[0]['text'], contains('abc'));
+
+        final single = await tool.execute({
+          'sourceId': 'legacy',
+          'chunkIndex': 0,
+        });
+        expect(single['success'], isTrue);
+        expect((single['chunks'] as List)[0]['text'], contains('abc'));
+      });
+
+      test('chunked source reads its chunks, not the extractedText fallback', () async {
+        sourceRepo = FakeSourceRepository()
+          ..add(_source(
+            'chunked',
+            'Chunked',
+            chunks: _chunksJson([
+              ..._chunkJson(0, 1, 2, 'real chunk text'),
+            ]),
+            extractedText: 'fallback extracted text',
+          ));
+        final tool = ReadSourceContentTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({'sourceId': 'chunked'});
+
+        expect(result['success'], isTrue);
+        expect(result['chunkCount'], 1);
+        expect((result['chunks'] as List)[0]['text'], 'real chunk text');
       });
 
       test('gracefully handles malformed chunks JSON', () async {

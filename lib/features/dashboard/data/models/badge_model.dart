@@ -85,7 +85,9 @@ class BadgeDefinitions {
       id: 'accuracy_gold',
       iconName: 'workspace_premium',
       category: 'performance',
-      checkKey: 'accuracy',
+      // `accuracyExact` is the unrounded percentage; the rounded `accuracy`
+      // turned a true 89.5% into 90 and unlocked the badge early (#1264).
+      checkKey: 'accuracyExact',
       checkOperator: CheckOperator.greaterOrEqual,
       checkValue: 90,
     ),
