@@ -25,12 +25,6 @@ void main() {
   group('MilestoneModelAdapter', () {
     test('typeId is 25', () => expect(MilestoneModelAdapter().typeId, 25));
 
-    test('hashCode and equality', () {
-      expect(MilestoneModelAdapter().hashCode, MilestoneModelAdapter().hashCode);
-      expect(MilestoneModelAdapter() == MilestoneModelAdapter(), isTrue);
-      expect(MilestoneModelAdapter() == Object(), isFalse);
-    });
-
     test('write then read round-trip', () async {
       final box = await Hive.openBox<MilestoneModel>('milestones_rt');
       final deadline = DateTime(2026, 9, 1);

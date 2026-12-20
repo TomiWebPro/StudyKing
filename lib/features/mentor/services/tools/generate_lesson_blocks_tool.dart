@@ -48,7 +48,8 @@ class GenerateLessonBlocksTool extends AgentTool {
     if (lessonResult.isFailure || lessonResult.data == null) {
       return {
         'success': false,
-        'message': lessonResult.error ?? l10n.toolGenerateBlocksFail
+        'message': l10n.toolGenerateBlocksFail,
+        'error': lessonResult.error,
       };
     }
     final lesson = lessonResult.data!;

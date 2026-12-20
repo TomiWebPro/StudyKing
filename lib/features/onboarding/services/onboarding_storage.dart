@@ -28,8 +28,16 @@ class HiveOnboardingStorage implements OnboardingStorage {
   @override
   Future<Result<void>> setBool(String key, bool value) async {
     return Result.capture(() async {
-      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
-      await box.put(key, value);
+      try {
+        final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+        await box.put(key, value);
+      } catch (e, stackTrace) {
+        // Propagate into the Result failure; swallowing here made a failed
+        // write look like success and the dialog navigated away although
+        // nothing was persisted.
+        _logger.w('Failed to write onboarding key', e, stackTrace);
+        rethrow;
+      }
     }, context: 'HiveOnboardingStorage.setBool');
   }
 }

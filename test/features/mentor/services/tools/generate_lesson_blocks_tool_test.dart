@@ -152,14 +152,10 @@ void main() {
         'topicTitle': 'Algebra Basics',
       });
 
-      expect(result['success'], isFalse);
-    });
-
-    test('execute returns failure when service reports failure', () async {
-      final result = await tool.execute({
-        'subjectId': 'subj-1',
-        'topicId': 'topic-1',
-        'topicTitle': 'Algebra Basics',
+      expect(result, {
+        'success': false,
+        'message': 'Failed to generate lesson blocks',
+        'error': 'generation failed',
       });
 
       expect(result['success'], isFalse);

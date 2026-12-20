@@ -69,7 +69,7 @@ class OnboardingService {
       _logger.w('Failed to reset onboarding', second.error);
       return Result.failure(second.error);
     }
-    _logger.w('Onboarding has been reset');
+    _logger.i('Onboarding has been reset');
     return Result.success(null);
   }
 }

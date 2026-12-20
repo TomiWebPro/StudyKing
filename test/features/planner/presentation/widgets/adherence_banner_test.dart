@@ -145,7 +145,8 @@ void main() {
 
       await tester.tap(find.text('Redistribute'));
       await tester.pumpAndSettle();
-      // Confirmation gate (#970): confirm in the dialog.
+      // Confirm the destructive-action dialog (#970-#973) before the
+      // redistribute is dispatched with the missed minutes.
       await tester.tap(find.descendant(
         of: find.byType(AlertDialog),
         matching: find.widgetWithText(TextButton, 'Redistribute'),
@@ -170,7 +171,8 @@ void main() {
 
       await tester.tap(find.text('Redistribute'));
       await tester.pumpAndSettle();
-      // Confirmation gate (#970): confirm in the dialog.
+      // Confirm the destructive-action dialog (#970-#973) before the
+      // redistribute is dispatched with the missed minutes.
       await tester.tap(find.descendant(
         of: find.byType(AlertDialog),
         matching: find.widgetWithText(TextButton, 'Redistribute'),
