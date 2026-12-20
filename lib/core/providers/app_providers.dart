@@ -33,8 +33,6 @@ enum ShellTab { home, subjects, practice, mentor, focus }
 /// (e.g. the getting-started checklist) can navigate between tabs.
 final shellTabProvider = StateProvider<ShellTab>((ref) => ShellTab.home);
 
-final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
-
 final fontSizeProvider = StateProvider<double>((ref) => 16.0);
 
 final apiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
