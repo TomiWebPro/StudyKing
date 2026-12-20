@@ -153,7 +153,8 @@ class _ModelCapturingLlmService extends LlmService {
   }) async {
     capturedModelIds.add(modelId);
     capturedFeatures.add(feature);
-    return Result.success('transcribed');
+    // The extractor validates the structured transcription contract (#1102).
+    return Result.success('{"transcript": "transcribed"}');
   }
 }
 
