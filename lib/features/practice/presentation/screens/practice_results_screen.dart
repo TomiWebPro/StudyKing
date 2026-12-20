@@ -1,9 +1,15 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/services/answer_validation_service.dart';
+import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 class QuestionReviewData {
@@ -20,11 +26,23 @@ class QuestionReviewData {
   });
 
   bool get isManual => question.model == null;
+
+  /// A review entry with no user answer was never answered (skipped or
+  /// never reached) and must not be displayed or counted as incorrect.
+  bool get isAnswered => userAnswer != null;
 }
 
 class PracticeResultsScreen extends StatelessWidget {
+  static final Logger _logger = const Logger('PracticeResultsScreen');
+
   final int totalQuestions;
   final int correctAnswers;
+
+  /// Number of questions the student actually answered. Skipped or
+  /// never-reached questions are excluded from the accuracy denominator,
+  /// matching the exam result accuracy. Defaults to [totalQuestions] when
+  /// the caller has no answered count (e.g. a plain results preview).
+  final int? answeredQuestions;
   final VoidCallback onPracticeAgain;
   final Map<String, double> topicBreakdown;
   final List<QuestionReviewData>? reviewQuestions;
@@ -34,16 +52,28 @@ class PracticeResultsScreen extends StatelessWidget {
     required this.totalQuestions,
     required this.correctAnswers,
     required this.onPracticeAgain,
+    this.answeredQuestions,
     this.topicBreakdown = const {},
     this.reviewQuestions,
   });
 
+  List<QuestionReviewData> get _answeredReviewQuestions =>
+      (reviewQuestions ?? const <QuestionReviewData>[])
+          .where((r) => r.isAnswered)
+          .toList();
+
+  int get _accuracyDenominator => answeredQuestions ?? totalQuestions;
+
+  double get _accuracy {
+    final denominator = _accuracyDenominator;
+    if (denominator <= 0) return 0.0;
+    return (correctAnswers / denominator) * 100;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final accuracy = totalQuestions == 0
-        ? 0.0
-        : (correctAnswers / totalQuestions) * 100;
+    final accuracy = _accuracy;
 
     return Scaffold(
       appBar: AppBar(
@@ -52,7 +82,9 @@ class PracticeResultsScreen extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.share),
             tooltip: l10n.share,
-            onPressed: () => _shareResults(context),
+            onPressed: () async {
+              await _shareResults(context);
+            },
           ),
         ],
       ),
@@ -91,12 +123,12 @@ class PracticeResultsScreen extends StatelessWidget {
                   formatPercentWhole(e.value * 100, l10n.localeName),
                 )),
               ],
-              if (reviewQuestions != null && reviewQuestions!.isNotEmpty) ...[
+              if (_answeredReviewQuestions.isNotEmpty) ...[
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
                 _buildManualAiBreakdown(context),
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
               ],
-              if (reviewQuestions != null && reviewQuestions!.isNotEmpty) ...[
+              if (_answeredReviewQuestions.isNotEmpty) ...[
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                 Center(
                   child: Semantics(
@@ -130,6 +162,7 @@ class PracticeResultsScreen extends StatelessWidget {
   }
 
   void _showReviewDialog(BuildContext context) {
+    final answeredReviews = _answeredReviewQuestions;
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
@@ -140,9 +173,20 @@ class PracticeResultsScreen extends StatelessWidget {
           width: double.maxFinite,
           child: ListView.builder(
             shrinkWrap: true,
-            itemCount: reviewQuestions!.length,
+            itemCount: answeredReviews.length,
             itemBuilder: (ctx, i) {
-              final item = reviewQuestions![i];
+              final item = answeredReviews[i];
+              final isMultiChoice =
+                  item.question.type == QuestionType.multiChoice;
+              final rawUserAnswer = item.userAnswer ?? '';
+              final userAnswer = isMultiChoice
+                  ? MultiAnswerCodec.display(rawUserAnswer)
+                  : isBinaryAnswer(rawUserAnswer)
+                  ? l10n.binaryAnswerPlaceholder
+                  : rawUserAnswer;
+              final correctAnswer = isMultiChoice
+                  ? MultiAnswerCodec.display(item.correctAnswer ?? '')
+                  : item.correctAnswer;
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
                 child: Padding(
@@ -178,7 +222,7 @@ class PracticeResultsScreen extends StatelessWidget {
                       const SizedBox(height: 8),
                       if (item.userAnswer != null && item.userAnswer!.isNotEmpty)
                         Text(
-                          '${l10n.yourAnswer}: ${item.userAnswer}',
+                          '${l10n.yourAnswer}: $userAnswer',
                           style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                             color: item.isCorrect
                                 ? Theme.of(ctx).colorScheme.primary
@@ -189,7 +233,7 @@ class PracticeResultsScreen extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
-                            '${l10n.correctAnswer}: ${item.correctAnswer}',
+                            '${l10n.correctAnswer}: $correctAnswer',
                             style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                               color: Theme.of(ctx).colorScheme.primary,
                               fontWeight: AppWeight.title,
@@ -214,10 +258,11 @@ class PracticeResultsScreen extends StatelessWidget {
   }
 
   Widget _buildManualAiBreakdown(BuildContext context) {
-    if (reviewQuestions == null || reviewQuestions!.isEmpty) return const SizedBox.shrink();
+    final answeredReviews = _answeredReviewQuestions;
+    if (answeredReviews.isEmpty) return const SizedBox.shrink();
     final l10n = AppLocalizations.of(context)!;
-    final manualQs = reviewQuestions!.where((r) => r.isManual).toList();
-    final aiQs = reviewQuestions!.where((r) => !r.isManual).toList();
+    final manualQs = answeredReviews.where((r) => r.isManual).toList();
+    final aiQs = answeredReviews.where((r) => !r.isManual).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -240,15 +285,23 @@ class PracticeResultsScreen extends StatelessWidget {
 
   Future<void> _shareResults(BuildContext context) async {
     final l10n = AppLocalizations.of(context)!;
-    final accuracy = totalQuestions == 0 ? 0.0 : (correctAnswers / totalQuestions) * 100;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final accuracy = _accuracy;
     final buffer = StringBuffer();
     buffer.writeln(l10n.sessionResults);
     buffer.writeln('${l10n.totalQuestions}: $totalQuestions');
     buffer.writeln('${l10n.correctAnswers}: ${l10n.correctOf(correctAnswers, totalQuestions)}');
     buffer.writeln('${l10n.accuracy}: ${formatPercentWhole(accuracy, l10n.localeName)}');
-    if (reviewQuestions != null && reviewQuestions!.isNotEmpty) {
-      final manualQs = reviewQuestions!.where((r) => r.isManual).toList();
-      final aiQs = reviewQuestions!.where((r) => !r.isManual).toList();
+    if (topicBreakdown.isNotEmpty) {
+      buffer.writeln(l10n.topicBreakdown);
+      for (final entry in topicBreakdown.entries) {
+        buffer.writeln('${entry.key}: ${formatPercentWhole(entry.value * 100, l10n.localeName)}');
+      }
+    }
+    final answeredReviews = _answeredReviewQuestions;
+    if (answeredReviews.isNotEmpty) {
+      final manualQs = answeredReviews.where((r) => r.isManual).toList();
+      final aiQs = answeredReviews.where((r) => !r.isManual).toList();
       if (manualQs.isNotEmpty) {
         buffer.writeln('${l10n.manual}: ${manualQs.where((r) => r.isCorrect).length}/${manualQs.length}');
       }
@@ -256,17 +309,45 @@ class PracticeResultsScreen extends StatelessWidget {
         buffer.writeln('${l10n.aiGenerated}: ${aiQs.where((r) => r.isCorrect).length}/${aiQs.length}');
       }
     }
-    await SharePlus.instance.share(
+    final shareResult = await ShareHelper.shareWithOutcome(
       ShareParams(text: buffer.toString(), subject: l10n.sessionResults),
     );
+    if (!context.mounted) return;
+    if (shareResult.isFailure) {
+      _logger.w('Failed to share practice results', shareResult.error);
+      messenger?.showSnackBar(SnackBar(content: Text(l10n.shareFailed)));
+      return;
+    }
+    final outcome = shareResult.data!;
+    _logger.d('Share finished with status ${outcome.name}');
+    final message = ShareHelper.outcomeMessage(l10n, outcome);
+    if (message != null) {
+      messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   Widget _buildStatRow(BuildContext context, String label, String value) {
+    final textStyle = Theme.of(context).textTheme.bodyLarge;
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: Theme.of(context).textTheme.bodyLarge),
-        Text(value, style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: AppWeight.emphasis)),
+        Expanded(
+          child: Text(
+            label,
+            style: textStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            value,
+            style: textStyle?.copyWith(fontWeight: AppWeight.emphasis),
+            textAlign: TextAlign.end,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ],
     );
   }

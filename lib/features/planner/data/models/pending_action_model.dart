@@ -1,14 +1,11 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 @HiveType(typeId: 5)
 class PendingActionModel extends HiveObject {
   static final Logger _logger = const Logger('PendingActionModel');
 
-  /// Sentinel for a restored record whose persisted timestamp is absent:
-  /// epoch, never the wall clock.
-  static final DateTime unknownCreatedAt =
-      DateTime.fromMillisecondsSinceEpoch(0);
 
   @HiveField(0)
   final String id;
@@ -73,7 +70,7 @@ class PendingActionModel extends HiveObject {
       topicTitle: json['topicTitle'] as String? ?? '',
       sessionId: json['sessionId'] as String?,
       payload: json['payload'] is Map ? Map<String, dynamic>.from(json['payload'] as Map) : {},
-      createdAt: createdAt ?? unknownCreatedAt,
+      createdAt: createdAt ?? DateTimeCodec.unknown,
       status: json['status'] as String? ?? 'pending',
     );
   }
@@ -105,4 +102,5 @@ enum PendingActionType {
   schedule,
   reschedule,
   planAdjustment,
+  createPlan,
 }

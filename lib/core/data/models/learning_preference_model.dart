@@ -1,12 +1,9 @@
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 class LearningPreference {
   static final Logger _logger = const Logger('LearningPreference');
 
-  /// Sentinel for a restored record whose persisted timestamp is absent:
-  /// epoch, never the wall clock (which would look freshly updated).
-  static final DateTime unknownLastUpdated =
-      DateTime.fromMillisecondsSinceEpoch(0);
 
   final String studentId;
   final String preferredBlockType;
@@ -79,7 +76,7 @@ class LearningPreference {
           (map['methodObservationCounts'] as Map<String, dynamic>?)
                   ?.map((k, v) => MapEntry(k, (v as num).toInt())) ??
               {},
-      lastUpdated: lastUpdated ?? unknownLastUpdated,
+      lastUpdated: lastUpdated ?? DateTimeCodec.unknown,
     );
   }
 

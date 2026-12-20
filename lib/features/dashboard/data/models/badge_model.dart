@@ -2,15 +2,12 @@ import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 @HiveType(typeId: 8)
 class BadgeModel extends HiveObject {
   static final Logger _logger = const Logger('BadgeModel');
 
-  /// Sentinel for a restored record whose persisted timestamp is absent:
-  /// epoch, never the wall clock (which would show "unlocked now").
-  static final DateTime unknownUnlockedAt =
-      DateTime.fromMillisecondsSinceEpoch(0);
 
   @HiveField(0)
   final String id;
@@ -75,7 +72,7 @@ class BadgeModel extends HiveObject {
       description: json['description'] as String,
       iconName: json['iconName'] as String? ?? 'emoji_events',
       category: json['category'] as String? ?? 'general',
-      unlockedAt: unlockedAt ?? unknownUnlockedAt,
+      unlockedAt: unlockedAt ?? DateTimeCodec.unknown,
       criteria: json['criteria'] is Map ? Map<String, dynamic>.from(json['criteria'] as Map) : null,
     );
   }
@@ -103,7 +100,9 @@ class BadgeDefinitions {
       id: 'accuracy_gold',
       iconName: 'workspace_premium',
       category: 'performance',
-      checkKey: 'accuracy',
+      // `accuracyExact` is the unrounded percentage; the rounded `accuracy`
+      // turned a true 89.5% into 90 and unlocked the badge early (#1264).
+      checkKey: 'accuracyExact',
       checkOperator: CheckOperator.greaterOrEqual,
       checkValue: 90,
     ),

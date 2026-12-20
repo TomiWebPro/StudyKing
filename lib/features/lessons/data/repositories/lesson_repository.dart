@@ -36,7 +36,7 @@ class LessonRepository extends Repository<Lesson> {
     ValidationStatus status,
   ) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Lesson_box_not_open');
       }
       final lesson = box.get(lessonId);

@@ -1,14 +1,11 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 @HiveType(typeId: 32)
 class EngagementNudgeModel extends HiveObject {
   static final Logger _logger = const Logger('EngagementNudgeModel');
 
-  /// Sentinel for a restored record whose persisted timestamp is absent:
-  /// epoch, never the wall clock (which would make an old/corrupt record
-  /// look freshly sent and consume today's nudge budget).
-  static final DateTime unknownSentAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @HiveField(0)
   final String id;
@@ -92,7 +89,7 @@ class EngagementNudgeModel extends HiveObject {
       message: json['message'] as String,
       severity: json['severity'] as String? ?? 'medium',
       topicId: json['topicId'] as String?,
-      sentAt: sentAt ?? unknownSentAt,
+      sentAt: sentAt ?? DateTimeCodec.unknown,
       wasActedUpon: json['wasActedUpon'] as bool? ?? false,
       actedUponAt: json['actedUponAt'] != null ? DateTime.tryParse(json['actedUponAt'] as String) : null,
       hoursStudied: (json['hoursStudied'] as num?)?.toDouble(),
@@ -129,6 +126,16 @@ class EngagementNudgeModel extends HiveObject {
   }
 }
 
-enum NudgeType { overwork, revision, planAdjustment, lessonReminder, autoRegeneration }
+enum NudgeType {
+  overwork,
+  revision,
+  planAdjustment,
+  lessonReminder,
+  autoRegeneration,
+
+  /// Weak-topic warning. Persisted (not notification-only) so it shares the
+  /// per-day dedupe and daily cap of the nudge repository (#475).
+  weakTopics,
+}
 
 enum NudgeSeverity { low, medium, high }

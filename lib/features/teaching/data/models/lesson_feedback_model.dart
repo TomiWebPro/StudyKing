@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 enum FeedbackTargetType {
   explanation,
@@ -17,10 +18,6 @@ enum FeedbackSentiment {
 class LessonFeedbackModel extends HiveObject {
   static final Logger _logger = const Logger('LessonFeedbackModel');
 
-  /// Sentinel for a restored record whose persisted timestamp is absent:
-  /// epoch, never the wall clock.
-  static final DateTime unknownCreatedAt =
-      DateTime.fromMillisecondsSinceEpoch(0);
 
   @HiveField(0)
   final String id;
@@ -110,7 +107,7 @@ class LessonFeedbackModel extends HiveObject {
         starRating: json['starRating'] as int? ?? 0,
         comment: json['comment'] as String?,
         reportedIncorrect: json['reportedIncorrect'] as bool? ?? false,
-        createdAt: createdAt ?? unknownCreatedAt,
+        createdAt: createdAt ?? DateTimeCodec.unknown,
       );
   }
 

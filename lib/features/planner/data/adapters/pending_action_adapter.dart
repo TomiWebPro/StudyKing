@@ -1,10 +1,8 @@
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 class PendingActionModelAdapter extends TypeAdapter<PendingActionModel> {
-  static final Logger _logger = const Logger('PendingActionModelAdapter');
-
   @override
   final int typeId = 5;
 
@@ -21,20 +19,11 @@ class PendingActionModelAdapter extends TypeAdapter<PendingActionModel> {
       topicTitle: fields[3] as String? ?? '',
       sessionId: fields[4] as String?,
       payload: (fields[5] as Map?)?.map((k, v) => MapEntry(k as String, v)) ?? {},
-      createdAt: _createdAt(fields),
+      createdAt: DateTimeCodec.orUnknown(fields[6] as DateTime?, context: 'PendingActionModel ${fields[0]} createdAt'),
       status: fields[7] as String? ?? 'pending',
     );
   }
 
-  DateTime _createdAt(Map<int, dynamic> fields) {
-    final persisted = fields[6] as DateTime?;
-    if (persisted != null) return persisted;
-    _logger.w(
-      'PendingActionModel ${fields[0]} is missing createdAt; '
-      'using epoch sentinel instead of current time',
-    );
-    return PendingActionModel.unknownCreatedAt;
-  }
 
   @override
   void write(BinaryWriter writer, PendingActionModel obj) {

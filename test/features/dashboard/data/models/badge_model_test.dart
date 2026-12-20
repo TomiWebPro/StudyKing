@@ -476,10 +476,22 @@ void main() {
     test('each definition has unique checkKey values', () {
       for (final def in BadgeDefinitions.all) {
         expect(def.checkKey, anyOf(
-          'totalAttempts', 'accuracy', 'dailyActivity',
+          'totalAttempts', 'accuracy', 'accuracyExact', 'dailyActivity',
           'totalStudyTimeHours', 'weeklyActivity',
         ));
       }
+    });
+
+    test('accuracy_gold requires the unrounded 90% (#1264)', () {
+      final gold = BadgeDefinitions.getById('accuracy_gold')!;
+
+      // 89.5% rounds to 90 for display but must not unlock the badge.
+      expect(
+        gold.isSatisfiedBy({'accuracy': 90, 'accuracyExact': 89.5}),
+        isFalse,
+      );
+      expect(gold.isSatisfiedBy({'accuracyExact': 90.0}), isTrue);
+      expect(gold.isSatisfiedBy({'accuracyExact': 95.2}), isTrue);
     });
   });
 

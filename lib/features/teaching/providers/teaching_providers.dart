@@ -47,12 +47,14 @@ final exerciseEvaluatorProvider = Provider<ExerciseEvaluator>((ref) {
 /// produces real structured lesson blocks (slides, examples, exercises, recap)
 /// instead of a one-line placeholder (Vision Next-Term §4.1, §4.3).
 ///
-/// Returns null when no API key is configured — the TutorService falls back
-/// to a minimal placeholder in that case, matching the null-agent guard
-/// pattern used by `llmAgentProvider`.
+/// Returns null when the configured provider cannot be used (no API key for
+/// a cloud provider) — the TutorService falls back to a minimal placeholder
+/// in that case, matching the null-agent guard pattern used by
+/// `llmAgentProvider`. Keyless local providers (Ollama) stay enabled
+/// (#1348).
 final preGenerateLessonToolProvider = Provider<PreGenerateLessonTool?>((ref) {
   final llmService = ref.watch(llmServiceProvider);
-  if (llmService.config.apiKey.isEmpty) return null;
+  if (!llmService.config.canUseProvider) return null;
   return PreGenerateLessonTool(
     lessonAgentService: ref.watch(lessonAgentServiceProvider),
     taskManager: ref.watch(llmTaskManagerProvider),
@@ -82,6 +84,14 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     masteryRecorder: ref.watch(masteryRecorderProvider),
     learningAnalytics: ref.watch(learningMethodAnalyticsServiceProvider),
     topicRepository: ref.watch(topicRepositoryProvider),
+    localeName: ref.watch(localeProvider).languageCode,
+    // Read at use time so restored prep tasks (which run without a live
+    // lesson) follow the current locale instead of a stale startLesson value
+    // (#2098).
+    localeNameResolver: () => ref.read(localeProvider).languageCode,
+    // Reads image answers (drawing canvas) so exercises answered with a
+    // picture are evaluated and recorded like text answers (#2099).
+    visionInterpretationService: ref.watch(visionInterpretationServiceProvider),
   );
 });
 

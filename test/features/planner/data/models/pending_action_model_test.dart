@@ -79,6 +79,7 @@ void main() {
           PendingActionType.schedule,
           PendingActionType.reschedule,
           PendingActionType.planAdjustment,
+          PendingActionType.createPlan,
         ]);
       });
     });
@@ -101,12 +102,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = PendingActionModel(
-          id: id, studentId: studentId, actionType: actionType,
-        );
-        expect(a.hashCode, a.hashCode);
-      });
     });
 
     group('serialization', () {

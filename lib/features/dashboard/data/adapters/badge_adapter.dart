@@ -1,10 +1,8 @@
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
-  static final Logger _logger = const Logger('BadgeModelAdapter');
-
   @override
   final int typeId = 8;
 
@@ -21,20 +19,11 @@ class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
       description: fields[3] as String,
       iconName: fields[4] as String? ?? 'emoji_events',
       category: fields[5] as String? ?? 'general',
-      unlockedAt: _unlockedAt(fields),
+      unlockedAt: DateTimeCodec.orUnknown(fields[6] as DateTime?, context: 'BadgeModel ${fields[0]} unlockedAt'),
       criteria: (fields[7] as Map?)?.map((k, v) => MapEntry(k as String, v)),
     );
   }
 
-  DateTime _unlockedAt(Map<int, dynamic> fields) {
-    final persisted = fields[6] as DateTime?;
-    if (persisted != null) return persisted;
-    _logger.w(
-      'BadgeModel ${fields[0]} is missing unlockedAt; '
-      'using epoch sentinel instead of current time',
-    );
-    return BadgeModel.unknownUnlockedAt;
-  }
 
   @override
   void write(BinaryWriter writer, BadgeModel obj) {

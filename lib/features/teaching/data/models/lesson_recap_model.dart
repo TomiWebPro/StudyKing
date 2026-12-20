@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/legacy_type_30.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 /// Structured end-of-lesson recap ("how the class went").
 ///
@@ -10,10 +11,6 @@ import 'package:studyking/core/utils/logger.dart';
 class LessonRecapModel extends HiveObject implements LegacyType30 {
   static final Logger _logger = const Logger('LessonRecapModel');
 
-  /// Sentinel for a restored record whose persisted timestamp is absent:
-  /// epoch, never the wall clock.
-  static final DateTime unknownGeneratedAt =
-      DateTime.fromMillisecondsSinceEpoch(0);
 
   @HiveField(0)
   final String id;
@@ -187,7 +184,7 @@ class LessonRecapModel extends HiveObject implements LegacyType30 {
         correctCount: json['correctCount'] as int? ?? 0,
         confidenceRating: json['confidenceRating'] as int? ?? 0,
         participationMessages: json['participationMessages'] as int? ?? 0,
-        generatedAt: generatedAt ?? unknownGeneratedAt,
+        generatedAt: generatedAt ?? DateTimeCodec.unknown,
         providerName: json['providerName'] as String?,
       );
   }
