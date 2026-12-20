@@ -1907,6 +1907,84 @@ void main() {
         expect(restoreResult.data!['progress']!, equals(originalData['progress']));
       });
 
+      test('rejects a backup whose declared size exceeds the compressed '
+          'limit before reading it, while the default service restores it',
+          () async {
+        final exportResult = await service.exportAllData(boxData: {
+          'attempts': [
+            {'id': 'a1', 'score': 85},
+          ],
+        });
+        expect(exportResult.isSuccess, isTrue);
+        final file = File(exportResult.data!);
+        final tinyLimit = DataBackupService(
+          maxCompressedBackupBytes: 10,
+          maxDecompressedBackupBytes: 1024 * 1024,
+        );
+
+        final rejected = await tinyLimit.restoreData(file.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
+        // The same file is a legitimate backup below the default limit.
+        final accepted = await service.restoreData(file.path);
+        expect(accepted.isSuccess, isTrue);
+      });
+
+      test('rejects a gzip bomb whose decompressed payload exceeds the '
+          'decompressed limit during decoding', () async {
+        final payload = jsonEncode({
+          'version': 2,
+          'exportedAt': DateTime.now().toIso8601String(),
+          'boxes': {
+            'attempts': [
+              {'blob': 'a' * 100000},
+            ],
+          },
+        });
+        final compressed = gzip.encode(utf8.encode(payload));
+        expect(compressed.length, lessThan(100000),
+            reason: 'fixture must be a small compressed file');
+        final tempDir = Directory.systemTemp.createTempSync('backup_bomb_');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final bombFile = File('${tempDir.path}/bomb.skbak');
+        await bombFile.writeAsBytes(compressed);
+        final limited = DataBackupService(
+          maxCompressedBackupBytes: 1024 * 1024,
+          maxDecompressedBackupBytes: 1024,
+        );
+
+        final rejected = await limited.restoreData(bombFile.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
+      });
+
+      test('rejects an oversized plain JSON backup by declared size',
+          () async {
+        final tempDir = Directory.systemTemp.createTempSync('backup_big_');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final bigFile = File('${tempDir.path}/big.json');
+        await bigFile.writeAsString(jsonEncode({
+          'version': 1,
+          'exportedAt': DateTime.now().toIso8601String(),
+          'boxes': {
+            'attempts': [
+              {'blob': 'a' * 5000},
+            ],
+          },
+        }));
+        final limited = DataBackupService(
+          maxCompressedBackupBytes: 1024 * 1024,
+          maxDecompressedBackupBytes: 1024,
+        );
+
+        final rejected = await limited.restoreData(bigFile.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
+      });
+
       test('round-trip preserves data integrity', () async {
         final data = {
           'users': [
