@@ -435,7 +435,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      await tester.tap(find.text('Practice Mode').last);
+      await tester.tap(find.text('Spaced Repetition'));
       await tester.pumpAndSettle();
 
       expect(observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.practiceSession), isTrue);

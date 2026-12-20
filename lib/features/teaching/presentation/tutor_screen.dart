@@ -99,6 +99,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   ConversationManager? _manager;
   bool _isInitialized = false;
   bool _showSlides = false;
+
+  /// Block ids already answered in the slides deck, so re-entering the deck
+  /// cannot record the same block twice (#3775).
+  final Set<String> _slideAnsweredBlockIds = {};
   bool _isSending = false;
   bool _initError = false;
 
@@ -236,6 +240,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           // the failed attempt must not survive into the new lesson (#1748).
           _retryMessage = null;
           _showSlides = false;
+          _slideAnsweredBlockIds.clear();
           _ratedMessageIds.clear();
         });
       }
@@ -301,6 +306,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           // Start every lesson with a clean retry/slides state (#1748).
           _retryMessage = null;
           _showSlides = false;
+          _slideAnsweredBlockIds.clear();
           _ratedMessageIds.clear();
         });
 
@@ -1582,11 +1588,26 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   List<LessonBlock> get _lessonBlocks =>
       _tutorService.currentLessonBlocks ?? [];
 
+  /// Persists an answer submitted from the slides deck. The deck renders the
+  /// same lesson blocks as the chat, so an answer there is a real in-lesson
+  /// exercise: the manager keeps it for the lesson-end mastery/SM-2
+  /// write-through instead of discarding it (#3775). Block ids are deduped so
+  /// re-entering the deck cannot record one block twice.
+  void _onSlideAnswered(LessonBlock block, bool? isCorrect, String answer) {
+    if (!_slideAnsweredBlockIds.add(block.id)) return;
+    _manager?.recordSlideAnswer(
+      questionText: block.content,
+      studentAnswer: answer,
+      isCorrect: isCorrect,
+    );
+  }
+
   Widget _buildSlidesView() {
     final blocks = _lessonBlocks;
     return SlidesPresentationWidget(
       blocks: blocks,
       onClose: () => setState(() => _showSlides = false),
+      onAnswered: _onSlideAnswered,
     );
   }
 }
