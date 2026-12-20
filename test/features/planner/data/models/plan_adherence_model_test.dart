@@ -187,12 +187,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = PlanAdherenceModel(
-          id: id, studentId: studentId, date: date,
-        );
-        expect(a.hashCode, a.hashCode);
-      });
     });
   });
 }

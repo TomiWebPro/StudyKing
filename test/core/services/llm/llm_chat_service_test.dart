@@ -122,6 +122,36 @@ http.Response _providerResponse(http.Request request) {
   );
 }
 
+/// Fake client that drips the body one byte at a time, like a slow-drip
+/// server, so the wall-clock body deadline can be exercised (#3478).
+class _SlowDripHttpClient extends http.BaseClient {
+  _SlowDripHttpClient({
+    required this.chunkCount,
+    required this.chunkInterval,
+  });
+
+  final int chunkCount;
+  final Duration chunkInterval;
+  int consumedBytes = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    Stream<List<int>> body() async* {
+      for (var i = 0; i < chunkCount; i++) {
+        await Future<void>.delayed(chunkInterval);
+        consumedBytes++;
+        yield [0xFF];
+      }
+    }
+
+    return http.StreamedResponse(
+      body(),
+      200,
+      headers: {'Content-Type': 'image/png'},
+    );
+  }
+}
+
 /// Fake client whose response stream emits one SSE chunk and then
 /// stays open until its subscription is cancelled (#728).
 class _GatedStreamHttpClient extends http.BaseClient {
@@ -294,6 +324,44 @@ void main() {
   });
 
   group('LlmService', () {
+    test('retrying evaluation requests a fresh verdict', () async {
+      final client = _FakeHttpClient();
+      final cache = LlmResponseCache();
+      await cache.init();
+      final service = LlmService(
+        config: const LlmConfiguration(provider: LlmProvider.openRouter, apiKey: 'test'),
+        httpClient: client,
+        cache: cache,
+      );
+      addTearDown(service.dispose);
+      for (var i = 0; i < 2; i++) {
+        final result = await service.chat(message: 'grade me', feature: 'evaluation', modelId: 'grader');
+        expect(result.isSuccess, isTrue);
+      }
+      expect(client.callCount, 2);
+    });
+
+    test('native media requests carry the actual audio and video bytes', () async {
+      final client = _FakeHttpClient();
+      final service = LlmService(
+        config: const LlmConfiguration(provider: LlmProvider.openRouter, apiKey: 'test'),
+        httpClient: client,
+      );
+      addTearDown(service.dispose);
+      for (final format in ['wav', 'mp4']) {
+        final result = await service.transcribeMedia(modelId: 'media', format: format, bytes: [1,2,3]);
+        expect(result.isSuccess, isTrue);
+        final body = jsonDecode(client.lastBody!);
+        final parts = body['messages'].last['content'];
+        expect(parts.first['text'], isNot(contains('AQID')));
+        if (format == 'wav') {
+          expect(parts.last['input_audio'], {'format':'wav', 'data':'AQID'});
+        } else {
+          expect(parts.last['video_url']['url'], 'data:video/mp4;base64,AQID');
+        }
+      }
+    });
+
     test('defaultSystemPrompt is defined', () {
       expect(LlmService.defaultSystemPromptForLocale('en'), isNotEmpty);
     });
@@ -1259,6 +1327,41 @@ void main() {
         );
         expect(result.isFailure, isTrue);
         expect(result.error, contains('tooLarge'));
+      });
+
+      test('aborts a slow-drip remote image at the wall-clock deadline',
+          () async {
+        // One byte every 5ms: each gap is far below the per-chunk timeout,
+        // so only the wall-clock deadline can stop the read.
+        final client = _SlowDripHttpClient(
+          chunkCount: 1000,
+          chunkInterval: const Duration(milliseconds: 5),
+        );
+        final service = LlmService(
+          config: openRouterConfig,
+          httpClient: client,
+          hostResolver: publicHost,
+          imageBodyChunkTimeout: const Duration(seconds: 1),
+          imageBodyDeadline: const Duration(milliseconds: 50),
+          // Tiny backoff: four aborted attempts otherwise spend ~7s asleep.
+          retryConfig: const LlmRetryConfig(
+            initialDelay: Duration(milliseconds: 1),
+          ),
+        );
+
+        final result = await service.chatWithImage(
+          message: 'What is this?',
+          modelId: 'vision',
+          imageDataUrl: 'https://example.com/slow-drip.png',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('fetchFailed'));
+        expect(result.error, contains('deadline'));
+        // Cut off on every attempt (retries included) instead of consuming
+        // the whole 1000-chunk body: 4 attempts x 1000 chunks without the
+        // deadline.
+        expect(client.consumedBytes, lessThan(1000));
       });
 
       test('rejects a non-image remote payload', () async {
