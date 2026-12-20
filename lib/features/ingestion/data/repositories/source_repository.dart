@@ -87,6 +87,14 @@ class SourceRepository extends Repository<Source> {
     return getByStatus(ProcessingStatus.failed);
   }
 
+  /// Emits whenever a record in the sources box changes (create, update,
+  /// delete), so reactive UI can refresh derived counts instead of showing a
+  /// one-shot snapshot taken in initState (#611).
+  Stream<void> watchChanges() async* {
+    await _ensureReady();
+    yield* box.watch().map((_) {});
+  }
+
   Future<Result<List<Source>>> getCompleted() async {
     return getByStatus(ProcessingStatus.completed);
   }

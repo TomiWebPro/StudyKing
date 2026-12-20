@@ -778,6 +778,20 @@ void main() {
       expect(all.data?.length, 1);
     });
 
+    test('watchChanges emits after a source is written', () async {
+      final repo = SourceRepository();
+      await repo.init();
+      final events = <void>[];
+      final subscription = repo.watchChanges().listen(events.add);
+      // Let the async* wrapper attach to the box's broadcast stream before
+      // the write: Hive drops events emitted with no listener.
+      await Future<void>.delayed(Duration.zero);
+      await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
+      await Future<void>.delayed(Duration.zero);
+      expect(events, isNotEmpty);
+      await subscription.cancel();
+    });
+
     group('CRUD operations after init', () {
       test('creates and retrieves a source', () async {
         final repo = SourceRepository();

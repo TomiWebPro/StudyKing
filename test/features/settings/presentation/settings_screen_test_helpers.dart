@@ -28,6 +28,9 @@ import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart' show sourceRepositoryProvider;
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
@@ -212,6 +215,26 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
       _perTaskTypeCost;
 }
 
+class FakeSourceRepository extends SourceRepository {
+  final StreamController<void> _changes = StreamController<void>.broadcast();
+
+  /// Sources the next [getFailed] call reports as failed.
+  List<Source> failed = [];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<List<Source>>> getFailed() async =>
+      Result.success(List<Source>.of(failed));
+
+  @override
+  Stream<void> watchChanges() => _changes.stream;
+
+  /// Simulates a source box mutation (an upload failing, a retry, a delete).
+  void emitChange() => _changes.add(null);
+}
+
 class FakeSecureApiKeyService extends SecureApiKeyService {
   bool clearAllCalled = false;
   String? savedApiKey;
@@ -356,6 +379,7 @@ Widget buildSettingsScreen({
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  SourceRepository? sourceRepository,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -394,6 +418,8 @@ Widget buildSettingsScreen({
         dataBackupServiceProvider.overrideWith((ref) => backupService),
       if (engagementScheduler != null)
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
+      if (sourceRepository != null)
+        sourceRepositoryProvider.overrideWith((ref) => sourceRepository),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -426,6 +452,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   List<Subject>? subjects,
   EngagementScheduler? engagementScheduler,
   bool openBackupImport = false,
+  SourceRepository? sourceRepository,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -447,6 +474,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     subjects: subjects,
     engagementScheduler: engagementScheduler,
     openBackupImport: openBackupImport,
+    sourceRepository: sourceRepository,
   ));
   await tester.pumpAndSettle();
 }

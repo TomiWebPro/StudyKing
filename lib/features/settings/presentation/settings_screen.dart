@@ -52,6 +52,7 @@ import 'package:studyking/features/settings/data/models/user_profile_model.dart'
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart' show sourceRepositoryProvider;
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
@@ -2655,18 +2656,43 @@ class _FailedUploadsTile extends ConsumerStatefulWidget {
 class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
   static final Logger _logger = const Logger('_FailedUploadsTile');
   int _failedCount = 0;
+  late final SourceRepository _sourceRepo;
+  StreamSubscription<void>? _changesSubscription;
 
   @override
   void initState() {
     super.initState();
-    _loadFailedCount();
+    _sourceRepo = ref.read(sourceRepositoryProvider);
+    _watchFailedUploads();
+  }
+
+  @override
+  void dispose() {
+    _changesSubscription?.cancel();
+    super.dispose();
+  }
+
+  /// Opens the sources box once and keeps the badge live off the box's change
+  /// stream: an upload that fails (or is retried/deleted) while Settings is in
+  /// the stack updates the count instead of leaving the initState snapshot
+  /// (#611).
+  Future<void> _watchFailedUploads() async {
+    try {
+      await _sourceRepo.init();
+      if (!mounted) return;
+      _changesSubscription = _sourceRepo.watchChanges().listen(
+        (_) => _loadFailedCount(),
+        onError: (Object e) => _logger.w('Failed uploads watch stopped', e),
+      );
+      await _loadFailedCount();
+    } catch (e) {
+      _logger.w('Failed to watch failed uploads', e);
+    }
   }
 
   Future<void> _loadFailedCount() async {
     try {
-      final repo = SourceRepository();
-      await repo.init();
-      final failedResult = await repo.getFailed();
+      final failedResult = await _sourceRepo.getFailed();
       if (failedResult.isFailure) {
         _logger.w('Failed to load failed count: ${failedResult.error}');
         return;
