@@ -3169,6 +3169,17 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get examDraftExpiredTitle => 'Borrador de examen caducado';
+
+  @override
+  String examDraftExpiredBody(int answered, int total, int minutes) {
+    return 'Este examen sin terminar es más antiguo que su límite de $minutes minutos, así que no se puede reanudar. Se respondieron $answered de $total preguntas. ¿Ver el resultado o descartar el borrador?';
+  }
+
+  @override
+  String get viewResults => 'Ver resultados';
+
+  @override
   String get pause => 'Pausar';
 
   @override

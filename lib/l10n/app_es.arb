@@ -4009,6 +4009,9 @@
   },
   "resumeSessionTitle": "¿Reanudar la sesión?",
   "resumeSessionBody": "Tiene una sesión sin terminar con {answered} de {total} preguntas respondidas. ¿Desea continuar donde la dejó?",
+  "examDraftExpiredTitle": "Borrador de examen caducado",
+  "examDraftExpiredBody": "Este examen sin terminar es más antiguo que su límite de {minutes} minutos, así que no se puede reanudar. Se respondieron {answered} de {total} preguntas. ¿Ver el resultado o descartar el borrador?",
+  "viewResults": "Ver resultados",
   "sessionCompleted": "Sesión completada: {minutes}m",
   "@sessionCompleted": {
     "description": "Label showing completed session duration in minutes",
