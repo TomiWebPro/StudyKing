@@ -51,7 +51,8 @@ class SwitchProviderTool extends AgentTool {
       'never changed by this tool: if the target provider has no stored key '
       '(or no custom endpoint is configured), the switch fails and the student '
       'must set it up in Settings first. Ollama is local and needs no key. '
-      'After switching, the new configuration takes effect for subsequent chats.';
+      'After switching, the new configuration takes effect from the next turn '
+      'onwards; the current reply finishes with the previous provider.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -120,7 +121,8 @@ class SwitchProviderTool extends AgentTool {
       'provider': providerName,
       'model': effectiveModel,
       if (result.isSuccess)
-        'message': 'Switched to $providerName with model $effectiveModel.'
+        'message': 'Switched to $providerName with model $effectiveModel. '
+            'The new provider takes effect from the next turn.'
       else
         'error': result.error ?? 'Unknown error switching provider.',
     };

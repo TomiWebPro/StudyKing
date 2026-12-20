@@ -9,6 +9,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_prompts.dart';
@@ -181,6 +182,19 @@ class QuestionVariantService {
         _logger.w(
           'Failed to re-read source ${source.id} before linking variants',
           latestResult.error,
+        );
+      } else if (latest == null) {
+        // The repository reports a missing key as success(null)
+        // (core/data/repository.dart), so a source deleted while the LLM ran
+        // is indistinguishable from "no data" here. Never fall back to the
+        // pre-LLM snapshot in that case: saving it would resurrect the
+        // deleted question (#3441, same class in ingestion: #3371).
+        _logger.w(
+          'Source ${source.id} was deleted during variant generation; '
+          'skipping source link-back',
+        );
+        return Result.failure(
+          'Source question was deleted during variant generation',
         );
       }
       final base = latest ?? source;
@@ -364,11 +378,7 @@ class QuestionVariantService {
     var effectiveCorrectAnswer = correctAnswer;
     if (_requiresOptions(source.type)) {
       final pieces = source.type == QuestionType.multiChoice
-          ? correctAnswer
-              .split(RegExp(r'\|\||,'))
-              .map((piece) => piece.trim())
-              .where((piece) => piece.isNotEmpty)
-              .toList()
+          ? MultiAnswerCodec.decode(correctAnswer)
           : [correctAnswer];
       final canonical = <String>[];
       var matchesExactlyOneEach = pieces.isNotEmpty;
@@ -386,7 +396,7 @@ class QuestionVariantService {
             'Skipping ${source.type.name} variant whose correctAnswer matches no option exactly once for ${source.id}');
         return null;
       }
-      effectiveCorrectAnswer = canonical.join(',');
+      effectiveCorrectAnswer = MultiAnswerCodec.encode(canonical);
     }
 
     final acceptableAnswers = _stringListField(raw, 'acceptableAnswers');
