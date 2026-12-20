@@ -26,10 +26,7 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
   StreamSubscription<String>? _transcriptionSubscription;
   String _currentTranscription = '';
   late AnimationController _waveController;
-  Timer? _reviewTimer;
   bool _showReviewOverlay = false;
-
-  static const Duration _reviewOverlayDuration = Duration(seconds: 2);
 
   @override
   void initState() {
@@ -47,7 +44,6 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
 
   @override
   void dispose() {
-    _reviewTimer?.cancel();
     _transcriptionSubscription?.cancel();
     _waveController.dispose();
     super.dispose();
@@ -58,28 +54,15 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
     if (widget.controller.isListening) {
       widget.controller.stopListening();
       _waveController.stop();
-      if (!widget.reduceMotion && _currentTranscription.isNotEmpty) {
+      // The review is persistent: only an explicit Send or Cancel ends it
+      // (WCAG 2.2.1 timing adjustable). Reduce motion only disables the
+      // waveform animation, never the review itself.
+      if (_currentTranscription.isNotEmpty) {
         setState(() => _showReviewOverlay = true);
-        _reviewTimer?.cancel();
-        _reviewTimer = Timer(_reviewOverlayDuration, () {
-          if (mounted && _showReviewOverlay) {
-            setState(() => _showReviewOverlay = false);
-            widget.onTranscriptionSubmitted(_currentTranscription);
-            _currentTranscription = '';
-          }
-        });
-      } else {
-        if (_currentTranscription.isNotEmpty) {
-          widget.onTranscriptionSubmitted(_currentTranscription);
-          _currentTranscription = '';
-        }
       }
     } else {
-      // Restarting the mic while a review is pending must not submit the
-      // stale transcription when the review timer fires mid-recording
-      // (#2795): cancel the timer and hide the overlay before listening.
-      _reviewTimer?.cancel();
-      _reviewTimer = null;
+      // Restarting the mic while a review is pending dismisses the review
+      // but keeps the transcription for the next take (#2795).
       if (_showReviewOverlay) {
         setState(() => _showReviewOverlay = false);
       }
@@ -144,12 +127,21 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
   }
 
   void _cancelReview() {
-    _reviewTimer?.cancel();
-    _reviewTimer = null;
     setState(() {
       _showReviewOverlay = false;
       _currentTranscription = '';
     });
+  }
+
+  void _submitReview() {
+    final text = _currentTranscription;
+    setState(() {
+      _showReviewOverlay = false;
+      _currentTranscription = '';
+    });
+    if (text.isNotEmpty) {
+      widget.onTranscriptionSubmitted(text);
+    }
   }
 
   @override
@@ -207,7 +199,15 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
             onPressed: widget.isEnabled ? _toggleListening : null,
             tooltip: isListening ? l10n.stopRecording : l10n.voiceInput,
           ),
-          if (_showReviewOverlay)
+          if (_showReviewOverlay) ...[
+            IconButton(
+              icon: Icon(
+                Icons.send,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              onPressed: _submitReview,
+              tooltip: l10n.send,
+            ),
             IconButton(
               icon: Icon(
                 Icons.close,
@@ -216,6 +216,7 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
               onPressed: _cancelReview,
               tooltip: l10n.cancel,
             ),
+          ],
         ],
       ),
     );
