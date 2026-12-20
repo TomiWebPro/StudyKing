@@ -217,9 +217,13 @@ class _TopicDetailBody extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          _buildInfoRow(context, l10n.lastAttempted,
-              formatDate(state.lastAttempt, l10n: l10n)),
-          const SizedBox(height: 4),
+          // A never-attempted topic has no attempt date to show: the state's
+          // lastAttempt is the epoch sentinel (#2450), not a real attempt.
+          if (state.totalAttempts > 0) ...[
+            _buildInfoRow(context, l10n.lastAttempted,
+                formatDate(state.lastAttempt, l10n: l10n)),
+            const SizedBox(height: 4),
+          ],
           _buildInfoRow(context, l10n.lastUpdated,
               formatDate(state.lastUpdated, l10n: l10n)),
           if (state.recentAccuracy.length >= 2) ...[

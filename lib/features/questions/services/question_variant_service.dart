@@ -9,6 +9,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_prompts.dart';
@@ -106,11 +107,22 @@ class QuestionVariantService {
       );
 
       if (llmResult.isFailure) {
-        _logger.w('LLM variant generation failed for ${source.id}');
+        _logger.w(
+          'LLM variant generation failed for ${source.id}',
+          llmResult.error,
+        );
         return Result.failure(llmResult.error ?? 'LLM variant generation failed');
       }
+      // Defensive: Result.success always carries a non-null payload today.
+      final llmData = llmResult.data;
+      if (llmData == null) {
+        _logger.w(
+          'LLM variant generation returned null payload for ${source.id}',
+        );
+        return Result.failure('LLM variant generation failed');
+      }
 
-      final parsed = _parseVariantList(llmResult.data!);
+      final parsed = _parseVariantList(llmData);
       if (parsed.isEmpty) {
         _logger.w('LLM returned no usable variants for ${source.id}');
         return Result.failure('LLM returned no usable variants');
@@ -182,6 +194,19 @@ class QuestionVariantService {
           'Failed to re-read source ${source.id} before linking variants',
           latestResult.error,
         );
+      } else if (latest == null) {
+        // The repository reports a missing key as success(null)
+        // (core/data/repository.dart), so a source deleted while the LLM ran
+        // is indistinguishable from "no data" here. Never fall back to the
+        // pre-LLM snapshot in that case: saving it would resurrect the
+        // deleted question (#3441, same class in ingestion: #3371).
+        _logger.w(
+          'Source ${source.id} was deleted during variant generation; '
+          'skipping source link-back',
+        );
+        return Result.failure(
+          'Source question was deleted during variant generation',
+        );
       }
       final base = latest ?? source;
       final mergedGroupId =
@@ -205,6 +230,28 @@ class QuestionVariantService {
             sourceSave.error ?? 'Failed to link variants to source question',
           );
         }
+      }
+
+      // A concurrent writer may have already given the family a group id
+      // (#2892). The variants above were built with the pre-LLM [groupId], so
+      // adopt the merged id on every generated variant too: a split family
+      // silently loses mastery aggregation, family dedupe and retry
+      // selection (#3417).
+      for (var i = 0; i < generated.length; i++) {
+        final variant = generated[i];
+        if (variant.variantGroupId == mergedGroupId) continue;
+        final regrouped = variant.copyWith(variantGroupId: mergedGroupId);
+        final regroupSave = await _questionRepo.save(variant.id, regrouped);
+        if (regroupSave.isFailure) {
+          _logger.w(
+            'Failed to regroup variant ${variant.id} into $mergedGroupId',
+            regroupSave.error,
+          );
+          return Result.failure(
+            regroupSave.error ?? 'Failed to regroup generated variants',
+          );
+        }
+        generated[i] = regrouped;
       }
 
       return Result.success(generated);
@@ -275,7 +322,7 @@ class QuestionVariantService {
   List<Map<String, dynamic>> _parseVariantList(String response) {
     try {
       final arrayMatch = RegExp(r'\[.*\]', dotAll: true).firstMatch(response);
-      final raw = arrayMatch != null ? arrayMatch.group(0)! : response.trim();
+      final raw = arrayMatch?.group(0) ?? response.trim();
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
       return decoded
@@ -342,11 +389,7 @@ class QuestionVariantService {
     var effectiveCorrectAnswer = correctAnswer;
     if (_requiresOptions(source.type)) {
       final pieces = source.type == QuestionType.multiChoice
-          ? correctAnswer
-              .split(RegExp(r'\|\||,'))
-              .map((piece) => piece.trim())
-              .where((piece) => piece.isNotEmpty)
-              .toList()
+          ? MultiAnswerCodec.decode(correctAnswer)
           : [correctAnswer];
       final canonical = <String>[];
       var matchesExactlyOneEach = pieces.isNotEmpty;
@@ -364,7 +407,7 @@ class QuestionVariantService {
             'Skipping ${source.type.name} variant whose correctAnswer matches no option exactly once for ${source.id}');
         return null;
       }
-      effectiveCorrectAnswer = canonical.join(',');
+      effectiveCorrectAnswer = MultiAnswerCodec.encode(canonical);
     }
 
     final acceptableAnswers = _stringListField(raw, 'acceptableAnswers');

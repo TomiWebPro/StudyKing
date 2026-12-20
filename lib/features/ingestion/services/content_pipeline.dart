@@ -20,6 +20,7 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/chunked_content_processor.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
+import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
@@ -397,6 +398,11 @@ class ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    // #3335: reprocessing a source that already has extracted text must
+    // not run that text through media extraction again (an image would be
+    // OCR'd on its own OCR output). When non-null the text is used as the
+    // extraction result and the stored content/contentHash are kept.
+    String? reuseExtractedText,
     PipelineCancelToken? cancelToken,
   }) {
     final runToken = cancelToken ?? PipelineCancelToken();
@@ -427,6 +433,7 @@ class ContentPipeline {
         onProgress: onProgress,
         existingSourceId: existingSourceId,
         oldQuestionIds: oldQuestionIds,
+        reuseExtractedText: reuseExtractedText,
         runToken: runToken,
       ).whenComplete(() {
         if (identical(_activeRunToken, runToken)) _activeRunToken = null;
@@ -460,6 +467,7 @@ class ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    String? reuseExtractedText,
     required PipelineCancelToken runToken,
   }) async {
     if (runToken.isCancelled) {
@@ -513,7 +521,13 @@ class ContentPipeline {
           ? existingSource.copyWith(
               title: title,
               type: type,
-              content: content,
+              // #3335: a reuse run carries the already-extracted text as its
+              // payload; keep the stored content (the original file
+              // reference) and its hash instead of overwriting them with
+              // the text.
+              content: reuseExtractedText != null
+                  ? existingSource.content
+                  : content,
               subjectId:
                   subjectId.isNotEmpty ? subjectId : existingSource.subjectId,
               topicId: topicId.isNotEmpty ? topicId : existingSource.topicId,
@@ -526,7 +540,9 @@ class ContentPipeline {
               language:
                   language.isNotEmpty ? language : existingSource.language,
               processingStatus: ProcessingStatus.pending.name,
-              contentHash: contentHash,
+              contentHash: reuseExtractedText != null
+                  ? existingSource.contentHash
+                  : contentHash,
               errorMessage: '',
             )
           : Source(
@@ -569,11 +585,26 @@ class ContentPipeline {
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
       onProgress?.call(ProcessingStatus.extracting, _l10n.pipelineStageExtracting);
       updated = _updateStatus(updated, ProcessingStatus.extracting);
-      final extractionResult = await _documentExtractor.extractText(
-        rawContent: content,
-        sourceType: type,
-        sourceUrl: sourceUrl,
-      );
+      final ExtractionResult extractionResult;
+      if (reuseExtractedText != null) {
+        // #3335: the stored text is already validated material - reuse it as
+        // plain text instead of re-running media extraction (OCR/ASR) on it.
+        // The media type stays untouched; only the extraction step is skipped.
+        _logger.d(
+          'Reusing stored extracted text for source ${source.id} '
+          '(${reuseExtractedText.length} chars); extraction skipped',
+        );
+        extractionResult = ExtractionResult(
+          text: reuseExtractedText,
+          extractionMethod: updated.extractionMethod,
+        );
+      } else {
+        extractionResult = await _documentExtractor.extractText(
+          rawContent: content,
+          sourceType: type,
+          sourceUrl: sourceUrl,
+        );
+      }
 
       // A cancel issued while extraction was awaited wins over whatever
       // extraction returned: the source must end terminal with a cancel
@@ -591,8 +622,11 @@ class ContentPipeline {
         final failed = updated.copyWith(
           processingStatus: ProcessingStatus.failed.name,
           extractionMethod: extractionResult.extractionMethod,
-          extractedText: '',
-          chunks: '',
+          // #3335: a failed extraction must never erase readable material a
+          // previous run already stored (reprocessing an image used to wipe
+          // its OCR text here). Fresh sources have '' anyway.
+          extractedText: updated.extractedText,
+          chunks: updated.chunks,
           // #1898: a failed reprocess must not wipe figures from the
           // stored source; they are only replaced when a run regenerates
           // them (fresh sources have '' here anyway).
@@ -668,7 +702,12 @@ class ContentPipeline {
         figuresJson: extractionResult.figures.isNotEmpty
             ? extractionResult.figuresToJson()
             : updated.figuresJson,
-        extractionMeta: jsonEncode(extractionResult.toMetaJson()),
+        // #3335: a reuse run did not extract anything, so keep the stored
+        // extraction metadata (page counts, confidences) instead of
+        // replacing it with an empty reuse record.
+        extractionMeta: reuseExtractedText != null
+            ? updated.extractionMeta
+            : jsonEncode(extractionResult.toMetaJson()),
       );
       final extractionSave = await _saveSource(updated);
       if (extractionSave.isFailure) {
@@ -1008,6 +1047,16 @@ class ContentPipeline {
             }
             updated = recorded.data!;
           } else {
+            // #3479: link the created lesson back to its source so it can
+            // be traced, refreshed and cleaned up. The list is replaced,
+            // never appended - a reprocess must not accumulate stale ids.
+            updated = updated.copyWith(
+              generatedLessonIds: <String>[lessonResult.data!.id],
+            );
+            final lessonSave = await _saveSource(updated);
+            if (lessonSave.isFailure) {
+              return Result.failure(lessonSave.error);
+            }
             _logger.d('Stage 5 complete: lesson generated from source');
           }
         } else {
@@ -1253,7 +1302,9 @@ class ContentPipeline {
     ProcessingProgressCallback? onProgress,
     List<String>? oldQuestionIds,
   }) async {
-    final textToProcess = source.extractedText.isNotEmpty ? source.extractedText : source.content;
+    final hasExtractedText = source.extractedText.isNotEmpty;
+    final textToProcess =
+        hasExtractedText ? source.extractedText : source.content;
     if (textToProcess.isEmpty) {
       return Result.failure('Source has no content to reprocess');
     }
@@ -1262,6 +1313,9 @@ class ContentPipeline {
       title: source.title,
       content: textToProcess,
       type: source.type,
+      // #3335: reuse already-extracted text as plain text instead of
+      // feeding it back through media extraction (OCR/ASR).
+      reuseExtractedText: hasExtractedText ? source.extractedText : null,
       studentId: source.studentId.isNotEmpty ? source.studentId : '',
       classificationModelId: classificationModelId,
       summarizationModelId: summarizationModelId,
@@ -1794,6 +1848,9 @@ class ContentPipeline {
       }
 
       final createdIds = <String>[];
+      // First persistence error, surfaced when no listed topic survived
+      // (#3714): a source must not complete cleanly with zero topics.
+      String? firstPersistenceError;
       await _topicRepository.init();
       final existingResult = await _topicRepository.getAll();
       if (existingResult.isFailure) {
@@ -1822,6 +1879,7 @@ class ContentPipeline {
               'Failed to link existing syllabus topic "$name" to subject $subjectId',
               reuseLink.error,
             );
+            firstPersistenceError ??= reuseLink.error;
             continue;
           }
           createdIds.add(existingMatch.id);
@@ -1842,6 +1900,7 @@ class ContentPipeline {
           );
           // Skip topics that were not persisted; their ids must not be
           // linked to the subject or returned to the caller.
+          firstPersistenceError ??= createResult.error;
           continue;
         }
         final linkResult = await _subjectRepository.addTopicToSubject(
@@ -1855,10 +1914,24 @@ class ContentPipeline {
           );
           // The topic was created but never linked; do not report it as
           // an extracted topic for this subject (#340).
+          firstPersistenceError ??= linkResult.error;
           continue;
         }
         createdIds.add(topic.id);
         _logger.i('Auto-created syllabus topic "$name" under subject $subjectId');
+      }
+
+      // #3714: names were listed but none persisted. Report a failure so the
+      // caller records the stage problem instead of a clean empty success;
+      // partial success keeps returning the topics that did survive.
+      if (createdIds.isEmpty && uniqueNames.isNotEmpty) {
+        _logger.w(
+          'No syllabus topics could be persisted for subject $subjectId '
+          '(${uniqueNames.length} listed)',
+        );
+        return Result.failure(
+          firstPersistenceError ?? 'No syllabus topics could be persisted',
+        );
       }
 
       return Result.success(createdIds);

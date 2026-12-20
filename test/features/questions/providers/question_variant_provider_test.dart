@@ -27,7 +27,10 @@ void main() {
     expect(service, isA<QuestionVariantService>());
 
     // Behavioral assertion: the injected fake repo is used by the service.
-    final result = await service.generateVariants(buildSourceQuestion(), count: 2);
+    final source = buildSourceQuestion();
+    // The source exists in storage while variants are generated (#3441).
+    fakeRepo.store[source.id] = source;
+    final result = await service.generateVariants(source, count: 2);
 
     expect(result.isSuccess, isTrue);
     expect(fakeRepo.created.length, 2);
