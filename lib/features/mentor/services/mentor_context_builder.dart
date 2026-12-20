@@ -8,7 +8,6 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -107,6 +106,7 @@ class MentorContextBuilder {
   String _currentSyllabusContext = '';
 
   MentorContextBuilder({
+    this.expandSearch,
     required StudyProgressTracker progressTracker,
     required MasteryGraphService masteryService,
     required PlannerService plannerService,
@@ -177,9 +177,6 @@ class MentorContextBuilder {
         statsResult.error,
       );
     }
-    final stats = statsResult.data ?? const <String, dynamic>{};
-    final accuracy = _numStat(stats, 'accuracy');
-    final totalStudyTimeHours = _numStat(stats, 'totalStudyTimeHours');
     final weakTopics = (await _loadWeakTopics()).data ?? [];
     final planResult = await _loadPlan();
     if (planResult.isFailure) {
@@ -193,7 +190,10 @@ class MentorContextBuilder {
     final adherenceDeviation = (await _loadAdherence()).data;
     final todayMinutes = await _getTodayStudyMinutes();
     final dailyCap = SettingsService.getDailyCapMinutes();
-    final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
+    // Null means the streak read failed: skip the streak lines rather
+    // than telling the LLM the student has a 0-day streak
+    // (architect-marker: failure-as-empty).
+    final consecutiveDays = (await _getConsecutiveStudyDays()).data;
     final daysSinceLastActivity = _studentIdService.getDaysSinceLastActivity();
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final bullet = l10n.mentorBulletPoint;
@@ -210,15 +210,36 @@ class MentorContextBuilder {
 
     final buffer = StringBuffer();
     buffer.writeln(l10n.mentorContextHeader);
-    buffer.writeln('$bullet${l10n.mentorContextTotalAttempts(_intStat(stats, 'totalAttempts') ?? 0)}');
-    buffer.writeln('$bullet${l10n.mentorContextCorrectAttempts(_intStat(stats, 'correctAttempts') ?? 0)}');
-    if (accuracy != null) {
-      buffer.writeln('$bullet${l10n.mentorContextAccuracy(formatDecimal(accuracy.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
-    }
-    buffer.writeln('$bullet${l10n.mentorContextTopicsStudied(_intStat(stats, 'topicsStudied') ?? 0)}');
-    buffer.writeln('$bullet${l10n.mentorContextWeeklyActivity(_intStat(stats, 'weeklyActivity') ?? 0)}');
-    if (totalStudyTimeHours != null) {
-      buffer.writeln('$bullet${l10n.mentorContextTotalStudyTime(formatDecimal(totalStudyTimeHours.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+    // Render stats lines only when the read succeeded: a failed read means
+    // "unknown", and zero defaults would reach the mentor LLM as facts
+    // ("0 attempts", "0% accuracy"). Within a successful read each line is
+    // still omitted when its key is missing or unparseable (#370).
+    if (statsResult.isSuccess) {
+      final stats = statsResult.data ?? const <String, dynamic>{};
+      final totalAttempts = _intStat(stats, 'totalAttempts');
+      if (totalAttempts != null) {
+        buffer.writeln('$bullet${l10n.mentorContextTotalAttempts(totalAttempts)}');
+      }
+      final correctAttempts = _intStat(stats, 'correctAttempts');
+      if (correctAttempts != null) {
+        buffer.writeln('$bullet${l10n.mentorContextCorrectAttempts(correctAttempts)}');
+      }
+      final accuracy = _numStat(stats, 'accuracy');
+      if (accuracy != null) {
+        buffer.writeln('$bullet${l10n.mentorContextAccuracy(formatDecimal(accuracy.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+      }
+      final topicsStudied = _intStat(stats, 'topicsStudied');
+      if (topicsStudied != null) {
+        buffer.writeln('$bullet${l10n.mentorContextTopicsStudied(topicsStudied)}');
+      }
+      final weeklyActivity = _intStat(stats, 'weeklyActivity');
+      if (weeklyActivity != null) {
+        buffer.writeln('$bullet${l10n.mentorContextWeeklyActivity(weeklyActivity)}');
+      }
+      final totalStudyTimeHours = _numStat(stats, 'totalStudyTimeHours');
+      if (totalStudyTimeHours != null) {
+        buffer.writeln('$bullet${l10n.mentorContextTotalStudyTime(formatDecimal(totalStudyTimeHours.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+      }
     }
 
     if (sources != null) {
@@ -239,7 +260,7 @@ class MentorContextBuilder {
         // can cite textbook content ("What did my textbook say about X?")
         // instead of guessing from metadata. Best-effort: a search failure
         // leaves the prompt unchanged.
-        final sourceExcerpts = _loadSourceExcerpts(
+        final sourceExcerpts = await _loadSourceExcerpts(
           sources,
           syllabusGoals,
           upcomingLessons,
@@ -485,15 +506,17 @@ class MentorContextBuilder {
       buffer.writeln('$bullet${_buildProviderStatusLine()}');
     }
 
-    if (consecutiveDays >= 1 && todayMinutes == 0) {
-      // Streak at risk: student has a streak but hasn't studied today.
-      // Inject the at-risk directive so the LLM can proactively nudge
-      // (Vision Next-Term §3.1 scenario audit: streak-risk context injection).
-      buffer.writeln('$bullet${l10n.mentorContextStreakAtRisk(consecutiveDays)}');
-    } else if (consecutiveDays >= 7) {
-      buffer.writeln('$bullet${l10n.mentorContextStreak(consecutiveDays)}');
-    } else if (consecutiveDays >= 3) {
-      buffer.writeln('$bullet${l10n.mentorContextStreakGood(consecutiveDays)}');
+    if (consecutiveDays != null) {
+      if (consecutiveDays >= 1 && todayMinutes == 0) {
+        // Streak at risk: student has a streak but hasn't studied today.
+        // Inject the at-risk directive so the LLM can proactively nudge
+        // (Vision Next-Term §3.1 scenario audit: streak-risk context injection).
+        buffer.writeln('$bullet${l10n.mentorContextStreakAtRisk(consecutiveDays)}');
+      } else if (consecutiveDays >= 7) {
+        buffer.writeln('$bullet${l10n.mentorContextStreak(consecutiveDays)}');
+      } else if (consecutiveDays >= 3) {
+        buffer.writeln('$bullet${l10n.mentorContextStreakGood(consecutiveDays)}');
+      }
     }
 
     // Vision Next-Term §3.1 (scenario_overworked_student.md context audit):
@@ -579,11 +602,20 @@ class MentorContextBuilder {
   Future<List<TopicReadiness>> _loadTopicReadiness() async {
     final scorer = _readinessScorer;
     if (scorer == null) return const [];
-    final result = await Result.capture(
+    final captured = await Result.capture(
       scorer.topicReadiness,
       context: '_loadTopicReadiness',
     );
-    return result.data ?? const [];
+    final readiness = captured.data;
+    if (readiness == null) return const [];
+    if (readiness.isFailure) {
+      _logger.w(
+        'Failed to load topic readiness for mentor context',
+        readiness.error,
+      );
+      return const [];
+    }
+    return readiness.data ?? const [];
   }
 
   /// Builds a bounded, per-question accuracy snapshot of the student's most
@@ -1049,78 +1081,7 @@ class MentorContextBuilder {
     buffer.writeln('$bullet Source-topic classification confidence: $parsed sources classified, avg $avgPct');
   }
 
-  /// Upper bound on the number of significant terms extracted from the
-  /// student's current message for proactive chunk search (bounds the number
-  /// of repository calls per mentor turn).
-  static const int _maxMessageTerms = 5;
-
-  /// Common English question/function words dropped when turning the student's
-  /// message into chunk-search terms. Proactive RAG context lines are
-  /// en-invariant per AGENTS.md i18n convention (prompt text may stay in 'en'),
-  /// so this set is only applied for English locales (see [_isSearchStopword]).
-  static const Set<String> _searchStopwords = {
-    // question words
-    'what', 'which', 'when', 'where', 'why', 'how', 'who', 'whose',
-    'did', 'does', 'do', 'would', 'could', 'should', 'will', 'can', 'may', 'might',
-    // auxiliaries / copulas
-    'is', 'are', 'was', 'were', 'am', 'be', 'been', 'being', 'have', 'has', 'had',
-    // articles / demonstratives / pronouns
-    'the', 'a', 'an', 'this', 'that', 'these', 'those', 'my', 'your', 'our',
-    'their', 'his', 'her', 'its', 'me', 'you', 'we', 'they', 'us', 'it', 'i',
-    // prepositions / conjunctions
-    'about', 'with', 'from', 'into', 'onto', 'over', 'under', 'for', 'of', 'to',
-    'at', 'on', 'by', 'in', 'and', 'or', 'but', 'so', 'if', 'then', 'than', 'not', 'no',
-    // generic ask/study verbs and filler — not topic-specific, add no signal
-    'please', 'say', 'said', 'tell', 'explain', 'teach', 'learn', 'study', 'review',
-    'revision', 'want', 'need', 'give', 'show', 'find', 'know', 'think', 'mean',
-    'understand', 'talk', 'cover', 'like', 'really', 'just', 'also', 'very', 'well',
-    // document-generic words — describe the medium, not the topic
-    'textbook', 'book', 'books', 'chapter', 'chapters', 'page', 'pages',
-    'notes', 'materials', 'material', 'content', 'source', 'sources',
-    'section', 'sections', 'syllabus', 'upload', 'uploaded', 'uploading',
-  };
-
-  /// Unicode-aware tokenizer: anything that is not a letter or digit
-  /// separates terms, so accented words stay whole ("fotosíntesis" is one
-  /// term instead of "fotos" + "ntesis", "álgebra" instead of "lgebra")
-  /// (#2561).
-  static final RegExp _searchTokenSeparator =
-      RegExp(r'[^\p{L}\p{N}]+', unicode: true);
-
-  /// Whether [term] is a stopword for the current locale.
-  ///
-  /// The only stopword list in the app is English, so it is applied only for
-  /// English locales. Other locales skip stopword filtering rather than grow
-  /// per-locale keyword tables (architect direction on #2561): a Spanish list
-  /// would fix Spanish and break the next locale, while the tokenizer above is
-  /// language-independent.
-  bool _isSearchStopword(String term) {
-    if (!_localeName.toLowerCase().startsWith('en')) return false;
-    return _searchStopwords.contains(term);
-  }
-
-  /// Builds chunk-search queries from the student's current message:
-  /// the full phrase first (best when the chunk mirrors the student's wording),
-  /// then the message's significant terms so natural-language questions still
-  /// hit chunks that share vocabulary without the exact phrase.
-  /// Returns an empty list when the message is absent or blank, so the caller
-  /// falls back to syllabus-topic queries (existing behaviour).
-  List<String> _messageSearchQueries(String? userMessage) {
-    if (userMessage == null) return const [];
-    final trimmed = userMessage.trim();
-    if (trimmed.isEmpty) return const [];
-    final terms = trimmed
-        .normalized
-        .split(_searchTokenSeparator)
-        .where((t) => t.length >= 4 && !_isSearchStopword(t))
-        .toList();
-    final unique = <String>[];
-    for (final term in terms) {
-      if (!unique.contains(term)) unique.add(term);
-      if (unique.length >= _maxMessageTerms) break;
-    }
-    return [trimmed, ...unique];
-  }
+  final Future<List<String>> Function(String)? expandSearch;
 
   /// Proactively fetches bounded chunk excerpts from the student's ingested
   /// sources that are relevant to the **current user message**, falling back
@@ -1138,16 +1099,26 @@ class MentorContextBuilder {
   /// Best-effort: returns an empty list when there are no queries or the
   /// search yields no matches, so the prompt is never broken. [sources] are
   /// the already-loaded inventory of the student's materials.
-  List<SourceChunkSearchMatch> _loadSourceExcerpts(
+  Future<List<SourceChunkSearchMatch>> _loadSourceExcerpts(
     List<Source> sources,
     List<SyllabusGoal> syllabusGoals,
     List<Session> upcomingLessons, {
     String? userMessage,
-  }) {
-    // RAG on the student's CURRENT message first — the full phrase, then its
-    // significant terms so natural-language questions still hit chunks that
-    // share vocabulary without the exact phrasing.
-    final queries = <String>[..._messageSearchQueries(userMessage)];
+  }) async {
+    // Literal search remains available if model query expansion fails.
+    final queries = <String>[];
+    final message = userMessage?.trim() ?? '';
+    if (message.isNotEmpty) {
+      queries.add(message);
+      if (expandSearch != null && sources.any((source) => source.chunks.isNotEmpty)) {
+        try {
+          final terms = await expandSearch!(message);
+          queries.addAll(terms.map((t) => t.trim()).where((t) => t.isNotEmpty && t.length <= 160).toSet().take(5));
+        } catch (error) {
+          _logger.w('Mentor query expansion unavailable', error);
+        }
+      }
+    }
 
     // Then build search queries from the student's active syllabus topics.
     // Upcoming lesson topic titles are the most specific "active" topics;

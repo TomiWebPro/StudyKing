@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -28,7 +29,7 @@ import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/widgets/practice_performance_card.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show llmAnswerEvaluatorProvider, masteryGraphServiceProvider, spacedRepetitionServiceProvider;
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -43,6 +44,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import '../../../helpers/model_grader.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
 // ── Fake SubjectRepository ──────────────────────────────────────────────
@@ -135,6 +137,7 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
       List<String> subjectIds) async {
     throw Exception('SR unavailable');
   }
+
 }
 
 class _FakeAttemptRepo extends AttemptRepository {
@@ -453,6 +456,7 @@ Widget _buildApp({
       notificationServiceProvider.overrideWithValue(NotificationService()),
       focusSessionRepositoryProvider.overrideWith((ref) async => focusSessionRepo ?? _FakeFocusSessionRepository()),
       badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       if (masteryGraphService != null)
         masteryGraphServiceProvider.overrideWithValue(masteryGraphService),
     ],
@@ -735,6 +739,30 @@ void main() {
 
       final switchWidget = tester.widget<Switch>(find.byType(Switch));
       expect(switchWidget.onChanged, isNull);
+    });
+
+    testWidgets('mode toggle is disabled during inline practice (#2160)', (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        focusPracticeService: _FakeFocusPracticeService([]),
+      ));
+
+      // The toggle is usable from the hub...
+      expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNotNull);
+
+      // ...but inline practice wins over both body modes, so flipping the
+      // toggle while practice is active would change nothing visible.
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+      expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
     });
 
     testWidgets('shows subject cards when subjects are loaded', (tester) async {
@@ -1261,6 +1289,7 @@ void main() {
         subjectId: 's1',
         topicId: 't1',
         options: const ['Four', 'Five'],
+        markscheme: Markscheme(questionId: 'q1', correctAnswer: 'Four'),
         createdAt: _now,
         updatedAt: _now,
       );

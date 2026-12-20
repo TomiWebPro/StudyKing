@@ -179,14 +179,16 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       if (!mounted) return;
       if (streakResult.isFailure) {
         _logger.w('Failed to load consecutive study days', streakResult.error);
-        setState(() => _currentStreak = 0);
+        // A failed read must surface the error/retry state, never a
+        // plausible "0-day streak" (architect-marker: failure-as-empty).
+        setState(() => _hasError = true);
         return;
       }
       setState(() => _currentStreak = streakResult.data ?? 0);
     } catch (e) {
       _logger.w('Failed to calculate streak', e);
       if (mounted) {
-        setState(() => _currentStreak = 0);
+        setState(() => _hasError = true);
       }
     }
   }
@@ -572,16 +574,20 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                     ),
                     const SizedBox(height: 8),
                     Semantics(
-                      liveRegion: true,
+                      // Readable on demand, but never a live region: the
+                      // label changes every tick and would interrupt all
+                      // other speech for the whole session (#3349, #1376).
                       label: _isTrackingSession
                           ? '${l10n.currentSession}: ${formatDurationFromContext(context, Duration(seconds: _elapsedSeconds))}'
                           : l10n.tapStartToBegin,
-                      child: Text(
-                        _isTrackingSession ? formatDurationFromContext(context, Duration(seconds: _elapsedSeconds)) : l10n.tapStartToBegin,
-                        style: theme.textTheme.displayLarge?.copyWith(
-                          fontWeight: AppWeight.title,
-                          fontSize: (MediaQuery.sizeOf(context).shortestSide * 0.09).clamp(36.0, 64.0),
-                          color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
+                      child: ExcludeSemantics(
+                        child: Text(
+                          _isTrackingSession ? formatDurationFromContext(context, Duration(seconds: _elapsedSeconds)) : l10n.tapStartToBegin,
+                          style: theme.textTheme.displayLarge?.copyWith(
+                            fontWeight: AppWeight.title,
+                            fontSize: (MediaQuery.sizeOf(context).shortestSide * 0.09).clamp(36.0, 64.0),
+                            color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
+                          ),
                         ),
                       ),
                     ),

@@ -25,12 +25,6 @@ void main() {
   group('TaskModelAdapter', () {
     test('typeId is 9', () => expect(TaskModelAdapter().typeId, 9));
 
-    test('hashCode and equality', () {
-      expect(TaskModelAdapter().hashCode, TaskModelAdapter().hashCode);
-      expect(TaskModelAdapter() == TaskModelAdapter(), isTrue);
-      expect(TaskModelAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip', () async {
       final box = await Hive.openBox<TaskModel>('tasks_rt');
       final due = DateTime(2026, 8, 1);

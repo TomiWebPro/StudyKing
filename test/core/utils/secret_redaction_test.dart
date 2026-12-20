@@ -139,4 +139,50 @@ void main() {
       expect(args['candidates'][0]['api_key'], redactedApiKeyValue);
     });
   });
+
+  group('redactIdentifier', () {
+    test('is a stable short fingerprint that hides the raw id', () {
+      const raw = 'student-123e4567-e89b-12d3';
+      final fingerprint = redactIdentifier(raw);
+
+      expect(redactIdentifier(raw), fingerprint);
+      expect(fingerprint, matches(RegExp(r'^id#[0-9a-f]{8}$')));
+      expect(fingerprint, isNot(equals(raw)));
+      expect(fingerprint.length, lessThan(raw.length));
+    });
+
+    test('differs for different identifiers', () {
+      expect(redactIdentifier('student-a'), isNot(redactIdentifier('student-b')));
+    });
+
+    test('leaves an empty identifier untouched', () {
+      expect(redactIdentifier(''), '');
+    });
+  });
+
+  group('redactPath', () {
+    test('keeps only the basename', () {
+      expect(
+        redactPath('/home/tomi/StudyKing/build/backup.skbak'),
+        'backup.skbak',
+      );
+      expect(
+        redactPath(r'C:\Users\tomi\AppData\backup.skbak'),
+        'backup.skbak',
+      );
+    });
+
+    test('returns a bare file name unchanged', () {
+      expect(redactPath('backup.skbak'), 'backup.skbak');
+    });
+
+    test('ignores a trailing separator', () {
+      expect(redactPath('/data/user/0/com.app/files/'), 'files');
+      expect(redactPath('/'), '/');
+    });
+
+    test('leaves an empty path untouched', () {
+      expect(redactPath(''), '');
+    });
+  });
 }

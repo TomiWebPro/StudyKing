@@ -430,6 +430,7 @@ class MentorScheduleHandler {
       topicTitle: topicTitle,
       sessionId: sessionId,
       payload: {
+        'sessionId': sessionId,
         'topicId': topicId,
         'subjectId': subjectId,
         'scheduledTime': nextFree.toIso8601String(),

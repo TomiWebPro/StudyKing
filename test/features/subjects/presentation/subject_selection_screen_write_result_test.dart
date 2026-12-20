@@ -26,6 +26,16 @@ class _FakeTopicRepository extends TopicRepository {
     _topics[topic.id] = topic;
     return Result.success(null);
   }
+
+  // The seed flow writes through the atomic batch; keep it in memory so
+  // the widget test exercises the screen flow without a Hive box.
+  @override
+  Future<Result<void>> putAllAtomically(List<Topic> topics) async {
+    for (final topic in topics) {
+      _topics[topic.id] = topic;
+    }
+    return Result.success(null);
+  }
 }
 
 class _FakeSubjectBox {
@@ -113,8 +123,8 @@ void main() {
 
       await tester.tap(find.text('Save'));
       await tester.pump();
-      // The seed flow awaits many sequential repository writes, so
-      // pump until the failure snackbar appears.
+      // The seed flow awaits repository writes, so pump until the
+      // failure snackbar appears.
       for (var i = 0; i < 300; i++) {
         if (find.textContaining('Error saving subject:').evaluate().isNotEmpty) break;
         await tester.pump(const Duration(milliseconds: 10));

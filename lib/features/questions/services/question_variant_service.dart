@@ -7,7 +7,9 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_prompts.dart';
@@ -29,6 +31,13 @@ class QuestionVariantService {
   final String _modelId;
   final String _localeName;
   final Random _random;
+
+  /// Authoritative in-flight guard for variant generation, keyed by source
+  /// question id. A screen-held guard is defense-in-depth only: the mentor
+  /// prep-queue tool (and any future caller) reaches this service directly, so
+  /// overlapping generations for one source are deduplicated here (#2770,
+  /// #2892).
+  final InFlightGuard _generationGuard = InFlightGuard();
 
   QuestionVariantService({
     required QuestionRepository questionRepo,
@@ -54,10 +63,26 @@ class QuestionVariantService {
     Question source, {
     int count = 3,
     String? taskType,
-  }) async {
-      if (count <= 0) {
-      return Result.failure('Variant count must be positive');
+  }) {
+    if (count <= 0) {
+      return Future.value(
+        Result<List<Question>>.failure('Variant count must be positive'),
+      );
     }
+    // Concurrent callers for one source share the same future instead of
+    // starting a second LLM generation and splitting the variant family.
+    return _generationGuard.run(
+      source.id,
+      () => _generateVariantsOnce(source, count: count, taskType: taskType),
+    );
+  }
+
+  /// The actual generation work, serialised per source by [generateVariants].
+  Future<Result<List<Question>>> _generateVariantsOnce(
+    Question source, {
+    required int count,
+    String? taskType,
+  }) async {
     try {
       if (_modelId.isEmpty) {
         return Result.failure(
@@ -147,13 +172,44 @@ class QuestionVariantService {
         generated[i] = relinked;
       }
 
-      // Ensure the base question is also tagged with the family group id and
-      // links back to every generated variant.
-      if (source.variantGroupId != groupId ||
-          !_sameIds(source.variantIds, siblingIds)) {
-        final updatedSource = source.copyWith(
-          variantGroupId: groupId,
-          variantIds: siblingIds,
+      // Ensure the base question is tagged with the family group id and links
+      // back to every generated variant. Re-read it first and merge instead of
+      // overwriting from the pre-LLM snapshot (#2892): another writer may have
+      // linked variants or changed other fields while generation was running.
+      final latestResult = await _questionRepo.get(source.id);
+      final latest = latestResult.data;
+      if (latestResult.isFailure) {
+        _logger.w(
+          'Failed to re-read source ${source.id} before linking variants',
+          latestResult.error,
+        );
+      } else if (latest == null) {
+        // The repository reports a missing key as success(null)
+        // (core/data/repository.dart), so a source deleted while the LLM ran
+        // is indistinguishable from "no data" here. Never fall back to the
+        // pre-LLM snapshot in that case: saving it would resurrect the
+        // deleted question (#3441, same class in ingestion: #3371).
+        _logger.w(
+          'Source ${source.id} was deleted during variant generation; '
+          'skipping source link-back',
+        );
+        return Result.failure(
+          'Source question was deleted during variant generation',
+        );
+      }
+      final base = latest ?? source;
+      final mergedGroupId =
+          base.variantGroupId.isNotEmpty ? base.variantGroupId : groupId;
+      final mergedIds = _mergedVariantIds(
+        existing: base.variantIds,
+        incoming: siblingIds,
+        sourceId: source.id,
+      );
+      if (base.variantGroupId != mergedGroupId ||
+          !_sameIds(base.variantIds, mergedIds)) {
+        final updatedSource = base.copyWith(
+          variantGroupId: mergedGroupId,
+          variantIds: mergedIds,
         );
         final sourceSave = await _questionRepo.save(source.id, updatedSource);
         if (sourceSave.isFailure) {
@@ -163,6 +219,28 @@ class QuestionVariantService {
             sourceSave.error ?? 'Failed to link variants to source question',
           );
         }
+      }
+
+      // A concurrent writer may have already given the family a group id
+      // (#2892). The variants above were built with the pre-LLM [groupId], so
+      // adopt the merged id on every generated variant too: a split family
+      // silently loses mastery aggregation, family dedupe and retry
+      // selection (#3417).
+      for (var i = 0; i < generated.length; i++) {
+        final variant = generated[i];
+        if (variant.variantGroupId == mergedGroupId) continue;
+        final regrouped = variant.copyWith(variantGroupId: mergedGroupId);
+        final regroupSave = await _questionRepo.save(variant.id, regrouped);
+        if (regroupSave.isFailure) {
+          _logger.w(
+            'Failed to regroup variant ${variant.id} into $mergedGroupId',
+            regroupSave.error,
+          );
+          return Result.failure(
+            regroupSave.error ?? 'Failed to regroup generated variants',
+          );
+        }
+        generated[i] = regrouped;
       }
 
       return Result.success(generated);
@@ -300,11 +378,7 @@ class QuestionVariantService {
     var effectiveCorrectAnswer = correctAnswer;
     if (_requiresOptions(source.type)) {
       final pieces = source.type == QuestionType.multiChoice
-          ? correctAnswer
-              .split(RegExp(r'\|\||,'))
-              .map((piece) => piece.trim())
-              .where((piece) => piece.isNotEmpty)
-              .toList()
+          ? MultiAnswerCodec.decode(correctAnswer)
           : [correctAnswer];
       final canonical = <String>[];
       var matchesExactlyOneEach = pieces.isNotEmpty;
@@ -322,7 +396,7 @@ class QuestionVariantService {
             'Skipping ${source.type.name} variant whose correctAnswer matches no option exactly once for ${source.id}');
         return null;
       }
-      effectiveCorrectAnswer = canonical.join(',');
+      effectiveCorrectAnswer = MultiAnswerCodec.encode(canonical);
     }
 
     final acceptableAnswers = _stringListField(raw, 'acceptableAnswers');
@@ -426,6 +500,21 @@ class QuestionVariantService {
   /// Choice questions cannot be graded without options.
   bool _requiresOptions(QuestionType type) =>
       type == QuestionType.singleChoice || type == QuestionType.multiChoice;
+
+  /// Order-preserving union of [existing] and [incoming] link ids, without
+  /// duplicates and without the source question's own id.
+  List<String> _mergedVariantIds({
+    required List<String> existing,
+    required List<String> incoming,
+    required String sourceId,
+  }) {
+    final merged = <String>[];
+    final seen = <String>{sourceId};
+    for (final id in [...existing, ...incoming]) {
+      if (seen.add(id)) merged.add(id);
+    }
+    return merged;
+  }
 
   /// Content comparison for variant id lists. `List ==` checks identity, so
   /// it always reports a change and forces a redundant source save.

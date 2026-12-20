@@ -179,6 +179,27 @@ void main() {
       });
     });
 
+    testWidgets('submits the selected bytes and never the file path', (tester) async {
+      final previous = FilePickerPlatform.instance;
+      final picker = FakePendingFilePickerPlatform();
+      FilePickerPlatform.instance = picker;
+      addTearDown(() => FilePickerPlatform.instance = previous);
+      String? submission;
+      await tester.pumpWidget(buildApp(FileUploadWidget(
+        currentAnswer: null,
+        isSubmitted: false,
+        onAnswerChanged: (value) => submission = value,
+      )));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Upload file'));
+      picker.completePick(FilePickerResult([PlatformFile(
+        name: 'notes.txt', path: '/private/notes.txt', size: 3,
+        readStream: Stream.value([97,98,99]),
+      )]));
+      await tester.pumpAndSettle();
+      expect(submission, 'notes.txt||YWJj');
+      expect(find.text('notes.txt'), findsOneWidget);
+    });
+
     group('dispose mid-flight', () {
       testWidgets('skips setState and answer callback when disposed while pick is in flight',
           (tester) async {

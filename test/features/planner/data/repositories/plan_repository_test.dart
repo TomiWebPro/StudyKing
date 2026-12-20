@@ -217,8 +217,11 @@ void main() {
         expect((await repository.loadPlan('s2')).data, isNotNull);
       });
 
-      test('does nothing for non-existent plan', () async {
-        await repository.deletePlan('nonexistent');
+      test('fails explicitly when no plan resolves', () async {
+        final result = await repository.deletePlan('nonexistent');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Plan_not_found'));
       });
     });
 
@@ -306,6 +309,24 @@ void main() {
         expect(stored.data, isNull);
       });
 
+      test('deletePlan fails explicitly when the active id points at a '
+          'missing plan', () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+        await contextRepo.setActivePlanId('student-1', 'missing-id');
+
+        final deleted = await scoped.deletePlan('student-1');
+
+        expect(deleted.isFailure, isTrue);
+        expect(deleted.error, contains('Plan_not_found'));
+        // The existing plan was not deleted by a guessed key.
+        expect((await scoped.loadPlanById('uuid-plan-1')).data, isNotNull);
+      });
+
       test('deletePlan deletes the resolved plan only', () async {
         final contextRepo = await openContextStore();
         final scoped = PlanRepository(planContextRepo: contextRepo);
@@ -322,6 +343,79 @@ void main() {
         expect(deleted.isSuccess, isTrue);
         expect((await scoped.loadPlanById('plan-old')).data, isNull);
         expect((await scoped.loadPlanById('plan-new')).data, isNotNull);
+      });
+
+      test('deletePlan does not delete another student\'s re-keyed plan',
+          () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 's1', planId: 'uuid-s1'),
+        );
+        await scoped.savePlan(
+          createPlan(studentId: 's2', planId: 'uuid-s2'),
+        );
+        await contextRepo.setActivePlanId('s1', 'uuid-s1');
+
+        final deleted = await scoped.deletePlan('s1');
+
+        expect(deleted.isSuccess, isTrue);
+        expect((await scoped.loadPlanById('uuid-s1')).data, isNull);
+        expect((await scoped.loadPlanById('uuid-s2')).data, isNotNull);
+      });
+
+      test('hasPlan and deletePlan work for a re-keyed plan through its '
+          'active pointer', () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(createPlan(planId: 'uuid-plan-1'));
+        await contextRepo.setActivePlanId('student-1', 'uuid-plan-1');
+
+        expect((await scoped.hasPlan('student-1')).data, isTrue);
+        final deleted = await scoped.deletePlan('student-1');
+        expect(deleted.isSuccess, isTrue);
+        expect((await scoped.loadPlan('student-1')).data, isNull);
+        expect((await scoped.getAllPlans()).data, isEmpty);
+      });
+
+      test('hasPlan and deletePlan surface a pointer failure', () async {
+        final contextRepo = _StubPlanContextRepository(
+          getFails: true,
+          initFails: true,
+        );
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(createPlan(planId: 'uuid-plan-1'));
+
+        final has = await scoped.hasPlan('student-1');
+        final deleted = await scoped.deletePlan('student-1');
+
+        expect(has.isFailure, isTrue);
+        expect(deleted.isFailure, isTrue);
+        // Nothing was deleted on a failed resolution.
+        expect((await scoped.getAllPlans()).data, hasLength(1));
+      });
+
+      test('loadPlanById and deletePlanById address the raw key', () async {
+        await repository.savePlan(createPlan(planId: 'uuid-1'));
+
+        expect((await repository.loadPlanById('uuid-1')).data?.planId,
+            'uuid-1');
+
+        await repository.deletePlanById('uuid-1');
+
+        expect((await repository.loadPlanById('uuid-1')).data, isNull);
+      });
+
+      test('getAllPlansForStudent scopes by student', () async {
+        await repository.savePlan(createPlan(studentId: 's1', planId: 'p1'));
+        await repository.savePlan(createPlan(studentId: 's2', planId: 'p2'));
+
+        final plans = await repository.getAllPlansForStudent('s1');
+
+        expect(plans.data!.map((p) => p.planId), ['p1']);
       });
 
       test('hasPlan does not scan for other plans of the student', () async {

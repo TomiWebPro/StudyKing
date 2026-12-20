@@ -10,7 +10,6 @@ class PendingActionCard extends StatelessWidget {
   final PendingActionModel action;
   final VoidCallback onAccept;
   final VoidCallback onDismiss;
-
   /// True while this action's accept call is in flight; both buttons
   /// are disabled (null onPressed) so a double tap cannot execute the
   /// same action twice.
@@ -82,8 +81,17 @@ class PendingActionCard extends StatelessWidget {
               button: true,
               label: l10n.accept,
               child: IconButton(
-                icon: Icon(Icons.check_circle,
-                    color: theme.colorScheme.primary),
+                icon: isAccepting
+                    ? SizedBox(
+                        width: AppIconSize.action,
+                        height: AppIconSize.action,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: theme.colorScheme.primary,
+                        ),
+                      )
+                    : Icon(Icons.check_circle,
+                        color: theme.colorScheme.primary),
                 tooltip: l10n.accept,
                 onPressed: isAccepting ? null : onAccept,
               ),
