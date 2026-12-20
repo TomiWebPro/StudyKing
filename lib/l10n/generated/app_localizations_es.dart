@@ -436,6 +436,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'No hay preguntas disponibles para sus áreas por mejorar.';
 
   @override
+  String get selectSyllabusToPracticeWeakAreas =>
+      'Selecciona un plan de estudios para practicar todas tus áreas por mejorar.';
+
+  @override
   String get noQuestionsAvailable => 'No hay preguntas disponibles';
 
   @override
@@ -994,6 +998,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'No se restauró nada: todos los registros seleccionados se omitieron.';
+
+  @override
+  String importRestoredWithMigrationError(String error) {
+    return 'Datos restaurados, pero no se pudieron migrar las sesiones anteriores: $error. Puede que necesite reiniciar.';
+  }
 
   @override
   String clearStudyDataFailed(String error) {
@@ -3154,6 +3163,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get resume => 'Reanudar';
+
+  @override
+  String get resumeSessionTitle => '¿Reanudar la sesión?';
+
+  @override
+  String resumeSessionBody(int answered, int total) {
+    return 'Tiene una sesión sin terminar con $answered de $total preguntas respondidas. ¿Desea continuar donde la dejó?';
+  }
 
   @override
   String get pause => 'Pausar';
@@ -7053,6 +7070,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get slideGridTooltip => 'Cuadrícula de diapositivas';
+
+  @override
+  String slideThumbnailLabel(int number) {
+    return 'Diapositiva $number';
+  }
 
   @override
   String get subjectAlreadyInPlan => 'La materia ya está en el plan';

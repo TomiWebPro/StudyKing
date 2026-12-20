@@ -443,6 +443,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                         block: block,
                         allBlocks: slideBlocks.isEmpty ? null : slideBlocks,
                         blockIndex: slideIndex >= 0 ? slideIndex : null,
+                        onStartTutor: _openTutorMode,
                         onAnswered: _onBlockAnswered,
                       ),
                     );
