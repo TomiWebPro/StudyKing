@@ -7102,6 +7102,17 @@ class AppLocalizationsEs extends AppLocalizations {
   String get fullScreenTooltip => 'Pantalla completa';
 
   @override
+  String get slideAnswerCorrect => 'Respuesta correcta desde las diapositivas';
+
+  @override
+  String get slideAnswerIncorrect =>
+      'Respuesta incorrecta desde las diapositivas';
+
+  @override
+  String get slideAnswerUngraded =>
+      'No se pudo calificar la respuesta de la diapositiva';
+
+  @override
   String get slideGridTooltip => 'Cuadrícula de diapositivas';
 
   @override
