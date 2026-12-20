@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -557,6 +558,87 @@ void main() {
       service.dispose();
     });
 
+    test('failed save keeps the exam active with its timer running (#1352)',
+        () async {
+      final service = ExamSessionService(
+        sessionRepo: _FailingSessionRepository(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(service.isActive, isTrue);
+      expect(service.examActiveNotifier.value, isTrue);
+      expect(service.isTimeUp(), isFalse,
+          reason: 'the countdown must still be running');
+      service.dispose();
+    });
+
+    test('successful finish deactivates the exam', () async {
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(config: config, questionResults: []);
+
+      expect(result.isSuccess, isTrue);
+      expect(service.isActive, isFalse);
+      expect(service.examActiveNotifier.value, isFalse);
+      service.dispose();
+    });
+
+    test('concurrent finishExam calls share one save (#1352)', () async {
+      final repo = _BlockingSessionRepository();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+      final questionResults = [
+        ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100),
+      ];
+
+      final first = service.finishExam(
+        config: config,
+        questionResults: questionResults,
+      );
+      final second = service.finishExam(
+        config: config,
+        questionResults: questionResults,
+      );
+      repo.release();
+      final finished = await Future.wait([first, second]);
+
+      expect(finished.every((r) => r.isSuccess), isTrue);
+      expect(repo.saveCalls, 1,
+          reason: 'duplicate finish calls must share the in-flight save');
+      service.dispose();
+    });
+
     test('finishExam returns success when save succeeds', () async {
       final repo = _FakeSessionRepo();
       final studentIdService = FakeStudentIdService();
@@ -874,6 +956,17 @@ void main() {
       expect(result.data, isNull);
     });
 
+    test('returns failure when the student id is empty', () async {
+      // An empty id must never degrade into "no filter" and show every
+      // profile's exams (#1498).
+      studentIdService.setStudentId('');
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
     test('saved exam results are readable after reopening the Hive box', () async {
       // Earlier tests may have opened the box through HiveInitializer (with
       // the app cipher); start from a clean plaintext box so the round-trip
@@ -1079,6 +1172,63 @@ void main() {
       service.dispose();
     });
   });
+
+  group('resumed exam start cap (#3707)', () {
+    test('a draft older than the exam duration is capped to that duration',
+        () async {
+      final repo = _FakeSessionRepo();
+      final now = DateTime(2024, 6, 15, 12, 0);
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(now),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+
+      service.startExam(
+        config,
+        startedAt: now.subtract(const Duration(days: 2)),
+      );
+
+      expect(
+        service.examStartTime,
+        now.subtract(const Duration(minutes: 30)),
+        reason: 'days of downtime must not be credited to the countdown',
+      );
+
+      final result =
+          await service.finishExam(config: config, questionResults: []);
+
+      expect(result.isSuccess, isTrue);
+      expect(repo.sessions, hasLength(1));
+      expect(
+        repo.sessions.single.actualDurationMs,
+        const Duration(minutes: 30).inMilliseconds,
+        reason: 'the saved session is bounded by the exam duration',
+      );
+      service.dispose();
+    });
+
+    test('a draft still inside the duration keeps its original start', () {
+      final now = DateTime(2024, 6, 15, 12, 0);
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(now),
+      );
+      final startedAt = now.subtract(const Duration(minutes: 10));
+
+      service.startExam(
+        const ExamConfig(
+            durationMinutes: 30, questionCount: 1, subjectId: 'sub1'),
+        startedAt: startedAt,
+      );
+
+      expect(service.examStartTime, startedAt);
+      service.dispose();
+    });
+  });
 }
 
 class _UnavailableStudentIdService extends FakeStudentIdService {
@@ -1102,6 +1252,23 @@ class _FailingSessionRepository extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async {
     return Result.success([]);
+  }
+}
+
+class _BlockingSessionRepository extends SessionRepository {
+  _BlockingSessionRepository()
+      : super(clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)));
+
+  final Completer<void> _gate = Completer<void>();
+  int saveCalls = 0;
+
+  void release() => _gate.complete();
+
+  @override
+  Future<Result<void>> save(String key, Session item) async {
+    saveCalls++;
+    await _gate.future;
+    return Result.success(null);
   }
 }
 

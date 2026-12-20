@@ -1,3 +1,7 @@
+import 'package:studyking/core/constants/app_config.dart';
+import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -166,11 +170,69 @@ final llmServiceProvider = Provider<LlmService>((ref) {
   // config changes rebuild this provider, instead of leaking it (#769).
   ref.onDispose(service.dispose);
   // Populate the per-user token bucket from the app's student id so the
-  // rate limiter actually engages (#386). Rebuilds once the id loads.
-  final studentId = ref.watch(studentIdValueProvider);
+  // rate limiter actually engages (#386). Read (do not watch) the id: a late
+  // load must not rebuild this provider and dispose an in-flight service
+  // (#2117). The listener forwards later values to the same instance.
+  final studentId = ref.read(studentIdValueProvider);
   if (studentId.isNotEmpty) {
     service.setStudentId(studentId);
   }
+  ref.listen(studentIdValueProvider, (_, next) {
+    if (next.isNotEmpty) service.setStudentId(next);
+  });
   return service;
 });
 
+
+final _ingestionProvidersLogger = const Logger('IngestionProviders');
+
+final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
+  final String? whisperApiKey;
+  try {
+    whisperApiKey = AppConstants.instance.secrets.whisperApiKey;
+  } catch (e) {
+    // Config is not initialized (e.g. providers exercised in
+    // isolation by tests). Degrade to the no-op engine — the same
+    // behavior as a missing API key — instead of breaking every
+    // provider that transitively depends on this one.
+    _ingestionProvidersLogger.w(
+      'AppConstants not initialized; ASR engine disabled',
+      e,
+    );
+    return NoopAsrEngine();
+  }
+  if (whisperApiKey != null && whisperApiKey.isNotEmpty) {
+    final engine = WhisperApiAsrEngine(apiKey: whisperApiKey);
+    // The engine is shared by the pipeline, the standalone extractor and the
+    // document extractor; this provider is its single owner.
+    ref.onDispose(engine.dispose);
+    return engine;
+  }
+  return NoopAsrEngine();
+});
+
+final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
+  final llmService = ref.watch(llmServiceProvider);
+  // Rich answers include drawings/graphs, so the grading client must reach a
+  // model that can actually see the submission.
+  final router = ref.watch(modelRouterProvider);
+  final evaluationModelId = router.resolve(LlmTaskType.evaluation);
+  final modelId = router.resolveMultimodal(
+    preferredModelId: evaluationModelId,
+  );
+  final asrEngine = ref.watch(whisperAsrEngineProvider);
+  return LlmAnswerEvaluator(
+    llmClient: LlmGradingMultimodalClient(
+      llmService: llmService,
+      modelId: modelId,
+    ),
+    // ASR transcripts are graded by text: a paraphrase mismatch must reach
+    // the LLM (or manual review), never an automatic incorrect verdict (#2141).
+    textLlmClient: LlmGradingTextClient(
+      llmService: llmService,
+      modelId: evaluationModelId,
+    ),
+    transcriptionService: WhisperTranscriptionService(asrEngine: asrEngine),
+    messages: ValidationMessagesForEvaluator.english,
+  );
+});

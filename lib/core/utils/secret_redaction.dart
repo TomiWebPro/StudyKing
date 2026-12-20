@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 import 'logger.dart';
 
 /// Redaction helpers that keep API keys out of LLM-visible and persisted text.
@@ -32,6 +34,29 @@ String redactApiKeyValues(String input) => _SecretRedactor.redactText(input);
 /// under any other key are left untouched.
 void redactApiKeyInArgs(Map<String, dynamic> args) =>
     _SecretRedactor.redactArgs(args);
+
+/// Stable short fingerprint for an identifier (student id, user id, ...).
+///
+/// Logs stay correlatable ("which export failed?") without disclosing the
+/// identifier itself: the fingerprint is the first 8 hex characters of the
+/// SHA-256 digest, deterministic across runs and processes but not
+/// reversible to the original id (#208).
+String redactIdentifier(String identifier) {
+  if (identifier.isEmpty) return identifier;
+  final digest = sha256.convert(utf8.encode(identifier)).toString();
+  return 'id#${digest.substring(0, 8)}';
+}
+
+/// Reduces a filesystem [path] to its basename.
+///
+/// Logs keep the file name for diagnosis while hiding the storage location
+/// and directory structure (which aid targeted theft, #208). Both POSIX and
+/// Windows separators are handled, and trailing separators are ignored.
+String redactPath(String path) {
+  if (path.isEmpty) return path;
+  final segments = path.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty);
+  return segments.isEmpty ? path : segments.last;
+}
 
 class _SecretRedactor {
   static final Logger _logger = const Logger('SecretRedaction');

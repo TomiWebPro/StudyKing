@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -19,6 +20,7 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 final _sharedProvidersLogger = const Logger('shared_providers');
 
@@ -184,7 +186,11 @@ class SettingsController extends StateNotifier<SettingsBox> {
       return Result.failure(updateResult.error);
     }
     if (llmProvider != null) {
-      await _repository.saveProvider(llmProvider);
+      final providerResult = await _repository.saveProvider(llmProvider);
+      if (providerResult.isFailure) {
+        _logger.w('Error saving provider: ${providerResult.error}');
+        return Result.failure(providerResult.error ?? 'Failed to save provider');
+      }
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
@@ -196,18 +202,21 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<void> saveApiKey(String key) async {
+  Future<Result<void>> saveApiKey(String key) async {
     final result = await _repository.saveApiKey(service: 'default', key: key);
     if (result.isFailure) {
       _logger.w('Error saving API key: ${result.error}');
-      return;
+      return Result.failure(result.error ?? 'Failed to save API key');
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       state = settingsResult.data!;
-    } else {
-      _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
+      return Result.success(null);
     }
+    _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
+    return Result.failure(
+      settingsResult.error ?? 'Failed to load settings after saving API key',
+    );
   }
 
   Future<void> updateStats({
@@ -245,16 +254,31 @@ void setInitialLanguageCode(String code) {
 
 final _localeLogger = const Logger('localeProvider');
 
+/// Sanitises a persisted language tag at the locale boundary so every
+/// consumer of [localeProvider] receives a locale that
+/// `lookupAppLocalizations` understands. Logs the discarded value when the
+/// saved tag is not itself a supported language code (`fr`, `es-MX`).
+Locale _resolveSupportedLocale(String rawLanguageCode, String source) {
+  final resolved = AppLocale.resolveSupportedLocale(rawLanguageCode);
+  if (resolved.languageCode != rawLanguageCode.normalized) {
+    _localeLogger.w(
+      'Discarding unsupported language "$rawLanguageCode" from $source; '
+      'using "${resolved.languageCode}".',
+    );
+  }
+  return resolved;
+}
+
 final localeProvider = StateProvider<Locale>((ref) {
   try {
     if (_initialLanguageCode != null && _initialLanguageCode!.isNotEmpty) {
-      return Locale(_initialLanguageCode!);
+      return _resolveSupportedLocale(_initialLanguageCode!, 'initial language');
     }
     if (Hive.isBoxOpen(HiveBoxNames.profile)) {
       final box = Hive.box(HiveBoxNames.profile);
       final lang = box.get('language', defaultValue: '') as String;
       if (lang.isNotEmpty) {
-        return Locale(lang);
+        return _resolveSupportedLocale(lang, 'saved profile');
       }
     }
     final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;

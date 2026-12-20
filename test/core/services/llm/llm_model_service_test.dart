@@ -300,6 +300,7 @@ void main() {
       test('hashCode consistent with equality', () {
         final a = AiModel(id: 'm1', name: 'M1', provider: 'P');
         final b = AiModel(id: 'm1', name: 'M1', provider: 'P');
+        expect(a, equals(b)); // equality precondition
         expect(a.hashCode, equals(b.hashCode));
       });
     });

@@ -166,7 +166,7 @@ class ScheduleRestDayTool extends AgentTool {
       'success': applied,
       'date': restDay.toIso8601String(),
       'message': applied
-          ? l10n.toolScheduleRestDayResult(restDay.toIso8601String())
+          ? l10n.toolScheduleRestDayResult(formatDate(restDay, l10n: l10n))
           : l10n.toolScheduleRestDayFail,
     };
   }

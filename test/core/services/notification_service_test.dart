@@ -174,6 +174,102 @@ void main() {
       expect(result.error, contains('l10n not initialized'));
     });
 
+    test(
+        'setAppLocalizations after a localization-less init creates channels '
+        'and unblocks show calls (startup ordering regression)', () async {
+      final methods = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          methods.add(methodCall.method);
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      // Startup order on master: init() runs before l10n is available, so no
+      // channels are created.
+      final service = NotificationService();
+      await service.init();
+      expect(
+        methods.any((m) => m.contains('Channel')),
+        isFalse,
+        reason: 'no channels without l10n',
+      );
+
+      // Late l10n arrival must retry channel creation and unblock shows.
+      service.setAppLocalizations(AppLocalizationsEn());
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(
+        methods,
+        contains('createNotificationChannel'),
+        reason: 'channels created once l10n arrives',
+      );
+      final result = await service.showNotification(
+        id: 1, title: 'T', body: 'B',
+      );
+      expect(result.isSuccess, isTrue);
+    });
+
+    test(
+        'setAppLocalizations swallows a channel-creation failure on the '
+        'late-l10n retry and a later retry succeeds', () async {
+      var failChannels = true;
+      final methods = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          methods.add(methodCall.method);
+          if (methodCall.method == 'createNotificationChannel' &&
+              failChannels) {
+            throw PlatformException(
+              code: 'channel_failed',
+              message: 'boom',
+            );
+          }
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final service = NotificationService();
+      await service.init();
+
+      // The unawaited retry must log-and-swallow, never throw to callers.
+      expect(
+        () => service.setAppLocalizations(AppLocalizationsEn()),
+        returnsNormally,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(methods, contains('createNotificationChannel'));
+
+      // Once the platform recovers, the next late-l10n retry creates
+      // channels and show calls succeed.
+      failChannels = false;
+      methods.clear();
+      service.setAppLocalizations(AppLocalizationsEn());
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(methods, contains('createNotificationChannel'));
+      final result = await service.showNotification(
+        id: 1, title: 'T', body: 'B',
+      );
+      expect(result.isSuccess, isTrue);
+    });
+
     group('showDailyReminder scheduling semantics', () {
       final List<MethodCall> notificationCalls = [];
 
@@ -484,6 +580,53 @@ void main() {
       );
       expect(result, isA<Result<void>>());
       expect(result.isSuccess, isTrue);
+    });
+
+    test('showRevisionNudge shows the display name but keeps the topic id '
+        'in the tap payload', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          calls.add(methodCall);
+          return methodCall.method == 'initialize' ? true : null;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          null,
+        );
+      });
+
+      final service = NotificationService();
+      service.setAppLocalizations(AppLocalizationsEn());
+      final result = await service.showRevisionNudge(
+        id: 1,
+        topicName: 'Algebra',
+        topicId: 'topic-a',
+        daysSinceLastPractice: 3,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final show = calls.singleWhere((c) => c.method == 'show');
+      final args = show.arguments as Map<Object?, Object?>;
+      expect(args['body'] as String, contains('Algebra'));
+      expect(args['payload'], 'topic_topic-a',
+          reason: 'a title is display-only; targeting keeps the id');
+
+      // Backward-compatible default: without an id the old
+      // topic_<name> payload contract is unchanged.
+      calls.clear();
+      await service.showRevisionNudge(
+        id: 2, topicName: 'Algebra', daysSinceLastPractice: 3,
+      );
+      final defaultArgs = calls
+          .singleWhere((c) => c.method == 'show')
+          .arguments as Map<Object?, Object?>;
+      expect(defaultArgs['payload'], 'topic_Algebra');
     });
 
     test('showOverworkWarning returns success when l10n is set', () async {
