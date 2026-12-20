@@ -108,6 +108,33 @@ void main() {
       expect(halved.enabled, isTrue); // unchanged
     });
 
+    // Issue #2121: PrepBudget is a value exposed through providers. Mutating
+    // the collections a caller passed to copyWith must not change it.
+    test('copyWith copies caller collections instead of aliasing them', () {
+      final caps = <PrepCategory, int>{PrepCategory.pdfIngestion: 1000};
+      final disabledSubjects = <String>{'math'};
+
+      final budget = PrepBudget.defaults.copyWith(
+        caps: caps,
+        disabledSubjects: disabledSubjects,
+      );
+
+      caps[PrepCategory.pdfIngestion] = 999999;
+      caps[PrepCategory.embeddings] = 999999;
+      disabledSubjects.add('physics');
+
+      expect(budget.caps[PrepCategory.pdfIngestion], 1000);
+      expect(budget.caps[PrepCategory.embeddings], isNull);
+      expect(budget.disabledSubjects, {'math'});
+      expect(budget.isPrepEnabledForSubject('physics'), isTrue);
+
+      // The fallback branch must copy too: a budget built without overrides
+      // never shares its collections with the source budget.
+      final copy = budget.copyWith();
+      expect(identical(copy.caps, budget.caps), isFalse);
+      expect(identical(copy.disabledSubjects, budget.disabledSubjects), isFalse);
+    });
+
     // Vision §4.4 acceptance #2: halving one category's cap must not starve
     // the others — that is the whole point of per-category caps.
     test('halving a category cap keeps all other categories within cap', () {
@@ -359,6 +386,196 @@ void main() {
         budget: PrepBudget.defaults.copyWith(enabled: false),
       );
       expect(service.canSpend(PrepCategory.background, 10), isFalse);
+    });
+
+    // #1933: canSpend reads recorded spend only, so two concurrent prep tasks
+    // could both pass the cap check before either recorded its usage.
+    // tryReserve holds the estimate in a ledger shared by every service
+    // metering the same LlmUsageMeter.
+    test('two services on one meter cannot both reserve past the cap (#1933)',
+        () {
+      final meter = LlmUsageMeter();
+      meter.recordUsage(
+        id: 'spent',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 40000,
+        outputTokens: 0,
+        taskType: 'background',
+      );
+      // Two separately constructed services (idle queue + mentor tool) over
+      // the same meter and the same 50k background cap.
+      final serviceA = PrepBudgetService(meter: meter);
+      final serviceB = PrepBudgetService(meter: meter);
+
+      expect(serviceA.canSpend(PrepCategory.background, 8000), isTrue);
+      expect(serviceB.canSpend(PrepCategory.background, 8000), isTrue,
+          reason: 'both pass the check when neither has reserved yet');
+
+      final first = serviceA.tryReserve(PrepCategory.background, 8000);
+      expect(first, isNotNull);
+
+      // The second concurrent task now sees the first one's in-flight
+      // estimate as spent: at most one of them runs.
+      expect(serviceB.tryReserve(PrepCategory.background, 8000), isNull);
+      expect(serviceB.canSpend(PrepCategory.background, 8000), isFalse);
+      expect(serviceB.remainingFor(PrepCategory.background), 2000);
+
+      // Releasing the lease returns the tokens: sequential tasks unaffected.
+      first!.release();
+      expect(serviceB.canSpend(PrepCategory.background, 8000), isTrue);
+      final second = serviceB.tryReserve(PrepCategory.background, 8000);
+      expect(second, isNotNull);
+      second!.release();
+      expect(serviceB.canSpend(PrepCategory.background, 8000), isTrue);
+    });
+
+    test('releasing a reservation is idempotent (#1933)', () {
+      final meter = LlmUsageMeter();
+      final service = PrepBudgetService(meter: meter);
+      final lease = service.tryReserve(PrepCategory.embeddings, 1000)!;
+
+      expect(service.reservations.reservedFor('embeddings'), 1000);
+      lease.release();
+      lease.release();
+      expect(service.reservations.reservedFor('embeddings'), 0);
+      expect(lease.isReleased, isTrue);
+    });
+
+    test('reservations from one service block an independent budget instance '
+        'sharing the meter (#1933)', () {
+      final meter = LlmUsageMeter();
+      meter.recordUsage(
+        id: 'spent',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 160000,
+        outputTokens: 0,
+        taskType: 'pdf_ingestion',
+      );
+      // Two PDF ingestions of 30k each against a 200k cap with 160k spent:
+      // both used to pass. Separate budgets, one meter.
+      final ingestion = PrepBudgetService(meter: meter);
+      final idle = PrepBudgetService(meter: meter);
+
+      final first = ingestion.tryReserve(PrepCategory.pdfIngestion, 30000);
+      expect(first, isNotNull);
+      expect(idle.tryReserve(PrepCategory.pdfIngestion, 30000), isNull);
+      first!.release();
+      expect(idle.tryReserve(PrepCategory.pdfIngestion, 30000), isNotNull);
+    });
+  });
+
+  // Issue #893: caps are rolling-window amounts — spend older than the
+  // window must stop counting, and an exhausted category must become
+  // spendable again once its spend rolls out of the window.
+  group('PrepBudget rolling window (#893)', () {
+    final t0 = DateTime(2026, 1, 8, 12);
+
+    void recordAt(
+      LlmUsageMeter meter,
+      String id,
+      String taskType,
+      int tokens,
+      DateTime at,
+    ) {
+      meter.recordUsage(
+        id: id,
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: tokens,
+        outputTokens: 0,
+        taskType: taskType,
+        timestamp: at,
+      );
+    }
+
+    test('defaults use a one-week rolling window; copyWith can change it', () {
+      expect(PrepBudget.defaults.window, PrepBudgetWindow.week);
+      expect(PrepBudget.defaults.window.duration, const Duration(days: 7));
+      expect(PrepBudgetWindow.day.duration, const Duration(days: 1));
+      expect(PrepBudgetWindow.fromName('day'), PrepBudgetWindow.day);
+      expect(PrepBudgetWindow.fromName('nonsense'), PrepBudgetWindow.week);
+      expect(PrepBudgetWindow.fromName(null), PrepBudgetWindow.week);
+
+      final daily = PrepBudget.defaults.copyWith(window: PrepBudgetWindow.day);
+      expect(daily.window, PrepBudgetWindow.day);
+      expect(daily.windowStart(t0), t0.subtract(const Duration(days: 1)));
+      expect(PrepBudget.defaults.windowStart(t0),
+          t0.subtract(const Duration(days: 7)));
+    });
+
+    test('spend older than the window no longer counts against the cap', () {
+      final meter = LlmUsageMeter();
+      // A full embeddings cap's worth of spend from 8 days ago...
+      recordAt(meter, 'old', 'embeddings', 50000,
+          t0.subtract(const Duration(days: 8)));
+      // ...plus a little fresh spend inside the window.
+      recordAt(meter, 'fresh', 'embeddings', 4000,
+          t0.subtract(const Duration(days: 1)));
+
+      final service = PrepBudgetService(meter: meter, now: () => t0);
+      expect(service.spendingByCategory()[PrepCategory.embeddings], 4000);
+      expect(service.remainingFor(PrepCategory.embeddings), 50000 - 4000);
+      expect(service.canSpend(PrepCategory.embeddings, 46000), isTrue);
+      expect(service.canSpend(PrepCategory.embeddings, 46001), isFalse);
+      // All-time transparency totals still include the aged-out spend.
+      expect(service.totalPrepTokens(), 54000);
+    });
+
+    test('a capped category resumes preparation after the window rolls over', () {
+      final meter = LlmUsageMeter();
+      // Exactly exhaust the PDF cap at t0.
+      recordAt(meter, 'cap', 'pdf_ingestion', 200000, t0);
+
+      final atCap = PrepBudgetService(meter: meter, now: () => t0);
+      expect(atCap.remainingFor(PrepCategory.pdfIngestion), equals(0));
+      expect(atCap.canSpend(PrepCategory.pdfIngestion, 1), isFalse);
+
+      // At the exact window boundary the spend is still inside (inclusive).
+      final atBoundary = PrepBudgetService(
+        meter: meter,
+        now: () => t0.add(const Duration(days: 7)),
+      );
+      expect(atBoundary.canSpend(PrepCategory.pdfIngestion, 1), isFalse);
+
+      // One minute past the boundary that spend has rolled out: the
+      // category is usable again with its full cap restored.
+      final rolledOver = PrepBudgetService(
+        meter: meter,
+        now: () => t0.add(const Duration(days: 7, minutes: 1)),
+      );
+      expect(rolledOver.remainingFor(PrepCategory.pdfIngestion), 200000);
+      expect(rolledOver.canSpend(PrepCategory.pdfIngestion, 1), isTrue);
+      expect(
+          rolledOver.spendingByCategory()[PrepCategory.pdfIngestion], 0);
+    });
+
+    test('a day window ages out spend that a week window still counts', () {
+      final meter = LlmUsageMeter();
+      recordAt(meter, 'two-days-ago', 'background', 50000,
+          t0.subtract(const Duration(days: 2)));
+
+      final weekly = PrepBudgetService(meter: meter, now: () => t0);
+      expect(weekly.remainingFor(PrepCategory.background), equals(0));
+      expect(weekly.canSpend(PrepCategory.background, 1), isFalse);
+
+      final daily = PrepBudgetService(
+        meter: meter,
+        budget: PrepBudget.defaults.copyWith(window: PrepBudgetWindow.day),
+        now: () => t0,
+      );
+      expect(daily.remainingFor(PrepCategory.background), 50000);
+      expect(daily.canSpend(PrepCategory.background, 1), isTrue);
+    });
+
+    test('denyAll is disabled with zero caps (fail-closed state)', () {
+      expect(PrepBudget.denyAll.enabled, isFalse);
+      for (final category in PrepCategory.values) {
+        expect(PrepBudget.denyAll.caps[category], 0,
+            reason: '${category.name} cap must be 0 in denyAll');
+        expect(PrepBudget.denyAll.canSpend(category, 1, const {}), isFalse);
+      }
     });
   });
 

@@ -4,6 +4,7 @@ import '../../../core/errors/result.dart';
 import '../../../core/data/models/session_model.dart';
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/study_utils.dart';
+import '../../../core/providers/study_progress_provider.dart' show createStudyProgressTracker;
 import '../../../core/services/mastery_graph_service.dart';
 import '../../../core/services/study_progress_tracker.dart';
 import '../../../core/services/plan_adherence_orchestrator.dart';
@@ -38,11 +39,12 @@ class DashboardService {
     AppLocalizations? l10n,
   })  : _masteryService = masteryService ?? MasteryGraphService(),
         _progressTracker = progressTracker ??
-            StudyProgressTracker(
+            createStudyProgressTracker(
               attemptRepo: AttemptRepository(),
               masteryService: MasteryGraphService(),
               sessionRepo: sessionRepo,
-              l10n: l10n ?? _dashboardServiceDefaultL10n(),
+              l10n: l10n,
+              debugName: 'DashboardService',
             ),
         _planOrchestrator = planOrchestrator ??
             PlanAdherenceOrchestrator(l10n: l10n ?? _dashboardServiceDefaultL10n()),
@@ -99,9 +101,9 @@ class DashboardService {
     }
   }
 
-  Future<Result<FocusTodayStats?>> getFocusStats() async {
+  Future<Result<FocusTodayStats?>> getFocusStats(String studentId) async {
     try {
-      final todayResult = await _sessionRepo.getByDate(DateTime.now());
+      final todayResult = await _sessionRepo.getByDate(studentId, DateTime.now());
       final todaySessions = todayResult.data ?? [];
       final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
       if (focusToday.isEmpty) return Result.success(null);
