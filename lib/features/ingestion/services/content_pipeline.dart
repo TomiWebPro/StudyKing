@@ -846,13 +846,13 @@ class ContentPipeline {
           'Classification: topics=${matchedTopicIds.length} primary="${matchedTopicIds.isNotEmpty ? matchedTopicIds.first : ''}" confidence=$matchedTopicConfidence classifier=$matchedClassifier',
         );
         _logger.d('Stage 2 complete: ${matchedTopicIds.length} topic(s) classified');
-      } else if (subjectId.isNotEmpty &&
+      } else if (effectiveSubjectId.isNotEmpty &&
           (type == SourceType.syllabus || syllabusMode)) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageExtractingSyllabusTopics);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
         final topicsResult = await _extractTopicsFromSyllabus(
           textToClassify,
-          subjectId,
+          effectiveSubjectId,
           classificationModelId,
         );
         if (topicsResult.isFailure) {
@@ -897,7 +897,7 @@ class ContentPipeline {
           chunks: chunks,
           possibleTopics: const [],
           modelId: classificationModelId,
-          subjectId: subjectId,
+          subjectId: effectiveSubjectId,
         );
         if (runToken.isCancelled) return await _cancelledRunResult(updated);
         studyChunks = screened.studyChunks ?? chunks;

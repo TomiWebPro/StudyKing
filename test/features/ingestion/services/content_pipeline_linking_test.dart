@@ -769,6 +769,55 @@ void main() {
       expect(subjects.linkedPairs, hasLength(3));
     });
 
+    test('syllabus with auto-detected subject still extracts topics', () async {
+      // Regression: auto-detect persisted the subject but the syllabus branch
+      // tested the original parameter, so an upload without a preselected
+      // subject extracted nothing (gate-1 REWORK on #141).
+      final sources = _FakeSourceRepository();
+      final topics = _FakeTopicRepository([]);
+      final subjects = _FakeSubjectRepository([Subject(id: 's1', name: 'Maths')]);
+      final llm = _ScriptLlmService([jsonEncode(['Topic A', 'Topic B'])]);
+      final pipeline = _buildPipeline(
+        llm: llm,
+        sources: sources,
+        topics: topics,
+        subjects: subjects,
+        chunks: _MultiChunkProcessor(
+          MultiClassificationResult(topicNames: const [], confidences: const {}),
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        extraction: ExtractionResult(
+          text: 'Maths syllabus content',
+          extractionMethod: 'x',
+        ),
+      );
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus',
+        content: 'Maths syllabus content',
+        type: SourceType.syllabus,
+        studentId: 'stu1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        // No subjectId: the subject is auto-detected from the content.
+      );
+      expect(result.isSuccess, isTrue);
+      final src = result.data!;
+      // Behavioral: the detected subject enables the syllabus extraction.
+      expect(src.subjectId, 's1');
+      expect(src.topicIds, isNotEmpty);
+      expect(src.syllabusTopicIds, isNotEmpty);
+      expect(src.syllabusTopicIds, src.topicIds);
+      expect(
+        llm.capturedMessages.any(
+          (m) => m.contains('Extract a list of topic names'),
+        ),
+        isTrue,
+      );
+      expect(topics.created, isNotEmpty);
+      expect(subjects.linkedPairs, isNotEmpty);
+    });
+
     test('lesson generation threads sourceId for traceability', () async {
       final sources = _FakeSourceRepository();
       final topics = _FakeTopicRepository([
