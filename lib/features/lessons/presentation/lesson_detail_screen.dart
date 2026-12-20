@@ -537,7 +537,11 @@ class _LessonRecapCard extends StatelessWidget {
                 ),
                 _RecapMetric(
                   label: l10n.recapParticipation,
-                  value: recap.participationMessages.toString(),
+                  value: formatDecimal(
+                    recap.participationMessages.toDouble(),
+                    localeName,
+                    maxFractionDigits: 0,
+                  ),
                 ),
                 _RecapMetric(
                   label: l10n.recapConfidence,

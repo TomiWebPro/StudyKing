@@ -740,6 +740,12 @@ abstract class AppLocalizations {
   /// **'Your Answer'**
   String get yourAnswer;
 
+  /// Shown instead of the raw payload when the answer was a drawing or image
+  ///
+  /// In en, this message translates to:
+  /// **'Drawing or image answer'**
+  String get binaryAnswerPlaceholder;
+
   /// Label for essay answer input with character count
   ///
   /// In en, this message translates to:
@@ -3040,6 +3046,12 @@ abstract class AppLocalizations {
   /// **'Mastered'**
   String get mastered;
 
+  /// Mastered topics out of the total; both counts are preformatted for the locale
+  ///
+  /// In en, this message translates to:
+  /// **'Mastered {mastered} / {total}'**
+  String masteredOfTotal(String mastered, String total);
+
   /// Label for topics count
   ///
   /// In en, this message translates to:
@@ -3231,6 +3243,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Upload failed: {error}'**
   String uploadFailed(String error);
+
+  /// Number of files picked for upload
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file selected} other{{count} files selected}}'**
+  String selectedFilesCount(int count);
 
   /// Section title for plan summary
   ///
@@ -11980,6 +11998,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
+
+  /// Validation message shown when a question is saved with an empty stem
+  ///
+  /// In en, this message translates to:
+  /// **'Question text is required'**
+  String get questionTextRequired;
+
+  /// Validation message shown on a blank choice option when saving a question
+  ///
+  /// In en, this message translates to:
+  /// **'Option cannot be empty'**
+  String get optionCannotBeEmpty;
 
   /// Error when no ASR or LLM service is configured for transcription
   ///

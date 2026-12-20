@@ -492,6 +492,10 @@
   "@yourAnswer": {
     "description": "Label for answer input field"
   },
+  "binaryAnswerPlaceholder": "Drawing or image answer",
+  "@binaryAnswerPlaceholder": {
+    "description": "Shown instead of the raw payload when the answer was a drawing or image"
+  },
   "yourAnswerCharacters": "Your Answer ({count} characters)",
   "@yourAnswerCharacters": {
     "description": "Label for essay answer input with character count",
@@ -2226,6 +2230,18 @@
   "@mastered": {
     "description": "Label for mastered count"
   },
+  "masteredOfTotal": "Mastered {mastered} / {total}",
+  "@masteredOfTotal": {
+    "description": "Mastered topics out of the total; both counts are preformatted for the locale",
+    "placeholders": {
+      "mastered": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
   "topics": "Topics",
   "@topics": {
     "description": "Label for topics count"
@@ -2371,6 +2387,15 @@
     "placeholders": {
       "error": {
         "type": "String"
+      }
+    }
+  },
+  "selectedFilesCount": "{count, plural, =1{1 file selected} other{{count} files selected}}",
+  "@selectedFilesCount": {
+    "description": "Number of files picked for upload",
+    "placeholders": {
+      "count": {
+        "type": "int"
       }
     }
   },
@@ -9581,6 +9606,14 @@
       "saved": { "type": "int" },
       "failed": { "type": "int" }
     }
+  },
+  "questionTextRequired": "Question text is required",
+  "@questionTextRequired": {
+    "description": "Validation message shown when a question is saved with an empty stem"
+  },
+  "optionCannotBeEmpty": "Option cannot be empty",
+  "@optionCannotBeEmpty": {
+    "description": "Validation message shown on a blank choice option when saving a question"
   },
   "transcriptionUnavailable": "Transcription is not available. Configure a speech-recognition or AI model in Settings.",
   "@transcriptionUnavailable": {

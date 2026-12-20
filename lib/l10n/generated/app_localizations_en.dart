@@ -455,6 +455,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get yourAnswer => 'Your Answer';
 
   @override
+  String get binaryAnswerPlaceholder => 'Drawing or image answer';
+
+  @override
   String yourAnswerCharacters(int count) {
     return 'Your Answer ($count characters)';
   }
@@ -1775,6 +1778,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mastered => 'Mastered';
 
   @override
+  String masteredOfTotal(String mastered, String total) {
+    return 'Mastered $mastered / $total';
+  }
+
+  @override
   String get topics => 'Topics';
 
   @override
@@ -1883,6 +1891,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String uploadFailed(String error) {
     return 'Upload failed: $error';
+  }
+
+  @override
+  String selectedFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files selected',
+      one: '1 file selected',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -7399,6 +7418,12 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get questionTextRequired => 'Question text is required';
+
+  @override
+  String get optionCannotBeEmpty => 'Option cannot be empty';
 
   @override
   String get transcriptionUnavailable =>

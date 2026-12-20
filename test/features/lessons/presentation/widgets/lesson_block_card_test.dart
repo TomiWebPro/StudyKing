@@ -31,11 +31,11 @@ class _PendingGrader extends WidgetTestGrader {
 }
 
 void main() {
-  Widget buildApp(Widget widget, {LlmAnswerEvaluator? grader}) {
+  Widget buildApp(Widget widget, {Locale locale = const Locale('en'), LlmAnswerEvaluator? grader}) {
     return MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       home: ProviderScope(
         overrides: [
           llmAnswerEvaluatorProvider.overrideWithValue(
@@ -52,6 +52,7 @@ void main() {
     String content = 'Sample lesson content',
     String answerKey = '',
     List<String>? options,
+    SlideType? slideType,
   }) {
     return LessonBlock(
       id: 'block-1',
@@ -61,6 +62,7 @@ void main() {
       content: content,
       answerKey: answerKey,
       options: options,
+      slideType: slideType,
     );
   }
 
@@ -101,6 +103,26 @@ void main() {
       expect(find.byIcon(Icons.slideshow), findsWidgets);
       expect(find.text('Slide'), findsOneWidget);
     });
+
+    testWidgets(
+      'localizes the slide type label instead of an English fallback',
+      (tester) async {
+        await tester.pumpWidget(
+          buildApp(
+            LessonBlockCard(
+              block: block(
+                type: LessonBlockType.slide,
+                slideType: SlideType.example,
+              ),
+            ),
+            locale: const Locale('es'),
+          ),
+        );
+
+        expect(find.text('Ejemplo'), findsOneWidget);
+        expect(find.text('Example'), findsNothing);
+      },
+    );
 
     testWidgets('renders quiz block type', (tester) async {
       await tester.pumpWidget(buildApp(
