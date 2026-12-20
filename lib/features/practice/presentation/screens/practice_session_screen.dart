@@ -27,6 +27,8 @@ import 'package:studyking/features/practice/services/practice_session_service.da
 import 'package:studyking/features/practice/services/practice_session_sizer.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
+import 'package:studyking/features/practice/data/models/session_draft.dart';
+import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider, settingsProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -79,7 +81,7 @@ class PracticeSessionScreen extends ConsumerStatefulWidget {
   ConsumerState<PracticeSessionScreen> createState() => _PracticeSessionScreenState();
 }
 
-class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
+class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> with WidgetsBindingObserver {
   static final Logger _logger = const Logger('PracticeSessionScreen');
   late QuestionRepository _questionRepo;
   late SpacedRepetitionService _srService;
@@ -94,6 +96,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   late final Clock _clock;
   /// Captured in initState because dispose cannot use ref (#2107).
   late final VoiceService _voiceService;
+  late final SessionDraftRepository _draftRepo;
+  /// Id of the in-progress draft row; stable for one study period so every
+  /// save overwrites the same row (#3437) and the final session reuses it.
+  String? _draftId;
+  bool _draftRepoReady = false;
+  bool _draftRepoAttempted = false;
+  bool _resumePromptShown = false;
+  bool _isRestoringDraft = false;
   bool _hasRecordedAdherence = false;
   List<Topic> _topics = [];
   List<Source> _sources = [];
@@ -143,6 +153,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _sourceRepo = ref.read(sourceRepositoryProvider);
     _clock = ref.read(practiceClockProvider);
     _voiceService = ref.read(voiceServiceProvider);
+    _draftRepo = ref.read(sessionDraftRepositoryProvider);
+    WidgetsBinding.instance.addObserver(this);
     final sessionRepo = ref.read(sessionRepositoryProvider);
     _sessionService = PracticeSessionService(
       sessionRepo: sessionRepo,
@@ -151,7 +163,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       subjectId: widget.args.subjectId,
       clock: _clock,
     );
-    unawaited(_loadQuestions());
+    unawaited(_loadQuestions().then((_) => _maybeOfferResume()));
     _loadTopicsAndSources();
     _sessionService.startTimer();
     _sessionService.elapsedNotifier.addListener(_onElapsedChanged);
@@ -162,6 +174,204 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     setState(() {
       _elapsedTimeFormatted = formatDurationFromContext(context, _sessionService.elapsedNotifier.value);
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        // Best effort: the OS may kill the process right after this, so the
+        // in-progress practice state is written before it can vanish
+        // (#3437).
+        unawaited(_persistDraft());
+      case AppLifecycleState.resumed:
+        break;
+    }
+  }
+
+  Future<bool> _ensureDraftRepo() async {
+    if (_draftRepoReady || _draftRepoAttempted) return _draftRepoReady;
+    _draftRepoAttempted = true;
+    final result = await _draftRepo.init();
+    if (result.isFailure) {
+      _logger.w('Session drafts unavailable', result.error);
+      return false;
+    }
+    _draftRepoReady = true;
+    return true;
+  }
+
+  /// Writes the current in-progress state to the draft row. The row keeps one
+  /// id per study period, so a second save updates it instead of appending a
+  /// duplicate (#3437).
+  Future<void> _persistDraft() async {
+    if (_isRestoringDraft || _isSessionComplete || _questions.isEmpty) return;
+    if (_answerRecords.isEmpty && _draftAnswerByQuestionId.isEmpty) return;
+    final studentId = _studentIdService.getStudentId().data ?? '';
+    if (studentId.isEmpty) return;
+    if (!await _ensureDraftRepo()) return;
+    _draftId ??=
+        'practice_${_sessionService.sessionStartTime.millisecondsSinceEpoch}';
+    final answers = <SessionDraftAnswer>[
+      for (final record in _answerRecords)
+        SessionDraftAnswer(
+          questionId: record.questionId,
+          isCorrect: record.isCorrect,
+          userAnswer: record.userAnswer,
+          timeSpentMs: record.timeSpent.inMilliseconds,
+          confidence:
+              _submittedByQuestionId[record.questionId]?.confidence ?? 3,
+        ),
+    ];
+    final pending = <String, String>{};
+    _draftAnswerByQuestionId.forEach((id, answer) {
+      if (answer != null && answer.isNotEmpty) pending[id] = answer;
+    });
+    final draft = SessionDraft(
+      id: _draftId!,
+      studentId: studentId,
+      subjectId: widget.args.subjectId,
+      kind: SessionDraftKind.practice,
+      startedAt: _sessionService.sessionStartTime,
+      updatedAt: _clock.now(),
+      currentIndex: _currentIndex,
+      questionIds: [for (final q in _questions) q.id],
+      answers: answers,
+      pendingAnswers: pending,
+    );
+    final result = await _draftRepo.save(draft);
+    if (result.isFailure) {
+      _logger.w('Failed to persist practice draft', result.error);
+    }
+  }
+
+  /// Offers to resume an interrupted practice session of this subject after
+  /// the questions are loaded (#3482).
+  Future<void> _maybeOfferResume() async {
+    if (_resumePromptShown || !mounted || _questions.isEmpty) return;
+    _resumePromptShown = true;
+    final studentId = _studentIdService.getStudentId().data ?? '';
+    if (studentId.isEmpty) return;
+    if (!await _ensureDraftRepo()) return;
+    final draftsResult = await _draftRepo.getForStudent(
+      studentId,
+      kind: SessionDraftKind.practice,
+      subjectId: widget.args.subjectId,
+    );
+    if (draftsResult.isFailure) {
+      _logger.w('Failed to read practice drafts', draftsResult.error);
+      return;
+    }
+    final drafts = draftsResult.data!;
+    if (drafts.isEmpty || !mounted) return;
+    final draft = drafts.first;
+    // The final save reuses the draft id: a row already in the session
+    // history means the study period was recorded and the draft is stale.
+    final savedResult = await ref.read(sessionRepositoryProvider).get(draft.id);
+    if (savedResult.isSuccess && savedResult.data != null) {
+      await _draftRepo.delete(draft.id);
+      return;
+    }
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    final resume = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.resumeSessionTitle),
+        content: Text(
+          l10n.resumeSessionBody(draft.answeredCount, draft.questionIds.length),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l10n.discard),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.resume),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (resume == true) {
+      await _restoreDraft(draft);
+    } else if (resume == false) {
+      final deleteResult = await _draftRepo.delete(draft.id);
+      if (deleteResult.isFailure) {
+        _logger.w('Failed to discard practice draft', deleteResult.error);
+      }
+    }
+  }
+
+  /// Restores a draft's question order, answered set, counts and index so the
+  /// student continues exactly where the process died.
+  Future<void> _restoreDraft(SessionDraft draft) async {
+    final byId = {for (final q in _questions) q.id: q};
+    final ordered = <Question>[];
+    for (final id in draft.questionIds) {
+      final question = byId.remove(id);
+      if (question != null) ordered.add(question);
+    }
+    ordered.addAll(byId.values);
+    if (ordered.isEmpty) {
+      await _draftRepo.delete(draft.id);
+      return;
+    }
+    final questionById = {for (final q in ordered) q.id: q};
+    _isRestoringDraft = true;
+    try {
+      setState(() {
+        _questions = ordered;
+        _draftId = draft.id;
+        _correctAnswers = 0;
+        _answerRecords.clear();
+        _submittedByQuestionId.clear();
+        _draftAnswerByQuestionId.clear();
+        _mistakeQuestionIds.clear();
+        for (final answer in draft.answers) {
+          final question = questionById[answer.questionId];
+          if (question == null) continue;
+          _answerRecords.add(
+            PracticeAnswerRecord(
+              questionId: answer.questionId,
+              questionType: question.type,
+              isCorrect: answer.isCorrect,
+              timeSpent: Duration(milliseconds: answer.timeSpentMs),
+              userAnswer: answer.userAnswer ?? '',
+            ),
+          );
+          _submittedByQuestionId[answer.questionId] = _SubmittedAnswer(
+            answer: answer.userAnswer ?? '',
+            isCorrect: answer.isCorrect,
+            confidence: answer.confidence,
+          );
+          if (answer.isCorrect) {
+            _correctAnswers++;
+          } else {
+            _mistakeQuestionIds.add(answer.questionId);
+          }
+        }
+        _draftAnswerByQuestionId.addAll(draft.pendingAnswers);
+        _currentIndex = draft.currentIndex.clamp(0, ordered.length - 1);
+        _restoreQuestionState();
+        _questionStartTime = _clock.now();
+      });
+    } finally {
+      _isRestoringDraft = false;
+    }
+    // Keep the original start time when the draft is recent: the resumed
+    // duration covers the whole study period, not just the part after the
+    // relaunch. A draft older than the recent-session window is not
+    // continued as one stretch - restart the timer so a day-old draft
+    // cannot record a day-long session.
+    final isRecent = _clock.now().difference(draft.updatedAt) <=
+        Timeouts.recentSessionWindow;
+    _sessionService.startTimer(startedAt: isRecent ? draft.startedAt : null);
   }
 
   Future<void> _loadQuestions() async {
@@ -557,6 +767,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isSubmitted = true;
       _isFeedbackVisible = true;
     });
+    // Snapshot progress so a process death from here on can resume (#3482).
+    unawaited(_persistDraft());
   }
 
   void _reorderRemainingByDifficulty() {
@@ -635,6 +847,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     if (_currentIndex < _questions.length - 1) {
       _reorderRemainingByDifficulty();
       _saveDraftAnswer();
+      unawaited(_persistDraft());
       setState(() {
         _previousIndex = _currentIndex;
         _currentIndex++;
@@ -649,6 +862,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _cancelVoiceCapture();
     if (_currentIndex > 0) {
       _saveDraftAnswer();
+      unawaited(_persistDraft());
       setState(() {
         _previousIndex = _currentIndex;
         _currentIndex--;
@@ -667,8 +881,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     if (_isSavingSession) return false;
     _isSavingSession = true;
     final saveResult = await _sessionService.autoSaveSession(
-      questionsAnswered: _questions.length,
+      // Only questions actually answered: an interrupted session must not
+      // record the untouched ones as answered (#3482).
+      questionsAnswered: _answerRecords.length,
       correctAnswers: _correctAnswers,
+      sessionId: _draftId,
     );
     if (!mounted) return false;
     if (saveResult.isFailure) {
@@ -686,6 +903,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     // Only mark the session as saved once it has been persisted.
     _sessionAutoSaved = true;
     _isSavingSession = false;
+    // The final row replaced the draft (same id): the draft must not come
+    // back as a resumable session on the next launch.
+    final draftId = _draftId;
+    if (draftId != null && _draftRepoReady) {
+      final deleteResult = await _draftRepo.delete(draftId);
+      if (deleteResult.isFailure) {
+        _logger.w('Failed to clear practice draft', deleteResult.error);
+      }
+    }
     return true;
   }
 
@@ -984,6 +1210,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _sessionAutoSaved = false;
       _isSavingSession = false;
       _hasRecordedAdherence = false;
+      // The next practice period is a new draft with a new id: reusing the
+      // old one would overwrite the already completed session row.
+      _draftId = null;
+      _resumePromptShown = true;
     });
     unawaited(_loadQuestions());
     _sessionService.startTimer();
@@ -1074,6 +1304,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _voiceCaptureGeneration++;
     _voiceSubscription?.cancel();
     _voiceTimeout?.cancel();

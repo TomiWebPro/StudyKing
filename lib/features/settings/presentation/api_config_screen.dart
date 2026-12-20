@@ -260,9 +260,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         );
       }
 
-      // Capture each Result: a failure does not throw, so ignoring them made
-      // the screen report success and pop even though nothing was persisted
-      // (#1373).
+      // Persist first: the repository writes keys to secure storage and the
+      // rest to Hive. Capture the Result: a failure does not throw, so
+      // ignoring it made the screen report success and pop even though
+      // nothing was persisted (#1373). Only mutate the in-memory providers
+      // after every write succeeds, so a persistence failure never leaves
+      // providers showing unsaved values.
       final settingsSaved =
           await ref.read(settingsProvider.notifier).updateSettings(
                 SettingsUpdate(
@@ -282,6 +285,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
 
+      // updateSettings persisted the primary and backup keys to secure
+      // storage (Hive record + default service), but the per-provider
+      // service-scoped keys are written by the switch controller, and the
+      // Jev classifier key lives outside the repository, so both are saved
+      // here - still before any in-memory provider is mutated.
       final secureService = ref.read(secureApiKeyServiceProvider);
       final switchController = ref.read(providerSwitchControllerProvider);
       final apiKeySaved = await switchController.persistKey(
