@@ -55,6 +55,11 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
     final startWeekday = firstDay.weekday - 1;
 
     final rows = (startWeekday + lastDay.day + 6) ~/ 7;
+    // Both date-keyed collections are identical for every day cell and only
+    // change when the plan/roadmaps change, so they are built once here
+    // instead of once per rendered cell (up to 31x per build).
+    final milestoneDates = _getMilestoneDates();
+    final dailyPlansByDate = _dailyPlansByDate();
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
@@ -92,7 +97,15 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                         _currentMonth.month,
                         day,
                       );
-                      return _buildDayCell(context, theme, l10n, date, day);
+                      return _buildDayCell(
+                        context,
+                        theme,
+                        l10n,
+                        date,
+                        day,
+                        milestoneDates,
+                        dailyPlansByDate,
+                      );
                     },
                   );
                 },
@@ -209,23 +222,32 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
     return dates;
   }
 
+  /// Keyed by calendar day: `DailyPlan.date` may carry a time of day, and
+  /// the first plan for a day wins (same as the previous per-cell
+  /// `where(...).firstOrNull` scan).
+  Map<DateTime, DailyPlan> _dailyPlansByDate() {
+    final byDate = <DateTime, DailyPlan>{};
+    for (final p in widget.plan.dailyPlans) {
+      byDate.putIfAbsent(p.date.dateOnly, () => p);
+    }
+    return byDate;
+  }
+
   Widget _buildDayCell(
     BuildContext context,
     ThemeData theme,
     AppLocalizations l10n,
     DateTime date,
     int day,
+    Set<DateTime> milestoneDates,
+    Map<DateTime, DailyPlan> dailyPlansByDate,
   ) {
     final now = widget.asOf ?? SystemClock().now();
     final today = now.dateOnly;
     final isToday = date == today;
-    final milestoneDates = _getMilestoneDates();
     final hasMilestone = milestoneDates.contains(date);
 
-    final dailyPlan = widget.plan.dailyPlans.where((p) {
-      final d = p.date.dateOnly;
-      return d == date;
-    }).firstOrNull;
+    final dailyPlan = dailyPlansByDate[date];
 
     final isRestDay = dailyPlan?.isRestDay ?? false;
     final hasTopics = (dailyPlan?.priorityTopics.length ?? 0) > 0;

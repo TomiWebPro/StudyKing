@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -10,7 +11,7 @@ import 'package:studyking/core/utils/string_extensions.dart';
 /// Every failure names the invariant that was violated (`text: empty stem`,
 /// `options: required for singleChoice`, …) instead of collapsing the whole
 /// response into an anonymous "no usable variants".
-enum QuestionVariantField { container, text, options, correctAnswer }
+enum QuestionVariantField { container, text, options, correctAnswer, steps }
 
 /// A variant payload that passed every invariant of
 /// [QuestionVariantDecoder] and is safe to persist.
@@ -21,12 +22,21 @@ class QuestionVariantDraft {
   /// Canonicalised answer: for choice types it is the option text itself,
   /// joined with ',' for multi-choice.
   final String correctAnswer;
+
+  /// Alternate answers the grader accepts, decoded from untrusted JSON.
+  final List<String> acceptableAnswers;
+
+  /// MarkScheme steps for step-by-step questions, malformed entries skipped.
+  final List<MarkSchemeStep> steps;
+
   final String explanation;
 
   const QuestionVariantDraft({
     required this.text,
     required this.options,
     required this.correctAnswer,
+    this.acceptableAnswers = const [],
+    this.steps = const [],
     required this.explanation,
   });
 }
@@ -157,11 +167,25 @@ class QuestionVariantDecoder {
       effectiveAnswer = canonical.join(',');
     }
 
+    final acceptableAnswers = _stringListField(raw, 'acceptableAnswers');
+    final steps = _stepListField(raw, 'steps');
+    // A stepByStep question without steps is ungradable: validateStepByStep
+    // evaluates `steps.every(...)`, which is vacuously true for an empty list,
+    // so such a variant would accept ANY answer as correct and poison mastery
+    // with bogus correct attempts (#2093).
+    if (type == QuestionType.stepByStep && steps.isEmpty) {
+      return Result.failure(
+        _error(QuestionVariantField.steps, 'required for ${type.name}'),
+      );
+    }
+
     return Result.success(
       QuestionVariantDraft(
         text: text,
         options: options,
         correctAnswer: effectiveAnswer,
+        acceptableAnswers: acceptableAnswers,
+        steps: steps,
         explanation: _stringField(raw, 'explanation'),
       ),
     );
@@ -209,6 +233,38 @@ class QuestionVariantDecoder {
     if (value is String) return value;
     if (value == null || value is Map || value is List) return '';
     return value.toString();
+  }
+
+  /// Reads a list of non-empty strings from untrusted LLM JSON, discarding
+  /// non-string entries instead of throwing.
+  List<String> _stringListField(Map<String, dynamic> raw, String key) {
+    final value = raw[key];
+    if (value is! List) return const [];
+    return value
+        .whereType<String>()
+        .map((entry) => entry.trim())
+        .where((entry) => entry.isNotEmpty)
+        .toList();
+  }
+
+  /// Reads a list of markscheme steps from untrusted LLM JSON, skipping
+  /// malformed entries instead of throwing mid-parse.
+  List<MarkSchemeStep> _stepListField(Map<String, dynamic> raw, String key) {
+    final value = raw[key];
+    if (value is! List) return const [];
+    final steps = <MarkSchemeStep>[];
+    for (final entry in value) {
+      if (entry is! Map) continue;
+      try {
+        final step = MarkSchemeStep.fromJson(Map<String, dynamic>.from(entry));
+        if (step.requiredAnswer.trim().isNotEmpty) {
+          steps.add(step);
+        }
+      } catch (e) {
+        _logger.w('Skipping malformed markscheme step: $entry', e);
+      }
+    }
+    return steps;
   }
 
   /// Choice questions cannot be graded without options.

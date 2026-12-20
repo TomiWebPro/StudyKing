@@ -8,7 +8,8 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/serialized_write_queue.dart';
 
-class QuestionRepository extends Repository<Question> implements QuestionLookup {
+class QuestionRepository extends Repository<Question>
+    implements QuestionLookup {
   QuestionRepository() : super(boxName: HiveBoxNames.questions);
   static final Logger _logger = const Logger('QuestionRepository');
 
@@ -68,8 +69,7 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
       return Result.success(filterBy((q) => q.topicId, topicId));
     } catch (e) {
       _logger.w('Error getting questions by topic', e);
-      return Result.failure(
-            e.toString());
+      return Result.failure(e.toString());
     }
   }
 
@@ -95,7 +95,8 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
       }
       final bySubject = filterBy((q) => q.subjectId, subjectId);
       return Result.success(
-          bySubject.where((q) => q.topicId == topicId).toList());
+        bySubject.where((q) => q.topicId == topicId).toList(),
+      );
     } catch (e) {
       _logger.w('Error getting questions by subject and topic', e);
       return Result.failure(e.toString());
@@ -131,7 +132,8 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   }
 
   Future<Result<List<QuestionWithMarkscheme>>> getQuestionsWithMarkschemes(
-      String subjectId) async {
+    String subjectId,
+  ) async {
     try {
       if (!isOpen) {
         return Result.failure('Question_bank_not_open');
@@ -142,16 +144,17 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
           .toList();
 
       if (filtered.isEmpty) {
-        return Result.failure(
-            'No_markscheme_for_subject: $subjectId');
+        return Result.failure('No_markscheme_for_subject: $subjectId');
       }
 
       return Result.success(
         filtered
-            .map((q) => QuestionWithMarkscheme(
-                  question: q,
-                  markscheme: q.markscheme!,
-                ))
+            .map(
+              (q) => QuestionWithMarkscheme(
+                question: q,
+                markscheme: q.markscheme!,
+              ),
+            )
             .toList(),
       );
     } catch (e) {
@@ -184,12 +187,23 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   /// Returns the variant family of [questionId]: the question itself plus every
   /// other question that links to it via [Question.variantIds] or shares its
   /// [Question.variantGroupId].
+  ///
+  /// A failed read propagates its original error; `Question_not_found` is only
+  /// reported when the read succeeded and the question genuinely does not
+  /// exist.
   Future<Result<List<Question>>> getVariantFamily(String questionId) async {
     try {
       if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       final baseResult = await get(questionId);
+      if (baseResult.isFailure) {
+        _logger.w(
+          'getVariantFamily failed to read question $questionId',
+          baseResult.error,
+        );
+        return Result.failure(baseResult.error);
+      }
       final base = baseResult.data;
       if (base == null) {
         return Result.failure('Question_not_found: $questionId');
@@ -295,17 +309,32 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
         final updatedBase = base.copyWith(
           variantIds: _unionIds(base.variantIds, [variantId], exclude: baseId),
           variantGroupId: groupId,
+          updatedAt: DateTime.now(),
         );
         final updatedVariant = variant.copyWith(
           variantGroupId: groupId,
-          variantIds:
-              _unionIds(variant.variantIds, [baseId], exclude: variantId),
+          variantIds: _unionIds(variant.variantIds, [
+            baseId,
+          ], exclude: variantId),
+          updatedAt: DateTime.now(),
         );
 
-        final baseSave = await save(updatedBase.id, updatedBase);
-        if (baseSave.isFailure) return Result.failure(baseSave.error);
+        // Persist the variant first so a variant write failure leaves the base
+        // record untouched. If the base write then fails, roll the variant back
+        // to its previous snapshot so neither half of the link survives alone.
         final variantSave = await save(updatedVariant.id, updatedVariant);
         if (variantSave.isFailure) return Result.failure(variantSave.error);
+        final baseSave = await save(updatedBase.id, updatedBase);
+        if (baseSave.isFailure) {
+          final rollback = await save(variant.id, variant);
+          if (rollback.isFailure) {
+            _logger.w(
+              'Failed to roll back variant ${variant.id} after base link failure',
+              rollback.error,
+            );
+          }
+          return Result.failure(baseSave.error);
+        }
 
         return Result.success(null);
       } catch (e) {
@@ -340,13 +369,18 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   }
 
   Future<Result<void>> updateMarkscheme(
-      String questionId, Markscheme markscheme) async {
+    String questionId,
+    Markscheme markscheme,
+  ) async {
     try {
       final question = box.get(questionId);
       if (question == null) {
         return Result.failure('Question_not_found: $questionId');
       }
-      final updated = question.copyWith(markscheme: markscheme);
+      final updated = question.copyWith(
+        markscheme: markscheme,
+        updatedAt: DateTime.now(),
+      );
       await box.put(questionId, updated);
       return Result.success(null);
     } catch (e) {

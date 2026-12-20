@@ -110,6 +110,46 @@ void main() {
       expect(stored.data!.first.starRating, 4);
     });
 
+    test('submitFeedback is idempotent per messageId (#1749)', () async {
+      final first = await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'M1',
+        sentiment: 'positive',
+      );
+      final second = await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'M1',
+        sentiment: 'negative',
+      );
+      expect(first.isSuccess, isTrue);
+      expect(second.isSuccess, isTrue);
+      // The duplicate returns the original row id and stores no new row.
+      expect(second.data, first.data);
+      final stored = await repo.getByMessage('M1');
+      expect(stored.data, hasLength(1));
+      expect(stored.data!.first.sentiment, 'positive');
+    });
+
+    test('submitFeedback stores separate rows for different messages',
+        () async {
+      await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'M1',
+        sentiment: 'positive',
+      );
+      await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'M2',
+        sentiment: 'negative',
+      );
+      expect((await repo.getByMessage('M1')).data, hasLength(1));
+      expect((await repo.getByMessage('M2')).data, hasLength(1));
+    });
+
     test('getByLesson filters by lessonId', () async {
       await repo.saveFeedback(makeFeedback(id: 'a', lessonId: 'L1', studentId: 's1'));
       await repo.saveFeedback(makeFeedback(id: 'b', lessonId: 'L2', studentId: 's1'));
@@ -194,6 +234,26 @@ void main() {
       final reported = await repo.getReported();
       expect(reported.data, hasLength(1));
       expect(reported.data!.first.id, 'r1');
+    });
+
+    test('submitFeedback twice for one message stores exactly one row (#1749)',
+        () async {
+      final first = await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'msg-1',
+        sentiment: 'positive',
+      );
+      final second = await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'msg-1',
+        sentiment: 'negative',
+      );
+      expect(second.data, first.data);
+      final byMessage = await repo.getByMessage('msg-1');
+      expect(byMessage.data, hasLength(1));
+      expect(byMessage.data!.first.sentiment, 'positive');
     });
 
     test('deleteFeedback removes an entry', () async {

@@ -1,5 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -15,9 +16,11 @@ import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
-import 'core/services/llm/llm_chat_service.dart';
+import 'core/services/llm/llm_chat_service.dart'
+    show LlmConfiguration, LlmProvider;
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
+import 'core/services/jev_document_service.dart';
 import 'core/services/secure_api_key_service.dart';
 import 'core/constants/app_constants.dart';
 import 'core/utils/responsive.dart';
@@ -25,6 +28,7 @@ import 'core/data/data.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -37,16 +41,16 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 
 import 'core/routes/app_router.dart';
 import 'core/routes/tab_navigator.dart';
+import 'core/utils/time_utils.dart';
 import 'core/services/engagement_scheduler.dart';
-import 'core/services/study_progress_tracker.dart';
-import 'core/services/mastery_graph_service.dart';
-import 'core/services/plan_adherence_orchestrator.dart';
-import 'core/data/repositories/engagement_nudge_repository.dart';
-import 'core/data/repositories/plan_adherence_repository.dart';
-import 'features/planner/services/planner_service.dart';
+import 'features/planner/providers/planner_providers.dart'
+    show plannerServiceProvider;
+import 'features/teaching/data/models/tutor_session_model.dart';
 import 'features/subjects/presentation/subject_list_screen.dart';
 import 'features/practice/presentation/screens/practice_screen.dart';
 import 'features/mentor/presentation/mentor_screen.dart';
+import 'features/mentor/providers/mentor_providers.dart'
+    show mentorServiceProvider;
 import 'features/mentor/services/mentor_service.dart';
 import 'features/settings/data/models/settings_box.dart';
 import 'features/settings/data/models/user_profile_model.dart';
@@ -59,15 +63,9 @@ import 'core/widgets/splash_screen.dart';
 
 final Logger _mainLogger = const Logger('App');
 
-EngagementScheduler? _engagementScheduler;
 ApiCredential _effectiveApiKey = const ApiCredential('');
+ApiCredential _effectiveJevApiKey = const ApiCredential('');
 ApiCredential _effectiveBackupApiKey = const ApiCredential('');
-final _appInitNotifier = ValueNotifier<bool>(false);
-
-/// Whether app initialization (Hive, DB, etc.) has completed.
-/// Widgets can listen to this to switch from splash to main screen.
-bool get isAppInitialized => _appInitNotifier.value;
-ValueNotifier<bool> get appInitNotifier => _appInitNotifier;
 
 /// Bounded budget for the whole post-launch startup sequence (#2268).
 /// A startup that exceeds it lands on the visible error state instead of
@@ -157,97 +155,151 @@ Future<Result<void>> runStartupWithTimeout(
   }
 }
 
-EngagementScheduler? getEngagementScheduler() => _engagementScheduler;
-
 /// Resolves the initial language code at startup.
 ///
-/// A non-empty [savedLanguage] (returning user) always wins. Otherwise
-/// (first launch: no profile, or a profile whose language is still unset)
-/// the device locale is mapped onto a supported [AppLocale] so it can be
-/// persisted once and never re-detected.
+/// A non-empty [savedLanguage] (returning user) wins, but only after it is
+/// sanitised against [AppLocale.supportedLocales]: region variants resolve
+/// to their base language (`es-MX` → `es`) and unsupported/malformed values
+/// fall back to English with a warning naming the discarded value, so no
+/// consumer of [localeProvider] can ever receive an unusable locale.
+/// Otherwise (first launch: no profile, or a profile whose language is
+/// still unset) the device locale is mapped onto a supported [AppLocale] so
+/// it can be persisted once and never re-detected.
 String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
   final saved = savedLanguage?.normalized ?? '';
-  if (saved.isNotEmpty) return saved;
+  if (saved.isNotEmpty) {
+    final resolved = AppLocale.resolveSupportedLocale(saved);
+    if (resolved.languageCode != saved) {
+      _mainLogger.w(
+        'Discarding unsupported saved language "$saved"; '
+        'using "${resolved.languageCode}".',
+      );
+    }
+    return resolved.languageCode;
+  }
   return AppLocale.fromLocale(deviceLocale).locale.languageCode;
 }
 
-Future<void> _runAutoBackupCheck() async {
+/// Runs one auto-backup check: when the configured interval has elapsed
+/// since the last recorded backup, exports all study data to the persistent
+/// directory and records the backup date/path.
+///
+/// This is the one canonical due-predicate for auto-backup (#416, #433):
+///
+/// - A missing or unreadable `lastAutoBackupDate` counts as "never backed
+///   up" and is due exactly once, so enabling Daily/Weekly on a fresh
+///   install arms the first backup without a manual export first.
+/// - The interval is measured in calendar days ([calendarDaysBetween]) via
+///   the shared date utils, not elapsed 24h multiples, so a week means a
+///   week across DST transitions.
+/// - `lastAutoBackupDate` is written only after a successful export: a
+///   failed or partial export logs with `.w` and retries next check, and
+///   the web build never advances the date because it cannot write a
+///   backup at all (it used to pretend one happened).
+///
+/// [settingsBox], [backupService], [now] and [isWeb] are injectable for
+/// tests.
+@visibleForTesting
+Future<void> runAutoBackupCheck({
+  Box? settingsBox,
+  DataBackupService? backupService,
+  DateTime? now,
+  bool isWeb = kIsWeb,
+}) {
+  // Startup, the hourly timer and app-resume all fire this unawaited; without
+  // a shared in-flight future two runs would race on the same backup file and
+  // `lastAutoBackupDate` (#2085). Overlapping triggers await the running one.
+  final inFlight = _autoBackupInFlight;
+  if (inFlight != null) return inFlight;
+  late final Future<void> run;
+  run = _performAutoBackupCheck(
+    settingsBox: settingsBox,
+    backupService: backupService,
+    now: now,
+    isWeb: isWeb,
+  ).whenComplete(() {
+    if (identical(_autoBackupInFlight, run)) _autoBackupInFlight = null;
+  });
+  _autoBackupInFlight = run;
+  return run;
+}
+
+Future<void>? _autoBackupInFlight;
+
+/// Clears the in-flight auto-backup future between tests (#2085).
+@visibleForTesting
+void resetAutoBackupInFlight() => _autoBackupInFlight = null;
+
+Future<void> _performAutoBackupCheck({
+  Box? settingsBox,
+  DataBackupService? backupService,
+  DateTime? now,
+  bool isWeb = kIsWeb,
+}) async {
   try {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
-    final box = Hive.box(HiveBoxNames.settings);
-    final intervalDays =
-        box.get('autoBackupIntervalDays', defaultValue: 0) as int;
+    var box = settingsBox;
+    if (box == null) {
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
+      box = Hive.box(HiveBoxNames.settings);
+    }
+    final intervalDays = AutoBackupSettings.intervalDays(box);
     if (intervalDays <= 0) return;
-    final lastBackupStr =
-        box.get('lastAutoBackupDate', defaultValue: '') as String;
-    if (lastBackupStr.isEmpty) return;
-    final lastBackup = DateTime.tryParse(lastBackupStr);
-    if (lastBackup == null) return;
-    final nextBackup = lastBackup.add(Duration(days: intervalDays));
-    if (DateTime.now().isAfter(nextBackup)) {
-      final backupService = DataBackupService();
-      final boxData = backupService.collectAllBoxData();
-      boxData.remove(HiveBoxNames.settings);
-      if (kIsWeb) {
-        box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
-        _mainLogger.i('Auto-backup skipped: not supported on web');
-      } else {
-        final result = await backupService.exportAllData(
-          boxData: boxData,
-          outputDir: 'persistent',
-        );
-        if (result.isSuccess) {
-          box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
-          box.put('lastAutoBackupPath', result.data);
-          _mainLogger.i('Auto-backup completed: ${result.data}');
-        }
-      }
+    final current = now ?? DateTime.now();
+    final lastBackup = AutoBackupSettings.lastBackupDate(box);
+    // Missing date => due once; otherwise compare whole calendar days.
+    final isDue = lastBackup == null ||
+        calendarDaysBetween(current, lastBackup) >= intervalDays;
+    if (!isDue) return;
+    // Web has no persistent backup directory: never advance the stored
+    // date there, or the app claims a backup that never happened and stops
+    // checking forever (#416).
+    if (isWeb) {
+      _mainLogger.i('Auto-backup skipped: not supported on web');
+      return;
+    }
+    final service = backupService ?? DataBackupService();
+    final snapshot = service.collectAllBoxData();
+    if (snapshot.isFailure) {
+      _mainLogger.w('Auto-backup aborted: ${snapshot.error}');
+      return;
+    }
+    final boxData = snapshot.data!.boxData;
+    boxData.remove(HiveBoxNames.settings);
+    if (!snapshot.data!.isComplete) {
+      // A partial snapshot would overwrite the last good auto-backup with
+      // an incomplete one; keep the old file and retry on the next check.
+      _mainLogger.w(
+        'Auto-backup aborted: unavailable boxes '
+        '${snapshot.data!.skippedBoxes.join(', ')}',
+      );
+      return;
+    }
+    if (snapshot.data!.hasUnreadableRecords) {
+      // A corrupt record can never heal by retrying, and retention keeps the
+      // previous generations: back up everything readable instead of
+      // aborting every future backup (#3326).
+      _mainLogger.w(
+        'Auto-backup continues without unreadable records '
+        '${snapshot.data!.unreadableRecords}',
+      );
+    }
+    final result = await service.exportAllData(
+      boxData: boxData,
+      outputDir: BackupDirectory.persistent,
+    );
+    if (result.isSuccess) {
+      box.put('lastAutoBackupDate', current.toIso8601String());
+      box.put('lastAutoBackupPath', result.data);
+      _mainLogger.i('Auto-backup completed: ${result.data}');
+    } else {
+      _mainLogger.w('Auto-backup export failed: ${result.error}');
     }
   } catch (e) {
     _mainLogger.w('Auto-backup check failed', e);
   }
 }
 
-/// Builds an [LlmConfiguration] from persisted [SettingsBox] values for
-/// constructing the [MentorService] used by the [EngagementScheduler].
-LlmConfiguration? _buildLlmConfigFromSettings(SettingsBox settings) {
-  final apiKey = _effectiveApiKey;
-  final providerName = settings.llmProviderName.isNotEmpty
-      ? settings.llmProviderName
-      : 'openRouter';
-  final provider = LlmProvider.values.firstWhere(
-    (p) => p.name == providerName,
-    orElse: () => LlmProvider.openRouter,
-  );
-  if (apiKey.isEmpty && provider != LlmProvider.ollama) return null;
-  final modelId = settings.selectedModel;
-  LlmProvider? backupProvider;
-  ApiCredential? backupApiKey;
-  String? backupBaseUrl;
-  String? backupModel;
-  if (settings.backupLlmProviderName.isNotEmpty) {
-    backupProvider = LlmProvider.values.firstWhere(
-      (p) => p.name == settings.backupLlmProviderName,
-      orElse: () => LlmProvider.openRouter,
-    );
-    backupApiKey = _effectiveBackupApiKey;
-    backupBaseUrl = settings.backupBaseUrl;
-    backupModel = settings.backupModel;
-  }
-  return LlmConfiguration(
-    provider: provider,
-    credential: apiKey,
-    baseUrl: settings.apiBaseUrl,
-    model: modelId,
-    requestTimeout: Duration(
-      seconds: settings.requestTimeoutSeconds.clamp(30, 300).toInt(),
-    ),
-    backupProvider: backupProvider,
-    backupCredential: backupApiKey?.isNotEmpty == true ? backupApiKey : null,
-    backupBaseUrl: backupBaseUrl?.isNotEmpty == true ? backupBaseUrl : null,
-    backupModel: backupModel?.isNotEmpty == true ? backupModel : null,
-  );
-}
+Future<void> _runAutoBackupCheck() => runAutoBackupCheck();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -280,10 +332,19 @@ void main() async {
 /// (#2268). Required resources (Hive boxes, database, settings) gate
 /// success: a failure in any of them returns [Result.failure] so the
 /// caller keeps the error state instead of rendering the shell on top of
-/// unopened boxes. Optional subsystems (scheduler, locale persistence,
-/// secure-storage reads) log their [Result] failures without failing
-/// startup.
-Future<Result<void>> _runAppInitialization() async {
+/// unopened boxes. A [HiveKeyUnavailableException] is rethrown instead of
+/// flattened to a message, so the app shell can read its
+/// [HiveKeyUnavailableException.kind] (#3403). Optional subsystems
+/// (scheduler, locale persistence, secure-storage reads) log their
+/// [Result] failures without failing startup.
+///
+/// [onSettingsLoaded] receives the persisted settings as soon as they are
+/// loaded, so the caller can apply them explicitly to the settings
+/// controller (#1790) instead of relying on provider creation order.
+Future<Result<void>> _runAppInitialization({
+  void Function(SettingsBox)? onSettingsLoaded,
+}) async {
+  SettingsBox? settings;
   try {
     // Run database migrations and open all boxes
     await HiveInitializer.initialize();
@@ -359,19 +420,22 @@ Future<Result<void>> _runAppInitialization() async {
       _mainLogger.w('Error loading profile locale', e, stackTrace);
     }
 
-    // Initialize student ID service
+    // Initialize student ID service. Deliberately NOT recording
+    // activity at launch: absence gates (welcome-back banner, plan
+    // auto-extension) must measure against the previous session's
+    // timestamp. Activity is recorded on app resume, on session
+    // completion, and by the periodic in-use heartbeat instead.
     final studentIdService = StudentIdService.shared;
     await studentIdService.init();
-    await studentIdService.updateLastActivity();
 
     // Load initial settings, reading API keys from secure storage if available
     var settingsResult = await initSettingsRepo.getSettings();
-    SettingsBox? settings;
     if (settingsResult.isSuccess) {
       settings = settingsResult.data!;
-      // Pre-load settings into the controller to avoid an async race where the
-      // widget tree renders with default settings before _loadSettings() completes.
-      preloadSettings(settings);
+      // Hand the loaded settings to the caller, which applies them
+      // explicitly to the SettingsController (#1790) so startup settings
+      // do not depend on provider creation order.
+      onSettingsLoaded?.call(settings);
       final secureKeyResult = await secureApiKeyService.getApiKey();
       if (secureKeyResult.isFailure) {
         _mainLogger.w(
@@ -387,101 +451,58 @@ Future<Result<void>> _runAppInitialization() async {
           '${secureBackupKeyResult.error}',
         );
       }
-      _effectiveApiKey=ApiCredential(secureKeyResult.data ?? '');
-      _effectiveBackupApiKey=ApiCredential(secureBackupKeyResult.data ?? '');
+      final jevKey = await secureApiKeyService
+          .getForService(JevClassifierDescriptor.credentialService);
+      if (jevKey.isFailure) {
+        _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
+      }
+      _effectiveJevApiKey = ApiCredential.resolve(
+        jevKey,
+        _effectiveJevApiKey,
+      );
+      _effectiveApiKey = ApiCredential.resolve(
+        secureKeyResult,
+        _effectiveApiKey,
+      );
+      _effectiveBackupApiKey = ApiCredential.resolve(
+        secureBackupKeyResult,
+        _effectiveBackupApiKey,
+      );
     } else {
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
-    }
-
-    try {
-      final masteryService = MasteryGraphService();
-      _mainLogger.w(
-        'Using English locale fallback for EngagementScheduler during startup',
-      );
-      final defaultL10n = lookupAppLocalizations(const Locale('en'));
-
-      // Build LLM config + MentorService so proactive wellbeing nudges can fire
-      // from the daily check timer (Vision: mentor off-period engagement).
-      final config = settings != null
-          ? _buildLlmConfigFromSettings(settings)
-          : null;
-      // Both the proactive MentorService and the EngagementScheduler must
-      // address the persisted student; falling back to the scheduler's
-      // `'default'` id silently attributes every nudge to a student that
-      // never exists.
-      final schedulerStudentId =
-          studentIdService.getStudentId().data ??
-          EngagementSchedulerConfig.fallbackStudentId;
-      MentorService? mentorService;
-      if (config != null) {
-        final provider = config.provider;
-        final modelId = config.model.isNotEmpty
-            ? config.model
-            : defaultModelForProvider(provider);
-        final llmService = LlmService(config: config)
-          ..setStudentId(schedulerStudentId);
-        mentorService = MentorService(
-          database: mainDb,
-          llmService: llmService,
-          masteryService: masteryService,
-          progressTracker: StudyProgressTracker(
-            attemptRepo: mainDb.attemptRepository,
-            masteryService: masteryService,
-            sessionRepo: mainDb.sessionRepository,
-            questionRepo: mainDb.questionRepository,
-            l10n: defaultL10n,
-          ),
-          modelId: modelId,
-          studentId: schedulerStudentId,
-          plannerService: PlannerService(l10n: defaultL10n),
-          nudgeRepo: EngagementNudgeRepository(),
-          sessionRepository: mainDb.sessionRepository,
-          localeName: 'en',
-        );
-      }
-
-      final schedulerRef = EngagementScheduler(
-        tracker: StudyProgressTracker(
-          attemptRepo: mainDb.attemptRepository,
-          masteryService: masteryService,
-          sessionRepo: mainDb.sessionRepository,
-          questionRepo: mainDb.questionRepository,
-          l10n: defaultL10n,
-        ),
-        masteryService: masteryService,
-        nudgeRepository: EngagementNudgeRepository(),
-        adherenceRepository: PlanAdherenceRepository(),
-        planOrchestrator: PlanAdherenceOrchestrator(l10n: defaultL10n),
-        sessionRepository: mainDb.sessionRepository,
-        plannerService: PlannerService(l10n: defaultL10n),
-        mentorService: mentorService,
-        config: EngagementSchedulerConfig(studentId: schedulerStudentId),
-        l10n: defaultL10n,
-      );
-      final schedulerInitResult = await schedulerRef.init();
-      if (schedulerInitResult.isFailure) {
-        _mainLogger.w(
-          'Failed to init EngagementScheduler: ${schedulerInitResult.error}',
-        );
-        schedulerRef.dispose();
-      } else {
-        _engagementScheduler = schedulerRef;
-        if (settings != null) {
-          await schedulerRef.updateSettings(settings);
-        }
-      }
-    } catch (e, stackTrace) {
-      _mainLogger.w('Failed to init EngagementScheduler', e, stackTrace);
     }
 
     // Run auto-backup check
     unawaited(_runAutoBackupCheck());
 
     return Result<void>.success(null);
+  } on HiveKeyUnavailableException catch (e) {
+    // Rethrown so the app shell can read [HiveKeyUnavailableException.kind]
+    // and gate its recovery action on it (#3403); the shell converts it
+    // back into the same message-only failure the user sees today.
+    _mainLogger.w('Hive key unavailable during initialization', e);
+    rethrow;
   } catch (e, stackTrace) {
     _mainLogger.w('Error during initialization', e, stackTrace);
-    return Result<void>.failure(e.toString());
+    return startupFailureFor(e);
   }
+}
+
+/// Maps a startup [error] to the failure [Result] shown on the startup error
+/// screen.
+///
+/// Exceptions that already carry a user-facing message (a key-vault failure,
+/// or a database written by a newer app version) keep it verbatim; anything
+/// else falls back to its string form (#1698, #2417).
+@visibleForTesting
+Result<void> startupFailureFor(Object error) {
+  if (error is HiveKeyUnavailableException) {
+    return Result<void>.failure(error.message);
+  }
+  if (error is UnsupportedDatabaseVersionException) {
+    return Result<void>.failure(error.message);
+  }
+  return Result<void>.failure(error.toString());
 }
 
 class _CloseDialogIntent extends Intent {
@@ -579,7 +600,49 @@ List<DestinationData> _buildDestinations(AppLocalizations l10n) {
 class StartupErrorScreen extends StatelessWidget {
   final VoidCallback? onRetry;
 
-  const StartupErrorScreen({super.key, this.onRetry});
+  /// Destructive recovery offered only for permanent storage-key
+  /// failures (#3403): deletes the unusable local key and encrypted box
+  /// files, then retries startup. Null for transient failures, where the
+  /// key may still become readable and nothing may be deleted (#1698).
+  final VoidCallback? onResetLocalData;
+
+  /// True while [onResetLocalData] is running: both actions are disabled
+  /// so the reset cannot be started twice.
+  final bool isResetting;
+
+  /// True when the last reset attempt failed: the error screen stays up
+  /// with a localized explanation instead of a raw exception string.
+  final bool resetFailed;
+
+  /// User-facing reason for the failure, when the startup code produced
+  /// one (e.g. an unreadable storage key, #1698). Kept short: the full
+  /// technical error stays in the logs.
+  final String? detail;
+
+  const StartupErrorScreen({
+    super.key,
+    this.onRetry,
+    this.onResetLocalData,
+    this.isResetting = false,
+    this.resetFailed = false,
+    this.detail,
+  });
+
+  /// Asks for an explicit typed confirmation before deleting local data.
+  ///
+  /// The confirm button stays disabled until the field matches
+  /// [AppLocalizations.resetLocalDataConfirmWord] exactly, so the
+  /// destructive path can never be triggered by a stray tap.
+  Future<void> _confirmResetLocalData(BuildContext context) async {
+    final confirmWord =
+        AppLocalizations.of(context)?.resetLocalDataConfirmWord ?? 'RESET';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ResetLocalDataDialog(confirmWord: confirmWord),
+    );
+    if (!context.mounted) return;
+    if (confirmed == true) onResetLocalData?.call();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -587,42 +650,157 @@ class StartupErrorScreen extends StatelessWidget {
     final theme = Theme.of(context);
     return Scaffold(
       body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.error_outline,
-                size: 64,
-                color: theme.colorScheme.error,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                l10n?.somethingWentWrong ?? 'Something went wrong',
-                style: theme.textTheme.titleLarge,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                l10n?.errorOccurred ?? 'An error occurred. Please try again.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  size: 64,
+                  color: theme.colorScheme.error,
                 ),
-                textAlign: TextAlign.center,
-              ),
-              if (onRetry != null) ...[
-                const SizedBox(height: 24),
-                FilledButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh),
-                  label: Text(l10n?.retry ?? 'Retry'),
+                const SizedBox(height: 16),
+                Text(
+                  l10n?.somethingWentWrong ?? 'Something went wrong',
+                  style: theme.textTheme.titleLarge,
+                  textAlign: TextAlign.center,
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  l10n?.errorOccurred ?? 'An error occurred. Please try again.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                if (detail != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    detail!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                if (resetFailed) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    l10n?.resetLocalDataFailed ??
+                        'Could not reset local data. Try again or restart '
+                            'the app.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                if (onRetry != null) ...[
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    onPressed: isResetting ? null : onRetry,
+                    icon: const Icon(Icons.refresh),
+                    label: Text(l10n?.retry ?? 'Retry'),
+                  ),
+                ],
+                if (onResetLocalData != null) ...[
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: theme.colorScheme.error,
+                    ),
+                    onPressed: isResetting
+                        ? null
+                        : () => _confirmResetLocalData(context),
+                    icon: isResetting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.delete_forever_outlined),
+                    label: Text(
+                      l10n?.resetLocalData ?? 'Reset local data',
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Typed-confirmation dialog for the destructive local-data reset
+/// (#3403). Owns its controller so it is disposed with the dialog route,
+/// not while the route is still animating out.
+class _ResetLocalDataDialog extends StatefulWidget {
+  final String confirmWord;
+
+  const _ResetLocalDataDialog({required this.confirmWord});
+
+  @override
+  State<_ResetLocalDataDialog> createState() => _ResetLocalDataDialogState();
+}
+
+class _ResetLocalDataDialogState extends State<_ResetLocalDataDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final matches = _controller.text.trim() == widget.confirmWord;
+    return AlertDialog(
+      title: Text(l10n?.resetLocalDataTitle ?? 'Reset local data?'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l10n?.resetLocalDataBody ??
+                  'This deletes the unusable local storage key and every '
+                      'local data file. It cannot be undone. Export or '
+                      'locate a backup first if you have one.',
+            ),
+            const SizedBox(height: 16),
+            Text(
+              l10n?.resetLocalDataTypeToConfirm(widget.confirmWord) ??
+                  'Type ${widget.confirmWord} to confirm.',
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(hintText: widget.confirmWord),
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(l10n?.cancel ?? 'Cancel'),
+        ),
+        FilledButton(
+          onPressed: matches ? () => Navigator.pop(context, true) : null,
+          child: Text(l10n?.resetLocalData ?? 'Reset'),
+        ),
+      ],
     );
   }
 }
@@ -637,10 +815,17 @@ class StudyKingApp extends ConsumerStatefulWidget {
   /// [StartupErrorScreen] instead of hanging on the splash.
   final Duration startupTimeout;
 
+  /// Deletes the local storage key and every encrypted box file; used by
+  /// the confirmed recovery action on [StartupErrorScreen] (#3403).
+  /// Defaults to [HiveInitializer.clearStorageKey]; injectable so widget
+  /// tests never touch real secure storage.
+  final Future<void> Function()? storageResetter;
+
   const StudyKingApp({
     super.key,
     this.startupInitializer,
     this.startupTimeout = kStartupTimeout,
+    this.storageResetter,
   });
 
   @override
@@ -653,8 +838,31 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _initialized = false;
   bool _startupLaunched = false;
   bool _startupFailed = _preRunAppFailed;
+  String? _startupErrorDetail;
+
+  /// Kind of the last storage-key failure, when there was one: gates the
+  /// destructive reset action on [StartupErrorScreen] (#3403).
+  HiveKeyFailureKind? _startupKeyFailureKind;
+
+  /// True while the confirmed local-data reset runs; disables both
+  /// startup actions so it cannot run twice.
+  bool _resettingLocalData = false;
+
+  /// True when the last reset failed (or timed out): the error screen
+  /// explains it in the user's language and keeps Retry available.
+  bool _resetLocalDataFailed = false;
+
+  /// Set when a startup that followed a local-data reset succeeds: the
+  /// shell then offers the existing backup import (#3403).
+  bool _restoreEntryPending = false;
   StartupRunHandle? _startupHandle;
   Timer? _autoBackupTimer;
+
+  // The single EngagementScheduler owned by engagementSchedulerProvider.
+  // Tracked so init runs once per instance (including after a provider
+  // invalidation) and so dispose does not construct a scheduler just to
+  // tear it down.
+  EngagementScheduler? _scheduler;
 
   @override
   void initState() {
@@ -676,9 +884,29 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     if (_startupLaunched) return;
     _startupLaunched = true;
     _startupStateNotifier.value = AppStartupState.initializing;
-    _appInitNotifier.value = false;
 
-    final initializer = widget.startupInitializer ?? _runAppInitialization;
+    final innerInitializer = widget.startupInitializer ??
+        () => _runAppInitialization(
+              onSettingsLoaded: (settings) {
+                if (!mounted) return;
+                ref
+                    .read(settingsProvider.notifier)
+                    .applyPreloadedSettings(settings);
+              },
+            );
+    // The real initializer rethrows a storage-key failure (#3403). Turn it
+    // back into the message-only failure the screen already showed, while
+    // remembering its kind so only permanent cases offer the reset action.
+    HiveKeyFailureKind? keyFailureKind;
+    Future<Result<void>> initializer() async {
+      try {
+        return await innerInitializer();
+      } on HiveKeyUnavailableException catch (e) {
+        keyFailureKind = e.kind;
+        return Result<void>.failure(e.message);
+      }
+    }
+
     final handle = StartupRunHandle();
     _startupHandle = handle;
     final startupFuture = runStartupWithTimeout(
@@ -695,19 +923,28 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
                 'Startup initialization failed: ${result.error}',
               );
               _startupStateNotifier.value = AppStartupState.failed;
-              setState(() => _startupFailed = true);
+              setState(() {
+                _startupFailed = true;
+                _startupErrorDetail = result.error;
+                _startupKeyFailureKind = keyFailureKind;
+              });
               return;
             }
             _startupStateNotifier.value = AppStartupState.ready;
-            _appInitNotifier.value = true;
-            setState(() => _initialized = true);
+            setState(() {
+              _initialized = true;
+              _startupKeyFailureKind = null;
+            });
             _startAutoBackupTimer();
           })
           .onError((Object error, StackTrace stackTrace) {
             _mainLogger.w('Startup initialization failed', error, stackTrace);
             if (!mounted) return;
             _startupStateNotifier.value = AppStartupState.failed;
-            setState(() => _startupFailed = true);
+            setState(() {
+              _startupFailed = true;
+              _startupKeyFailureKind = keyFailureKind;
+            });
           }),
     );
   }
@@ -717,14 +954,56 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     setState(() {
       _startupFailed = false;
       _initialized = false;
+      _startupErrorDetail = null;
+      _startupKeyFailureKind = null;
+      _resetLocalDataFailed = false;
     });
     _launchStartup();
+  }
+
+  /// Confirmed destructive recovery for a permanent storage-key failure:
+  /// delete the unusable key and box files exactly once, then retry
+  /// startup. A failed clear keeps the error screen visible with the error
+  /// and deletes nothing further (#3403).
+  Future<void> _resetLocalData() async {
+    if (_resettingLocalData || !mounted) return;
+    setState(() {
+      _resettingLocalData = true;
+      _resetLocalDataFailed = false;
+    });
+    try {
+      // Bounded like startup itself: the storage layer that just failed is
+      // exactly the one that could hang here, and the screen must not stay
+      // disabled forever (#3403).
+      await (widget.storageResetter ?? HiveInitializer.clearStorageKey)()
+          .timeout(kStartupTimeout);
+    } catch (e, stackTrace) {
+      _mainLogger.w('Failed to reset local storage', e, stackTrace);
+      if (!mounted) return;
+      setState(() {
+        _resettingLocalData = false;
+        _resetLocalDataFailed = true;
+      });
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _resettingLocalData = false;
+      // Fresh, empty installation: offer the existing backup import once
+      // startup succeeds.
+      _restoreEntryPending = true;
+    });
+    _retryStartup();
   }
 
   void _startAutoBackupTimer() {
     _autoBackupTimer?.cancel();
     _autoBackupTimer = Timer.periodic(const Duration(hours: 1), (_) {
       _runAutoBackupCheck();
+      // Periodic in-use heartbeat: a long-running session must keep
+      // lastActivityAt fresh so absence gates measure real days
+      // since activity, not days since the app was launched.
+      unawaited(StudentIdService.shared.updateLastActivity());
     });
   }
 
@@ -734,8 +1013,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     _autoBackupTimer?.cancel();
     // The app-level scheduler owns daily/evening/lesson timers; dispose
     // is terminal and must run with the rest of app teardown (#2270).
-    _engagementScheduler?.dispose();
-    _engagementScheduler = null;
+    final scheduler = _scheduler;
+    _scheduler = null;
+    scheduler?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -744,6 +1024,18 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _initialized) {
       _runAutoBackupCheck();
+      // Resuming the app is real activity: refresh lastActivityAt
+      // so the welcome-back banner and absence gates clear instead
+      // of staying frozen at their launch-time values.
+      unawaited(StudentIdService.shared.updateLastActivity());
+      // Catch up the daily nudge batch when the app returns to the
+      // foreground after the check time on a day it has not run yet.
+      _scheduler?.runDailyCheckCatchUpIfDue();
+      // Re-apply the settings so a timezone change while the app was
+      // running re-arms the daily reminder in the new zone (#1576). The
+      // applied-spec dedupe keeps this a no-op when nothing changed.
+      final settings = ref.read(settingsProvider);
+      unawaited(_scheduler?.updateSettings(settings));
     }
   }
 
@@ -758,6 +1050,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     return MaterialApp(
       locale: locale,
       debugShowCheckedModeBanner: false,
+      // The splash/error screens render before settings are loaded, so the
+      // app theme is applied with its defaults following the platform
+      // brightness (#440). Without this the whole init window painted in
+      // Flutter's default M3 purple and a dark-mode device got a light
+      // splash.
+      theme: AppTheme.lightTheme(),
+      darkTheme: AppTheme.darkTheme(),
+      themeMode: ThemeMode.system,
       localizationsDelegates: const [
         AppLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,
@@ -766,6 +1066,18 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       ],
       supportedLocales: AppLocale.supportedLocales,
       localeResolutionCallback: AppLocale.resolveLocale,
+      // The documented 1.0-2.0 text-scale clamp (docs/core/theme.md) must
+      // hold on the startup path too: the splash/error screens render
+      // before the settings-backed [AppMediaQueryOverrides] exist (#2525).
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: MediaQuery.textScalerOf(context).clamp(
+            minScaleFactor: 1.0,
+            maxScaleFactor: 2.0,
+          ),
+        ),
+        child: child!,
+      ),
       home: home,
     );
   }
@@ -775,9 +1087,20 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final locale = ref.watch(localeProvider);
 
     if (_startupFailed) {
+      // Destructive recovery only when retrying can never succeed: a
+      // transient Keystore read/write failure must stay Retry-only
+      // (#1698, #3403).
+      final canResetLocalData =
+          _startupKeyFailureKind?.isPermanent ?? false;
       return _buildStartupMaterialApp(
         locale: locale,
-        home: StartupErrorScreen(onRetry: _retryStartup),
+        home: StartupErrorScreen(
+          onRetry: _retryStartup,
+          onResetLocalData: canResetLocalData ? _resetLocalData : null,
+          isResetting: _resettingLocalData,
+          resetFailed: _resetLocalDataFailed,
+          detail: _startupErrorDetail,
+        ),
       );
     }
 
@@ -789,8 +1112,46 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     }
 
     final settings = ref.watch(settingsProvider);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateSettings(settings);
+    // Live proactive-mentor source (#1127): `mentorServiceProvider`
+    // rebuilds whenever the LLM config (key/provider/base URL/model)
+    // changes, so watching it here re-pushes the current mentor into the
+    // startup scheduler below instead of leaving it on the launch-time
+    // API-key snapshot.
+    final liveStudentId = ref.watch(studentIdValueProvider);
+    final MentorService? liveMentorService = liveStudentId.isNotEmpty
+        ? ref.watch(mentorServiceProvider(liveStudentId))
+        : null;
+    // Only hand a mentor that can actually reach the LLM to the
+    // scheduler; without a usable key the proactive nudges must fall
+    // back to their non-LLM checks instead of failing every call.
+    final MentorService? schedulerMentor =
+        liveMentorService != null && liveMentorService.hasApiKey
+            ? liveMentorService
+            : null;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // engagementSchedulerProvider owns the single EngagementScheduler:
+      // apply settings before init() (init delivers the weekly digest and
+      // runs the first lesson check, #474), then init once per instance.
+      final scheduler = ref.read(engagementSchedulerProvider);
+      await scheduler.updateSettings(settings);
+      if (!identical(_scheduler, scheduler)) {
+        final initResult = await scheduler.init();
+        if (initResult.isFailure) {
+          _mainLogger.w(
+            'Failed to init EngagementScheduler: ${initResult.error}',
+          );
+        } else {
+          _scheduler = scheduler;
+        }
+      }
+      if (liveStudentId.isNotEmpty) {
+        scheduler.updateMentorService(schedulerMentor);
+      }
+      // Arm the periodic proactive-trigger evaluation (streak/revision/
+      // pre-lesson) so nudges fire while the app runs without opening chat.
+      // Idempotent: an existing timer is replaced, and a disposed scheduler
+      // is a no-op.
+      await scheduler.startProactiveTriggerChecks();
       if (!_providersInited) {
         _providersInited = true;
         ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
@@ -798,21 +1159,25 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
         final providerName = settings.llmProviderName;
         if (providerName.isNotEmpty) {
-          ref.read(llmProviderProvider.notifier).state = LlmProvider.values
-              .firstWhere(
-                (p) => p.name == providerName,
-                orElse: () => LlmProvider.openRouter,
-              );
+          final provider = LlmProvider.tryParse(providerName);
+          if (provider == null) {
+            _mainLogger.w('Unknown stored LLM provider: $providerName');
+          } else {
+            ref.read(llmProviderProvider.notifier).state = provider;
+          }
         }
         final backupProviderName = settings.backupLlmProviderName;
         if (backupProviderName.isNotEmpty) {
-          ref.read(backupLlmProviderProvider.notifier).state = LlmProvider
-              .values
-              .firstWhere(
-                (p) => p.name == backupProviderName,
-                orElse: () => LlmProvider.openRouter,
-              );
+          final backupProvider = LlmProvider.tryParse(backupProviderName);
+          if (backupProvider == null) {
+            _mainLogger.w(
+              'Unknown stored backup LLM provider: $backupProviderName',
+            );
+          } else {
+            ref.read(backupLlmProviderProvider.notifier).state = backupProvider;
+          }
         }
+        ref.read(jevApiKeyProvider.notifier).state = _effectiveJevApiKey;
         final effectiveBackupApiKey = _effectiveBackupApiKey;
         if (effectiveBackupApiKey.isNotEmpty) {
           ref.read(backupApiKeyProvider.notifier).state = effectiveBackupApiKey;
@@ -893,7 +1258,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               largeTouchTargets: settings.largeTouchTargets,
             ),
       themeMode: settings.themeModeEnum,
-      home: const MainScreen(),
+      home: MainScreen(
+        restoreBackupPrompt: _restoreEntryPending,
+        onRestorePromptShown: () {
+          if (_restoreEntryPending && mounted) {
+            setState(() => _restoreEntryPending = false);
+          }
+        },
+      ),
       onGenerateRoute: (settings) =>
           onGenerateRoute(settings, ref.read(studentIdServiceProvider)),
     );
@@ -924,6 +1296,12 @@ class AppMediaQueryOverrides extends StatelessWidget {
         boldText: boldText,
         highContrast: highContrast,
         disableAnimations: disableAnimations,
+        // Documented contract (docs/core/theme.md): the combined system
+        // text scale is clamped to the 1.0–2.0 range.
+        textScaler: MediaQuery.textScalerOf(context).clamp(
+          minScaleFactor: 1.0,
+          maxScaleFactor: 2.0,
+        ),
       ),
       child: child,
     );
@@ -964,15 +1342,33 @@ class _AppScrollBehavior extends MaterialScrollBehavior {
 class MainScreen extends ConsumerStatefulWidget {
   final String? fixedStudentId;
 
-  const MainScreen({super.key, this.fixedStudentId});
+  /// Offers the existing backup import after a startup that followed a
+  /// confirmed local-data reset (#3403). One-shot: shown once from
+  /// [_MainScreenState.initState]'s first-launch work, then reported
+  /// through [onRestorePromptShown] so the owner clears its flag.
+  final bool restoreBackupPrompt;
+
+  /// Called right after the restore prompt is shown, so the owning app
+  /// state can consume its pending flag.
+  final VoidCallback? onRestorePromptShown;
+
+  const MainScreen({
+    super.key,
+    this.fixedStudentId,
+    this.restoreBackupPrompt = false,
+    this.onRestorePromptShown,
+  });
 
   @override
   ConsumerState<MainScreen> createState() => _MainScreenState();
 }
 
 class _MainScreenState extends ConsumerState<MainScreen> {
-  int _selectedIndex = 0;
-  bool _showApiKeyBanner = false;
+  /// Whether the API-key banner is eligible to show at all (persisted
+  /// dismissal prefs allow it). Actual visibility is derived in [build]
+  /// from the live API key, so saving a key hides the banner immediately
+  /// and removing it brings the banner back (#994).
+  bool _apiKeyBannerEligible = false;
   bool _apiKeyBannerDismissed = false;
   static const String _bannerDismissedTimeKey = 'apiKeyBannerDismissedTime';
   static const String _bannerPermanentlyDismissedKey =
@@ -985,7 +1381,15 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   void initState() {
     super.initState();
     _tabNavigators = _buildTabNavigators();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _handleFirstLaunch());
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // First-launch work may open the onboarding dialog (a fresh install
+      // after a reset has no profile); the restore prompt must come after
+      // it, or its snackbar would expire behind the modal barrier.
+      await _handleFirstLaunch();
+      if (!mounted || !widget.restoreBackupPrompt) return;
+      _showRestoreBackupPrompt();
+      widget.onRestorePromptShown?.call();
+    });
   }
 
   /// Persists an API-key banner dismissal (#2272): guards the settings
@@ -1036,7 +1440,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         try {
           if (Hive.isBoxOpen(HiveBoxNames.settings)) {
             final settingsBox = Hive.box(HiveBoxNames.settings);
-            final apiKey = ref.read(apiKeyProvider);
             final permanentlyDismissed =
                 settingsBox.get(
                       _bannerPermanentlyDismissedKey,
@@ -1045,14 +1448,16 @@ class _MainScreenState extends ConsumerState<MainScreen> {
                     as bool;
             final dismissedTime =
                 settingsBox.get(_bannerDismissedTimeKey) as int?;
-            final shouldShow =
-                apiKey.isEmpty &&
+            // Not keyed on the current API key: `build` derives visibility
+            // from the live key, so this one-shot check only resolves the
+            // persisted dismissal prefs (#994).
+            final eligible =
                 !permanentlyDismissed &&
                 (dismissedTime == null ||
                     DateTime.now().millisecondsSinceEpoch - dismissedTime >
                         Timeouts.week.inMilliseconds);
-            if (shouldShow && mounted) {
-              setState(() => _showApiKeyBanner = true);
+            if (eligible && mounted) {
+              setState(() => _apiKeyBannerEligible = true);
             }
           } else {
             _mainLogger.w(
@@ -1080,17 +1485,45 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     }
   }
 
+  /// Post-reset restore entry (#3403): reuses the Settings screen's
+  /// existing Backup & Restore import through a route argument instead of
+  /// reimplementing the importer here.
+  void _showRestoreBackupPrompt() {
+    final l10n = AppLocalizations.of(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          l10n?.localDataResetRestoreHint ??
+              'Local data was reset. You can restore a backup if you have '
+                  'one.',
+        ),
+        duration: const Duration(seconds: 15),
+        action: SnackBarAction(
+          label: l10n?.restoreBackup ?? 'Restore backup',
+          onPressed: () => Navigator.pushNamed(
+            context,
+            AppRoutes.settings,
+            arguments: const SettingsScreenArgs(openBackupImport: true),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _checkPlanAutoExtension() async {
     try {
-      final daysSinceLastActivity = StudentIdService.shared
-          .getDaysSinceLastActivity();
+      final daysSinceLastActivity =
+          ref.read(studentIdServiceProvider).getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
 
       final l10n = AppLocalizations.of(context);
       if (l10n == null) return;
 
-      final studentId = StudentIdService.shared.getStudentId().data ?? '';
-      final plannerService = PlannerService();
+      final studentId = _resolveStudentId();
+      // The provider-built service carries the app's locale, clock and
+      // repository wiring; a bare `PlannerService()` would silently drop
+      // them (#2649).
+      final plannerService = ref.read(plannerServiceProvider);
       final planResult = await plannerService.loadExistingPlan();
       final plan = planResult.data;
       if (plan == null) return;
@@ -1115,10 +1548,21 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (needsExtension == true && mounted) {
-        await plannerService.planService.extendPlan(
+        // extendPlan reports "no daily plans" / failed save as a failure
+        // Result; discarding it made a failed catch-up look successful
+        // (#2649).
+        final extendResult = await plannerService.planService.extendPlan(
           studentId,
           daysSinceLastActivity,
         );
+        if (extendResult.isFailure) {
+          _mainLogger.w('Failed to extend plan: ${extendResult.error}');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.failedToExtendPlan)),
+            );
+          }
+        }
       }
     } catch (e) {
       _mainLogger.w('Plan auto-extension check failed: $e');
@@ -1128,7 +1572,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _checkOrphanedSessions() async {
     try {
       final db = ref.read(databaseProvider);
-      final activeResult = await db.tutorSessionRepository.getActiveSessions();
+      final studentId = await ref.read(studentIdProvider.future);
+      final activeResult =
+          await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
       if (sessions.isEmpty || !mounted) return;
 
@@ -1159,24 +1605,63 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (action == 'discard' && mounted) {
-        final cancelled = session.copyWith(
-          status: SessionStatus.cancelled,
-          endTime: DateTime.now(),
-        );
-        await db.tutorSessionRepository.saveSession(cancelled);
+        await _cancelOrphanedSession(db.tutorSessionRepository, session, l10n);
       }
     } catch (e) {
       _mainLogger.w('Orphaned session cleanup check failed: $e');
     }
   }
 
+  /// Persists the discard of an orphaned session and keeps the dialog state
+  /// honest: a failed write is surfaced with a retry instead of silently
+  /// coming back as the same "Incomplete Lesson Found" dialog on the next
+  /// launch (#2650).
+  Future<void> _cancelOrphanedSession(
+    TutorSessionRepository repository,
+    TutorSession session,
+    AppLocalizations l10n,
+  ) async {
+    final cancelled = session.copyWith(
+      status: SessionStatus.cancelled,
+      endTime: DateTime.now(),
+    );
+    final saveResult = await repository.saveSession(cancelled);
+    if (saveResult.isSuccess) return;
+    _mainLogger.w(
+      'Failed to persist orphaned session cancel: ${saveResult.error}',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.failedToSaveSession(saveResult.error ?? '')),
+        action: SnackBarAction(
+          label: l10n.retry,
+          onPressed: () => _cancelOrphanedSession(repository, session, l10n),
+        ),
+      ),
+    );
+  }
+
+  /// The student id for this shell: the [MainScreen.fixedStudentId] test
+  /// seam wins, otherwise the shared service through its provider. A
+  /// failed read is logged and yields '' instead of being swallowed as a
+  /// silent empty id (#2647).
+  String _resolveStudentId() {
+    final fixed = widget.fixedStudentId;
+    if (fixed != null && fixed.isNotEmpty) return fixed;
+    final result = ref.read(studentIdServiceProvider).getStudentId();
+    if (result.isFailure) {
+      _mainLogger.w('Failed to read student id: ${result.error}');
+      return '';
+    }
+    return result.data ?? '';
+  }
+
   List<Widget> _buildTabNavigators() {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
-        rootScreen: DashboardScreen(
-          studentId: StudentIdService.shared.getStudentId().data ?? '',
-        ),
+        rootScreen: DashboardScreen(studentId: _resolveStudentId()),
         navigatorKey: _navigatorKeys[0],
       ),
       TabNavigator(
@@ -1205,43 +1690,64 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final selectedIndex = ref.watch(shellTabProvider).index;
 
-    final reduceMotion =
-        ref.watch(settingsProvider).reduceMotion ||
-        MediaQuery.disableAnimationsOf(context);
+    // Derived live from the key provider (#994): the banner disappears as
+    // soon as a key is saved and reappears if it is removed again, instead
+    // of staying up until manually dismissed. The capability decision comes
+    // from the configuration so keyless local providers (Ollama) never see
+    // the banner (#419).
+    final apiKey = ref.watch(apiKeyProvider);
+    final providerConfig = LlmConfiguration(
+      provider: ref.watch(llmProviderProvider),
+      credential: apiKey,
+      baseUrl: ref.watch(apiBaseUrlProvider),
+    );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateLocalization(l10n);
+      // engagementSchedulerProvider keeps its scheduler's localization in
+      // sync (it watches l10nProvider), so publishing the locale is enough.
       ref.read(l10nProvider.notifier).state = l10n;
     });
 
-    // Per-tab error boundary (#856): a build error inside a tab shows the
-    // retryable fallback in the tab body while the shell navigation keeps
-    // working. KeyedSubtree keeps the boundary per-tab (fresh on switch).
-    final bodyContent = reduceMotion
-        ? KeyedSubtree(
-            key: ValueKey(_selectedIndex),
-            child: ErrorBoundary(
-              child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
-            ),
-          )
-        : AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            switchInCurve: Curves.easeIn,
-            switchOutCurve: Curves.easeOut,
-            child: KeyedSubtree(
-              key: ValueKey(_selectedIndex),
-              child: ErrorBoundary(
-                child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
+    // Keep every tab's Navigator mounted (#2635): replacing the child (the
+    // old AnimatedSwitcher/KeyedSubtree) disposed the outgoing tab's stack
+    // after the switch animation, so a route pushed in tab A was lost once
+    // the user visited tab B and came back. Offstage hides without
+    // unmounting, TickerMode parks animation work in hidden tabs, and
+    // ExcludeFocus keeps hidden tabs out of the focus tree (the same
+    // semantics IndexedStack applies). This trades the 200 ms switch
+    // animation for stack preservation.
+    final bodyContent = Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < _tabNavigators.length; i++)
+          Offstage(
+            offstage: i != selectedIndex,
+            child: TickerMode(
+              enabled: i == selectedIndex,
+              child: ExcludeFocus(
+                excluding: i != selectedIndex,
+                // Per-tab error boundary (#856): a build error inside a tab
+                // shows the retryable fallback in the tab body while the
+                // shell navigation keeps working.
+                child: ErrorBoundary(
+                  child: RepaintBoundary(child: _tabNavigators[i]),
+                ),
               ),
             ),
-          );
+          ),
+      ],
+    );
 
     return StudyKingShell(
-      selectedIndex: _selectedIndex,
-      onSelected: (index) => setState(() => _selectedIndex = index),
+      selectedIndex: selectedIndex,
+      onSelected: (index) =>
+          ref.read(shellTabProvider.notifier).state = ShellTab.values[index],
       bodyContent: bodyContent,
-      banner: _showApiKeyBanner && !_apiKeyBannerDismissed
+      banner: _apiKeyBannerEligible &&
+              !_apiKeyBannerDismissed &&
+              !providerConfig.canUseProvider
           ? ApiKeyBanner(
               onDismiss: () {
                 unawaited(

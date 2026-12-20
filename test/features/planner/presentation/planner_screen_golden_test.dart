@@ -16,7 +16,6 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -30,11 +29,13 @@ import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 import 'planner_screen_test_helpers.dart';
+import '../../../helpers/fakes.dart' show InMemoryMasteryGraphService;
 import '../../../helpers/visual_goldens.dart';
 
 /// Fixed clock so golden renders are deterministic (no DST-dependent dates).
@@ -152,6 +153,7 @@ Widget buildPlannerGolden(
   // Build a PlannerService with hand-written fakes (no Hive I/O), mirroring
   // the approach in `planner_screen_test_helpers.dart` `buildPlannerTestApp`.
   final fixture = populated ? _physicsPlan(locale, studentId) : null;
+  final subjectRepo = FakeSubjectRepository(name: fixture?.$1.name ?? 'Physics');
   final plans = FakePlanRepository(plan: fixture?.$1);
   final adherence = FakeAdherenceRepo();
   if (fixture != null) {
@@ -170,7 +172,7 @@ Widget buildPlannerGolden(
   }
   final svc = PlannerService(
     planRepo: plans,
-    masteryService: MasteryGraphService(),
+    masteryService: InMemoryMasteryGraphService(),
     repository: FakeMasteryGraphRepository(),
     topicRepository: FakeTopicRepository(),
     roadmapRepo: FakeRoadmapRepository(roadmap: fixture?.$2),
@@ -228,8 +230,9 @@ Widget buildPlannerGolden(
               ),
             },
           ),
-        subjectRepositoryProvider.overrideWith(
-          (ref) => FakeSubjectRepository(name: fixture?.$1.name ?? 'Physics'),
+        subjectRepositoryProvider.overrideWith((ref) => subjectRepo),
+        subjectListProvider.overrideWith(
+          (ref) async => (await subjectRepo.getAll()).data ?? const [],
         ),
         topicRepositoryProvider.overrideWith((ref) => FakeTopicRepository()),
         clockProvider.overrideWithValue(const _FixedClock()),

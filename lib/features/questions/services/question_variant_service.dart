@@ -6,6 +6,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_decoder.dart';
@@ -30,17 +31,24 @@ class QuestionVariantService {
   final Random _random;
   final QuestionVariantDecoder _decoder = const QuestionVariantDecoder();
 
+  /// Authoritative in-flight guard for variant generation, keyed by source
+  /// question id. A screen-held guard is defense-in-depth only: the mentor
+  /// prep-queue tool (and any future caller) reaches this service directly, so
+  /// overlapping generations for one source are deduplicated here (#2770,
+  /// #2892).
+  final InFlightGuard _generationGuard = InFlightGuard();
+
   QuestionVariantService({
     required QuestionRepository questionRepo,
     required LlmService llmService,
     required String modelId,
     String localeName = 'en',
     Random? random,
-  })  : _questionRepo = questionRepo,
-        _llmService = llmService,
-        _modelId = modelId,
-        _localeName = localeName,
-        _random = random ?? Random();
+  }) : _questionRepo = questionRepo,
+       _llmService = llmService,
+       _modelId = modelId,
+       _localeName = localeName,
+       _random = random ?? Random();
 
   /// Generates [count] concept-preserving variants of [source] via the LLM.
   ///
@@ -54,10 +62,26 @@ class QuestionVariantService {
     Question source, {
     int count = 3,
     String? taskType,
-  }) async {
-      if (count <= 0) {
-      return Result.failure('Variant count must be positive');
+  }) {
+    if (count <= 0) {
+      return Future.value(
+        Result<List<Question>>.failure('Variant count must be positive'),
+      );
     }
+    // Concurrent callers for one source share the same future instead of
+    // starting a second LLM generation and splitting the variant family.
+    return _generationGuard.run(
+      source.id,
+      () => _generateVariantsOnce(source, count: count, taskType: taskType),
+    );
+  }
+
+  /// The actual generation work, serialised per source by [generateVariants].
+  Future<Result<List<Question>>> _generateVariantsOnce(
+    Question source, {
+    required int count,
+    String? taskType,
+  }) async {
     try {
       if (_modelId.isEmpty) {
         return Result.failure(
@@ -83,15 +107,19 @@ class QuestionVariantService {
 
       if (llmResult.isFailure) {
         _logger.w('LLM variant generation failed for ${source.id}');
-        return Result.failure(llmResult.error ?? 'LLM variant generation failed');
+        return Result.failure(
+          llmResult.error ?? 'LLM variant generation failed',
+        );
       }
 
       final containerResult = _decoder.decodeContainer(llmResult.data!);
       if (containerResult.isFailure) {
         _logger.w(
-            'LLM returned no usable variants for ${source.id}: ${containerResult.error}');
+          'LLM returned no usable variants for ${source.id}: ${containerResult.error}',
+        );
         return Result.failure(
-            containerResult.error ?? 'LLM returned no usable variants');
+          containerResult.error ?? 'LLM returned no usable variants',
+        );
       }
       final parsed = containerResult.data!;
 
@@ -112,7 +140,10 @@ class QuestionVariantService {
         );
         final saveResult = await _questionRepo.create(variant);
         if (saveResult.isFailure) {
-          _logger.w('Failed to persist variant ${variant.id}', saveResult.error);
+          _logger.w(
+            'Failed to persist variant ${variant.id}',
+            saveResult.error,
+          );
           continue;
         }
         generated.add(variant);
@@ -123,20 +154,76 @@ class QuestionVariantService {
         return Result.failure('Failed to persist any generated variants');
       }
 
+      // Cross-link each variant to its *later* siblings: variants are
+      // persisted one-by-one above, so an early-generated variant's stored
+      // variantIds can only name siblings that already existed at that
+      // point. Now that the full sibling list is known, rewrite any variant
+      // whose link list is incomplete so every member lists the source and
+      // all of its siblings (letting e.g. selectVariantForRetry pick a
+      // later sibling from an earlier variant).
+      for (var i = 0; i < generated.length; i++) {
+        final variant = generated[i];
+        final desiredIds = <String>{
+          source.id,
+          for (final id in siblingIds)
+            if (id != variant.id) id,
+        }.toList();
+        if (_sameIds(variant.variantIds, desiredIds)) continue;
+        final relinked = variant.copyWith(variantIds: desiredIds);
+        final relinkSave = await _questionRepo.save(variant.id, relinked);
+        if (relinkSave.isFailure) {
+          _logger.w(
+            'Failed to cross-link variant ${variant.id} to final siblings',
+            relinkSave.error,
+          );
+          return Result.failure(
+            relinkSave.error ?? 'Failed to cross-link generated variants',
+          );
+        }
+        generated[i] = relinked;
+      }
+
       // Link the new variants through the repository's atomic union instead
       // of saving a stale snapshot: concurrent generations each add their own
-      // ids inside one serialized critical section per source (#2892).
+      // ids inside one serialized critical section per source (#2892). The
+      // repository re-reads the source, unions the ids and keeps an existing
+      // group id, so the effective family id is read back from its result.
       final linkResult = await _questionRepo.addVariantLinks(
         source.id,
         variantIds: generated.map((v) => v.id).toList(),
         groupId: groupId,
       );
       if (linkResult.isFailure) {
-        _logger.w('Failed to update source variantIds for ${source.id}',
-            linkResult.error);
+        _logger.w(
+          'Failed to update source variantIds for ${source.id}',
+          linkResult.error,
+        );
         return Result.failure(
           linkResult.error ?? 'Failed to link variants to source question',
         );
+      }
+      final mergedGroupId = linkResult.data?.variantGroupId ?? groupId;
+
+      // A concurrent writer may have already given the family a group id
+      // (#2892). The variants above were built with the pre-LLM [groupId], so
+      // adopt the merged id on every generated variant too: a split family
+      // silently loses mastery aggregation, family dedupe and retry
+      // selection (#3417).
+      for (var i = 0; i < generated.length; i++) {
+        final variant = generated[i];
+        if (variant.variantGroupId == mergedGroupId) continue;
+        final regrouped = variant.copyWith(variantGroupId: mergedGroupId);
+        final regroupSave = await _questionRepo.save(variant.id, regrouped);
+        if (regroupSave.isFailure) {
+          _logger.w(
+            'Failed to regroup variant ${variant.id} into $mergedGroupId',
+            regroupSave.error,
+          );
+          return Result.failure(
+            regroupSave.error ?? 'Failed to regroup generated variants',
+          );
+        }
+        generated[i] = regrouped;
       }
 
       return Result.success(generated);
@@ -168,6 +255,13 @@ class QuestionVariantService {
 
       final pickId = variantIds[_random.nextInt(variantIds.length)];
       final getResult = await _questionRepo.get(pickId);
+      if (getResult.isFailure) {
+        _logger.w(
+          'Failed to read linked variant $pickId for ${question.id}',
+          getResult.error,
+        );
+        return Result.failure(getResult.error ?? 'Variant read failed');
+      }
       final variant = getResult.data;
       if (variant == null) {
         _logger.w('Linked variant $pickId not found for ${question.id}');
@@ -176,7 +270,10 @@ class QuestionVariantService {
 
       return Result.success(variant);
     } catch (e) {
-      _logger.w('Unexpected error selecting retry variant for ${question.id}', e);
+      _logger.w(
+        'Unexpected error selecting retry variant for ${question.id}',
+        e,
+      );
       return Result.failure('QuestionVariantService.selectVariantForRetry: $e');
     }
   }
@@ -192,7 +289,10 @@ class QuestionVariantService {
       }
       return await _questionRepo.getVariantFamily(question.id);
     } catch (e) {
-      _logger.w('Unexpected error loading variant family for ${question.id}', e);
+      _logger.w(
+        'Unexpected error loading variant family for ${question.id}',
+        e,
+      );
       return Result.failure('QuestionVariantService.getVariantFamily: $e');
     }
   }
@@ -226,8 +326,9 @@ class QuestionVariantService {
       markscheme: Markscheme(
         questionId: id,
         correctAnswer: draft.correctAnswer,
-        acceptableAnswers: const [],
+        acceptableAnswers: draft.acceptableAnswers,
         explanation: explanation.isNotEmpty ? explanation : null,
+        steps: draft.steps,
       ),
       topic: source.topic,
       tags: source.tags,
@@ -240,5 +341,16 @@ class QuestionVariantService {
       // (vision_next_term.md §4.3).
       validationStatus: ValidationStatus.pending,
     );
+  }
+
+  /// Content comparison for variant id lists. `List ==` checks identity, so
+  /// it always reports a change and forces a redundant source save.
+  bool _sameIds(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }

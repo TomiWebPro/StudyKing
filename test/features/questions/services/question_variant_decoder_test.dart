@@ -212,5 +212,45 @@ void main() {
       expect(result.data!.correctAnswer, 'true');
       expect(result.data!.explanation, '');
     });
+
+    test('decodes acceptable answers and markscheme steps', () {
+      final result = decoder.decodeVariant({
+        'text': 'Solve 2x = 4',
+        'correctAnswer': '2',
+        'acceptableAnswers': ['x = 2', ' 2 '],
+        'steps': [
+          {'requiredAnswer': '2', 'description': 'divide by 2'},
+          {'requiredAnswer': '  ', 'description': 'blank is skipped'},
+          'not-a-map',
+        ],
+      }, type: QuestionType.stepByStep);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.acceptableAnswers, ['x = 2', '2']);
+      expect(result.data!.steps, hasLength(1));
+      expect(result.data!.steps.single.requiredAnswer, '2');
+    });
+
+    test('rejects a stepByStep variant without steps (#2093)', () {
+      final result = decoder.decodeVariant({
+        'text': 'Solve 2x = 4',
+        'correctAnswer': '2',
+      }, type: QuestionType.stepByStep);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, startsWith('steps:'));
+      expect(result.error, contains('required for stepByStep'));
+    });
+
+    test('keeps an empty steps list for non-step types', () {
+      final result = decoder.decodeVariant({
+        'text': 'Explain X',
+        'correctAnswer': 'Because Y',
+      }, type: QuestionType.typedAnswer);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.steps, isEmpty);
+      expect(result.data!.acceptableAnswers, isEmpty);
+    });
   });
 }
