@@ -486,6 +486,10 @@
   "@yourAnswer": {
     "description": "Label for answer input field"
   },
+  "binaryAnswerPlaceholder": "Respuesta de dibujo o imagen",
+  "@binaryAnswerPlaceholder": {
+    "description": "Shown instead of the raw payload when the answer was a drawing or image"
+  },
   "yourAnswerCharacters": "Su Respuesta ({count} caracteres)",
   "@yourAnswerCharacters": {
     "description": "Label for essay answer input with character count",
@@ -9050,6 +9054,18 @@
   "@fullScreenTooltip": {
     "description": "Tooltip for entering the fullscreen slide presentation"
   },
+  "slideAnswerCorrect": "Respuesta correcta desde las diapositivas",
+  "@slideAnswerCorrect": {
+    "description": "Explanation stored for a correct quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerIncorrect": "Respuesta incorrecta desde las diapositivas",
+  "@slideAnswerIncorrect": {
+    "description": "Explanation stored for an incorrect quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerUngraded": "No se pudo calificar la respuesta de la diapositiva",
+  "@slideAnswerUngraded": {
+    "description": "Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded"
+  },
   "slideGridTooltip": "Cuadrícula de diapositivas",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
@@ -9520,6 +9536,8 @@
       "failed": { "type": "int" }
     }
   },
+  "questionTextRequired": "El texto de la pregunta es obligatorio",
+  "optionCannotBeEmpty": "La opción no puede estar vacía",
   "transcriptionUnavailable": "La transcripción no está disponible. Configure un modelo de reconocimiento de voz o de IA en Ajustes.",
   "transcriptionFileUnreadable": "No se pudo leer el archivo de audio.",
   "transcriptionServiceFailed": "El servicio de transcripción falló. Inténtelo de nuevo más tarde.",

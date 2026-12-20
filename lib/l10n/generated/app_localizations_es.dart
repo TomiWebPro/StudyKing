@@ -459,6 +459,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get yourAnswer => 'Su respuesta';
 
   @override
+  String get binaryAnswerPlaceholder => 'Respuesta de dibujo o imagen';
+
+  @override
   String yourAnswerCharacters(int count) {
     return 'Su Respuesta ($count caracteres)';
   }
@@ -7099,6 +7102,17 @@ class AppLocalizationsEs extends AppLocalizations {
   String get fullScreenTooltip => 'Pantalla completa';
 
   @override
+  String get slideAnswerCorrect => 'Respuesta correcta desde las diapositivas';
+
+  @override
+  String get slideAnswerIncorrect =>
+      'Respuesta incorrecta desde las diapositivas';
+
+  @override
+  String get slideAnswerUngraded =>
+      'No se pudo calificar la respuesta de la diapositiva';
+
+  @override
   String get slideGridTooltip => 'Cuadrícula de diapositivas';
 
   @override
@@ -7497,6 +7511,12 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get questionTextRequired => 'El texto de la pregunta es obligatorio';
+
+  @override
+  String get optionCannotBeEmpty => 'La opción no puede estar vacía';
 
   @override
   String get transcriptionUnavailable =>

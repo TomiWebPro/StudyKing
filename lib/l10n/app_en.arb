@@ -492,6 +492,10 @@
   "@yourAnswer": {
     "description": "Label for answer input field"
   },
+  "binaryAnswerPlaceholder": "Drawing or image answer",
+  "@binaryAnswerPlaceholder": {
+    "description": "Shown instead of the raw payload when the answer was a drawing or image"
+  },
   "yourAnswerCharacters": "Your Answer ({count} characters)",
   "@yourAnswerCharacters": {
     "description": "Label for essay answer input with character count",
@@ -9133,6 +9137,18 @@
   "@fullScreenTooltip": {
     "description": "Tooltip for entering the fullscreen slide presentation"
   },
+  "slideAnswerCorrect": "Correct answer from the slide deck",
+  "@slideAnswerCorrect": {
+    "description": "Explanation stored for a correct quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerIncorrect": "Incorrect answer from the slide deck",
+  "@slideAnswerIncorrect": {
+    "description": "Explanation stored for an incorrect quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerUngraded": "The slide answer could not be graded",
+  "@slideAnswerUngraded": {
+    "description": "Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded"
+  },
   "slideGridTooltip": "Slide grid",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
@@ -9602,6 +9618,14 @@
       "saved": { "type": "int" },
       "failed": { "type": "int" }
     }
+  },
+  "questionTextRequired": "Question text is required",
+  "@questionTextRequired": {
+    "description": "Validation message shown when a question is saved with an empty stem"
+  },
+  "optionCannotBeEmpty": "Option cannot be empty",
+  "@optionCannotBeEmpty": {
+    "description": "Validation message shown on a blank choice option when saving a question"
   },
   "transcriptionUnavailable": "Transcription is not available. Configure a speech-recognition or AI model in Settings.",
   "@transcriptionUnavailable": {

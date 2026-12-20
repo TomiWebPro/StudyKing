@@ -62,7 +62,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   /// Collects one answered block for the session record written on leave.
   /// Blocks only report once (their submit button disappears afterwards);
   /// the id set keeps a rebuilt card from double-counting anyway.
-  void _onBlockAnswered(LessonBlock block, bool? isCorrect) {
+  void _onBlockAnswered(LessonBlock block, bool? isCorrect, String answer) {
     if (!_answeredBlockIds.add(block.id)) return;
     _outcomes.add(LessonStudyOutcome(blockId: block.id, isCorrect: isCorrect));
   }

@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -86,8 +85,9 @@ class PdfExtractionResult {
 /// of scanning raw bytes with a regex.
 ///
 /// It resolves the document catalog, walks the page tree, decompresses
-/// content streams (FlateDecode via `archive`), and extracts text from the
-/// text-showing operators (`Tj` / `TJ`). Per-page boundaries are tracked and
+/// content streams (FlateDecode via the native zlib filter, output-capped),
+/// and extracts text from the text-showing operators (`Tj` / `TJ`).
+/// Per-page boundaries are tracked and
 /// only one page's decompressed content is held in memory at a time (chunked
 /// reading) so large documents do not need to be fully decoded up-front.
 ///
@@ -96,6 +96,23 @@ class PdfExtractionResult {
 /// crashing or silently returning garbage.
 class PdfExtractor {
   static final Logger _logger = const Logger('PdfExtractor');
+
+  /// Hard ceiling for one decoded content (or form) stream. Streams that
+  /// inflate past this are skipped instead of being materialized, which
+  /// bounds memory against decompression bombs in untrusted PDFs.
+  static const int maxDecodedContentStreamBytes = 16 * 1024 * 1024;
+
+  /// Hard ceiling for one decoded image stream. When an image declares
+  /// its dimensions, the tighter dimension-derived size applies instead.
+  static const int maxDecodedImageStreamBytes = 64 * 1024 * 1024;
+
+  /// Ceiling on the total decoded image bytes retained for one document.
+  static const int maxRetainedImageBytesPerDocument = 128 * 1024 * 1024;
+
+  /// PDF readers are expected to locate the `%PDF-` header within the
+  /// first 1024 bytes (ISO 32000-1 §7.5.2); leading BOM/preamble bytes
+  /// before it are tolerated.
+  static const int _headerSearchWindowBytes = 1024;
 
   Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async {
     final file = File(filePath);
@@ -122,15 +139,17 @@ class PdfExtractor {
     }
 
     try {
-      final header = String.fromCharCodes(
-        bytes.sublist(0, bytes.length.clamp(0, 8)),
-      );
-      if (!header.startsWith('%PDF')) {
-        _logger.w('Input is not a PDF document (missing %PDF header)');
+      final headerOffset = _findPdfHeaderOffset(bytes);
+      if (headerOffset == -1) {
+        _logger.w(
+          'Input is not a PDF document (no %PDF- header in first '
+          '$_headerSearchWindowBytes bytes)',
+        );
         return Result.failure('extraction_failed: not a PDF document');
       }
 
-      final parser = _PdfParser(bytes);
+      final bodyBytes = headerOffset == 0 ? bytes : bytes.sublist(headerOffset);
+      final parser = _PdfParser(bodyBytes);
       final parsed = parser.parse();
 
       if (parsed.text.trim().isEmpty) {
@@ -205,6 +224,10 @@ class _PdfParser {
 
   final Map<int, _PdfObject> _objects = {};
 
+  /// Total decoded image bytes retained so far for this document;
+  /// guarded against [PdfExtractor.maxRetainedImageBytesPerDocument].
+  int _retainedImageBytes = 0;
+
   /// Resolved font decoding information by font object number (#817).
   /// `null` values are cached misses (missing/unresolvable font objects).
   final Map<int, _FontInfo?> _fontInfoCache = {};
@@ -273,15 +296,92 @@ class _PdfParser {
     );
   }
 
+  /// Indexes indirect objects with one structural lexical pass over
+  /// [_src] (PDF 32000-1 §7.2-7.5). Comments, literal strings (nested and
+  /// escaped), hex strings and stream payloads are consumed as opaque
+  /// spans, so `N N obj`, `endobj` or `stream` text inside them can never
+  /// corrupt the object map. Each object spans from its header to the
+  /// matching `endobj`; a stream payload inside the body is skipped by
+  /// its direct `/Length` when available, otherwise to `endstream`.
   void _indexObjects() {
-    final re = RegExp(r'(\d+)\s+(\d+)\s+obj');
-    for (final m in re.allMatches(_src)) {
-      final num = int.parse(m.group(1)!);
-      final start = m.end;
-      final end = _src.indexOf('endobj', start);
-      if (end == -1) continue;
-      final body = _src.substring(start, end);
-      _objects[num] = _PdfObject(num, body);
+    final n = _src.length;
+    var i = 0;
+    int? num;
+    int? gen;
+    while (i < n) {
+      final c = _src.codeUnitAt(i);
+      if (_isPdfWhitespace(c)) {
+        i++;
+        continue;
+      }
+      if (c == 0x25) {
+        i = _lineEnd(i);
+        continue;
+      }
+      if (c == 0x28) {
+        i = _skipLiteralString(i);
+        num = null;
+        gen = null;
+        continue;
+      }
+      if (c == 0x3C) {
+        if (i + 1 < n && _src.codeUnitAt(i + 1) == 0x3C) {
+          i += 2;
+        } else {
+          i = _skipHexString(i);
+        }
+        num = null;
+        gen = null;
+        continue;
+      }
+      if (c == 0x3E) {
+        i += i + 1 < n && _src.codeUnitAt(i + 1) == 0x3E ? 2 : 1;
+        num = null;
+        gen = null;
+        continue;
+      }
+      if (c == 0x2F) {
+        i = _skipName(i);
+        num = null;
+        gen = null;
+        continue;
+      }
+      if (_isPdfDelimiter(c)) {
+        i++;
+        num = null;
+        gen = null;
+        continue;
+      }
+      final start = i;
+      while (i < n &&
+          !_isPdfWhitespace(_src.codeUnitAt(i)) &&
+          !_isPdfDelimiter(_src.codeUnitAt(i))) {
+        i++;
+      }
+      final token = _src.substring(start, i);
+      if (token == 'obj' && num != null && gen != null) {
+        final span = _scanObjectBody(i);
+        if (span == null) break;
+        _objects[num] = _PdfObject(num, _src.substring(i, span.bodyEnd));
+        i = span.nextPos;
+        num = null;
+        gen = null;
+        continue;
+      }
+      final value = int.tryParse(token);
+      if (value != null) {
+        if (num == null) {
+          num = value;
+        } else if (gen == null) {
+          gen = value;
+        } else {
+          num = value;
+          gen = null;
+        }
+      } else {
+        num = null;
+        gen = null;
+      }
     }
     _indexObjectStreams();
   }
@@ -383,6 +483,171 @@ class _PdfParser {
         _objects[num] = _PdfObject(num, body);
       }
     }
+  }
+
+  /// Finds the end of the object body starting at [bodyStart] with the
+  /// same lexical rules as [_indexObjects]: strings, comments and a
+  /// `stream` payload (by direct `/Length` when available, otherwise to
+  /// `endstream`) are opaque, so an `endobj` inside them cannot end the
+  /// object early. Returns `null` for a truncated object.
+  ({int bodyEnd, int nextPos})? _scanObjectBody(int bodyStart) {
+    final n = _src.length;
+    var i = bodyStart;
+    while (i < n) {
+      final c = _src.codeUnitAt(i);
+      if (_isPdfWhitespace(c)) {
+        i++;
+        continue;
+      }
+      if (c == 0x25) {
+        i = _lineEnd(i);
+        continue;
+      }
+      if (c == 0x28) {
+        i = _skipLiteralString(i);
+        continue;
+      }
+      if (c == 0x3C) {
+        if (i + 1 < n && _src.codeUnitAt(i + 1) == 0x3C) {
+          i += 2;
+        } else {
+          i = _skipHexString(i);
+        }
+        continue;
+      }
+      if (c == 0x3E) {
+        i += i + 1 < n && _src.codeUnitAt(i + 1) == 0x3E ? 2 : 1;
+        continue;
+      }
+      if (c == 0x2F) {
+        i = _skipName(i);
+        continue;
+      }
+      if (_isPdfDelimiter(c)) {
+        i++;
+        continue;
+      }
+      final start = i;
+      while (i < n &&
+          !_isPdfWhitespace(_src.codeUnitAt(i)) &&
+          !_isPdfDelimiter(_src.codeUnitAt(i))) {
+        i++;
+      }
+      final token = _src.substring(start, i);
+      if (token == 'endobj') {
+        return (bodyEnd: start, nextPos: i);
+      }
+      if (token == 'stream' &&
+          i < n &&
+          (_src.codeUnitAt(i) == 0x0A || _src.codeUnitAt(i) == 0x0D)) {
+        final dataStart = _streamDataStart(start);
+        final declared = _declaredStreamLength(bodyStart, start);
+        if (declared != null &&
+            declared >= 0 &&
+            dataStart + declared <= n) {
+          i = dataStart + declared;
+        } else {
+          final endstreamIdx = _src.indexOf('endstream', dataStart);
+          if (endstreamIdx == -1) return null;
+          i = endstreamIdx + 'endstream'.length;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// PDF whitespace (PDF 32000-1 §7.2.2 table 1).
+  static bool _isPdfWhitespace(int c) =>
+      c == 0x00 ||
+      c == 0x09 ||
+      c == 0x0A ||
+      c == 0x0C ||
+      c == 0x0D ||
+      c == 0x20;
+
+  /// PDF delimiters (PDF 32000-1 §7.2.2 table 2).
+  static bool _isPdfDelimiter(int c) =>
+      c == 0x28 || // (
+      c == 0x29 || // )
+      c == 0x3C || // <
+      c == 0x3E || // >
+      c == 0x5B || // [
+      c == 0x5D || // ]
+      c == 0x7B || // {
+      c == 0x7D || // }
+      c == 0x2F || // /
+      c == 0x25; // %
+
+  /// Index just past the end-of-line at or after [from] (or end of input).
+  int _lineEnd(int from) {
+    var i = from;
+    while (i < _src.length) {
+      final c = _src.codeUnitAt(i);
+      if (c == 0x0A || c == 0x0D) return i + 1;
+      i++;
+    }
+    return _src.length;
+  }
+
+  /// Index just past the literal string opened at [openParen], honoring
+  /// nested parentheses and backslash escapes (PDF 32000-1 §7.3.4.2).
+  int _skipLiteralString(int openParen) {
+    var depth = 0;
+    var i = openParen;
+    while (i < _src.length) {
+      final c = _src.codeUnitAt(i);
+      if (c == 0x5C) {
+        // Backslash escapes the next byte (including \( and \)).
+        i += 2;
+        continue;
+      }
+      if (c == 0x28) {
+        depth++;
+      } else if (c == 0x29) {
+        depth--;
+        if (depth == 0) return i + 1;
+      }
+      i++;
+    }
+    return _src.length;
+  }
+
+  /// Index just past the hex string opened at [openAngle].
+  int _skipHexString(int openAngle) {
+    final end = _src.indexOf('>', openAngle + 1);
+    return end == -1 ? _src.length : end + 1;
+  }
+
+  /// Index just past the name token starting at [slash].
+  int _skipName(int slash) {
+    var i = slash + 1;
+    while (i < _src.length &&
+        !_isPdfWhitespace(_src.codeUnitAt(i)) &&
+        !_isPdfDelimiter(_src.codeUnitAt(i))) {
+      i++;
+    }
+    return i;
+  }
+
+  /// Index just past the `stream` keyword at [streamIdx] and its
+  /// single trailing EOL (CRLF counts as one).
+  int _streamDataStart(int streamIdx) {
+    var i = streamIdx + 'stream'.length;
+    if (i < _src.length && (_src[i] == '\r' || _src[i] == '\n')) {
+      final wasCr = _src[i] == '\r';
+      i++;
+      if (wasCr && i < _src.length && _src[i] == '\n') i++;
+    }
+    return i;
+  }
+
+  /// Direct (non-indirect) `/Length` declared between [from] and [to];
+  /// the trailing negative lookahead rejects `/Length 5 0 R`.
+  int? _declaredStreamLength(int from, int to) {
+    final m = RegExp(
+      r'/Length\s+(\d+)(?!\s+\d+\s+R)',
+    ).firstMatch(_src.substring(from, to));
+    return m == null ? null : int.tryParse(m.group(1)!);
   }
 
   int? _findRoot() {
@@ -619,10 +884,19 @@ class _PdfParser {
         // figure is emitted once, on the first page that paints it.
         if (_emittedImageObjects.contains(ref)) continue;
         final image = _decodeImage(obj, pageNumber, name);
-        if (image != null) {
-          _emittedImageObjects.add(ref);
-          out.add(image);
+        if (image == null) continue;
+        if (_retainedImageBytes + image.bytes.length >
+            PdfExtractor.maxRetainedImageBytesPerDocument) {
+          PdfExtractor._logger.w(
+            'Skipping image $name on page $pageNumber: retaining it would '
+            'exceed the per-document image byte cap '
+            '(${PdfExtractor.maxRetainedImageBytesPerDocument})',
+          );
+          continue;
         }
+        _retainedImageBytes += image.bytes.length;
+        _emittedImageObjects.add(ref);
+        out.add(image);
       } else if (subtype == 'Form') {
         if (!visitedForms.add(ref)) continue;
         try {
@@ -1944,42 +2218,62 @@ class _PdfParser {
   /// Applies [filters] in order. `DCTDecode` passes bytes through only
   /// for images (JPEG is self-describing); in a text stream it is an
   /// unsupported filter. Any failure returns `null`.
+  ///
+  /// Decoded output is capped at every stage: content streams at
+  /// [PdfExtractor.maxDecodedContentStreamBytes], image streams at
+  /// [PdfExtractor.maxDecodedImageStreamBytes] — or, for images with
+  /// declared dimensions, at the size those dimensions imply. A stream
+  /// that would inflate past its cap is skipped (with a logged warning)
+  /// rather than materialized, bounding memory against decompression
+  /// bombs in untrusted PDFs.
   Uint8List? _applyFilters(
     Uint8List bytes,
     List<String> filters,
     Map<String, dynamic> parsed, {
     required bool isImage,
   }) {
+    final hardCap = isImage
+        ? PdfExtractor.maxDecodedImageStreamBytes
+        : PdfExtractor.maxDecodedContentStreamBytes;
+    final context = isImage ? 'image stream' : 'content stream';
     var current = bytes;
     for (var i = 0; i < filters.length; i++) {
       final raw = filters[i].startsWith('/')
           ? filters[i].substring(1)
           : filters[i];
       final filter = _canonicalFilter(raw);
-      final context = isImage ? 'image stream' : 'content stream';
       try {
         switch (filter) {
           case 'FlateDecode':
-            current = Uint8List.fromList(
-              const ZLibDecoder().decodeBytes(current),
-            );
-            final predicted = _applyDecodeParms(
-              current,
-              _decodeParmsFor(parsed, i),
-              parsed,
-            );
+            final parms = _decodeParmsFor(parsed, i);
+            var cap = hardCap;
+            if (isImage) {
+              final expected = _expectedImageBytes(parsed);
+              if (expected != null) {
+                cap = expected;
+                final predictor = _intValue(parms['/Predictor']) ?? 1;
+                if (predictor >= 10) {
+                  // PNG predictors prepend one filter byte per row to
+                  // the inflated data before it is stripped again.
+                  cap += _intValue(parsed['/Height']) ?? 0;
+                }
+                if (cap > hardCap) cap = hardCap;
+              }
+            }
+            current = _inflateZlibCapped(current, cap);
+            final predicted = _applyDecodeParms(current, parms, parsed);
             if (predicted == null) return null;
             current = predicted;
           case 'ASCII85Decode':
-            current = _ascii85Decode(current);
+            current = _ascii85Decode(current, hardCap);
           case 'ASCIIHexDecode':
-            current = _asciiHexDecode(current);
+            current = _asciiHexDecode(current, hardCap);
           case 'RunLengthDecode':
-            current = _runLengthDecode(current);
+            current = _runLengthDecode(current, hardCap);
           case 'LZWDecode':
             final parms = _decodeParmsFor(parsed, i);
             final earlyChange = _intValue(parms['/EarlyChange']) ?? 1;
-            current = _lzwDecode(current, earlyChange);
+            current = _lzwDecode(current, earlyChange, hardCap);
             final predicted = _applyDecodeParms(current, parms, parsed);
             if (predicted == null) return null;
             current = predicted;
@@ -1997,6 +2291,11 @@ class _PdfParser {
             );
             return null;
         }
+      } on _DecodedStreamTooLargeException catch (e) {
+        PdfExtractor._logger.w(
+          'Skipping $context: decoded stream exceeds size cap ($e)',
+        );
+        return null;
       } catch (e, st) {
         PdfExtractor._logger.w(
           'PDF filter $filter decoding failed in $context: $e',
@@ -2006,7 +2305,97 @@ class _PdfParser {
         return null;
       }
     }
+    if (current.length > hardCap) {
+      PdfExtractor._logger.w(
+        'Skipping $context: decoded stream of ${current.length} bytes '
+        'exceeds size cap ($hardCap)',
+      );
+      return null;
+    }
+    if (isImage &&
+        filters.any(
+          (f) =>
+              _canonicalFilter(f.startsWith('/') ? f.substring(1) : f) ==
+              'FlateDecode',
+        )) {
+      // FlateDecode yields raw pixels, whose size the declared image
+      // dimensions determine exactly; anything larger is malformed.
+      final expected = _expectedImageBytes(parsed);
+      if (expected != null && current.length > expected) {
+        PdfExtractor._logger.w(
+          'Skipping $context: decoded ${current.length} bytes exceeds '
+          'the $expected bytes implied by its declared dimensions',
+        );
+        return null;
+      }
+    }
     return current;
+  }
+
+  /// Inflates a zlib stream incrementally (via the native
+  /// `RawZLibFilter`), aborting as soon as the output exceeds
+  /// [maxBytes] instead of materializing the whole expansion. Throws
+  /// [_DecodedStreamTooLargeException] past the cap and propagates the
+  /// native decoder's errors for corrupt input. The compressed input
+  /// is fed in slices and the accumulated output checked before each
+  /// chunk is retained, so retained bytes never exceed [maxBytes]
+  /// (one transient native chunk may be produced and discarded).
+  static Uint8List _inflateZlibCapped(Uint8List bytes, int maxBytes) {
+    if (bytes.isEmpty) return Uint8List(0);
+    final filter = RawZLibFilter.inflateFilter();
+    final builder = BytesBuilder(copy: false);
+    var total = 0;
+
+    void drain({required bool end}) {
+      while (true) {
+        final chunk = end
+            ? filter.processed(end: true)
+            : filter.processed(flush: false);
+        if (chunk == null) break;
+        total += chunk.length;
+        if (total > maxBytes) {
+          throw _DecodedStreamTooLargeException(
+            'inflated output exceeds cap of $maxBytes bytes',
+          );
+        }
+        builder.add(chunk);
+      }
+    }
+
+    const sliceBytes = 8192;
+    var offset = 0;
+    while (offset < bytes.length) {
+      final end = offset + sliceBytes > bytes.length
+          ? bytes.length
+          : offset + sliceBytes;
+      filter.process(bytes, offset, end);
+      drain(end: false);
+      offset = end;
+    }
+    drain(end: true);
+    return builder.takeBytes();
+  }
+
+  /// Raw pixel size implied by an image dictionary's `/Width`,
+  /// `/Height`, `/BitsPerComponent` and `/ColorSpace`, or `null` when
+  /// any of them is missing or the color space's component count is
+  /// not a simple built-in one.
+  int? _expectedImageBytes(Map<String, dynamic> parsed) {
+    final width = _intValue(parsed['/Width']);
+    final height = _intValue(parsed['/Height']);
+    final bitsPerComponent = _intValue(parsed['/BitsPerComponent']);
+    if (width == null ||
+        height == null ||
+        bitsPerComponent == null ||
+        width <= 0 ||
+        height <= 0 ||
+        bitsPerComponent <= 0) {
+      return null;
+    }
+    final components = _colorSpaceComponents(parsed['/ColorSpace']);
+    if (components == null) return null;
+    final rowBytes = (width * components * bitsPerComponent + 7) ~/ 8;
+    return rowBytes * height;
   }
 
   /// Number of colour components for a PDF colour space value, or `null`
@@ -2070,6 +2459,7 @@ class _PdfParser {
       case 'I':
       case 'Separation':
       case 'Pattern':
+      case 'Gray':
         return 1;
       default:
         return null;
@@ -2220,7 +2610,7 @@ class _PdfParser {
     return upLeft;
   }
 
-  Uint8List _ascii85Decode(Uint8List bytes) {
+  Uint8List _ascii85Decode(Uint8List bytes, int maxOutputBytes) {
     // PDF ASCII85: whitespace ignored, 'z' is a zero group, `<~`/`~>`
     // wrapper tolerated, and a trailing partial group carries
     // (group length - 1) bytes.
@@ -2246,6 +2636,11 @@ class _PdfParser {
       out.addAll(
         tuple.length == 5 ? decoded : decoded.sublist(0, tuple.length - 1),
       );
+      if (out.length > maxOutputBytes) {
+        throw _DecodedStreamTooLargeException(
+          'ASCII85 output exceeds cap of $maxOutputBytes bytes',
+        );
+      }
       tuple = [];
     }
 
@@ -2266,6 +2661,11 @@ class _PdfParser {
       }
       if (b == 0x7A && tuple.isEmpty) {
         out.addAll([0, 0, 0, 0]); // 'z' => 4 zero bytes
+        if (out.length > maxOutputBytes) {
+          throw _DecodedStreamTooLargeException(
+            'ASCII85 output exceeds cap of $maxOutputBytes bytes',
+          );
+        }
         continue;
       }
       if (b < 0x21 || b > 0x75) continue;
@@ -2276,7 +2676,7 @@ class _PdfParser {
     return Uint8List.fromList(out);
   }
 
-  Uint8List _asciiHexDecode(Uint8List bytes) {
+  Uint8List _asciiHexDecode(Uint8List bytes, int maxOutputBytes) {
     final out = <int>[];
     var nibble = -1;
     for (final b in bytes) {
@@ -2288,6 +2688,11 @@ class _PdfParser {
       } else {
         out.add((nibble << 4) | value);
         nibble = -1;
+        if (out.length > maxOutputBytes) {
+          throw _DecodedStreamTooLargeException(
+            'ASCIIHex output exceeds cap of $maxOutputBytes bytes',
+          );
+        }
       }
     }
     if (nibble >= 0) out.add(nibble << 4);
@@ -2301,7 +2706,7 @@ class _PdfParser {
     return null;
   }
 
-  Uint8List _runLengthDecode(Uint8List bytes) {
+  Uint8List _runLengthDecode(Uint8List bytes, int maxOutputBytes) {
     final out = <int>[];
     var i = 0;
     while (i < bytes.length) {
@@ -2310,11 +2715,21 @@ class _PdfParser {
       if (lengthByte < 128) {
         final count = lengthByte + 1;
         final end = (i + count).clamp(0, bytes.length);
+        if (out.length + (end - i) > maxOutputBytes) {
+          throw _DecodedStreamTooLargeException(
+            'RunLength output exceeds cap of $maxOutputBytes bytes',
+          );
+        }
         out.addAll(bytes.sublist(i, end));
         i = end;
       } else {
         if (i >= bytes.length) break;
         final count = 257 - lengthByte;
+        if (out.length + count > maxOutputBytes) {
+          throw _DecodedStreamTooLargeException(
+            'RunLength output exceeds cap of $maxOutputBytes bytes',
+          );
+        }
         final value = bytes[i++];
         for (var j = 0; j < count; j++) {
           out.add(value);
@@ -2328,7 +2743,7 @@ class _PdfParser {
   /// 256 clear-table and 257 end-of-data markers. [earlyChange] is the
   /// `/EarlyChange` decode parameter (1 by default): the code width
   /// grows one entry earlier than with 0.
-  Uint8List _lzwDecode(Uint8List bytes, int earlyChange) {
+  Uint8List _lzwDecode(Uint8List bytes, int earlyChange, int maxOutputBytes) {
     var bytePos = 0;
     var bitBuffer = 0;
     var bitCount = 0;
@@ -2379,6 +2794,11 @@ class _PdfParser {
         entry = [...prev!, prev![0]];
       } else {
         throw FormatException('Invalid LZW code $code');
+      }
+      if (out.length + entry.length > maxOutputBytes) {
+        throw _DecodedStreamTooLargeException(
+          'LZW output exceeds cap of $maxOutputBytes bytes',
+        );
       }
       out.addAll(entry);
       if (prev != null && nextCode < 4096) {
@@ -2514,6 +2934,34 @@ String _decodeByte(int code) {
     0x9F: 'Ÿ',
   };
   return winAnsi[code] ?? String.fromCharCode(code);
+}
+
+/// Offset of the `%PDF-` header within the first
+/// [PdfExtractor._headerSearchWindowBytes] bytes, or -1 when absent.
+int _findPdfHeaderOffset(Uint8List bytes) {
+  final limit = bytes.length < PdfExtractor._headerSearchWindowBytes
+      ? bytes.length
+      : PdfExtractor._headerSearchWindowBytes;
+  for (var i = 0; i + 5 <= limit; i++) {
+    if (bytes[i] == 0x25 && // %
+        bytes[i + 1] == 0x50 && // P
+        bytes[i + 2] == 0x44 && // D
+        bytes[i + 3] == 0x46 && // F
+        bytes[i + 4] == 0x2D) {
+      // -
+      return i;
+    }
+  }
+  return -1;
+}
+
+/// Internal signal that a stream's decoded output exceeded its size
+/// cap; caught in `_applyFilters`, which logs and skips the stream.
+class _DecodedStreamTooLargeException implements Exception {
+  final String message;
+  const _DecodedStreamTooLargeException(this.message);
+  @override
+  String toString() => message;
 }
 
 /// MacRomanEncoding glyphs for bytes 0x80-0xFF (PDF 32000-1 Annex D,
