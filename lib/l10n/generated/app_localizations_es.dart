@@ -467,6 +467,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get submitAnswer => 'Enviar respuesta';
 
   @override
+  String get gradingAnswer => 'Calificando su respuesta…';
+
+  @override
   String get correctFeedback => '¡Correcto!';
 
   @override
