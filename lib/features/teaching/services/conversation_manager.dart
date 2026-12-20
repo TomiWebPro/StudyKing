@@ -1429,7 +1429,29 @@ class ConversationManager {
       }
     }
     _memory.clear();
+    _resetClearedConversationState();
     return Result.success(null);
+  }
+
+  /// Drops the in-memory state that belonged to the transcript
+  /// [clearMessages] just deleted (#3756).
+  ///
+  /// A cleared conversation has no pending exercise question and no
+  /// half-finished turn, so the next message must be treated as plain
+  /// teaching chat instead of being graded as an answer to a question the
+  /// student can no longer see. The exercise-block streak counters reset with
+  /// it; the lesson-level totals ([exerciseCount], [correctCount],
+  /// [_evaluatedExercises], pace and token usage) are kept because they
+  /// belong to the lesson, not to the cleared block.
+  void _resetClearedConversationState() {
+    phase = ConversationPhase.teaching;
+    _lastExerciseQuestion = '';
+    _unfinishedTurn = null;
+    _unclassifiedTutorReply = null;
+    _pendingExerciseQuestionCapture = false;
+    _consecutiveIncorrect = 0;
+    _consecutiveConfusionSignals = 0;
+    _adaptiveReviewExchanges = 0;
   }
 
   Future<void> addAssistantMessage(String content) async {
