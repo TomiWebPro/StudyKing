@@ -16,12 +16,14 @@ class SourceRepository extends Repository<Source> {
     await openBox(HiveBoxNames.sources);
   }
 
-  Future<void> _ensureReady() async {
-    if (!isOpen) await init();
-  }
+  Future<Result<void>> _ensureReady() => ensureOpen();
 
   Future<Result<void>> create(Source source) async {
-    await _ensureReady();
+    final ready = await _ensureReady();
+    if (ready.isFailure) {
+      _logger.w('Failed to open sources box for create ${source.id}', ready.error);
+      return Result.failure(ready.error);
+    }
     final result = await save(source.id, source);
     if (result.isFailure) {
       _logger.w('Failed to create source ${source.id}', result.error);
@@ -31,7 +33,8 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getBySubject(String subjectId) async {
     try {
-      await _ensureReady();
+      final ready = await _ensureReady();
+      if (ready.isFailure) return Result.failure(ready.error);
       return Result.success(filterBy((s) => s.subjectId, subjectId));
     } catch (e) {
       _logger.w('Failed to get sources by subject: $e', e);
@@ -41,7 +44,8 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByTopic(String topicId) async {
     try {
-      await _ensureReady();
+      final ready = await _ensureReady();
+      if (ready.isFailure) return Result.failure(ready.error);
       return Result.success(filterBy((s) => s.topicId, topicId));
     } catch (e) {
       _logger.w('Failed to get sources by topic: $e', e);
@@ -51,7 +55,8 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByStudent(String studentId) async {
     try {
-      await _ensureReady();
+      final ready = await _ensureReady();
+      if (ready.isFailure) return Result.failure(ready.error);
       return Result.success(filterBy((s) => s.studentId, studentId));
     } catch (e) {
       _logger.w('Failed to get sources by student: $e', e);
@@ -61,7 +66,8 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByType(String sourceType) async {
     try {
-      await _ensureReady();
+      final ready = await _ensureReady();
+      if (ready.isFailure) return Result.failure(ready.error);
       return Result.success(box.values.where((s) => s.type.name == sourceType).toList());
     } catch (e) {
       _logger.w('Failed to get sources by type: $e', e);
@@ -71,7 +77,8 @@ class SourceRepository extends Repository<Source> {
 
   Future<Result<List<Source>>> getByStatus(ProcessingStatus status) async {
     try {
-      await _ensureReady();
+      final ready = await _ensureReady();
+      if (ready.isFailure) return Result.failure(ready.error);
       return Result.success(box.values.where((s) => s.statusEnum == status).toList());
     } catch (e) {
       _logger.w('Failed to get sources by status: $e', e);
