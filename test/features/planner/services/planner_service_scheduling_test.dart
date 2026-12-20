@@ -2,13 +2,14 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
-import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -743,6 +744,14 @@ void main() {
         adherenceRepo: fakeAdherenceRepo,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
       );
+      // Accepting a pending schedule re-validates its topic before booking.
+      topicRepo.addTopic(Topic(
+        id: 'topic-1',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
       pendingActionRepo.addAction(PendingActionModel(
         id: 'action-partial',
         studentId: 'test-student',
@@ -915,7 +924,7 @@ void main() {
       expect((await repo.getAll()).data!.single.lessonIds, isEmpty);
     });
 
-    test('does not enqueue prep when topicId is empty', () async {
+    test('rejects empty topicId without saving a session', () async {
       final svc = createPlannerService(
         repository: masteryRepo,
         topicRepository: topicRepo,
@@ -928,14 +937,28 @@ void main() {
         idleExecutor: executor,
       );
 
-      await svc.scheduleLesson(
+      final result = await svc.scheduleLesson(
         topicId: '',
         topicTitle: 'No Topic',
         subjectId: 'sub_physics',
         scheduledTime: DateTime.now().add(const Duration(days: 1)),
       );
 
+      expect(result.isFailure, isTrue);
       expect(executor.prepTasks, isEmpty);
+      expect((await repo.getAll()).data, isEmpty);
+    });
+
+    test('rejects empty subjectId without saving a session', () async {
+      final result = await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: '',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      expect(result.isFailure, isTrue);
+      expect((await sessionRepo.getAll()).data, isEmpty);
     });
 
     test('inline fallback stamps lesson_prep so tokens are not misclassified as live', () async {
@@ -1061,6 +1084,109 @@ void main() {
         durationMinutes: 30,
       );
       expect(conflict.isFailure, isTrue);
+    });
+  });
+
+  group('getSession', () {
+    test('returns the stored session', () async {
+      await sessionRepo.save(
+        's-1',
+        Session(
+          id: 's-1',
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          startTime: DateTime.now().add(const Duration(days: 1)),
+          plannedDurationMinutes: 30,
+        ),
+      );
+      final result = await service.getSession('s-1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.id, 's-1');
+    });
+
+    test('returns null for a missing session', () async {
+      final result = await service.getSession('missing');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNull);
+    });
+  });
+
+  group('acceptPendingAction', () {
+    setUp(() {
+      // Master's accept path re-validates the topic before booking.
+      topicRepo.addTopic(Topic(
+        id: 'topic-1',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+    });
+
+    PendingActionModel scheduleAction(String id) => PendingActionModel(
+          id: id,
+          studentId: 'test-student',
+          actionType: PendingActionType.schedule.name,
+          topicTitle: 'Kinematics',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'sub_physics',
+            'scheduledTime':
+                DateTime.now().add(const Duration(days: 1)).toIso8601String(),
+          },
+        );
+
+    test('executes once and marks completed', () async {
+      pendingActionRepo.addAction(scheduleAction('a-1'));
+      final result = await service.acceptPendingAction('a-1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isTrue);
+      expect((await pendingActionRepo.get('a-1')).data?.status, 'completed');
+      expect((await sessionRepo.getAll()).data, hasLength(1));
+    });
+
+    test('two rapid accepts create at most one session', () async {
+      pendingActionRepo.addAction(scheduleAction('a-2'));
+      final results = await Future.wait([
+        service.acceptPendingAction('a-2'),
+        service.acceptPendingAction('a-2'),
+      ]);
+      final successes =
+          results.where((r) => r.isSuccess && (r.data ?? false)).length;
+      expect(successes, 1);
+      expect((await sessionRepo.getAll()).data, hasLength(1));
+      expect((await pendingActionRepo.get('a-2')).data?.status, 'completed');
+    });
+
+    test('ignores an already-handled action', () async {
+      pendingActionRepo.addAction(
+        scheduleAction('a-3').copyWith(status: 'completed'),
+      );
+      final result = await service.acceptPendingAction('a-3');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isFalse);
+      expect((await sessionRepo.getAll()).data, isEmpty);
+    });
+
+    test('returns success(false) for a missing action', () async {
+      final result = await service.acceptPendingAction('missing');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isFalse);
+    });
+
+    test('failed execution leaves the action retryable', () async {
+      pendingActionRepo.addAction(
+        PendingActionModel(
+          id: 'a-4',
+          studentId: 'test-student',
+          actionType: 'unknown-type',
+          topicTitle: 'Kinematics',
+        ),
+      );
+      final result = await service.acceptPendingAction('a-4');
+      expect(result.isFailure, isTrue);
+      expect((await pendingActionRepo.get('a-4')).data?.status, 'pending');
     });
   });
 

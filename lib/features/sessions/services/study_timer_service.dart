@@ -693,15 +693,23 @@ class StudyTimerService {
     }
   }
 
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async {
+  /// Newest sessions for the current student, newest first.
+  ///
+  /// [type] filters before [limit] is applied, so a caller asking for one
+  /// type still gets [limit] rows when they exist (#3395). Reads through the
+  /// student-scoped repository query so another profile's rows never leak in.
+  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async {
     try {
-      final allResult = await _repository.getAll();
-      if (allResult.isFailure) {
-        _logger.w('getRecentSessions failed', allResult.error);
-        return Result.failure(allResult.error);
+      final studentResult = await _repository.getByStudent(studentId);
+      if (studentResult.isFailure) {
+        _logger.w('getRecentSessions failed', studentResult.error);
+        return Result.failure(studentResult.error);
       }
-      final all = allResult.data ?? [];
-      return Result.success(all.take(limit).toList());
+      final rows = (studentResult.data ?? [])
+          .where((s) => type == null || s.type == type)
+          .toList()
+        ..sort((a, b) => b.startTime.compareTo(a.startTime));
+      return Result.success(rows.take(limit).toList());
     } catch (e) {
       _logger.w('getRecentSessions failed', e);
       return Result.failure(e.toString());

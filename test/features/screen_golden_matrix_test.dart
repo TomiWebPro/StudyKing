@@ -398,8 +398,12 @@ class _FakeReadinessScorer extends ReadinessScorer {
   _FakeReadinessScorer() : super(masteryService: null, studentIdService: null);
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async =>
-      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList();
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async =>
+      Result.success(
+        questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+      );
 }
 
 class _FakeDataBackupService extends DataBackupService {
@@ -494,7 +498,7 @@ class _FakeStudyTimerService extends StudyTimerService {
       Result.success(0);
 
   @override
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async =>
+  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async =>
       Result.success([]);
 }
 

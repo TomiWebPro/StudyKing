@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -38,9 +42,12 @@ import 'package:studyking/features/lessons/data/repositories/lesson_repository.d
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
+    show topicRepositoryProvider;
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -63,6 +70,12 @@ void main() {
   });
 
   group('app providers', () {
+    test('shellTabProvider defaults to home', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      expect(container.read(shellTabProvider), equals(ShellTab.home));
+    });
+
     test('themeModeProvider defaults to light', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
@@ -222,6 +235,112 @@ void main() {
     });
   });
 
+  group('notificationServiceProvider', () {
+    test('behavioral: shared instance is localized via l10nProvider wiring',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final container = ProviderContainer(
+        overrides: [
+          l10nProvider.overrideWith((ref) => AppLocalizationsEn()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Same instance across reads (provider singleton behavior).
+      final first = container.read(notificationServiceProvider);
+      expect(identical(first, container.read(notificationServiceProvider)),
+          isTrue);
+
+      // The wiring (not the consumer) localizes the service, so a show call
+      // through the shared instance succeeds. Fails on master with
+      // 'l10n not initialized'.
+      final result = await first.showNotification(
+        id: 1, title: 'T', body: 'B',
+      );
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('behavioral: falls back to English when l10nProvider is null',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final result = await container
+          .read(notificationServiceProvider)
+          .showNotification(id: 1, title: 'T', body: 'B');
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('behavioral: locale switch re-localizes the shared instance',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final shownArgs = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (MethodCall methodCall) async {
+          shownArgs.add('${methodCall.method}:${methodCall.arguments}');
+          if (methodCall.method == 'initialize') return true;
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dexterous.com/flutter/local_notifications'),
+            null,
+          ));
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      // Starts on the English fallback (l10nProvider is null).
+      await container
+          .read(notificationServiceProvider)
+          .showSessionComplete(id: 1, minutes: 30);
+      expect(shownArgs.join('\n'), contains('Session Complete'));
+
+      // Locale switch must reach the shared instance via the provider's
+      // ref.listen wiring, not a rebuild alone.
+      container.read(l10nProvider.notifier).state = AppLocalizationsEs();
+      await container
+          .read(notificationServiceProvider)
+          .showSessionComplete(id: 2, minutes: 30);
+      expect(shownArgs.join('\n'), contains('Sesión completada'));
+    });
+  });
+
   group('engagementSchedulerConfigProvider', () {
     test('behavioral: targets the persisted student id, not "default"',
         () async {
@@ -304,6 +423,26 @@ void main() {
       expect(notifications.overworkHoursStudied, hasLength(1));
     });
 
+    test('behavioral: nudge text resolves topic titles through the resolver',
+        () async {
+      final notifications = _SchedulerNotifications();
+      final container = _makeSchedulerContainer(
+        notifications,
+        mastery: _SchedulerWeakTopicMastery(),
+        topicRepository: _SchedulerTopicRepo(),
+      );
+      addTearDown(container.dispose);
+      await container.read(studentIdProvider.future);
+      final scheduler = container.read(engagementSchedulerProvider);
+
+      await scheduler.updateSettings(SettingsBox());
+      final result = await scheduler.runDailyChecksNow();
+
+      expect(result.isSuccess, isTrue);
+      expect(notifications.lowMasteryTopics, ['Algebra'],
+          reason: 'the persisted id must be resolved for display');
+    });
+
     test('behavioral: container disposal disposes the owned scheduler',
         () async {
       final notifications = _SchedulerNotifications();
@@ -315,6 +454,31 @@ void main() {
       );
 
       container.dispose();
+    });
+
+    test(
+        'behavioral: proactive triggers resolve through the production wiring',
+        () async {
+      final notifications = _SchedulerNotifications();
+      final spaced = _SchedulerSpacedRepetition(
+        dueQuestions: [_schedulerQuestion('due-1')],
+      );
+      final container = _makeSchedulerContainer(notifications, spaced: spaced);
+      addTearDown(container.dispose);
+      await container.read(studentIdProvider.future);
+      final scheduler = container.read(engagementSchedulerProvider);
+
+      final result = await scheduler.evaluateProactiveTriggers();
+
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data!.map((n) => n.nudgeType),
+        contains('revision'),
+        reason: 'the production provider must pass spacedRepetitionService '
+            '(and the session/planner dependencies); otherwise the trigger '
+            'resolver returns null and every proactive entry point silently '
+            'degrades to a no-op',
+      );
     });
   });
 
@@ -571,6 +735,9 @@ class _FakeNotificationService extends NotificationService {
 ProviderContainer _makeSchedulerContainer(
   _SchedulerNotifications notifications, {
   int todayMs = 10 * 3600 * 1000,
+  MasteryGraphService? mastery,
+  TopicRepository? topicRepository,
+  SpacedRepetitionService? spaced,
 }) {
   const studentId = 'scheduler-student';
   return ProviderContainer(
@@ -581,11 +748,16 @@ ProviderContainer _makeSchedulerContainer(
       engagementAdherenceRepoProvider
           .overrideWithValue(_SchedulerAdherenceRepo()),
       studyProgressTrackerProvider.overrideWithValue(_SchedulerTracker()),
-      masteryGraphServiceProvider.overrideWithValue(_SchedulerMastery()),
+      masteryGraphServiceProvider
+          .overrideWithValue(mastery ?? _SchedulerMastery()),
+      topicRepositoryProvider
+          .overrideWithValue(topicRepository ?? TopicRepository()),
       planOrchestratorProvider.overrideWithValue(_SchedulerOrchestrator()),
       databaseProvider.overrideWithValue(_schedulerDatabase(todayMs)),
       engagementPlannerServiceProvider.overrideWithValue(_SchedulerPlanner()),
       mentorServiceProvider(studentId).overrideWithValue(_SchedulerMentor()),
+      spacedRepetitionServiceProvider
+          .overrideWithValue(spaced ?? _SchedulerSpacedRepetition()),
     ],
   );
 }
@@ -661,6 +833,63 @@ class _SchedulerMastery extends MasteryGraphService {
   Future<Result<List<MasteryState>>> getTopicsNeedingReview(
       String studentId) async {
     return Result.success([]);
+  }
+}
+
+Question _schedulerQuestion(String id) => Question(
+      id: id,
+      text: 'q $id',
+      type: QuestionType.singleChoice,
+      subjectId: 'math',
+      topicId: 'topic-$id',
+      createdAt: DateTime(2026, 3, 30),
+      updatedAt: DateTime(2026, 3, 30),
+    );
+
+/// Spaced-repetition fake: lets a provider test observe whether the
+/// production [engagementSchedulerProvider] construction actually reaches
+/// the due-review source of the proactive triggers.
+class _SchedulerSpacedRepetition extends SpacedRepetitionService {
+  final List<Question> dueQuestions;
+
+  _SchedulerSpacedRepetition({this.dueQuestions = const []})
+      : super(
+          questionRepo: QuestionRepository(),
+          attemptRepo: AttemptRepository(),
+        );
+
+  @override
+  Future<Result<List<Question>>> getQuestionsDueForReview({
+    DateTime? asOf,
+  }) async {
+    return Result.success(dueQuestions);
+  }
+}
+
+/// Mastery fake with one weak topic, used to drive the display-name
+/// resolution path from the scheduler provider.
+class _SchedulerWeakTopicMastery extends _SchedulerMastery {
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+      {String? subjectId}) async {
+    return Result.success([
+      MasteryState.initial(studentId: studentId, topicId: 'topic-1'),
+    ]);
+  }
+}
+
+/// Topic-repository fake mapping one id to a title for the resolver.
+class _SchedulerTopicRepo extends TopicRepository {
+  @override
+  Future<Result<Topic?>> get(String key) async {
+    if (key != 'topic-1') return Result.success(null);
+    return Result.success(Topic(
+      id: key,
+      subjectId: 'subject-1',
+      title: 'Algebra',
+      description: '',
+      syllabusText: '',
+    ));
   }
 }
 
@@ -835,6 +1064,7 @@ class _SchedulerNotifications extends NotificationService {
   Future<Result<void>> showRevisionNudge({
     required int id,
     required String topicName,
+    String? topicId,
     required int daysSinceLastPractice,
   }) async {
     revisionTopicNames.add(topicName);
