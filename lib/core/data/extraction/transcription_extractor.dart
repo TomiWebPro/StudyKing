@@ -183,7 +183,7 @@ class TranscriptionExtractor {
       return _transcribeUrl(effectiveUrl, isVideo: false);
     }
 
-    if (_llmService != null && rawContent.length > 20) {
+    if (_llmService != null && rawContent.trim().isNotEmpty) {
       return _transcribeWithLlm(rawContent);
     }
 
@@ -213,7 +213,7 @@ class TranscriptionExtractor {
       return _transcribeUrl(effectiveUrl, isVideo: true);
     }
 
-    if (_llmService != null && rawContent.length > 20) {
+    if (_llmService != null && rawContent.trim().isNotEmpty) {
       return _transcribeWithLlm(rawContent);
     }
 
@@ -233,10 +233,8 @@ class TranscriptionExtractor {
     try {
       if (_asrEngine != null && _asrEngine.isAvailable) {
         final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
-        // #1634: an ASR error (e.g. HTTP 429) is returned as-is — falling
-        // through would base64-encode the recording for a text LLM, which
-        // cannot hear audio and may hallucinate a transcript. Only an
-        // empty-but-successful result falls back to the LLM below.
+        // Preserve provider errors (#1634). Only empty successful
+        // transcripts fall back to a native media model.
         if (asrResult.isError) {
           _logger.w(
             'ASR failed for $filePath: ${asrResult.failure?.debugDescription}',
@@ -294,9 +292,34 @@ class TranscriptionExtractor {
         );
       }
 
+      const limit = 25 * 1024 * 1024;
+      final size = await file.length();
+      if (size > limit) {
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'asr_file_too_large',
+          failure: TranscriptionFailure(TranscriptionErrorCode.fileTooLarge,
+              params: {'fileSizeBytes': size, 'maxFileSizeBytes': limit}),
+        );
+      }
       final bytes = await file.readAsBytes();
-      final base64Str = base64Encode(bytes);
-      return await _transcribeWithLlm(base64Str);
+      final result = await _llmService.transcribeMedia(
+        modelId: _modelId,
+        format: filePath.split('.').last.toLowerCase(),
+        bytes: bytes,
+      );
+      final text = result.data?.trim() ?? '';
+      if (text.isEmpty) {
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'transcription_llm_failed',
+          failure: TranscriptionFailure(
+            result.isFailure ? TranscriptionErrorCode.llmFailed : TranscriptionErrorCode.emptyResult,
+            technicalDetail: result.error,
+          ),
+        );
+      }
+      return TranscriptionResult(text: text, extractionMethod: 'transcribed_llm');
     } catch (e) {
       _logger.w('Failed to read audio/video file', e);
       return const TranscriptionResult(
@@ -313,7 +336,13 @@ class TranscriptionExtractor {
     final prefix = isVideo ? 'video' : 'audio';
 
     if (_llmService != null) {
-      return _transcribeWithLlm(url);
+      // URL downloads require the guarded, bounded pipeline. A bare URL
+      // in a chat prompt gives the model no recording to inspect.
+      return TranscriptionResult(
+        text: '',
+        extractionMethod: '${prefix}_url_requires_download',
+        failure: const TranscriptionFailure(TranscriptionErrorCode.downloadFailed),
+      );
     }
     return TranscriptionResult(
       text: '',

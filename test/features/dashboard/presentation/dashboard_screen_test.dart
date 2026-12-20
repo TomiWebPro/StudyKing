@@ -433,6 +433,7 @@ Widget _buildTestApp(
   Future<void>? dashboardReady,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
+  List<Override> extraOverrides = const [],
 }) {
   return ProviderScope(
     overrides: [
@@ -446,6 +447,7 @@ Widget _buildTestApp(
         dashboardChecklistProgressProvider('student-1').overrideWith(
           (ref) => checklist,
         ),
+      ...extraOverrides,
       ..._optionalCardOverrides(
         ready: dashboardReady,
         populated: populatedOptionalCards,
@@ -2033,6 +2035,50 @@ void main() {
       });
     });
 
+    group('heading outline', () {
+      for (final width in [375.0, 1200.0]) {
+        testWidgets('reads h1 then h2 sections without skipping a level at ${width}px', (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = Size(width, 1200);
+          addTearDown(tester.view.reset);
+          final handle = tester.ensureSemantics();
+
+          await tester.pumpWidget(_buildTestApp(
+            DashboardScreen(studentId: 'student-1'),
+            masteryService: FakeMasteryGraphService(),
+            tracker: FakeStudyProgressTracker(),
+            topicRepo: FakeTopicRepository(),
+          ));
+          await tester.pumpAndSettle();
+
+          final headings = tester.semantics
+              .simulatedAccessibilityTraversal()
+              .map((node) {
+                final data = node.getSemanticsData();
+                return (data.headingLevel, data.label);
+              })
+              .where((heading) => heading.$1 > 0)
+              .toList();
+
+          expect(headings, isNotEmpty);
+          expect(headings.first, (1, 'Study Dashboard'), reason: 'the page title starts the outline');
+          final summary = headings.indexWhere((h) => h.$2.startsWith('Summary'));
+          final activity = headings.indexWhere((h) => h.$2.startsWith('Daily Activity'));
+          expect(summary, greaterThan(0), reason: 'Summary heading present');
+          expect(headings[summary].$1, 2);
+          expect(activity, greaterThan(summary), reason: 'Daily Activity follows Summary');
+          expect(headings[activity].$1, 2);
+
+          var deepest = 0;
+          for (final (level, label) in headings) {
+            expect(level, lessThanOrEqualTo(deepest + 1), reason: 'skipped a heading level before "$label"');
+            if (level > deepest) deepest = level;
+          }
+          handle.dispose();
+        });
+      }
+    });
+
     group('provider error state', () {
       testWidgets('overall stats error shows collapsible card error with retry', (tester) async {
         final masteryService = FakeMasteryGraphService();
@@ -2156,6 +2202,79 @@ void main() {
 
         // Checklist still shows when not complete, even with partial data (current lib behavior)
         expect(find.text('Getting Started'), findsWidgets);
+      });
+    });
+
+    group('checklist celebration (#538)', () {
+      testWidgets(
+          'celebrates once on incomplete -> complete, dismiss stays dismissed',
+          (tester) async {
+        final checklistValue = StateProvider<ChecklistProgress>(
+          (ref) => const ChecklistProgress(),
+        );
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          extraOverrides: [
+            dashboardChecklistProgressProvider('student-1')
+                .overrideWith((ref) => ref.watch(checklistValue)),
+          ],
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Getting Started'), findsOneWidget);
+        expect(find.byIcon(Icons.celebration), findsNothing);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(DashboardScreen)),
+        );
+        container.read(checklistValue.notifier).state = ChecklistProgress(
+          hasSubjects: true,
+          hasSources: true,
+          hasPracticeSessions: true,
+          hasScheduledLessons: true,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsOneWidget);
+        expect(find.text('Great job setting up!'), findsOneWidget);
+
+        await tester.tap(find.text('Get Started'));
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsNothing);
+        expect(find.text('Getting Started'), findsNothing);
+
+        // Recomputing the provider with the checklist still complete must
+        // not replay the celebration.
+        container.invalidate(
+          dashboardChecklistProgressProvider('student-1'),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsNothing);
+      });
+
+      testWidgets('does not celebrate when complete at first build',
+          (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          checklist: Future.value(const ChecklistProgress(
+            hasSubjects: true,
+            hasSources: true,
+            hasPracticeSessions: true,
+            hasScheduledLessons: true,
+          )),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsNothing);
+        expect(find.text('Getting Started'), findsNothing);
       });
     });
 

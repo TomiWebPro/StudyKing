@@ -67,8 +67,26 @@ void main() {
       expect(AgentTool.intArg({'days': '30'}, 'days'), equals(30));
     });
 
-    test('returns null for a non-integer numeric string', () {
-      expect(AgentTool.intArg({'days': '30.7'}, 'days'), isNull);
+    test('trims whitespace around a stringified numeric argument', () {
+      expect(AgentTool.intArg({'days': ' 5 '}, 'days'), equals(5));
+      expect(AgentTool.intArg({'days': ' 30.0 '}, 'days'), equals(30));
+    });
+
+    test('accepts an integral double (string or JSON number)', () {
+      expect(AgentTool.intArg({'days': '30.0'}, 'days'), equals(30));
+      expect(AgentTool.intArg({'days': 30.0}, 'days'), equals(30));
+    });
+
+    test('truncates a fractional numeric string like a JSON number', () {
+      expect(AgentTool.intArg({'days': '30.7'}, 'days'), equals(30));
+      expect(AgentTool.intArg({'days': 30.7}, 'days'), equals(30));
+    });
+
+    test('rejects non-finite values instead of throwing', () {
+      expect(AgentTool.intArg({'days': double.nan}, 'days'), isNull);
+      expect(AgentTool.intArg({'days': double.infinity}, 'days'), isNull);
+      expect(AgentTool.intArg({'days': 'NaN'}, 'days'), isNull);
+      expect(AgentTool.intArg({'days': 'Infinity'}, 'days'), isNull);
     });
 
     test('returns null when the argument is absent', () {
@@ -107,6 +125,52 @@ void main() {
     test('passes in-range values through unchanged', () {
       expect(bounded({'limit': 25}), equals(25));
       expect(bounded({'limit': '7'}), equals(7));
+    });
+
+    test('accepts padded and integral-double strings before clamping', () {
+      expect(bounded({'limit': ' 25 '}), equals(25));
+      expect(bounded({'limit': '30.0'}), equals(30));
+      expect(bounded({'limit': ' 100 '}), equals(50));
+    });
+
+    test('falls back for NaN instead of throwing', () {
+      expect(bounded({'limit': double.nan}), equals(10));
+      expect(bounded({'limit': 'NaN'}), equals(10));
+    });
+  });
+
+  group('LlmNum', () {
+    test('tryNum decodes every accepted spelling to a finite number', () {
+      expect(LlmNum.tryNum(2), equals(2));
+      expect(LlmNum.tryNum(1.5), equals(1.5));
+      expect(LlmNum.tryNum('30'), equals(30));
+      expect(LlmNum.tryNum(' 30.0 '), equals(30.0));
+    });
+
+    test('tryNum rejects absent, unparseable and non-finite values', () {
+      expect(LlmNum.tryNum(null), isNull);
+      expect(LlmNum.tryNum('abc'), isNull);
+      expect(LlmNum.tryNum(''), isNull);
+      expect(LlmNum.tryNum(double.nan), isNull);
+      expect(LlmNum.tryNum(double.infinity), isNull);
+      expect(LlmNum.tryNum('NaN'), isNull);
+      expect(LlmNum.tryNum('Infinity'), isNull);
+    });
+
+    test('boundedInt clamps and falls back like boundedIntArg', () {
+      int bounded(Object? value) => LlmNum.boundedInt(
+            value,
+            fallback: 10,
+            min: 1,
+            max: 50,
+            field: 'limit',
+          );
+      expect(bounded(' 5 '), equals(5));
+      expect(bounded('30.0'), equals(30));
+      expect(bounded(1000), equals(50));
+      expect(bounded(-3), equals(1));
+      expect(bounded('abc'), equals(10));
+      expect(bounded(null), equals(10));
     });
   });
 
