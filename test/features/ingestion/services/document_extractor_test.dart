@@ -1692,10 +1692,12 @@ void main() {
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
 
-        final result = await extractor.extractText(
+        final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
           sourceType: SourceType.document,
         );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
 
         // A figures-only office document is not a successful text
         // extraction (#3712): success with empty text made the pipeline
