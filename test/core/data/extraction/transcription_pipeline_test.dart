@@ -1519,10 +1519,15 @@ void main() {
       );
 
       final stopwatch = Stopwatch()..start();
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/slow-drip.mp3',
       );
       stopwatch.stop();
+
+      // The deadline path is a successful Result whose payload carries the
+      // explicit download-timeout failure (transcription_pipeline.dart).
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(asrCalls, 0);
       expect(result.isError, isTrue);
