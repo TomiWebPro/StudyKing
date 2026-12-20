@@ -274,6 +274,15 @@ Future<void> _performAutoBackupCheck({
       );
       return;
     }
+    if (snapshot.data!.hasUnreadableRecords) {
+      // A corrupt record can never heal by retrying, and retention keeps the
+      // previous generations: back up everything readable instead of
+      // aborting every future backup (#3326).
+      _mainLogger.w(
+        'Auto-backup continues without unreadable records '
+        '${snapshot.data!.unreadableRecords}',
+      );
+    }
     final result = await service.exportAllData(
       boxData: boxData,
       outputDir: BackupDirectory.persistent,
@@ -1138,6 +1147,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       if (liveStudentId.isNotEmpty) {
         scheduler.updateMentorService(schedulerMentor);
       }
+      // Arm the periodic proactive-trigger evaluation (streak/revision/
+      // pre-lesson) so nudges fire while the app runs without opening chat.
+      // Idempotent: an existing timer is replaced, and a disposed scheduler
+      // is a no-op.
+      await scheduler.startProactiveTriggerChecks();
       if (!_providersInited) {
         _providersInited = true;
         ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
@@ -1347,8 +1361,6 @@ class MainScreen extends ConsumerStatefulWidget {
 }
 
 class _MainScreenState extends ConsumerState<MainScreen> {
-  int _selectedIndex = 0;
-
   /// Whether the API-key banner is eligible to show at all (persisted
   /// dismissal prefs allow it). Actual visibility is derived in [build]
   /// from the live API key, so saving a key hides the banner immediately
@@ -1675,6 +1687,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final selectedIndex = ref.watch(shellTabProvider).index;
 
     // Derived live from the key provider (#994): the banner disappears as
     // soon as a key is saved and reappears if it is removed again, instead
@@ -1707,11 +1720,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       children: [
         for (var i = 0; i < _tabNavigators.length; i++)
           Offstage(
-            offstage: i != _selectedIndex,
+            offstage: i != selectedIndex,
             child: TickerMode(
-              enabled: i == _selectedIndex,
+              enabled: i == selectedIndex,
               child: ExcludeFocus(
-                excluding: i != _selectedIndex,
+                excluding: i != selectedIndex,
                 // Per-tab error boundary (#856): a build error inside a tab
                 // shows the retryable fallback in the tab body while the
                 // shell navigation keeps working.
@@ -1725,8 +1738,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     );
 
     return StudyKingShell(
-      selectedIndex: _selectedIndex,
-      onSelected: (index) => setState(() => _selectedIndex = index),
+      selectedIndex: selectedIndex,
+      onSelected: (index) =>
+          ref.read(shellTabProvider.notifier).state = ShellTab.values[index],
       bodyContent: bodyContent,
       banner: _apiKeyBannerEligible &&
               !_apiKeyBannerDismissed &&

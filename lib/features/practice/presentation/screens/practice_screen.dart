@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -628,6 +629,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final attemptRepo = ref.read(attemptRepositoryProvider);
       final attemptResult = await attemptRepo.getByStudent(studentId);
+      if (attemptResult.isFailure) {
+        _logger.w(
+          'Failed to load attempts for weak-areas practice',
+          attemptResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
       final allAttempts = attemptResult.data ?? [];
       final subjectAttempts = allAttempts
           .where((a) => a.subjectId == subject.id)
@@ -646,9 +658,18 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final insufficientData = allAttempts.length < minAttempts * 3;
       final weakTopicsResult = await masteryService.getWeakTopics(studentId);
-      if (weakTopicsResult.isFailure ||
-          weakTopicsResult.data == null ||
-          weakTopicsResult.data!.isEmpty) {
+      if (weakTopicsResult.isFailure) {
+        _logger.w(
+          'Failed to load weak topics for weak-areas practice',
+          weakTopicsResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      if (weakTopicsResult.data == null || weakTopicsResult.data!.isEmpty) {
         if (!mounted) return;
         if (insufficientData) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -824,9 +845,18 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         if (!canProceed) return;
       }
       final atRiskResult = await masteryService.getAtRiskQuestions(studentId);
-      if (atRiskResult.isFailure ||
-          atRiskResult.data == null ||
-          atRiskResult.data!.isEmpty) {
+      if (atRiskResult.isFailure) {
+        _logger.w(
+          'Failed to load at-risk questions for at-risk practice',
+          atRiskResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      if (atRiskResult.data == null || atRiskResult.data!.isEmpty) {
         if (!mounted) return;
         ScaffoldMessenger.of(
           context,
@@ -1397,10 +1427,61 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     ]);
   }
 
-  Widget _metrics(List<MetricCard> tiles) => ResponsiveUtils.cardRows(
-    tiles,
-    columns: ResponsiveUtils.breakpointOf(context).isLg ? 3 : 2,
-    gap: ResponsiveUtils.verticalSpacing(context),
+  /// Lays the KPI cards out in rows and gives every value in the section one
+  /// shared scale, so a long value no longer shrinks alone while its siblings
+  /// keep the full size (#229).
+  Widget _metrics(List<MetricCard> tiles) {
+    if (tiles.isEmpty) return const SizedBox.shrink();
+    final columns = ResponsiveUtils.breakpointOf(context).isLg ? 3 : 2;
+    final gap = ResponsiveUtils.verticalSpacing(context);
+    final valueStyle = AppTheme.kpiStyle(context);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final perRow = math.min(columns, tiles.length);
+        final cardWidth =
+            (constraints.maxWidth - gap * (perRow - 1)) / perRow;
+        var innerWidth = cardWidth;
+        for (final tile in tiles) {
+          final padding = tile.padding ?? ResponsiveUtils.cardPadding(context);
+          innerWidth = math.min(innerWidth, cardWidth - padding.horizontal);
+        }
+        var widestValue = 0.0;
+        for (final tile in tiles) {
+          final painter = TextPainter(
+            text: TextSpan(text: tile.value, style: valueStyle),
+            textDirection: textDirection,
+            textScaler: textScaler,
+            maxLines: 1,
+          )..layout();
+          widestValue = math.max(widestValue, painter.width);
+        }
+        final scale =
+            widestValue > innerWidth && innerWidth > 0 && widestValue > 0
+            ? innerWidth / widestValue
+            : 1.0;
+        return ResponsiveUtils.cardRows(
+          [for (final tile in tiles) _withValueScale(tile, scale)],
+          columns: columns,
+          gap: gap,
+        );
+      },
+    );
+  }
+
+  MetricCard _withValueScale(MetricCard tile, double scale) => MetricCard(
+    key: tile.key,
+    icon: tile.icon,
+    value: tile.value,
+    unit: tile.unit,
+    label: tile.label,
+    accent: tile.accent,
+    valueColor: tile.valueColor,
+    minLabelHeight: tile.minLabelHeight,
+    padding: tile.padding,
+    valueScale: scale,
+    startAligned: tile.startAligned,
   );
 
   Widget _buildActivitySection() {
@@ -1604,11 +1685,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Widget _buildMasteryChip(BuildContext context, String label, Color color) {
+    final theme = Theme.of(context);
     return StatusBadge(
       label: label,
       emphasis: true,
-      foreground: Theme.of(context).colorScheme.onSurface,
-      background: color.withValues(alpha: 0.09),
+      foreground: theme.colorScheme.onSurface,
+      indicatorColor: color,
     );
   }
 
