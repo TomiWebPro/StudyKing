@@ -79,6 +79,7 @@ import 'package:studyking/features/teaching/data/models/tutor_session_model.dart
     show TutorSession;
 
 import '../../../core/data/atomic_box_batch.dart';
+import '../../../core/data/box_memory_owner.dart';
 import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
 import '../../../core/data/hive_initializer.dart';
@@ -136,6 +137,16 @@ class LocalBackupFile {
 
 class DataBackupService {
   static final Logger _logger = const Logger('DataBackupService');
+
+  /// Resolves the owners of boxes this service may clear or restore
+  /// externally (#3773).
+  ///
+  /// Resolved lazily: constructing the service must not build the owning
+  /// services (some are expensive and most call sites never mutate boxes).
+  final List<BoxMemoryOwner> Function() _boxOwners;
+
+  DataBackupService({List<BoxMemoryOwner> Function()? boxOwners})
+      : _boxOwners = boxOwners ?? (() => const <BoxMemoryOwner>[]);
 
   /// Magic of the current encrypted envelope (SKB4). The header records the
   /// KDF id and iteration count so they can evolve without breaking old
@@ -694,7 +705,10 @@ class DataBackupService {
         );
       }
       final previousPlanContext = _planContextSnapshot();
-      await _applyRestoreWrites(writes, merge: merge);
+      await _withOwnersQuiesced(
+        {for (final write in writes) write.boxName},
+        () => _applyRestoreWrites(writes, merge: merge),
+      );
       await _reconcilePlanContext(previousPlanContext);
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
       return Result.success(
@@ -1525,7 +1539,10 @@ class DataBackupService {
     }
     AtomicBoxBatchFailure? failure;
     try {
-      failure = await runAtomicBoxBatch(steps);
+      failure = await _withOwnersQuiesced(
+        {for (final step in steps) step.boxName},
+        () => runAtomicBoxBatch(steps),
+      );
     } catch (e, stackTrace) {
       // Snapshotting happens before the first clear; a failing snapshot must
       // still surface as a Result, never as an uncaught exception (#920).
@@ -1535,6 +1552,27 @@ class DataBackupService {
     if (failure == null) return Result.success(null);
     _logger.w('Could not clear study data', failure.error);
     return Result.failure('Could not clear study data: ${failure.message}');
+  }
+
+  /// Runs [action] while every [BoxMemoryOwner] of a box in [boxNames] is
+  /// quiesced.
+  ///
+  /// Owners are nested so the whole batch - including the rollback that
+  /// [runAtomicBoxBatch] performs on failure - runs between their saves. Each
+  /// owner reloads its in-memory mirror once the batch is over, so a later
+  /// save can neither resurrect cleared records nor overwrite restored ones
+  /// (#3773).
+  Future<T> _withOwnersQuiesced<T>(
+    Set<String> boxNames,
+    Future<T> Function() action,
+  ) {
+    final owners = _boxOwners()
+        .where((owner) => owner.ownedBoxNames.any(boxNames.contains))
+        .toList();
+    Future<T> run(int index) => index == owners.length
+        ? action()
+        : owners[index].runWithBoxQuiesced(() => run(index + 1));
+    return run(0);
   }
 
   /// Deletes the auto-backup files and stale export staging directories from

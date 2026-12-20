@@ -1,4 +1,7 @@
+import 'dart:async' show Completer;
+
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:studyking/core/data/box_memory_owner.dart';
 import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
@@ -128,7 +131,7 @@ class _TaskSpend {
 /// summary, see `llmUsageRevisionProvider` in `llm_providers.dart`) rebuild
 /// when usage is recorded or cleared instead of showing stale totals until
 /// an unrelated interaction happens to rebuild them (#992).
-class LlmUsageMeter extends ChangeNotifier with InitGate {
+class LlmUsageMeter extends ChangeNotifier with InitGate implements BoxMemoryOwner {
   static final Logger _logger = const Logger('LlmUsageMeter');
 
   /// Reserved box key holding the lifetime aggregates. Raw records are capped
@@ -382,6 +385,54 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       if (restored.isNotEmpty) _windowBuckets[bucket] = restored;
     }
     return true;
+  }
+
+  /// Drops the in-memory records (and aggregates) and reloads them from
+  /// the box.
+  ///
+  /// Used after an external mutation of the box (sign-out clear, backup
+  /// restore) so the next save can neither resurrect cleared records nor
+  /// overwrite restored ones (#3773). Clearing the mirrors first makes
+  /// [_loadFromBox]'s merge a pure replace, and lets it restore (or
+  /// rebuild) the lifetime/window aggregates from the mutated box.
+  void _replaceFromBox() {
+    _records.clear();
+    _lifetimeTokensByTaskType.clear();
+    _lifetimeCostByTaskType.clear();
+    _windowBuckets.clear();
+    final box = _box;
+    if (box != null && box.isOpen) {
+      _loadFromBox();
+    } else {
+      _notifyListeners();
+    }
+  }
+
+  @override
+  Set<String> get ownedBoxNames => {HiveBoxNames.llmUsageRecords};
+
+  @override
+  Future<T> runWithBoxQuiesced<T>(Future<T> Function() action) {
+    final result = Completer<T>();
+    _saveChain = _saveChain.then((_) async {
+      T? value;
+      Object? error;
+      StackTrace? stackTrace;
+      try {
+        value = await action();
+      } catch (e, st) {
+        error = e;
+        stackTrace = st;
+      }
+      await ready;
+      _replaceFromBox();
+      if (error != null) {
+        result.completeError(error, stackTrace);
+      } else {
+        result.complete(value as T);
+      }
+    });
+    return result.future;
   }
 
   Future<void> _saveToBox() async {
