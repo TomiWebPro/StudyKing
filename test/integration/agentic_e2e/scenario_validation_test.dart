@@ -2250,8 +2250,9 @@ void main() {
       // including explain_differently and suggest_practice (teaching-mode
       // explanation-variation tools from e2e-teaching-missing-explanation-variation-tool.md)
       // and add_subject_to_plan (Vision §3.1 / longterm-user Step 2).
-      // reconstruct_chart (Vision Next-Term §24) is also registered.
-      expect(registeredToolNames, hasLength(27));
+      // reconstruct_chart (Vision Next-Term §24) is also registered, and
+      // remember_student_fact (issue #2436) is the long-term memory writer.
+      expect(registeredToolNames, hasLength(28));
       // Verify no duplicate registration by checking the set size.
       expect(registeredToolNames.length, registeredToolNames.toSet().length);
     });
