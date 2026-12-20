@@ -1660,6 +1660,57 @@ void main() {
       }
     });
 
+    test('image-only DOCX fails extraction and keeps its figures', () async {
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+      final documentXml =
+          '<w:document xmlns:w="w" xmlns:r="r" xmlns:a="a" xmlns:wp="wp">'
+          '<w:body>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId1"/>'
+          '</wp:inline></w:drawing></w:r></w:p>'
+          '</w:body>'
+          '</w:document>';
+      final relsXml = '<Relationships xmlns="r">'
+          '<Relationship Id="rId1" Type="image" Target="media/image1.png"/>'
+          '</Relationships>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+            'word/document.xml', documentXml.length, utf8.encode(documentXml)))
+        ..addFile(ArchiveFile(
+            'word/_rels/document.xml.rels', relsXml.length, utf8.encode(relsXml)))
+        ..addFile(ArchiveFile(
+            'word/media/image1.png', pngBytes.length, pngBytes));
+
+      final dir = await Directory.systemTemp.createTemp('sk_docx_img_only');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/image_only.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        // A figures-only office document is not a successful text
+        // extraction (#3712): success with empty text made the pipeline
+        // classify/chunk the `file://` URI instead.
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.chunks, isEmpty);
+        expect(result.extractionMethod, 'docx_figures_only');
+        expect(result.figures.length, 1);
+        expect(result.figures[0].mimeType, 'image/png');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
     void addTextFile(Archive archive, String name, String content) {
       final bytes = utf8.encode(content);
       archive.addFile(ArchiveFile(name, bytes.length, bytes));

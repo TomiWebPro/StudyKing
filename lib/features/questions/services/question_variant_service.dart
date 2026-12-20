@@ -107,11 +107,22 @@ class QuestionVariantService {
       );
 
       if (llmResult.isFailure) {
-        _logger.w('LLM variant generation failed for ${source.id}');
+        _logger.w(
+          'LLM variant generation failed for ${source.id}',
+          llmResult.error,
+        );
         return Result.failure(llmResult.error ?? 'LLM variant generation failed');
       }
+      // Defensive: Result.success always carries a non-null payload today.
+      final llmData = llmResult.data;
+      if (llmData == null) {
+        _logger.w(
+          'LLM variant generation returned null payload for ${source.id}',
+        );
+        return Result.failure('LLM variant generation failed');
+      }
 
-      final parsed = _parseVariantList(llmResult.data!);
+      final parsed = _parseVariantList(llmData);
       if (parsed.isEmpty) {
         _logger.w('LLM returned no usable variants for ${source.id}');
         return Result.failure('LLM returned no usable variants');
@@ -311,7 +322,7 @@ class QuestionVariantService {
   List<Map<String, dynamic>> _parseVariantList(String response) {
     try {
       final arrayMatch = RegExp(r'\[.*\]', dotAll: true).firstMatch(response);
-      final raw = arrayMatch != null ? arrayMatch.group(0)! : response.trim();
+      final raw = arrayMatch?.group(0) ?? response.trim();
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
       return decoded
