@@ -1909,36 +1909,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
       }
 
-      // A legacy settings record may still carry plaintext API keys: older
-      // builds persisted them in the settings JSON. Move them into secure
-      // storage before the restore rewrites the record without them, so a
-      // backup restore cannot silently discard the keys (#1371).
-      final legacyCredentials = DataBackupService.extractLegacyCredentials(
-        filteredData[HiveBoxNames.settings] ?? const [],
-      );
-      if (legacyCredentials.isNotEmpty) {
-        final secure = ref.read(secureApiKeyServiceProvider);
-        for (final entry in legacyCredentials.entries) {
-          final saved = entry.key == 'apiKey'
-              ? await secure.saveApiKey(entry.value)
-              : await secure.saveBackupApiKey(entry.value);
-          if (saved.isFailure) {
-            _logger.w(
-              'Failed to preserve legacy ${entry.key} during restore',
-              saved.error,
-            );
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(l10n.importFailedWithError(
-                  saved.error ?? l10n.somethingWentWrong,
-                )),
-              ));
-            }
-            return;
-          }
-        }
-      }
-
       final restore = await backupService.applyRestore(
         filteredData,
         merge: restoreMethod == 'merge',
@@ -1954,6 +1924,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         return;
       }
       final restored = restore.data!;
+
+      // A legacy settings record may still carry plaintext API keys: older
+      // builds persisted them in the settings JSON. Move them into secure
+      // storage once the restore actually rewrote the record without them,
+      // so a backup restore cannot silently discard the keys (#1371).
+      // A merge restore skips the settings record (its key always exists) and
+      // a failed restore returns above, so in both cases the current keys
+      // stay untouched (#3368).
+      if (restoreMethod != 'merge') {
+        final legacyCredentials = DataBackupService.extractLegacyCredentials(
+          filteredData[HiveBoxNames.settings] ?? const [],
+        );
+        if (legacyCredentials.isNotEmpty) {
+          final secure = ref.read(secureApiKeyServiceProvider);
+          for (final entry in legacyCredentials.entries) {
+            final saved = entry.key == 'apiKey'
+                ? await secure.saveApiKey(entry.value)
+                : await secure.saveBackupApiKey(entry.value);
+            if (saved.isFailure) {
+              _logger.w(
+                'Failed to preserve legacy ${entry.key} after restore',
+                saved.error,
+              );
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(l10n.legacyApiKeysNotPreserved(
+                    saved.error ?? l10n.somethingWentWrong,
+                  )),
+                ));
+              }
+              break;
+            }
+          }
+        }
+      }
       if (mounted) {
         ref.invalidate(settingsProvider);
         ref.invalidate(databaseProvider);

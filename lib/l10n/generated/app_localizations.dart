@@ -9625,6 +9625,12 @@ abstract class AppLocalizations {
   /// **'Import failed: {error}'**
   String importFailedWithError(String error);
 
+  /// Warning shown when a successful restore could not move plaintext API keys from the backup into secure storage
+  ///
+  /// In en, this message translates to:
+  /// **'The backup was restored, but its legacy API keys could not be saved: {error}'**
+  String legacyApiKeysNotPreserved(String error);
+
   /// Label for scheduled time
   ///
   /// In en, this message translates to:
