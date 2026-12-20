@@ -5,100 +5,6 @@ import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-const _commonSyllabi = [
-  // Advanced Placement (AP)
-  'AP Biology',
-  'AP Chemistry',
-  'AP Physics 1',
-  'AP Physics 2',
-  'AP Physics C: Mechanics',
-  'AP Physics C: E&M',
-  'AP Calculus AB',
-  'AP Calculus BC',
-  'AP Statistics',
-  'AP English Language',
-  'AP English Literature',
-  'AP US History',
-  'AP World History',
-  'AP European History',
-  'AP Economics (Macro)',
-  'AP Economics (Micro)',
-  'AP Psychology',
-  'AP Computer Science A',
-  'AP Computer Science Principles',
-  'AP Environmental Science',
-  'AP Human Geography',
-  'AP Spanish Language',
-  'AP French Language',
-  'AP Art History',
-  'AP Music Theory',
-  // A-Levels (UK)
-  'A-Level Biology',
-  'A-Level Chemistry',
-  'A-Level Physics',
-  'A-Level Mathematics',
-  'A-Level Further Mathematics',
-  'A-Level English Literature',
-  'A-Level History',
-  'A-Level Economics',
-  'A-Level Geography',
-  'A-Level Psychology',
-  'A-Level Computer Science',
-  'A-Level French',
-  'A-Level Spanish',
-  'A-Level German',
-  'A-Level Business Studies',
-  'A-Level Law',
-  'A-Level Art & Design',
-  // GCSE / IGCSE
-  'GCSE Biology',
-  'GCSE Chemistry',
-  'GCSE Physics',
-  'GCSE Mathematics',
-  'GCSE English Language',
-  'GCSE English Literature',
-  'GCSE History',
-  'GCSE Geography',
-  'GCSE French',
-  'GCSE Spanish',
-  'GCSE Computer Science',
-  'IGCSE Biology',
-  'IGCSE Chemistry',
-  'IGCSE Physics',
-  'IGCSE Mathematics',
-  'IGCSE English',
-  'IGCSE Economics',
-  'IGCSE Business Studies',
-  // International Baccalaureate (IB)
-  'IB Biology',
-  'IB Chemistry',
-  'IB Physics',
-  'IB Mathematics: Analysis & Approaches',
-  'IB Mathematics: Applications & Interpretation',
-  'IB English A: Literature',
-  'IB English A: Language & Literature',
-  'IB History',
-  'IB Economics',
-  'IB Psychology',
-  'IB Computer Science',
-  'IB Environmental Systems & Societies',
-  'IB French B',
-  'IB Spanish B',
-  'IB German B',
-  'IB Chinese B',
-  'IB Visual Arts',
-  'IB Theory of Knowledge',
-  // Standardized Tests
-  'SAT Math',
-  'SAT Reading & Writing',
-  'ACT',
-  'GRE',
-  'GMAT',
-  'MCAT',
-  'LSAT',
-  'DAT',
-];
-
 /// Suggestion list for the subject-name autocomplete.
 ///
 /// Entries backed by a curriculum seed get a marker so the student can see
@@ -261,8 +167,9 @@ class SubjectFormFields extends StatelessWidget {
             optionsBuilder: (TextEditingValue value) {
               final query = value.text.searchFold;
               if (query.isEmpty) return [];
-              final matches = _commonSyllabi.where((s) =>
-                  s.searchFold.contains(query));
+              final matches = syllabusAutocompleteSuggestions.where(
+                (s) => s.searchFold.contains(query),
+              );
 
               return matches.take(10);
             },
@@ -316,8 +223,9 @@ class SubjectFormFields extends StatelessWidget {
             optionsBuilder: (TextEditingValue value) {
               final query = value.text.searchFold;
               if (query.isEmpty) return [];
-              return _commonSyllabi.where((s) =>
-                  s.searchFold.contains(query));
+              return syllabusAutocompleteSuggestions.where(
+                (s) => s.searchFold.contains(query),
+              );
             },
             optionsViewBuilder: (context, onSelected, options) {
               return Align(

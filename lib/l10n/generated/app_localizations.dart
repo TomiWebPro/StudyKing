@@ -752,6 +752,12 @@ abstract class AppLocalizations {
   /// **'Submit Answer'**
   String get submitAnswer;
 
+  /// Announced while a submitted answer is being graded
+  ///
+  /// In en, this message translates to:
+  /// **'Grading your answer…'**
+  String get gradingAnswer;
+
   /// Feedback message for correct answer
   ///
   /// In en, this message translates to:
@@ -3034,6 +3040,12 @@ abstract class AppLocalizations {
   /// **'Mastered'**
   String get mastered;
 
+  /// Mastered topics out of the total; both counts are preformatted for the locale
+  ///
+  /// In en, this message translates to:
+  /// **'Mastered {mastered} / {total}'**
+  String masteredOfTotal(String mastered, String total);
+
   /// Label for topics count
   ///
   /// In en, this message translates to:
@@ -3225,6 +3237,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Upload failed: {error}'**
   String uploadFailed(String error);
+
+  /// Number of files picked for upload
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file selected} other{{count} files selected}}'**
+  String selectedFilesCount(int count);
 
   /// Section title for plan summary
   ///
