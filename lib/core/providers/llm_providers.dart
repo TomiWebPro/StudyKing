@@ -9,7 +9,8 @@ import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
-import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
@@ -68,8 +69,8 @@ class LlmUsageRevisionNotifier extends Notifier<int> {
 
 final llmUsageRevisionProvider =
     NotifierProvider<LlmUsageRevisionNotifier, int>(
-  LlmUsageRevisionNotifier.new,
-);
+      LlmUsageRevisionNotifier.new,
+    );
 
 /// Exposes device/system load so the [IdleExecutor] can defer heavy
 /// off-period prep under CPU/battery pressure (Vision Next-Term §4.3).
@@ -88,11 +89,17 @@ final llmResponseCacheProvider = Provider<LlmResponseCache>((ref) {
   return cache;
 });
 
-final backupLlmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);
+final backupLlmProviderProvider = StateProvider<LlmProvider>(
+  (ref) => LlmProvider.openRouter,
+);
 
-final jevApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
+final jevApiKeyProvider = StateProvider<ApiCredential>(
+  (ref) => const ApiCredential(''),
+);
 
-final backupApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
+final backupApiKeyProvider = StateProvider<ApiCredential>(
+  (ref) => const ApiCredential(''),
+);
 
 final backupBaseUrlProvider = StateProvider<String>((ref) => '');
 
@@ -110,7 +117,9 @@ final modelRouterProvider = Provider<ModelRouter>((ref) {
   final config = ref.watch(taskModelConfigProvider);
   final provider = ref.watch(llmProviderProvider);
   final selected = ref.watch(selectedModelProvider);
-  final fallback = selected.isNotEmpty ? selected : defaultModelForProvider(provider);
+  final fallback = selected.isNotEmpty
+      ? selected
+      : defaultModelForProvider(provider);
   return ModelRouter(
     config: config,
     fallbackModelId: fallback,
@@ -122,7 +131,8 @@ final modelRouterProvider = Provider<ModelRouter>((ref) {
 /// Overridable in tests with counting fakes so a config-change rebuild can
 /// be verified to close the previous client (#769).
 final llmHttpClientFactoryProvider = Provider<http.Client Function()>(
-  (ref) => () => http.Client(),
+  (ref) =>
+      () => http.Client(),
 );
 
 final jevDocumentServiceProvider = Provider<JevDocumentService?>((ref) {
@@ -158,7 +168,9 @@ final llmServiceProvider = Provider<LlmService>((ref) {
       provider: llmProvider,
       credential: apiKey,
       baseUrl: apiBaseUrl,
-      requestTimeout: Duration(seconds: requestTimeoutSeconds.clamp(30, 300).toInt()),
+      requestTimeout: Duration(
+        seconds: requestTimeoutSeconds.clamp(30, 300).toInt(),
+      ),
       backupProvider: backupProvider,
       backupCredential: backupApiKey,
       backupBaseUrl: backupBaseUrl.isEmpty ? null : backupBaseUrl,
@@ -187,16 +199,20 @@ final llmServiceProvider = Provider<LlmService>((ref) {
 
 /// Resolve only a direct native BYOK account. Never forward a proxy key.
 final liveVoiceFactoryProvider = Provider<LiveVoice Function()?>((ref) {
-  final base = ref.watch(apiBaseUrlProvider).trim().replaceFirst(RegExp(r'/+$'), '');
+  final base = ref
+      .watch(apiBaseUrlProvider)
+      .trim()
+      .replaceFirst(RegExp(r'/+$'), '');
   final key = ref.watch(apiKeyProvider);
   final url = base.isEmpty ? ApiConfig.openAIDefaultUrl : base;
-  if (kIsWeb || ref.watch(llmProviderProvider) != LlmProvider.openAI ||
-      key.isEmpty || url != 'https://api.openai.com/v1') {
+  if (kIsWeb ||
+      ref.watch(llmProviderProvider) != LlmProvider.openAI ||
+      key.isEmpty ||
+      url != 'https://api.openai.com/v1') {
     return null;
   }
   return () => OpenAiLiveVoice(key);
 });
-
 
 final _ingestionProvidersLogger = const Logger('IngestionProviders');
 
@@ -231,9 +247,7 @@ final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
   // model that can actually see the submission.
   final router = ref.watch(modelRouterProvider);
   final evaluationModelId = router.resolve(LlmTaskType.evaluation);
-  final modelId = router.resolveMultimodal(
-    preferredModelId: evaluationModelId,
-  );
+  final modelId = router.resolveMultimodal(preferredModelId: evaluationModelId);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   return LlmAnswerEvaluator(
     llmClient: LlmGradingMultimodalClient(
