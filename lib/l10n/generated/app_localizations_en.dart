@@ -7417,6 +7417,12 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get questionTextRequired => 'Question text is required';
+
+  @override
+  String get optionCannotBeEmpty => 'Option cannot be empty';
+
+  @override
   String get transcriptionUnavailable =>
       'Transcription is not available. Configure a speech-recognition or AI model in Settings.';
 

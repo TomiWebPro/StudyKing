@@ -9603,6 +9603,14 @@
       "failed": { "type": "int" }
     }
   },
+  "questionTextRequired": "Question text is required",
+  "@questionTextRequired": {
+    "description": "Validation message shown when a question is saved with an empty stem"
+  },
+  "optionCannotBeEmpty": "Option cannot be empty",
+  "@optionCannotBeEmpty": {
+    "description": "Validation message shown on a blank choice option when saving a question"
+  },
   "transcriptionUnavailable": "Transcription is not available. Configure a speech-recognition or AI model in Settings.",
   "@transcriptionUnavailable": {
     "description": "Error when no ASR or LLM service is configured for transcription"
