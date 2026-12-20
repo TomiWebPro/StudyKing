@@ -40,12 +40,12 @@ void main() {
       final focus = Hive.box<String>(HiveBoxNames.focusSessions);
       final target = Hive.box<Session>(HiveBoxNames.sessionsTyped);
 
-      target.put(
+      await target.put(
         'dup',
         Session(id: 'dup', studentId: 'existing', startTime: DateTime(2025, 1, 15)),
       );
-      focus.put('dup-src', jsonEncode(_row('dup')));
-      focus.put('ok-src', jsonEncode(_row('ok-1')));
+      await focus.put('dup-src', jsonEncode(_row('dup')));
+      await focus.put('ok-src', jsonEncode(_row('ok-1')));
 
       final result = await SessionMigrationService.migrateIfNeeded();
       expect(result.isSuccess, isTrue);
@@ -68,7 +68,7 @@ void main() {
       await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
       await Hive.openBox<int>(HiveBoxNames.dbVersion);
       final focus = Hive.box<String>(HiveBoxNames.focusSessions);
-      focus.put('bad', 'not-json');
+      await focus.put('bad', 'not-json');
 
       final result = await SessionMigrationService.migrateIfNeeded();
       expect(result.isSuccess, isTrue);

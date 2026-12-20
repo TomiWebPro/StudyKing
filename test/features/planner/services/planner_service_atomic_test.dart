@@ -69,11 +69,14 @@ void main() {
       expect(scheduled, isEmpty);
     });
 
-    test('failure-path: cancel of missing lesson surfaces Result.failure',
+    test('cancel of missing lesson reports false, never a false success',
         () async {
+      // Master contract (planner_service_scheduling_test): a missing lesson
+      // is success(false) so a caller never replays a pending action that
+      // can never be applied.
       final result = await service.cancelLesson('nope');
-      expect(result.isFailure, isTrue);
-      expect(result.error, contains('not found'));
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isFalse);
     });
 
     test('failure-path: save failure during cancel surfaces failure', () async {

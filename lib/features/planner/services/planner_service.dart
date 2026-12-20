@@ -1457,7 +1457,16 @@ class PlannerService {
         }
       }
       final saveResult = await sessionRepo.save(cancelled.id, cancelled);
-      return Result.success(saveResult.isSuccess);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to persist cancelled lesson ${cancelled.id}',
+          saveResult.error,
+        );
+        return Result.failure(
+          saveResult.error ?? 'Failed to persist cancelled lesson',
+        );
+      }
+      return Result.success(true);
     } catch (e) {
       _logger.w('Failed to cancel lesson', e);
       return Result.failure(e.toString());
