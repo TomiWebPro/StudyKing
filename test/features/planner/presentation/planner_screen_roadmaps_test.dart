@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'planner_screen_test_helpers.dart';
@@ -11,6 +13,14 @@ class _FixedClock implements Clock {
   _FixedClock(this._now);
   @override
   DateTime now() => _now;
+}
+
+/// Subject repository whose read always fails, to exercise the roadmap
+/// dialog's error state (#1344).
+class _FailingSubjectRepository extends FakeSubjectRepository {
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.failure('Simulated subject read failure');
 }
 
 void main() {
@@ -129,6 +139,48 @@ void main() {
       expect(find.text('Days'), findsOneWidget);
       expect(find.text('Cancel'), findsOneWidget);
       expect(find.text('Generate Roadmap'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Create Roadmap dialog shows an error state when the subject read fails (#1344)',
+        (tester) async {
+      // A failed subject read used to render as an empty picker (only
+      // "None"), indistinguishable from "no subjects".
+      await tester.pumpWidget(buildPlannerTestApp(
+        roadmapRepository: FakeRoadmapRepository(),
+        subjectRepository: _FailingSubjectRepository(),
+        fixedStudentId: 'test-student',
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Roadmaps'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Create Roadmap'));
+      await tester.pumpAndSettle();
+
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(
+        find.descendant(
+          of: dialog,
+          matching: find.text('Failed to load subjects'),
+        ),
+        findsOneWidget,
+        reason: 'the dialog must say the read failed',
+      );
+      expect(
+        find.descendant(
+          of: dialog,
+          matching: find.byType(DropdownButtonFormField<String>),
+        ),
+        findsNothing,
+        reason: 'an empty picker must not stand in for a failed read',
+      );
+      expect(
+        find.descendant(of: dialog, matching: find.text('Retry')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('cancelling roadmap dialog does not create a roadmap', (tester) async {
@@ -419,18 +471,22 @@ void main() {
 
     testWidgets('editing a roadmap pre-fills remaining days, not total lifetime', (tester) async {
       final roadmapRepo = FakeRoadmapRepository();
-      final now = DateTime.now();
-      // A 30-day plan created 10 days ago: 20 days remain. The +1h
-      // margin keeps the remaining-day count stable against the
-      // milliseconds between roadmap construction and the dialog's
-      // DateTime.now() read. The old pre-fill (target - createdAt)
-      // showed the 30-day lifetime here instead.
+      // Fixed clock: the dialog reads clockProvider, so pinning it makes
+      // the calendar-day diff independent of the wall-clock hour. With
+      // DateTime.now() this test failed whenever the local time was
+      // >= 23:00: a "+1h margin" on the target crossed midnight and the
+      // diff became 21. The target is exactly 20 days out and the anchor
+      // is deliberately late in the day, so any reintroduced sub-day
+      // margin that crosses midnight fails here too.
+      final now = DateTime(2025, 6, 15, 23, 30);
+      // A 30-day plan created 10 days ago: 20 days remain. The old
+      // pre-fill (target - createdAt) showed the 30-day lifetime here.
       final roadmap = RoadmapModel(
         id: 'rm-edit-days',
         studentId: 'test-student',
         goal: 'Learn Spanish',
         createdAt: now.subtract(const Duration(days: 10)),
-        targetCompletionDate: now.add(const Duration(days: 20, hours: 1)),
+        targetCompletionDate: now.add(const Duration(days: 20)),
         milestones: [],
         status: 'active',
       );
@@ -439,6 +495,7 @@ void main() {
       await tester.pumpWidget(buildPlannerTestApp(
         roadmapRepository: roadmapRepo,
         fixedStudentId: 'test-student',
+        clock: _FixedClock(now),
       ));
       await tester.pumpAndSettle();
 

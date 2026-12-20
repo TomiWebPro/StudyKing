@@ -82,8 +82,14 @@ class MasteryImprovementTracker {
     ).toList();
   }
 
-  int getLevelUpCount(String studentId) {
-    return _metrics.where((m) => m.studentId == studentId && m.leveledUp).length;
+  /// Count of level-ups for [studentId]. When [days] is given, only
+  /// metrics from the last [days] days count (same cutoff as
+  /// [getRecentImprovements]); when omitted, the count is all-time.
+  int getLevelUpCount(String studentId, {int? days}) {
+    final metrics = days == null
+        ? _metrics
+        : getRecentImprovements(studentId, days: days);
+    return metrics.where((m) => m.studentId == studentId && m.leveledUp).length;
   }
 
   double getAverageImprovement(String studentId) {
@@ -207,7 +213,8 @@ class InstrumentationService {
       }
 
       final improvements = _improvementTracker.getRecentImprovements(studentId, days: 7);
-      final levelUps = _improvementTracker.getLevelUpCount(studentId);
+      // 'levelUpsThisWeek' must be a 7-day count, not the all-time total (#1121).
+      final levelUps = _improvementTracker.getLevelUpCount(studentId, days: 7);
       final avgImprovement = _improvementTracker.getAverageImprovement(studentId);
 
       final snapshotResult = await _repository.getMasterySnapshot(studentId);
@@ -230,7 +237,7 @@ class InstrumentationService {
               ? snapshotResult.data!['masteredTopics']
               : 0,
         },
-        'generatedAt': DateTime.now().toIso8601String(),
+        'generatedAt': DateTime.now().toUtc().toIso8601String(),
       });
     } catch (e) {
       _logger.w('getInstrumentationDashboard failed for $studentId', e);
@@ -277,7 +284,7 @@ class InstrumentationService {
 
       final data = {
         'studentId': studentId,
-        'exportedAt': DateTime.now().toIso8601String(),
+        'exportedAt': DateTime.now().toUtc().toIso8601String(),
         'adherenceMetrics': adherenceData,
         'improvementMetrics': improvements.map((m) => m.toJson()).toList(),
       };

@@ -26,6 +26,13 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
   }
 }
 
+class FailingLessonFeedbackRepository extends LessonFeedbackRepository {
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getReported() async {
+    return Result.failure('reported read failed');
+  }
+}
+
 LessonFeedbackModel makeReported({
   String id = 'r1',
   String targetType = 'explanation',
@@ -97,5 +104,27 @@ void main() {
     expect(find.text('The formula was wrong'), findsOneWidget);
     expect(find.text('Lesson: L-42'), findsOneWidget);
     expect(find.byIcon(Icons.star_rounded), findsNWidgets(2));
+  });
+
+  testWidgets('shows the error state, not the empty state, when the read fails',
+      (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          lessonFeedbackRepositoryProvider
+              .overrideWithValue(FailingLessonFeedbackRepository()),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: ReportedFeedbackPanel()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+    expect(find.text('No reported content yet.'), findsNothing);
   });
 }

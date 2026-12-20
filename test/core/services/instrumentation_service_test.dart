@@ -14,6 +14,7 @@ import 'package:studyking/features/planner/data/models/plan_adherence_model.dart
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/adapters/plan_adherence_adapter.dart';
 import 'package:studyking/features/planner/data/adapters/plan_adherence_model_adapter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
@@ -64,7 +65,7 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   });
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async => Result.success(QuestionEvaluation(questionId: questionId, correctAnswer: ''));
@@ -143,6 +144,38 @@ class FakeFailingPlanAdherenceRepository extends PlanAdherenceRepository {
   @override
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async =>
       Result.failure('adherence store unavailable');
+}
+
+MasteryImprovementMetric _levelUpMetric({
+  required String studentId,
+  required DateTime date,
+  bool leveledUp = true,
+}) {
+  return MasteryImprovementMetric(
+    date: date,
+    studentId: studentId,
+    topicId: 'topic1',
+    previousAccuracy: 0.5,
+    currentAccuracy: 0.7,
+    accuracyDelta: 0.2,
+    previousMasteryLevel: 0.5,
+    currentMasteryLevel: 0.7,
+    previousLevel: MasteryLevel.novice,
+    currentLevel: leveledUp ? MasteryLevel.browsing : MasteryLevel.novice,
+  );
+}
+
+/// Persist metrics directly into the tracker box so a fresh tracker
+/// (loaded via init) sees exactly these rows — including old dates
+/// that trackImprovement (which stamps DateTime.now()) cannot produce.
+Future<void> _seedLevelUpMetrics(List<MasteryImprovementMetric> metrics) async {
+  if (!Hive.isBoxOpen(HiveBoxNames.masteryImprovementMetrics)) {
+    await Hive.openBox<MasteryImprovementMetric>(HiveBoxNames.masteryImprovementMetrics);
+  }
+  final box = Hive.box<MasteryImprovementMetric>(HiveBoxNames.masteryImprovementMetrics);
+  for (var i = 0; i < metrics.length; i++) {
+    await box.put('seed-$i', metrics[i]);
+  }
 }
 
 List<String> _capturedLogs = [];
@@ -258,6 +291,27 @@ void main() {
         final weeklyAdherence = result.data!['planAdherence'] as Map;
         expect(weeklyAdherence['weeklyMetricsCount'], equals(0));
         expect(weeklyAdherence['weeklyAdherenceAvg'], equals(0.0));
+      });
+
+      // #1121 regression: levelUpsThisWeek was the all-time count.
+      test('levelUpsThisWeek counts only the last 7 days', () async {
+        final now = DateTime.now();
+        await _seedLevelUpMetrics([
+          _levelUpMetric(studentId: 'student1', date: now.subtract(const Duration(days: 30))),
+          _levelUpMetric(studentId: 'student1', date: now.subtract(const Duration(days: 2))),
+        ]);
+
+        final seededService = InstrumentationService(
+          repository: FakeMasteryGraphRepository(),
+          adherenceRepository: adherenceRepo,
+        );
+        await seededService.init();
+
+        final result = await seededService.getInstrumentationDashboard('student1');
+        expect(result.isSuccess, isTrue);
+        final mastery = result.data!['masteryImprovement'] as Map;
+        expect(mastery['levelUpsThisWeek'], equals(1));
+        expect(mastery['recentImprovementsCount'], equals(1));
       });
 
       test('logs a warning when the mastery snapshot throws', () async {
@@ -494,6 +548,25 @@ void main() {
         final count = tracker.getLevelUpCount('student1');
         expect(count, equals(0));
       });
+
+      // #1121: with a days cutoff only recent level-ups count; the
+      // no-cutoff form remains the all-time counter.
+      test('days cutoff excludes old level-ups but all-time includes them', () async {
+        final now = DateTime.now();
+        await _seedLevelUpMetrics([
+          _levelUpMetric(studentId: 'student1', date: now.subtract(const Duration(days: 30))),
+          _levelUpMetric(studentId: 'student1', date: now.subtract(const Duration(days: 1))),
+          _levelUpMetric(studentId: 'student1', date: now, leveledUp: false),
+          _levelUpMetric(studentId: 'other', date: now),
+        ]);
+
+        final seededTracker = MasteryImprovementTracker();
+        await seededTracker.init();
+
+        expect(seededTracker.getLevelUpCount('student1', days: 7), equals(1));
+        expect(seededTracker.getLevelUpCount('student1'), equals(2));
+        expect(seededTracker.getLevelUpCount('other', days: 7), equals(1));
+      });
     });
 
     group('getAverageImprovement', () {
@@ -554,6 +627,44 @@ void main() {
       final adherence = result.data!['planAdherence'] as Map;
       expect(adherence['weeklyMetricsCount'], equals(1));
       expect(adherence['averageAdherence'], greaterThan(0.0));
+    });
+  });
+
+  group('InstrumentationService - shared tracker (#2448)', () {
+    test('a fresh service instance sharing the tracker persists the metric',
+        () async {
+      final changingRepo = _ChangingAccuracyRepository();
+      final tracker = MasteryImprovementTracker();
+      await tracker.init();
+
+      // First session: the tracker only remembers accuracy 0.5.
+      final first = InstrumentationService(
+        repository: changingRepo,
+        improvementTracker: tracker,
+      );
+      await first.init();
+      final firstResult =
+          await first.trackMasteryImprovement('student1', 'topic1');
+      expect(firstResult.isSuccess, isTrue);
+      expect(first.getImprovementHistory('student1').data, isEmpty);
+
+      // Second session builds a fresh service (as the screen does per
+      // session) but reads the same long-lived tracker from the provider,
+      // so the previous state is still there and the change 0.5 -> 0.8 is
+      // persisted instead of silently dropped.
+      final second = InstrumentationService(
+        repository: changingRepo,
+        improvementTracker: tracker,
+      );
+      await second.init();
+      final secondResult =
+          await second.trackMasteryImprovement('student1', 'topic1');
+      expect(secondResult.isSuccess, isTrue);
+
+      final improvements = second.getImprovementHistory('student1').data!;
+      expect(improvements, hasLength(1));
+      expect(improvements.single.previousAccuracy, 0.5);
+      expect(improvements.single.currentAccuracy, 0.8);
     });
   });
 
