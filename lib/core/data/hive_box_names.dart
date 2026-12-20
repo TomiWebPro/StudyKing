@@ -24,6 +24,7 @@ class HiveBoxNames {
   static const String roadmaps = 'roadmaps';
   static const String sessions = 'sessions';
   static const String sessionsTyped = 'sessions_typed';
+  static const String sessionDrafts = 'session_drafts';
   static const String settings = 'settings';
   static const String profile = 'profile';
   static const String sources = 'sources';
@@ -138,6 +139,7 @@ class HiveBoxNames {
         roadmaps,
         sessions,
         sessionsTyped,
+        sessionDrafts,
         sources,
         chunkEmbeddings,
         subjects,

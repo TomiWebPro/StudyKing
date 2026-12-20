@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 
 /// Lets the mentor agent **search across ingested source material** by keyword,
@@ -70,8 +71,14 @@ class SearchSourcesTool extends AgentTool {
       };
     }
 
-    final subjectId = (args['subjectId'] as String?)?.trim() ?? '';
-    final limit = AgentTool.intArg(args, 'limit') ?? 10;
+    final subjectId = (args['subjectId'] as String?)?.normalized ?? '';
+    final limit = AgentTool.boundedIntArg(
+      args,
+      'limit',
+      fallback: 10,
+      min: 1,
+      max: 50,
+    );
 
     final studentId = _studentIdService.getStudentId().data ?? '';
     if (studentId.isEmpty) {
@@ -101,7 +108,7 @@ class SearchSourcesTool extends AgentTool {
       };
     }
 
-    final matches = result.data ?? [];
+    final matches = result.data?.matches ?? [];
     final hasMore = matches.length > limit;
     return _buildResult(
       query,

@@ -13,6 +13,12 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
 class FakeLlmTaskManager extends LlmTaskManager {
+  FakeLlmTaskManager() {
+    // The portal hides Retry when no handler is registered (#2127); this
+    // fake records retries itself through the retryTask override below.
+    onRetry = (task) {};
+  }
+
   final List<LlmTask> _tasks = [];
   int _counter = 0;
 
@@ -33,6 +39,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
     String? description,
     String? taskType,
     String? sessionId,
+    String? sourceId,
   }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _tasks.add(LlmTask(
@@ -43,6 +50,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
       description: description,
       taskType: taskType,
       sessionId: sessionId,
+      sourceId: sourceId,
     ));
     _notify();
     return id;
@@ -196,12 +204,30 @@ class FakeLlmTaskManager extends LlmTaskManager {
 TestNavigatorObserver? testNavigatorObserver;
 late FakeLlmTaskManager manager;
 
+/// In-memory usage meter: no Hive box is opened and no usage is recorded,
+/// so the portal's prep budget starts empty in every test.
+class _FakeLlmUsageMeter extends LlmUsageMeter {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      const <String, int>{};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
+      const <String, double>{};
+
+  @override
+  Map<String, int> getTotalTokensPerTaskType() => const <String, int>{};
+}
+
 Widget _buildTestApp(FakeLlmTaskManager manager, {PrepBudgetService? prepBudgetService}) {
   return ProviderScope(
     overrides: [
       llmTaskManagerProvider.overrideWithValue(manager),
       prepBudgetServiceProvider.overrideWithValue(
-        prepBudgetService ?? PrepBudgetService(meter: LlmUsageMeter()),
+        prepBudgetService ?? PrepBudgetService(meter: _FakeLlmUsageMeter()),
       ),
     ],
     child: MaterialApp(
@@ -241,7 +267,7 @@ void main() {
 
       expect(find.text('No LLM tasks yet'), findsOneWidget);
       expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
-      expect(find.byType(ListView), findsNothing);
+      expect(find.byType(CustomScrollView), findsNothing);
     });
 
     // =====================
@@ -288,7 +314,7 @@ void main() {
       await tester.pumpWidget(_buildTestApp(manager));
       await tester.pump();
 
-      expect(find.byType(ListView), findsOneWidget);
+      expect(find.byType(CustomScrollView), findsOneWidget);
       expect(find.text('No LLM tasks yet'), findsNothing);
     });
 
@@ -724,6 +750,24 @@ void main() {
       expect(manager.tasks.length, 2);
       expect(manager.tasks.last.feature, 'chat');
       expect(manager.tasks.last.modelId, 'gpt-4');
+    });
+
+    testWidgets('hides retry affordances when no retry handler is registered',
+        (tester) async {
+      final id = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      // After the first build: the queued-prep section instantiates the
+      // idle executor provider, which registers itself as the retry owner.
+      // Clear it to simulate an app where nothing can re-run the work.
+      manager.onRetry = null;
+      manager.failTask(id, 'Timeout');
+      await tester.pump();
+
+      expect(find.byType(SnackBarAction), findsNothing);
+      expect(find.byIcon(Icons.refresh), findsNothing);
     });
 
     testWidgets('retry button creates new task preserving feature and model',
@@ -1605,6 +1649,66 @@ void main() {
       expect(find.byType(Card), findsOneWidget);
       expect(find.text('Type: tutor'), findsOneWidget);
       expect(find.text('sess_001'), findsWidgets);
+    });
+
+    // =====================
+    // PHONE WIDTH (#895)
+    // =====================
+    testWidgets('#895 renders at 360dp width with no overflow and reachable filters',
+        (tester) async {
+      // Set the test view itself (not just the surface) so the first
+      // frame's MediaQuery already reports a 360dp phone width.
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      // Queued task => active chip visible alongside both filters.
+      manager.createTask(
+        feature: 'chat',
+        modelId: 'gpt-4',
+        taskType: 'mentor',
+        sessionId: 'sess_001',
+      );
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('LLM Task Manager'), findsOneWidget);
+      // Both filters and the active count remain reachable on phones.
+      expect(find.byType(DropdownMenu<String>), findsNWidgets(2));
+      expect(find.text('1 active'), findsOneWidget);
+
+      // The task-type filter is tappable and opens its options.
+      await tester.tap(find.byType(DropdownMenu<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('mentor'), findsWidgets);
+
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('#895 renders empty state at 360dp with filters reachable',
+        (tester) async {
+      // Set the test view itself (not just the surface) so the first
+      // frame's MediaQuery already reports a 360dp phone width.
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(_buildTestApp(manager));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('No LLM tasks yet'), findsOneWidget);
+      expect(find.byType(DropdownMenu<String>), findsNWidgets(2));
     });
   });
 }

@@ -87,8 +87,8 @@ void main() {
       ));
       final result = await repo.searchChunks('aldol', 'stu-1');
       expect(result.isSuccess, isTrue);
-      expect(result.data!.length, 1);
-      expect(result.data![0].sourceId, 's1');
+      expect(result.data!.matches.length, 1);
+      expect(result.data!.matches[0].sourceId, 's1');
     });
 
     test('semantic ranking wins over substring ordering', () async {
@@ -119,10 +119,12 @@ void main() {
         'stu-1',
       );
       expect(result.isSuccess, isTrue);
-      expect(result.data, isNotEmpty);
+      expect(result.data!.matches, isNotEmpty);
       // Behavioral: top hit is the semantically closest chunk (index 1),
       // even though only chunk 0 contains a substring overlap.
-      expect(result.data![0].chunkIndex, 1);
+      expect(result.data!.matches[0].chunkIndex, 1);
+      expect(result.data!.mode, RetrievalMode.semantic);
+      expect(result.data!.degraded, isFalse);
     });
 
     test('falls back to substring when embeddings are unavailable', () async {
@@ -142,8 +144,8 @@ void main() {
       ));
       final result = await repo.searchChunks('aldol', 'stu-1');
       expect(result.isSuccess, isTrue);
-      expect(result.data!.length, 1);
-      expect(result.data![0].chunkIndex, 0);
+      expect(result.data!.matches.length, 1);
+      expect(result.data!.matches[0].chunkIndex, 0);
     });
 
     test('falls back to substring when query embed fails', () async {
@@ -165,7 +167,10 @@ void main() {
       ));
       final result = await repo.searchChunks('aldol', 'stu-1');
       expect(result.isSuccess, isTrue);
-      expect(result.data!.length, 1);
+      expect(result.data!.matches.length, 1);
+      // The loss of the semantic path is never silent.
+      expect(result.data!.mode, RetrievalMode.lexical);
+      expect(result.data!.degraded, isTrue);
     });
 
     test('semantic search respects subject filter and limit', () async {
@@ -200,11 +205,70 @@ void main() {
       final filtered =
           await repo.searchChunks('anything', 'stu-1', subjectId: 'bio');
       expect(filtered.isSuccess, isTrue);
-      expect(filtered.data!.length, 1);
-      expect(filtered.data![0].sourceId, 'b');
+      expect(filtered.data!.matches.length, 1);
+      expect(filtered.data!.matches[0].sourceId, 'b');
 
       final limited = await repo.searchChunks('anything', 'stu-1', limit: 1);
-      expect(limited.data!.length, 1);
+      expect(limited.data!.matches.length, 1);
+    });
+
+    test('semantic matches below the relevance floor are not returned',
+        () async {
+      // Positive cosine is not relevance: [0.1, 1.0] vs [1.0, 0.0] scores
+      // ~0.0995, far below the 0.35 floor, so it must not masquerade as a hit.
+      final service = FakeEmbeddingService(vectorsByText: {
+        'query text': [1.0, 0.0],
+      });
+      final index = SemanticChunkIndex(embeddingService: service);
+      await index.putEmbedding('s1', 0, const [0.1, 1.0]);
+      final repo = TestSourceRepository(semanticIndex: index);
+      repo.add(Source(
+        id: 's1',
+        title: 'Chem',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        chunks: _chunksJson([
+          {'chunkIndex': 0, 'text': 'unrelated prose'},
+        ]),
+      ));
+      final result = await repo.searchChunks('query text', 'stu-1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.matches, isEmpty);
+      expect(result.data!.mode, RetrievalMode.lexical);
+      expect(result.data!.degraded, isFalse);
+    });
+
+    test('hybrid mode fuses lexical and semantic matches', () async {
+      final service = FakeEmbeddingService(vectorsByText: {
+        'fused query': [1.0, 0.0],
+      });
+      final index = SemanticChunkIndex(embeddingService: service);
+      await index.putEmbedding('s1', 0, const [1.0, 0.0]);
+      await index.putEmbedding('s1', 2, const [0.9, 0.1]);
+      final repo = TestSourceRepository(semanticIndex: index);
+      repo.add(Source(
+        id: 's1',
+        title: 'Chem',
+        type: SourceType.pdf,
+        studentId: 'stu-1',
+        chunks: _chunksJson([
+          // Both: lexical substring and semantic vector.
+          {'chunkIndex': 0, 'text': 'fused query appears here'},
+          // Lexical only: no stored vector.
+          {'chunkIndex': 1, 'text': 'fused query without vector'},
+          // Semantic only: no substring overlap.
+          {'chunkIndex': 2, 'text': 'paraphrased concept'},
+        ]),
+      ));
+      final result = await repo.searchChunks('fused query', 'stu-1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.mode, RetrievalMode.hybrid);
+      expect(result.data!.degraded, isFalse);
+      final indexes =
+          result.data!.matches.map((m) => m.chunkIndex).toSet();
+      expect(indexes, containsAll(<int>[0, 1, 2]));
+      // The match found by both paths ranks first under rank fusion.
+      expect(result.data!.matches.first.chunkIndex, 0);
     });
 
     test('query embedding spend is metered via task manager and usage meter',

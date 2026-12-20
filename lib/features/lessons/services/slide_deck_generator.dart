@@ -170,10 +170,23 @@ class SlideDeckGenerator {
 
     for (var i = 0; i < chapters.length; i++) {
       final chapter = chapters[i];
-      final chapterContent = sourceContent.substring(
-        chapter.startIndex.clamp(0, sourceContent.length),
-        chapter.endIndex.clamp(0, sourceContent.length),
+      final chapterContent = _resolveChapterContent(
+        chapter,
+        index: i,
+        total: chapters.length,
+        sourceContent: sourceContent,
       );
+
+      // Never send empty chapter content to the LLM (#839): a chapter whose
+      // range cannot be resolved to any source text is skipped, not
+      // persisted as an empty lesson.
+      if (chapterContent.trim().isEmpty) {
+        _logger.w(
+          'Skipping chapter "${chapter.title}": no source content could be '
+          'resolved for its range',
+        );
+        continue;
+      }
 
       final blocks = await _generateChapterSlides(
         chapterIndex: i,
@@ -207,7 +220,64 @@ class SlideDeckGenerator {
     return lessons;
   }
 
+  /// Resolves the source slice for [chapter] (#839).
+  ///
+  /// LLM-provided offsets are approximate: they may be missing, inverted
+  /// (`end <= start`), negative, or beyond the end of [sourceContent].
+  /// A valid range is clamped to `0 <= start < end <= sourceContent.length`
+  /// and sliced directly. Anything else falls back to the chapter's
+  /// proportional share of the source (by chapter order) so one bad range
+  /// never throws a `RangeError` that fails the whole deck, and a chapter
+  /// without offsets still gets a non-empty slice. Returns '' only when
+  /// the source itself is empty.
+  String _resolveChapterContent(
+    _ChapterInfo chapter, {
+    required int index,
+    required int total,
+    required String sourceContent,
+  }) {
+    final length = sourceContent.length;
+    if (length == 0) return '';
+
+    final startRaw = chapter.startIndex;
+    final endRaw = chapter.endIndex;
+    if (startRaw != null && endRaw != null) {
+      final start = startRaw.clamp(0, length);
+      final end = endRaw.clamp(0, length);
+      if (end > start) {
+        return sourceContent.substring(start, end);
+      }
+      _logger.w(
+        'Invalid chapter range [$startRaw, $endRaw) for "${chapter.title}" '
+        '(source length $length); using proportional slice',
+      );
+    } else {
+      _logger.w(
+        'Missing chapter offsets for "${chapter.title}"; using proportional slice',
+      );
+    }
+
+    var sliceStart = (length * index) ~/ total;
+    var sliceEnd = (length * (index + 1)) ~/ total;
+    if (sliceEnd <= sliceStart) {
+      if (sliceStart < length) {
+        sliceEnd = sliceStart + 1;
+      } else {
+        sliceStart = length - 1;
+        sliceEnd = length;
+      }
+    }
+    return sourceContent.substring(sliceStart, sliceEnd);
+  }
+
   /// Generates slide blocks for a single chapter.
+  ///
+  /// Long chapters are split into [_chapterChunkMaxChars] windows with one
+  /// LLM call per window and the resulting blocks merged (#1094), so
+  /// content past the first window is not silently dropped. A failed or
+  /// unparsable window is skipped with a logged failure; if every window
+  /// fails the chapter yields no blocks and is not persisted at all —
+  /// never as placeholder slides presented as generated content (#949).
   Future<List<LessonBlock>> _generateChapterSlides({
     required int chapterIndex,
     required _ChapterInfo chapter,
@@ -222,37 +292,103 @@ class SlideDeckGenerator {
       SlideDeckStyle.examFocused => 'exam-focused',
     };
 
-    final prompt = _buildChapterSlidePrompt(
-      chapterTitle: chapter.title,
-      chapterContent: chapterContent,
-      sectionTitles: chapter.sections,
-      style: styleLabel,
-      topicTitle: topicTitle,
-    );
-
-    final result = await _llmService.chat(
-      message: prompt,
-      modelId: _modelId,
-      systemPrompt: _chapterSlideSystemPrompt(localeName),
-      feature: 'slide_deck_chapter',
-    );
-
-    if (result.isFailure || result.data == null) {
-      _logger.w('LLM slide generation failed for chapter ${chapter.title}: ${result.error}');
-      return _fallbackSlides(chapterIndex, chapter, topicTitle);
+    final chunks = _chunkChapterContent(chapterContent);
+    if (chunks.isEmpty) {
+      _logger.w('No content to generate slides for chapter ${chapter.title}');
+      return [];
     }
 
-    final slides = _parseSlideResponse(
-      result.data!,
-      chapterIndex: chapterIndex,
-      chapterTitle: chapter.title,
-    );
+    final blocks = <LessonBlock>[];
+    for (var part = 0; part < chunks.length; part++) {
+      final prompt = _buildChapterSlidePrompt(
+        chapterTitle: chapter.title,
+        chapterContent: chunks[part],
+        sectionTitles: chapter.sections,
+        style: styleLabel,
+        topicTitle: topicTitle,
+        partIndex: part + 1,
+        partCount: chunks.length,
+      );
 
-    if (slides.isEmpty) {
-      return _fallbackSlides(chapterIndex, chapter, topicTitle);
+      Result<String> result;
+      try {
+        result = await _llmService.chat(
+          message: prompt,
+          modelId: _modelId,
+          systemPrompt: _chapterSlideSystemPrompt(localeName),
+          feature: 'slide_deck_chapter',
+        );
+      } catch (e) {
+        _logger.w(
+          'LLM slide generation threw for chapter ${chapter.title} '
+          '(part ${part + 1}/${chunks.length})',
+          e,
+        );
+        continue;
+      }
+
+      if (result.isFailure || result.data == null) {
+        _logger.w(
+          'LLM slide generation failed for chapter ${chapter.title} '
+          '(part ${part + 1}/${chunks.length}): ${result.error}',
+        );
+        continue;
+      }
+
+      final slides = _parseSlideResponse(
+        result.data!,
+        chapterIndex: chapterIndex,
+        chapterTitle: chapter.title,
+      );
+
+      if (slides.isEmpty) {
+        _logger.w(
+          'No slides parsed for chapter ${chapter.title} '
+          '(part ${part + 1}/${chunks.length})',
+        );
+        continue;
+      }
+
+      for (final slide in slides) {
+        blocks.add(slide.copyWith(order: blocks.length));
+      }
     }
 
-    return slides;
+    return blocks;
+  }
+
+  /// Maximum characters sent to the slide LLM per call (#1094). Chapter
+  /// content longer than this is chunked (see [_chunkChapterContent]) and
+  /// each chunk gets its own call instead of the tail being truncated.
+  static const int _chapterChunkMaxChars = 6000;
+
+  /// Splits [content] into windows of at most [maxChars] characters,
+  /// preferring to break at the last newline (or space) inside the window
+  /// so words are not cut mid-token. Whitespace-only windows are dropped.
+  List<String> _chunkChapterContent(
+    String content, {
+    int maxChars = _chapterChunkMaxChars,
+  }) {
+    final chunks = <String>[];
+    var start = 0;
+    while (start < content.length) {
+      var end = start + maxChars;
+      if (end >= content.length) {
+        final chunk = content.substring(start);
+        if (chunk.trim().isNotEmpty) chunks.add(chunk);
+        break;
+      }
+      final window = content.substring(start, end);
+      var breakAt = window.lastIndexOf('\n');
+      if (breakAt <= 0) breakAt = window.lastIndexOf(' ');
+      if (breakAt > 0) {
+        end = start + breakAt + 1;
+      }
+      final chunk = content.substring(start, end);
+      if (chunk.trim().isNotEmpty) chunks.add(chunk);
+      start = end;
+    }
+    return chunks;
   }
 
   List<LessonBlock> _parseSlideResponse(
@@ -282,7 +418,7 @@ class SlideDeckGenerator {
       for (final item in slidesList) {
         try {
           final map = item as Map<String, dynamic>;
-          final typeStr = map['slideType'] as String? ?? 'concept';
+          final typeStr = map['slideType']?.toString() ?? 'concept';
           final slideType = SlideType.values.firstWhere(
             (s) => s.name == typeStr,
             orElse: () => SlideType.concept,
@@ -299,13 +435,14 @@ class SlideDeckGenerator {
             subjectId: '',
             lessonId: '',
             type: blockType,
-            content: map['content'] as String? ?? '',
+            content: map['content']?.toString() ?? '',
             order: order++,
-            answerKey: map['answerKey'] as String? ?? '',
+            answerKey: _coerceAnswerKey(map['answerKey']),
+            options: _coerceOptions(map['options']),
             chapterTitle: chapterTitle,
-            sectionTitle: map['sectionTitle'] as String?,
+            sectionTitle: map['sectionTitle']?.toString(),
             chapterOrder: chapterIndex,
-            sectionOrder: map['sectionOrder'] as int?,
+            sectionOrder: _coerceSectionOrder(map['sectionOrder']),
             slideType: slideType,
           );
           blocks.add(block);
@@ -319,6 +456,42 @@ class SlideDeckGenerator {
       _logger.w('Failed to parse slide deck response', e);
       return _parseSlidesFromText(llmResponse, chapterIndex, chapterTitle);
     }
+  }
+
+  // LLM JSON field types vary (1.0 vs 1, ["A","B"] vs "A||B"); coerce so
+  // one badly typed field does not drop the whole slide (#709).
+  static String _coerceAnswerKey(dynamic value) {
+    if (value == null) return '';
+    if (value is List) {
+      return value.map((e) => e?.toString() ?? '').join('||');
+    }
+    return value.toString();
+  }
+
+  /// Coerces the LLM `options` field into a list of choice labels.
+  ///
+  /// A JSON array is the contract; a bare string is tolerated as a single
+  /// option so a badly typed field does not discard the choices. Anything
+  /// else means "no options", which the UI treats as authoritative.
+  static List<String> _coerceOptions(dynamic value) {
+    if (value is List) {
+      return value
+          .map((option) => option?.toString().trim() ?? '')
+          .where((option) => option.isNotEmpty)
+          .toList();
+    }
+    if (value is String && value.trim().isNotEmpty) {
+      return [value.trim()];
+    }
+    return const [];
+  }
+
+  static int? _coerceSectionOrder(dynamic value) {
+    if (value is num) return value.toInt();
+    if (value is String) {
+      return int.tryParse(value) ?? double.tryParse(value)?.toInt();
+    }
+    return null;
   }
 
   List<LessonBlock> _parseSlidesFromText(
@@ -401,31 +574,6 @@ class SlideDeckGenerator {
     );
   }
 
-  List<LessonBlock> _fallbackSlides(
-    int chapterIndex,
-    _ChapterInfo chapter,
-    String topicTitle,
-  ) {
-    return [
-      _createBlock(
-        content: chapter.title,
-        order: 0,
-        chapterIndex: chapterIndex,
-        chapterTitle: chapter.title,
-        sectionTitle: '',
-        slideType: SlideType.title,
-      ),
-      _createBlock(
-        content: 'Content for ${chapter.title} in $topicTitle',
-        order: 1,
-        chapterIndex: chapterIndex,
-        chapterTitle: chapter.title,
-        sectionTitle: '',
-        slideType: SlideType.concept,
-      ),
-    ];
-  }
-
   Lesson _buildTableOfContents({
     required List<Lesson> chapters,
     required String subjectId,
@@ -438,12 +586,14 @@ class SlideDeckGenerator {
     for (var i = 0; i < chapters.length; i++) {
       final chapter = chapters[i];
       tocContent.writeln('Chapter ${i + 1}: ${chapter.title}');
+      final seenSectionLabels = <String>{};
       for (final block in chapter.blocks) {
         if (block.slideType == SlideType.title ||
             block.slideType == SlideType.concept ||
             block.slideType == SlideType.definition) {
           final sectionLabel = block.sectionTitle ?? '';
-          if (sectionLabel.isNotEmpty) {
+          if (sectionLabel.isNotEmpty &&
+              seenSectionLabels.add(sectionLabel)) {
             tocContent.writeln('  - $sectionLabel');
           }
         }
@@ -484,40 +634,93 @@ class SlideDeckGenerator {
           .trim();
       final data = jsonDecode(cleaned);
 
+      List<dynamic>? chaptersList;
       if (data is Map && data.containsKey('chapters')) {
-        final chaptersList = data['chapters'] as List;
-        return chaptersList.map((item) {
-          final map = item as Map<String, dynamic>;
-          return _ChapterInfo(
-            title: map['title'] as String? ?? 'Untitled Chapter',
-            sections: (map['sections'] as List?)
-                    ?.whereType<String>()
-                    .toList() ??
-                [],
-            startIndex: (map['startIndex'] as num?)?.toInt() ?? 0,
-            endIndex: (map['endIndex'] as num?)?.toInt() ?? 0,
+        final raw = data['chapters'];
+        if (raw is List) {
+          chaptersList = raw;
+        } else {
+          _logger.w(
+            'Structure response "chapters" is not a list (${raw.runtimeType})',
           );
-        }).toList();
+          return [];
+        }
+      } else if (data is List) {
+        chaptersList = data;
       }
 
-      if (data is List) {
-        return data.map((item) {
-          final map = item as Map<String, dynamic>;
-          return _ChapterInfo(
-            title: map['title'] as String? ?? 'Untitled Chapter',
-            sections: (map['sections'] as List?)
-                    ?.whereType<String>()
-                    .toList() ??
-                [],
-            startIndex: (map['startIndex'] as num?)?.toInt() ?? 0,
-            endIndex: (map['endIndex'] as num?)?.toInt() ?? 0,
-          );
-        }).toList();
-      }
+      if (chaptersList == null) return [];
+      return _parseChapterEntries(chaptersList);
     } catch (e) {
       _logger.w('Failed to parse structure response', e);
     }
     return [];
+  }
+
+  /// Parses chapter entries one at a time (#1093): a malformed entry (not a
+  /// map, badly typed fields) is skipped with a log instead of discarding
+  /// every chapter parsed so far. Field values are coerced where safe
+  /// (numeric titles become their string form, numeric-string offsets are
+  /// parsed) so only truly unusable entries are dropped. Missing offsets
+  /// stay null — [_resolveChapterContent] assigns a proportional slice —
+  /// and the surviving chapters are sorted by startIndex (missing offsets
+  /// last, original order preserved) before returning.
+  List<_ChapterInfo> _parseChapterEntries(List<dynamic> entries) {
+    final chapters = <_ChapterInfo>[];
+
+    for (var i = 0; i < entries.length; i++) {
+      final item = entries[i];
+      try {
+        if (item is! Map) {
+          _logger.w(
+            'Skipping malformed chapter entry at index $i: '
+            '${item.runtimeType}',
+          );
+          continue;
+        }
+        final rawTitle = item['title']?.toString().trim() ?? '';
+        final rawSections = item['sections'];
+        chapters.add(
+          _ChapterInfo(
+            title: rawTitle.isEmpty ? 'Untitled Chapter' : rawTitle,
+            sections: rawSections is List
+                ? rawSections
+                    .map((e) => e?.toString().trim() ?? '')
+                    .where((e) => e.isNotEmpty)
+                    .toList()
+                : [],
+            startIndex: _coerceOffset(item['startIndex']),
+            endIndex: _coerceOffset(item['endIndex']),
+          ),
+        );
+      } catch (e) {
+        _logger.w('Skipping malformed chapter entry at index $i: $item', e);
+        continue;
+      }
+    }
+
+    final indexed = <(int, _ChapterInfo)>[
+      for (var i = 0; i < chapters.length; i++) (i, chapters[i]),
+    ];
+    indexed.sort((a, b) {
+      final startA = a.$2.startIndex;
+      final startB = b.$2.startIndex;
+      if (startA == null && startB == null) return a.$1.compareTo(b.$1);
+      if (startA == null) return 1;
+      if (startB == null) return -1;
+      final byStart = startA.compareTo(startB);
+      return byStart != 0 ? byStart : a.$1.compareTo(b.$1);
+    });
+    return indexed.map((e) => e.$2).toList();
+  }
+
+  static int? _coerceOffset(dynamic value) {
+    if (value is num) return value.toInt();
+    if (value is String) {
+      final trimmed = value.trim();
+      return int.tryParse(trimmed) ?? double.tryParse(trimmed)?.toInt();
+    }
+    return null;
   }
 
   String _buildStructureAnalysisPrompt(String sourceContent, String topicTitle) {
@@ -545,16 +748,26 @@ class SlideDeckGenerator {
     required List<String> sectionTitles,
     required String style,
     required String topicTitle,
+    required int partIndex,
+    required int partCount,
   }) {
     final sectionInfo = sectionTitles.isNotEmpty
         ? '\nSections in this chapter: ${sectionTitles.join(', ')}'
         : '';
+    // Long chapters arrive one chunk at a time (#1094); tell the model
+    // which part this is so chunks do not each restart the chapter.
+    // chapterContent is already bounded by _chunkChapterContent, so it is
+    // sent in full here instead of being silently truncated.
+    final partInfo = partCount > 1
+        ? '\nPart $partIndex of $partCount of this chapter: generate slides '
+            'only for the content below'
+        : '';
 
     return 'Generate a progressive slide deck for this chapter of a textbook.\n\n'
         'Topic: $topicTitle\n'
-        'Chapter: $chapterTitle$sectionInfo\n'
+        'Chapter: $chapterTitle$sectionInfo$partInfo\n'
         'Style: $style\n\n'
-        'Chapter content:\n${_truncate(chapterContent, 6000)}\n\n'
+        'Chapter content:\n$chapterContent\n\n'
         'Create slides that progressively build understanding:\n'
         '1. Start with a title slide for the chapter\n'
         '2. Concept slides explaining key ideas\n'
@@ -568,7 +781,9 @@ class SlideDeckGenerator {
         '- "content": the slide content (markdown-style text)\n'
         '- "sectionTitle": which section this slide belongs to (from the section list)\n'
         '- "sectionOrder": numeric order within the chapter\n'
-        '- "answerKey": (for quiz slides only) the correct answer\n\n'
+        '- "answerKey": (for quiz slides only) the correct answer\n'
+        '- "options": (for quiz slides only) a JSON array of answer choices; '
+        'an empty array for open-ended questions\n\n'
         'Return ONLY the JSON array, no explanation.';
   }
 
@@ -586,8 +801,10 @@ class SlideDeckGenerator {
 class _ChapterInfo {
   final String title;
   final List<String> sections;
-  final int startIndex;
-  final int endIndex;
+  // Null when the LLM omitted the offset (#839); the generator assigns a
+  // proportional slice instead of treating missing as 0.
+  final int? startIndex;
+  final int? endIndex;
 
   _ChapterInfo({
     required this.title,

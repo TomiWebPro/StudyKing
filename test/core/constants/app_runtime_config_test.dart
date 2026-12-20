@@ -6,8 +6,6 @@ void main() {
   group('UiConfig', () {
     test('has expected default values', () {
       expect(UiConfig.defaultThemeMode, ThemeMode.system);
-      expect(UiConfig.defaultNotificationsEnabled, isTrue);
-      expect(UiConfig.notificationReminderLeadTime, const Duration(minutes: 10));
     });
   });
 

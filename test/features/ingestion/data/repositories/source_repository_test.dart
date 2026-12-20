@@ -457,7 +457,7 @@ void main() {
 
         final result = await repo.searchChunks('aldol', 'stu1');
         expect(result.isSuccess, isTrue);
-        final matches = result.data!;
+        final matches = result.data!.matches;
         expect(matches.length, 1);
         expect(matches[0].sourceId, 's1');
         expect(matches[0].sourceTitle, 'Organic Chemistry');
@@ -485,8 +485,8 @@ void main() {
 
         final result = await repo.searchChunks('ALDOL CONDENSATION', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 's1');
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 's1');
       });
 
       test('filters by subjectId when provided', () async {
@@ -512,8 +512,8 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1', subjectId: 'bio');
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 's2');
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 's2');
       });
 
       test('returns empty list for non-matching query', () async {
@@ -529,7 +529,7 @@ void main() {
 
         final result = await repo.searchChunks('quantum mechanics', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
 
       test('bounds the excerpt length to 300 chars + ellipsis', () async {
@@ -545,7 +545,7 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1');
-        final excerpt = result.data![0].excerpt;
+        final excerpt = result.data!.matches[0].excerpt;
         expect(excerpt.length, lessThanOrEqualTo(301));
         expect(excerpt, contains('…'));
       });
@@ -567,7 +567,7 @@ void main() {
         ));
 
         final result = await repo.searchChunks('aldol', 'stu1', limit: 2);
-        expect(result.data!.length, 2);
+        expect(result.data!.matches.length, 2);
       });
 
       test('returns success with empty list for empty query', () async {
@@ -581,7 +581,7 @@ void main() {
 
         final result = await repo.searchChunks('   ', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
 
       test('skips sources with malformed chunks JSON', () async {
@@ -604,15 +604,126 @@ void main() {
 
         final result = await repo.searchChunks('aldol', 'stu1');
         expect(result.isSuccess, isTrue);
-        expect(result.data!.length, 1);
-        expect(result.data![0].sourceId, 'good');
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 'good');
+      });
+
+      test('finds source with empty chunks via extractedText fallback (#827)',
+          () async {
+        await repo.create(Source(
+          id: 's1',
+          title: 'Pasted Notes',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: '',
+          extractedText:
+              'The aldol condensation forms a carbon-carbon bond.',
+        ));
+
+        final result = await repo.searchChunks('aldol', 'stu1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.matches.length, 1);
+        expect(result.data!.matches[0].sourceId, 's1');
+        expect(result.data!.matches[0].chunkIndex, 0);
+        expect(result.data!.matches[0].excerpt, contains('aldol condensation'));
+      });
+
+      test('empty chunks with no extractedText still miss (#827)', () async {
+        await repo.create(Source(
+          id: 's1',
+          title: 'Empty',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: '',
+          extractedText: '',
+        ));
+
+        final result = await repo.searchChunks('aldol', 'stu1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.matches, isEmpty);
       });
 
       test('returns success for student with no sources', () async {
         final result = await repo.searchChunks('aldol', 'nobody');
         expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.data!.matches, isEmpty);
       });
+    });
+  });
+
+  group('SourceChunkIndex', () {
+    String chunksJson(List<Map<String, dynamic>> chunks) => jsonEncode(chunks);
+
+    test('reuses parsed chunks across several queries', () async {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Chem',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'chem',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'Aldol condensation mechanism'},
+            {'chunkIndex': 1, 'text': 'SN2 backside attack'},
+          ]),
+        ),
+      ]);
+
+      // The same parsed source serves every query instead of being re-read and
+      // re-parsed per query (#2309).
+      expect((await index.search('aldol')).matches.single.chunkIndex, 0);
+      expect((await index.search('sn2')).matches.single.chunkIndex, 1);
+      expect((await index.search('missing')).matches, isEmpty);
+    });
+
+    test('honours subjectId and limit like searchChunks', () async {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Chem',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'chem',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'aldol condensation one'},
+            {'chunkIndex': 1, 'text': 'aldol condensation two'},
+          ]),
+        ),
+        Source(
+          id: 's2',
+          title: 'Bio',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'bio',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'aldol in biology'},
+          ]),
+        ),
+      ]);
+
+      expect(
+        (await index.search('aldol', subjectId: 'bio')).matches.single.sourceId,
+        's2',
+      );
+      expect((await index.search('aldol', limit: 1)).matches.length, 1);
+    });
+
+    test('keeps the extractedText fallback for legacy sources (#827)', () async {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Pasted Notes',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: '',
+          extractedText: 'The aldol condensation forms a carbon-carbon bond.',
+        ),
+      ]);
+
+      expect(
+        (await index.search('aldol')).matches.single.excerpt,
+        contains('aldol condensation'),
+      );
     });
   });
 

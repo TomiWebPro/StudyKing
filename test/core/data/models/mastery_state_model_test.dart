@@ -63,8 +63,11 @@ void main() {
       expect(restored.totalAttempts, state.totalAttempts);
       expect(restored.correctAttempts, state.correctAttempts);
       expect(restored.averageTimeMs, state.averageTimeMs);
-      expect(restored.lastAttempt, state.lastAttempt);
-      expect(restored.lastUpdated, state.lastUpdated);
+      // toJson serializes UTC, so compare instants, not zones.
+      expect(restored.lastAttempt.millisecondsSinceEpoch,
+          state.lastAttempt.millisecondsSinceEpoch);
+      expect(restored.lastUpdated.millisecondsSinceEpoch,
+          state.lastUpdated.millisecondsSinceEpoch);
       expect(restored.currentStreak, state.currentStreak);
       expect(restored.bestStreak, state.bestStreak);
       expect(restored.recentConfidence, state.recentConfidence);
@@ -88,6 +91,47 @@ void main() {
       expect(restored.topicId, 'topic1');
       expect(restored.accuracy, 0.0);
       expect(restored.masteryLevel, MasteryLevel.novice);
+    });
+
+    group('fromJson masteryLevel hardening', () {
+      Map<String, dynamic> baseJson() => MasteryState.initial(
+        studentId: 'stu1',
+        topicId: 'topic1',
+      ).toJson();
+
+      test('out-of-range masteryLevel restores as novice', () {
+        for (final raw in [7, 999, -1]) {
+          final json = baseJson()..['masteryLevel'] = raw;
+          expect(
+            MasteryState.fromJson(json).masteryLevel,
+            MasteryLevel.novice,
+            reason: 'raw=$raw',
+          );
+        }
+      });
+
+      test('non-int masteryLevel restores as novice', () {
+        for (final raw in <Object?>['expert', 2.5, true, null]) {
+          final json = baseJson()..['masteryLevel'] = raw;
+          expect(
+            MasteryState.fromJson(json).masteryLevel,
+            MasteryLevel.novice,
+            reason: 'raw=$raw',
+          );
+        }
+        final missing = baseJson()..remove('masteryLevel');
+        expect(
+          MasteryState.fromJson(missing).masteryLevel,
+          MasteryLevel.novice,
+        );
+      });
+
+      test('valid masteryLevel index restores exact level', () {
+        for (final level in MasteryLevel.values) {
+          final json = baseJson()..['masteryLevel'] = level.index;
+          expect(MasteryState.fromJson(json).masteryLevel, level);
+        }
+      });
     });
 
     test('copyWith updates specified fields', () {
@@ -124,6 +168,58 @@ void main() {
       expect(MasteryLevel.developing.index, 2);
       expect(MasteryLevel.proficient.index, 3);
       expect(MasteryLevel.expert.index, 4);
+    });
+
+    group('reviewUrgencyAt (#1351)', () {
+      MasteryState stateAt(DateTime lastAttempt, {double reviewUrgency = 0.0}) =>
+          MasteryState(
+            studentId: 'stu1',
+            topicId: 'topic1',
+            lastAttempt: lastAttempt,
+            lastUpdated: lastAttempt,
+            reviewUrgency: reviewUrgency,
+            forgettingRisk: 0.2,
+          );
+
+      test('grows with the time since the last attempt', () {
+        final state = stateAt(baseTime);
+
+        final sameDay = state.reviewUrgencyAt(baseTime.add(const Duration(hours: 2)));
+        final oneDay = state.reviewUrgencyAt(baseTime.add(const Duration(days: 1)));
+        final fiveDays = state.reviewUrgencyAt(baseTime.add(const Duration(days: 5)));
+        final thirtyDays = state.reviewUrgencyAt(baseTime.add(const Duration(days: 30)));
+
+        expect(sameDay, lessThan(oneDay));
+        expect(oneDay, lessThan(fiveDays));
+        expect(fiveDays, lessThan(thirtyDays));
+      });
+
+      test('ignores the urgency persisted at write time', () {
+        // The neglected topic was stored with a low urgency right after its
+        // last review; the fresh one carries a high urgency from before its
+        // review. Read-time urgency must invert that stale ranking.
+        final neglected = stateAt(
+          baseTime.subtract(const Duration(days: 20)),
+          reviewUrgency: 0.1,
+        );
+        final fresh = stateAt(baseTime, reviewUrgency: 0.9);
+
+        expect(
+          neglected.reviewUrgencyAt(baseTime),
+          greaterThan(fresh.reviewUrgencyAt(baseTime)),
+        );
+      });
+
+      test('shares its bands with the write-time calculation', () {
+        // Same inputs as MasteryCalculationService.recordAttempt: the band
+        // values are the single source both paths use.
+        expect(MasteryState.reviewUrgencyFor(0, 0.2), closeTo(0.1, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(1, 0.2), closeTo(0.3, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(3, 0.2), closeTo(0.54, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(5, 0.2), closeTo(0.73, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(30, 0.2), closeTo(0.92, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(30, 5.0), 1.0, reason: 'clamped');
+      });
     });
   });
 }

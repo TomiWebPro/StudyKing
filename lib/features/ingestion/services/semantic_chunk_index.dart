@@ -48,18 +48,24 @@ class SemanticChunkIndex {
   final Map<String, String> _modelIds = {};
   Box<dynamic>? _box;
 
+  /// Persistence seam: replaces the Hive box write so storage failures can
+  /// be simulated with a hand-written fake (AGENTS.md: no mocking framework).
+  final Future<void> Function(String key, Map<String, dynamic> value)? _persist;
+
   SemanticChunkIndex({
     EmbeddingService? embeddingService,
     LlmTaskManager? taskManager,
     LlmUsageMeter? usageMeter,
     String embeddingModelId = defaultEmbeddingModelId,
     Map<String, List<double>>? initialEmbeddings,
+    Future<void> Function(String key, Map<String, dynamic> value)? persist,
   })  : _embeddingService = embeddingService,
         _taskManager = taskManager,
         _usageMeter = usageMeter,
         _embeddingModelId = embeddingModelId.isNotEmpty
             ? embeddingModelId
-            : defaultEmbeddingModelId {
+            : defaultEmbeddingModelId,
+        _persist = persist {
     if (initialEmbeddings != null) {
       _embeddings.addAll(initialEmbeddings);
     }
@@ -110,13 +116,23 @@ class SemanticChunkIndex {
     }
   }
 
-  Future<void> _persistEntry(ChunkEmbedding entry) async {
-    final box = _box;
-    if (box == null || !box.isOpen) return;
+  Future<Result<void>> _persistEntry(ChunkEmbedding entry) async {
     try {
+      final persist = _persist;
+      if (persist != null) {
+        await persist(entry.key, entry.toJson());
+        return Result.success(null);
+      }
+      final box = _box;
+      if (box == null || !box.isOpen) {
+        // Memory-only mode (no Hive box opened): nothing to persist.
+        return Result.success(null);
+      }
       await box.put(entry.key, entry.toJson());
+      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to persist chunk embedding ${entry.key}', e);
+      return Result.failure(e.toString());
     }
   }
 
@@ -124,7 +140,12 @@ class SemanticChunkIndex {
   List<double>? embeddingFor(String sourceId, int chunkIndex) =>
       _embeddings[ChunkEmbedding.keyFor(sourceId, chunkIndex)];
 
-  /// Stores a single chunk vector (validates inputs, persists best-effort).
+  /// Stores a single chunk vector.
+  ///
+  /// Validates inputs, persists first and only then exposes the vector in
+  /// memory: a storage failure is returned as a failure instead of being
+  /// masked as success, so callers never count vectors that may vanish on
+  /// restart.
   Future<Result<void>> putEmbedding(
     String sourceId,
     int chunkIndex,
@@ -145,9 +166,12 @@ class SemanticChunkIndex {
           ? modelId
           : _embeddingModelId,
     );
+    final persisted = await _persistEntry(entry);
+    if (persisted.isFailure) {
+      return persisted;
+    }
     _embeddings[entry.key] = entry.embedding;
     _modelIds[entry.key] = entry.modelId;
-    await _persistEntry(entry);
     return Result.success(null);
   }
 
@@ -188,7 +212,10 @@ class SemanticChunkIndex {
     Source source, {
     String? embeddingModelId,
   }) async {
-    final chunks = SourceChunk.parse(source.chunks);
+    final chunks = SourceChunk.parseWithFallback(
+      source.chunks,
+      source.extractedText,
+    ).chunks;
     if (chunks.isEmpty) {
       return Result.success(0);
     }

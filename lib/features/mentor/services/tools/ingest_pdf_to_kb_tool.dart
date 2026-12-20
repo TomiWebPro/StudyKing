@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -12,6 +13,7 @@ import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
@@ -27,6 +29,7 @@ class IngestPdfToKbTool extends PrepTool {
   static final Logger _logger = const Logger('IngestPdfToKbTool');
 
   final LlmService _llmService;
+  final JevDocumentService? _jev;
   final String _modelId;
   final LlmTaskManager? _taskManager;
   // ignore: unused_field
@@ -42,6 +45,7 @@ class IngestPdfToKbTool extends PrepTool {
 
   IngestPdfToKbTool({
     required LlmService llmService,
+    JevDocumentService? jev,
     required String modelId,
     LlmTaskManager? taskManager,
     LlmUsageMeter? usageMeter,
@@ -50,6 +54,7 @@ class IngestPdfToKbTool extends PrepTool {
     SourceRepository? sourceRepository,
     StudentIdService? studentIdService,
   })  : _llmService = llmService,
+        _jev = jev,
         _modelId = modelId,
         _taskManager = taskManager,
         _usageMeter = usageMeter,
@@ -99,10 +104,34 @@ class IngestPdfToKbTool extends PrepTool {
       };
 
   @override
-  int get estimatedInputTokens => 10000;
-
-  @override
-  int get estimatedOutputTokens => 2000;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) {
+    // The document text is part of the arguments, so the estimate describes
+    // the real payload at both call sites (scheduler stamp and in-execute
+    // reservation): the prompt carries the text, and the structured chunks
+    // the tool returns mirror it.
+    final textContent = args['textContent'] as String? ?? '';
+    return TokenEstimator.estimateCall(
+      input: {
+        'tool': name,
+        'description': description,
+        'schema': parameters,
+        'arguments': args,
+      },
+      output: {
+        'chunks': [
+          {
+            'content': textContent,
+            'title': args['title'],
+            'subjectId': args['subjectId'],
+            'topicId': args['topicId'],
+          },
+        ],
+      },
+    );
+  }
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;
@@ -159,9 +188,13 @@ class IngestPdfToKbTool extends PrepTool {
     }
 
     // Vision §4.2: respect the preparation budget before spending tokens.
+    // Atomic check-and-reserve (issue #1933): the estimate is held while the
+    // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
-    if (budget != null &&
-        !budget.canSpend(prepCategory, estimatedTotalTokens)) {
+    final estimate = estimateTokens(args);
+    final budgetReservation =
+        budget?.tryReserve(prepCategory, estimate.total);
+    if (budget != null && budgetReservation == null) {
       _logger.w(
         'PDF ingestion denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
       );
@@ -172,77 +205,105 @@ class IngestPdfToKbTool extends PrepTool {
       };
     }
 
-    final taskId = _taskManager?.createTask(
-          feature: 'pdf_ingestion',
-          modelId: _modelId,
-          taskType: prepCategory.taskTypeKey,
-        ) ??
-        '';
-    if (taskId.isNotEmpty) _taskManager?.startTask(taskId);
-
+    // Kept for the failure payload: how many chunks were parsed before a
+    // later step (persistence) failed, 0 when parsing itself failed.
+    var parsedChunkCount = 0;
     try {
-      final result = await _parseText(textContent, subjectId, topicId, localeName);
-      final chunks = result.data ?? const <Map<String, String>>[];
-
-      // Vision Next-Term §4.1/§4.3: the parsed chunks must become a durable
-      // knowledge-base artefact, not just a token count. Without this, the
-      // mentor's `search_sources`/RAG can never retrieve what it just parsed.
-      var sourceId = '';
-      if (result.isSuccess && _sourceRepository != null && chunks.isNotEmpty) {
-        final persisted = await _persistKnowledgeBase(
-          chunks: chunks,
-          rawText: textContent,
-          title: title,
-          subjectId: subjectId,
-          topicId: topicId,
-          localeName: localeName,
-        );
-        if (persisted.isFailure) {
-          _logger.w(
-            'Failed to persist knowledge base for pdf_ingestion',
-            persisted.error,
+      // #405: one shared completion contract - every failure below fails the
+      // task (never a done task for a failed ingestion) and success settles
+      // it with the actual per-call usage instead of the pre-run estimate.
+      final ingestionResult = await runPrepTask(
+        taskManager: _taskManager,
+        feature: 'pdf_ingestion',
+        modelId: _modelId,
+        body: () async {
+          final result = await _parseText(
+            textContent,
+            subjectId,
+            topicId,
+            localeName,
           );
-          if (taskId.isNotEmpty) {
-            _taskManager?.failTask(
-              taskId,
-              persisted.error ?? 'Knowledge-base persistence failed',
+          if (result.isFailure) {
+            // Unparseable/empty LLM output (or a failed LLM call) must not
+            // be reported as a successful ingestion of zero chunks.
+            return Result.failure(
+              result.error ?? 'Failed to parse document into chunks',
             );
           }
-          return {
-            'success': false,
-            'error': persisted.error ?? 'Knowledge-base persistence failed',
-            'chunkCount': chunks.length,
-            'subjectId': subjectId,
-            'topicId': topicId,
-          };
-        }
-        sourceId = persisted.data ?? '';
-      }
+          final chunks = result.data ?? const <Map<String, String>>[];
+          parsedChunkCount = chunks.length;
 
-      if (taskId.isNotEmpty) {
-        _taskManager?.completeTask(
-          taskId,
-          tokensUsed: estimatedInputTokens + estimatedOutputTokens,
-        );
+          // Vision Next-Term §4.1/§4.3: the parsed chunks must become a
+          // durable knowledge-base artefact, not just a token count. Without
+          // this, the mentor's `search_sources`/RAG can never retrieve what
+          // it just parsed.
+          var sourceId = '';
+          if (_sourceRepository != null && chunks.isNotEmpty) {
+            final persisted = await _persistKnowledgeBase(
+              chunks: chunks,
+              rawText: textContent,
+              title: title,
+              subjectId: subjectId,
+              topicId: topicId,
+              localeName: localeName,
+            );
+            // A repository is wired in production, so a successful run must
+            // yield a non-empty sourceId. A persistence result that succeeds
+            // with no source id (or fails outright) is a failure, never a
+            // reported successful ingestion of nothing.
+            if (persisted.isFailure) {
+              return Result.failure(
+                persisted.error ?? 'Knowledge-base persistence failed',
+              );
+            }
+            sourceId = persisted.data ?? '';
+            if (sourceId.isEmpty) {
+              return Result.failure(
+                'Knowledge-base persistence returned no source',
+              );
+            }
+          }
+
+          return Result.success((
+            chunkCount: chunks.length,
+            sourceId: sourceId,
+          ));
+        },
+      );
+
+      if (ingestionResult.isFailure) {
+        final error = ingestionResult.error ?? 'PDF ingestion failed';
+        _logger.w('PDF ingestion failed: $error');
+        return {
+          'success': false,
+          'error': error,
+          'chunkCount': parsedChunkCount,
+          'sourceId': '',
+          'subjectId': subjectId,
+          'topicId': topicId,
+        };
       }
+      final outcome = ingestionResult.data!;
 
       return {
-        'success': result.isSuccess,
-        'chunkCount': chunks.length,
-        'sourceId': sourceId,
+        'success': true,
+        'chunkCount': outcome.chunkCount,
+        'sourceId': outcome.sourceId,
         'subjectId': subjectId,
         'topicId': topicId,
       };
     } catch (e) {
       _logger.w('PDF ingestion failed: $e', e);
-      if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
+    } finally {
+      budgetReservation?.release();
     }
   }
 
   /// Persists parsed chunks as a student-owned [Source] so chunk search and
-  /// proactive mentor RAG can retrieve them. Returns the created source id, or
-  /// an empty string when nothing needed persisting (no repository injected).
+  /// proactive mentor RAG can retrieve them. Returns the created source id,
+  /// or a failure when no usable chunk can be persisted — an empty success
+  /// here would let the caller report a successful ingestion of nothing.
   Future<Result<String>> _persistKnowledgeBase({
     required List<Map<String, String>> chunks,
     required String rawText,
@@ -271,9 +332,32 @@ class IngestPdfToKbTool extends PrepTool {
         text: heading.isEmpty ? content : '$heading\n$content',
       ));
     }
-    if (sourceChunks.isEmpty) return Result.success('');
-
     final body = sourceChunks.map((chunk) => chunk.text).join('\n\n');
+    final contentHash = sha256.convert(utf8.encode(rawText)).toString();
+
+    // Dedupe within this student's sources before spending storage (and
+    // future retrieval noise) on a document that is already ingested: a
+    // deferred/repeated mentor run must return the existing source id, not a
+    // second copy of the same source and chunks (#1419).
+    final existing = await repository.getByStudent(studentId);
+    if (existing.isFailure) {
+      // Best effort: a failed lookup must not lose the newly parsed document.
+      _logger.w(
+        'Knowledge-base duplicate check failed for $studentId; proceeding',
+        existing.error,
+      );
+    } else {
+      for (final candidate in existing.data ?? const <Source>[]) {
+        if (candidate.contentHash == contentHash) {
+          _logger.d(
+            'Knowledge base already ingested: reusing ${candidate.id} '
+            'for $studentId',
+          );
+          return Result.success(candidate.id);
+        }
+      }
+    }
+
     final source = Source(
       id: IdGenerator.generate('src'),
       title: _resolveTitle(title, sourceChunks, rawText),
@@ -288,7 +372,7 @@ class IngestPdfToKbTool extends PrepTool {
       extractionMethod: 'agent_kb_parse',
       chunks: jsonEncode(sourceChunks.map((chunk) => chunk.toJson()).toList()),
       createdAt: DateTime.now(),
-      contentHash: sha256.convert(utf8.encode(rawText)).toString(),
+      contentHash: contentHash,
     );
 
     final saved = await repository.create(source);
@@ -331,12 +415,38 @@ class IngestPdfToKbTool extends PrepTool {
     return '${text.substring(0, maxLength).trimRight()}…';
   }
 
+  // Only propose lossless splits of short, visibly structured material.
+  // Jev verifies boundaries. It never writes headings or changes the text.
+  List<Map<String, String>>? _proposedSections(String text) {
+    if (text.length > 12000) return null;
+    final blocks = text.trim().split(RegExp(r'\r?\n[ \t]*\r?\n+'));
+    if (blocks.length < 2 || blocks.length > 24) return null;
+    final sections = <Map<String, String>>[];
+    for (final block in blocks) {
+      final line = block.indexOf('\n');
+      if (line <= 0 || line > 120) return null;
+      final heading = block.substring(0, line).trim();
+      final content = block.substring(line + 1).trim();
+      if (heading.isEmpty || content.isEmpty || block.length > 3000) return null;
+      sections.add({'heading': heading, 'content': content});
+    }
+    return sections;
+  }
+
   Future<Result<List<Map<String, String>>>> _parseText(
     String textContent,
     String subjectId,
     String topicId,
     String localeName,
   ) async {
+    if (_jev != null) {
+      final sections = _proposedSections(textContent);
+      if (sections != null) {
+        final confirmation = await _jev.confirmSections(sections);
+        if (confirmation.data == true) return Result.success(sections);
+      }
+    }
+
     final prompt = 'Parse the following text into structured knowledge-base '
         'chunks. Return ONLY a JSON array of objects, each with '
         '"heading" and "content" fields. Split by natural sections. '
@@ -354,29 +464,52 @@ class IngestPdfToKbTool extends PrepTool {
       return Result.failure(llmResult.error ?? 'LLM call failed');
     }
 
-    final chunks = _parseChunks(llmResult.data ?? '');
-    return Result.success(chunks);
+    return _parseChunks(llmResult.data ?? '');
   }
 
-  List<Map<String, String>> _parseChunks(String response) {
+  /// Parses the LLM response into usable chunks. A non-empty response that
+  /// does not decode to a list of chunk maps, and a list that yields zero
+  /// usable chunks (both heading and content empty), are failures — the
+  /// caller has already rejected empty input text, so returning success
+  /// with zero chunks would falsely report a completed ingestion.
+  Result<List<Map<String, String>>> _parseChunks(String response) {
+    Object? decoded;
     try {
       final cleaned = response
           .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
           .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
           .trim();
-      final decoded = jsonDecode(cleaned);
-      if (decoded is List) {
-        return decoded
-            .whereType<Map<String, dynamic>>()
-            .map((m) => {
-                  'heading': (m['heading'] as String? ?? '').toString(),
-                  'content': (m['content'] as String? ?? '').toString(),
-                })
-            .toList();
-      }
+      decoded = jsonDecode(cleaned);
     } catch (e) {
       _logger.w('Failed to parse KB chunk JSON: $e', e);
+      return Result.failure('LLM returned unparseable chunk JSON: $e');
     }
-    return [];
+    if (decoded is! List) {
+      _logger.w(
+        'Failed to parse KB chunk JSON: expected a JSON array, '
+        'got ${decoded.runtimeType}',
+      );
+      return Result.failure(
+        'LLM returned unparseable chunk JSON: expected a JSON array '
+        'of {"heading","content"} objects',
+      );
+    }
+    final chunks = decoded
+        .whereType<Map>()
+        .map((m) => {
+              'heading': m['heading']?.toString() ?? '',
+              'content': m['content']?.toString() ?? '',
+            })
+        .where((c) =>
+            c['heading']!.trim().isNotEmpty ||
+            c['content']!.trim().isNotEmpty)
+        .toList();
+    if (chunks.isEmpty) {
+      _logger.w(
+        'Failed to parse KB chunk JSON: no usable chunks in LLM response',
+      );
+      return Result.failure('LLM returned no usable chunks for the document');
+    }
+    return Result.success(chunks);
   }
 }

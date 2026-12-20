@@ -133,6 +133,19 @@ void main() {
       expect(index.hasEmbeddings, isTrue);
       expect(index.embeddingFor('s', 99), isNull);
     });
+
+    test('propagates a persist failure instead of reporting success',
+        () async {
+      final index = SemanticChunkIndex(
+        persist: (key, value) async => throw StateError('disk full'),
+      );
+      final result = await index.putEmbedding('s1', 0, const [1.0, 0.0]);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+      // The vector is not exposed in memory when it may vanish on restart.
+      expect(index.embeddingFor('s1', 0), isNull);
+      expect(index.hasEmbeddings, isFalse);
+    });
   });
 
   group('indexSourceChunks (chunked at ingest)', () {
