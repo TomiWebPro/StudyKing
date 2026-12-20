@@ -1,5 +1,7 @@
+import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/app_config.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/services/live_voice.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -181,6 +183,18 @@ final llmServiceProvider = Provider<LlmService>((ref) {
     if (next.isNotEmpty) service.setStudentId(next);
   });
   return service;
+});
+
+/// Resolve only a direct native BYOK account. Never forward a proxy key.
+final liveVoiceFactoryProvider = Provider<LiveVoice Function()?>((ref) {
+  final base = ref.watch(apiBaseUrlProvider).trim().replaceFirst(RegExp(r'/+$'), '');
+  final key = ref.watch(apiKeyProvider);
+  final url = base.isEmpty ? ApiConfig.openAIDefaultUrl : base;
+  if (kIsWeb || ref.watch(llmProviderProvider) != LlmProvider.openAI ||
+      key.isEmpty || url != 'https://api.openai.com/v1') {
+    return null;
+  }
+  return () => OpenAiLiveVoice(key);
 });
 
 
