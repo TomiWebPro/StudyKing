@@ -61,6 +61,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   String _selectedModel = '';
   String _initialSelectedModel = '';
   bool _hasUnsavedChanges = false;
+  final GlobalKey<FormFieldState<String>> _modelFieldKey =
+      GlobalKey<FormFieldState<String>>();
 
   List<AiModel> _availableModels = const [];
   bool _isLoadingModels = false;
@@ -526,37 +528,25 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   }
 
   Future<void> _showCustomModelDialog() async {
-    final l10n = AppLocalizations.of(context)!;
-    final controller = TextEditingController(text: _selectedModel);
     final value = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.aiModel),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: l10n.enterModelId,
-            border: const OutlineInputBorder(),
-          ),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: Text(l10n.ok),
-          ),
-        ],
-      ),
+      builder: (ctx) => _CustomModelDialog(initialValue: _selectedModel),
     );
-    controller.dispose();
-    if (value == null || value.isEmpty || !mounted) return;
+    if (!mounted) return;
+    if (value == null || value.isEmpty) {
+      // Cancelled (or accepted empty): drop the transient '__custom__'
+      // selection so the dropdown shows the still-active model again.
+      _modelFieldKey.currentState?.reset();
+      return;
+    }
+    final previous = _selectedModel;
     setState(() => _selectedModel = value);
     _updateUnsavedChanges();
+    if (value == previous) {
+      // initialValue did not change, so DropdownButtonFormField will not
+      // refresh itself from the widget; reset it to the same selection.
+      _modelFieldKey.currentState?.reset();
+    }
   }
 
   Future<bool> _onWillPop() async {
@@ -1013,6 +1003,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
+          key: _modelFieldKey,
           initialValue: ids.contains(current) ? current : null,
           isExpanded: true,
           decoration: const InputDecoration(
@@ -1190,6 +1181,58 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Edits the custom model id.
+///
+/// Owns its [TextEditingController] so it is disposed with the dialog route
+/// instead of right after `showDialog` returns, which would use it after
+/// disposal while the route is still animating out.
+class _CustomModelDialog extends StatefulWidget {
+  const _CustomModelDialog({required this.initialValue});
+
+  final String initialValue;
+
+  @override
+  State<_CustomModelDialog> createState() => _CustomModelDialogState();
+}
+
+class _CustomModelDialogState extends State<_CustomModelDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(l10n.aiModel),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: l10n.enterModelId,
+          border: const OutlineInputBorder(),
+        ),
+        onSubmitted: (v) => Navigator.pop(context, v.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: Text(l10n.ok),
+        ),
+      ],
     );
   }
 }

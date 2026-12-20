@@ -1699,6 +1699,74 @@ void main() {
       });
     });
 
+    group('Model Selector', () {
+      Future<void> openCustomModelDialog(WidgetTester tester) async {
+        await tester.tap(find.byType(DropdownButtonFormField<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Custom model…').last);
+        await tester.pumpAndSettle();
+      }
+
+      TextField dialogModelField(WidgetTester tester) =>
+          tester.widget<TextField>(
+            find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(TextField),
+            ),
+          );
+
+      testWidgets(
+          'cancelling the custom-model dialog restores the previous dropdown display',
+          (tester) async {
+        await pumpApiConfigScreen(tester, initialSelectedModel: 'gpt-4o-mini');
+
+        await openCustomModelDialog(tester);
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(dialogModelField(tester).controller!.text, 'gpt-4o-mini');
+
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('Custom model…'), findsNothing);
+        expect(find.text('gpt-4o-mini'), findsOneWidget);
+      });
+
+      testWidgets(
+          'accepting the unchanged custom model restores the dropdown display',
+          (tester) async {
+        await pumpApiConfigScreen(tester, initialSelectedModel: 'gpt-4o-mini');
+
+        await openCustomModelDialog(tester);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('Custom model…'), findsNothing);
+        expect(find.text('gpt-4o-mini'), findsOneWidget);
+      });
+
+      testWidgets('accepting a new custom model keeps it selected',
+          (tester) async {
+        await pumpApiConfigScreen(tester, initialSelectedModel: 'gpt-4o-mini');
+
+        await openCustomModelDialog(tester);
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          'my-custom-model',
+        );
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('Custom model…'), findsNothing);
+        expect(find.text('my-custom-model'), findsOneWidget);
+      });
+    });
+
     group('Backup Provider Selection', () {
       testWidgets('backup dropdown is headed by Backup Provider, not AI Model',
           (tester) async {
