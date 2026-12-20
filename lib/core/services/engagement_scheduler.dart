@@ -1139,6 +1139,32 @@ class EngagementScheduler {
             session.endTime == null &&
             !session.completed &&
             session.startTime.isBefore(cutoff)) {
+          // A booked lesson is a planner row the student must be able to
+          // reschedule (#3662): cancelling it with an endTime hides it from
+          // both the scheduled and the missed list, so the lesson silently
+          // vanishes. Put it back to planned instead - the missed-lessons
+          // workflow then surfaces it again. Started focus/practice
+          // sessions keep the cancel below (#1029).
+          if (session.type == SessionType.tutoring) {
+            final reopened = session.copyWith(
+              status: SessionStatus.planned,
+              completed: false,
+              clearEndTime: true,
+            );
+            final saveResult = await _sessionRepository!.save(
+              reopened.id,
+              reopened,
+            );
+            if (saveResult.isFailure) {
+              _logger.w(
+                'Failed to reopen stale tutoring session ${session.id}',
+                saveResult.error,
+              );
+              continue;
+            }
+            _logger.w('Reopened stale tutoring session: ${session.id}');
+            continue;
+          }
           final finalized = session.copyWith(
             status: SessionStatus.cancelled,
             endTime: session.startTime.add(

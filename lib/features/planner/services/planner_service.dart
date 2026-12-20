@@ -1655,6 +1655,69 @@ class PlannerService {
     }
   }
 
+  /// Restores the booked lesson linked to [tutorSessionId] to `planned` when
+  /// its tutor session is discarded as an orphan (#3662).
+  ///
+  /// A crashed lesson leaves the booked row `inProgress`; `_isStillRunning`
+  /// then treats it as running forever and `_isMissedLesson` excludes it, so
+  /// the student can never reschedule it. Restoring it to `planned` (with no
+  /// end time) puts it back under the shared missed/scheduled classification.
+  /// Returns the number of restored rows.
+  Future<Result<int>> restoreBookedLessonForTutorSession(
+    String tutorSessionId,
+  ) async {
+    if (tutorSessionId.isEmpty) return Result.success(0);
+    try {
+      await sessionRepo.init();
+      final allResult = await sessionRepo.getAll();
+      if (allResult.isFailure) {
+        _logger.w(
+          'Failed to read sessions while restoring the booked lesson for '
+          'discarded tutor session $tutorSessionId',
+          allResult.error,
+        );
+        return Result.failure(allResult.error);
+      }
+      var restored = 0;
+      for (final session in allResult.data ?? const <Session>[]) {
+        if (session.tutorSessionId != tutorSessionId) continue;
+        if (session.status != SessionStatus.inProgress) continue;
+        final restoredSession = session.copyWith(
+          status: SessionStatus.planned,
+          completed: false,
+          clearEndTime: true,
+        );
+        final saveResult = await sessionRepo.save(
+          restoredSession.id,
+          restoredSession,
+        );
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to restore booked lesson ${session.id} after discarding '
+            'tutor session $tutorSessionId',
+            saveResult.error,
+          );
+          return Result.failure(saveResult.error);
+        }
+        restored++;
+      }
+      if (restored > 0) {
+        _logger.i(
+          'Restored $restored booked lesson(s) to planned after discarding '
+          'tutor session $tutorSessionId',
+        );
+      }
+      return Result.success(restored);
+    } catch (e) {
+      _logger.w(
+        'Failed to restore the booked lesson for discarded tutor session '
+        '$tutorSessionId',
+        e,
+      );
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> dismissAllMissed() async {
     try {
       await sessionRepo.init();

@@ -1633,7 +1633,22 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       endTime: DateTime.now(),
     );
     final saveResult = await repository.saveSession(cancelled);
-    if (saveResult.isSuccess) return;
+    if (saveResult.isSuccess) {
+      // The booked planner row is a separate record (#3662): restore it so
+      // the lost lesson is reschedulable instead of staying inProgress
+      // forever now that its tutor session is discarded.
+      final plannerService = ref.read(plannerServiceProvider);
+      final restoreResult = await plannerService
+          .restoreBookedLessonForTutorSession(session.id);
+      if (restoreResult.isFailure) {
+        _mainLogger.w(
+          'Failed to restore the booked lesson for discarded tutor session '
+          '${session.id}',
+          restoreResult.error,
+        );
+      }
+      return;
+    }
     _mainLogger.w(
       'Failed to persist orphaned session cancel: ${saveResult.error}',
     );

@@ -313,8 +313,13 @@ class TutorService {
         final existingResult = await _database.sessionRepository.get(scheduledSessionId);
         if (existingResult.isSuccess && existingResult.data != null) {
           scheduledSession = existingResult.data;
+          // Persist the link to the tutor session that is starting (#3662):
+          // if the process dies mid-lesson, startup recovery finds the
+          // booked row by tutorSessionId and can restore it to planned
+          // instead of leaving it inProgress forever.
           final updatedSession = scheduledSession!.copyWith(
             status: SessionStatus.inProgress,
+            tutorSessionId: session.id,
           );
           final scheduledSaveResult = await _database.sessionRepository
               .save(updatedSession.id, updatedSession);

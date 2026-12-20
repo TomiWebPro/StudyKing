@@ -1268,6 +1268,123 @@ void main() {
     });
   });
 
+  group('restoreBookedLessonForTutorSession', () {
+    test('restores the booked in-progress row to planned so it is missed again',
+        () async {
+      final now = DateTime.now();
+      final booked = Session(
+        id: 'booked-crashed',
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'topic-crash',
+        type: SessionType.tutoring,
+        startTime: now.subtract(const Duration(hours: 2)),
+        plannedDurationMinutes: 30,
+        status: SessionStatus.inProgress,
+        tutorSessionId: 'tutor-crashed',
+      );
+      await sessionRepo.save(booked.id, booked);
+
+      final restored =
+          await service.restoreBookedLessonForTutorSession('tutor-crashed');
+
+      expect(restored.isSuccess, isTrue);
+      expect(restored.data, 1);
+      final stored = (await sessionRepo.get('booked-crashed')).data!;
+      expect(stored.status, SessionStatus.planned);
+      expect(stored.completed, isFalse);
+      expect(stored.tutorSessionId, 'tutor-crashed');
+      final missed = (await service.getMissedLessons()).data!;
+      expect(missed.map((m) => m.id), contains('booked-crashed'));
+    });
+
+    test('clears an end time set by an earlier sweep', () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+        'booked-cancelled',
+        Session(
+          id: 'booked-cancelled',
+          studentId: 'test-student',
+          type: SessionType.tutoring,
+          startTime: now.subtract(const Duration(hours: 30)),
+          plannedDurationMinutes: 30,
+          status: SessionStatus.inProgress,
+          endTime: now.subtract(const Duration(hours: 6)),
+          tutorSessionId: 'tutor-old',
+        ),
+      );
+      final restored =
+          await service.restoreBookedLessonForTutorSession('tutor-old');
+      expect(restored.data, 1);
+      final stored = (await sessionRepo.get('booked-cancelled')).data!;
+      expect(stored.endTime, isNull);
+      expect(stored.status, SessionStatus.planned);
+    });
+
+    test('ignores rows of other tutor sessions and rows not in progress',
+        () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+        'other-tutor',
+        Session(
+          id: 'other-tutor',
+          studentId: 'test-student',
+          startTime: now,
+          status: SessionStatus.inProgress,
+          tutorSessionId: 'tutor-other',
+        ),
+      );
+      await sessionRepo.save(
+        'already-planned',
+        Session(
+          id: 'already-planned',
+          studentId: 'test-student',
+          startTime: now,
+          status: SessionStatus.planned,
+          tutorSessionId: 'tutor-mine',
+        ),
+      );
+      final restored =
+          await service.restoreBookedLessonForTutorSession('tutor-mine');
+      expect(restored.data, 0);
+      expect(
+        (await sessionRepo.get('other-tutor')).data!.status,
+        SessionStatus.inProgress,
+      );
+    });
+
+    test('returns zero for an empty tutor session id', () async {
+      final restored = await service.restoreBookedLessonForTutorSession('');
+      expect(restored.isSuccess, isTrue);
+      expect(restored.data, 0);
+    });
+
+    test('propagates a failed save instead of claiming the restore', () async {
+      await sessionRepo.save(
+        'booked-save-fail',
+        Session(
+          id: 'booked-save-fail',
+          studentId: 'test-student',
+          startTime: DateTime.now(),
+          status: SessionStatus.inProgress,
+          tutorSessionId: 'tutor-fail',
+        ),
+      );
+      sessionRepo.returnFailureOnSave = true;
+      final restored =
+          await service.restoreBookedLessonForTutorSession('tutor-fail');
+      expect(restored.isFailure, isTrue);
+    });
+
+    test('propagates a failed read instead of reporting nothing to restore',
+        () async {
+      sessionRepo.returnFailureOnGetAll = true;
+      final restored =
+          await service.restoreBookedLessonForTutorSession('tutor-any');
+      expect(restored.isFailure, isTrue);
+    });
+  });
+
   group('dismissAllMissed', () {
     test('marks all missed lessons as cancelled, not completed (#2288)', () async {
       final now = DateTime.now();

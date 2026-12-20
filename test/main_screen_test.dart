@@ -256,6 +256,9 @@ class _StubStudentIdService extends StudentIdService {
   final int daysSinceLastActivity;
 
   @override
+  Future<void> init() async {}
+
+  @override
   Result<String> getStudentId() => Result.success('service-student');
 
   @override
@@ -328,6 +331,22 @@ class _FakePlannerService extends PlannerService {
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
     loadExistingPlanCalls++;
     return planResult;
+  }
+}
+
+/// Planner stub recording the booked-lesson restores requested by the
+/// orphaned-session discard path (#3662).
+class _RecordingRestorePlannerService extends PlannerService {
+  _RecordingRestorePlannerService() : super(fixedStudentId: 'test-student');
+
+  final List<String> restoredTutorSessionIds = [];
+
+  @override
+  Future<Result<int>> restoreBookedLessonForTutorSession(
+    String tutorSessionId,
+  ) async {
+    restoredTutorSessionIds.add(tutorSessionId);
+    return Result.success(1);
   }
 }
 
@@ -1485,6 +1504,54 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(tutorRepo.saveSessionCalls, 2);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'discarding an orphaned session restores its booked lesson (#3662)',
+      (tester) async {
+        final tutorRepo = _OrphanedSessionTutorSessionRepository(
+          saveResult: Result<void>.success(null),
+        );
+        final planner = _RecordingRestorePlannerService();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            databaseService: databaseService,
+            plannerService: planner,
+            studentIdService: _StubStudentIdService(),
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(find.text(l10n.orphanedSessionFound), findsOneWidget);
+
+        await tester.tap(
+          find.widgetWithText(FilledButton, l10n.discardAndExit),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tutorRepo.saveSessionCalls, 1);
+        // The booked planner row is a separate record: the discard must ask
+        // the planner to release it for rescheduling.
+        expect(planner.restoredTutorSessionIds, ['orphan-session']);
       },
     );
   });

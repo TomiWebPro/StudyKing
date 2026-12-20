@@ -2388,6 +2388,57 @@ void main() {
         expect(finalized.endTime, staleSession.startTime.add(const Duration(minutes: 45)));
       });
 
+      test('reopens a stale started tutoring lesson instead of cancelling it (#3662)',
+          () async {
+        final staleTutoring = Session(
+          id: 'stale-tutoring',
+          studentId: 'test-student',
+          type: SessionType.tutoring,
+          startTime: DateTime.now().subtract(const Duration(hours: 25)),
+          plannedDurationMinutes: 45,
+          status: SessionStatus.inProgress,
+          tutorSessionId: 'tutor-stale',
+        );
+        final sessionRepo = _RecordingSessionRepo([staleTutoring]);
+        final finalizeScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: masteryService,
+          notificationService: NotificationService(),
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: sessionRepo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await finalizeScheduler.init();
+        expect(result.isSuccess, true);
+
+        // The booked lesson is reopened instead of being cancelled with an
+        // end time, which would hide it from both the scheduled and the
+        // missed list.
+        expect(sessionRepo.savedSessions, hasLength(1));
+        final reopened = sessionRepo.savedSessions.single;
+        expect(reopened.id, 'stale-tutoring');
+        expect(reopened.status, SessionStatus.planned);
+        expect(reopened.endTime, isNull);
+        expect(reopened.completed, false);
+
+        // The reopened row surfaces through the missed-lessons workflow.
+        final planner = PlannerService(
+          sessionRepo: _RecordingSessionRepo([reopened]),
+          fixedStudentId: 'test-student',
+        );
+        final missed = await planner.getMissedLessons();
+        expect(missed.isSuccess, true);
+        expect(missed.data!.map((s) => s.id), contains('stale-tutoring'));
+      });
+
       test('leaves a planned lesson older than the cutoff untouched so it stays missed', () async {
         final plannedMissed = Session(
           id: 'planned-missed',

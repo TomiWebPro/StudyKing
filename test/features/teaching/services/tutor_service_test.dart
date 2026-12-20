@@ -1257,6 +1257,37 @@ void main() {
         expect(saved.plannedDurationMinutes, equals(30));
       });
 
+      test(
+        'links the booked planner session to the starting tutor session (#3662)',
+        () async {
+          await fakeSessionRepo.save(
+            'scheduled-link',
+            Session(
+              id: 'scheduled-link',
+              studentId: 'student-1',
+              subjectId: 'math',
+              topicId: 'topic-1',
+              type: SessionType.tutoring,
+              startTime: DateTime.now(),
+              plannedDurationMinutes: 45,
+            ),
+          );
+
+          final manager = (await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            scheduledSessionId: 'scheduled-link',
+            localeName: 'en',
+          )).data!;
+
+          final booked = (await fakeSessionRepo.get('scheduled-link')).data!;
+          expect(booked.status, SessionStatus.inProgress);
+          expect(booked.tutorSessionId, manager.sessionId);
+        },
+      );
+
       test('updates session with lesson plan after generation', () async {
         await tutorService.startLesson(
           studentId: 'student-1',
