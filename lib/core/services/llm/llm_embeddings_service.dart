@@ -1,24 +1,62 @@
+import 'dart:async' show TimeoutException;
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import '../../../core/constants/app_api_config.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
+import '../llm_usage_meter.dart';
+import '../prep_budget.dart' show PrepCategory;
 import 'llm_chat_service.dart' show LlmProvider;
 
+/// Creates embedding vectors for text through the configured LLM provider.
+///
+/// Embedding spend is recorded on the app-wide [LlmUsageMeter] under
+/// [PrepCategory.embeddings] whenever the provider reports prompt tokens, and
+/// every request is bounded by a timeout, so a hung provider can neither hang
+/// the caller nor make prep spend invisible (#1830, #2438).
+///
+/// **Intentionally not constructed in production yet.** Nothing in `lib/`
+/// builds this service: the knowledge base stores chunk text only and
+/// `SourceRepository.searchChunks` is substring-based, so there is no vector
+/// index or semantic-search consumer to spend embedding tokens on. When the
+/// retrieval pipeline lands, instantiate it from a Riverpod provider that
+/// calls [dispose] from `ref.onDispose`, pass the shared [LlmUsageMeter], and
+/// drive it from knowledge-base ingestion. Until then its absence is
+/// deliberate, not an oversight (see #2438).
 class EmbeddingService {
   final String apiKey;
   final String baseUrl;
   final LlmProvider provider;
   final http.Client _httpClient;
+
+  /// Whether [_httpClient] was created by this service and must therefore be
+  /// closed by [dispose], rather than injected (and owned) by the caller.
+  final bool _ownsHttpClient;
+
+  /// Meter that records embedding prompt tokens, or null when the caller does
+  /// not meter embedding spend.
+  final LlmUsageMeter? _usageMeter;
+
+  /// Upper bound on a single embeddings request. A provider that accepts the
+  /// connection but never responds must not hang the caller forever.
+  final Duration _requestTimeout;
+
   static final Logger _logger = const Logger('EmbeddingService');
 
   EmbeddingService({
     required this.apiKey,
     this.baseUrl = '',
     this.provider = LlmProvider.openRouter,
+    Duration requestTimeout = Timeouts.apiCall,
+    LlmUsageMeter? usageMeter,
     http.Client? httpClient,
-  }) : _httpClient = httpClient ?? http.Client();
+    // Test seam: lets a test exercise the internally-created-client branch
+    // (which closes on dispose) with a fake instead of a real client.
+    http.Client Function()? httpClientFactory,
+  })  : _requestTimeout = requestTimeout,
+        _usageMeter = usageMeter,
+        _httpClient = httpClient ?? httpClientFactory?.call() ?? http.Client(),
+        _ownsHttpClient = httpClient == null;
 
   String get _embeddingsUrl {
     switch (provider) {
@@ -44,7 +82,8 @@ class EmbeddingService {
       case LlmProvider.openRouter:
         return {
           'Content-Type': 'application/json',
-          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          if (apiKey.isNotEmpty)
+            'Authorization': '${ApiConfig.bearerAuth}$apiKey',
           'HTTP-Referer': 'StudyKing',
         };
       case LlmProvider.ollama:
@@ -52,7 +91,8 @@ class EmbeddingService {
       case LlmProvider.openAI:
         return {
           'Content-Type': 'application/json',
-          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
+          if (apiKey.isNotEmpty)
+            'Authorization': '${ApiConfig.bearerAuth}$apiKey',
         };
       case LlmProvider.custom:
         return {
@@ -64,18 +104,27 @@ class EmbeddingService {
     }
   }
 
+  /// Closes the HTTP client when this service created it. A caller-injected
+  /// client stays owned (and closed) by its caller, so shared clients are
+  /// never closed out from under them.
+  void dispose() {
+    if (_ownsHttpClient) _httpClient.close();
+  }
+
   Future<Result<List<double>>> embed({
     required String text,
     required String modelId,
   }) async {
     try {
-      // Fail closed: a custom provider without a base URL performs no
-      // request, so its key can never reach another provider's host (#985).
+      // A custom provider without a base URL has no endpoint of its own: the
+      // old fallback substituted api.openai.com while still sending the
+      // custom provider's key, disclosing that credential to a third party
+      // (#1923). Fail closed instead, mirroring
+      // ModelListingService.fetchAvailableModels.
       if (provider == LlmProvider.custom && baseUrl.trim().isEmpty) {
-        _logger.w('Custom provider without base URL; refusing embeddings request');
         return Result.failure('Base URL required for custom provider');
       }
-      if(!isAllowedEndpoint(_embeddingsUrl,ollama:provider==LlmProvider.ollama,local:provider==LlmProvider.custom)){
+      if(!isAllowedEndpoint(_embeddingsUrl,ollama:provider==LlmProvider.ollama,localService:provider==LlmProvider.custom)){
         return Result.failure('Insecure or invalid provider endpoint');
       }
       final response = await _httpClient.post(
@@ -90,7 +139,7 @@ class EmbeddingService {
           else
             'input': text,
         }),
-      );
+      ).timeout(_requestTimeout);
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -100,13 +149,43 @@ class EmbeddingService {
             'Embedding API Error: unrecognized response shape',
           );
         }
+        if (embedding.isEmpty) {
+          return Result.failure(
+            'Embedding API Error: empty embedding vector',
+          );
+        }
+        _recordUsage(data, modelId);
         return Result.success(embedding);
       }
       return Result.failure('Embedding API Error: ${response.statusCode}');
+    } on TimeoutException catch (e) {
+      _logger.w('Embedding request timed out after $_requestTimeout', e);
+      return Result.failure('Embedding request timed out');
     } catch (e) {
       _logger.w('Embedding error', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Records the provider-reported prompt tokens on the usage meter so
+  /// embedding spend accrues to [PrepCategory.embeddings]. Providers that do
+  /// not report usage (e.g. Ollama's legacy endpoint) record nothing rather
+  /// than inventing a token count.
+  void _recordUsage(dynamic body, String modelId) {
+    final meter = _usageMeter;
+    if (meter == null || body is! Map) return;
+    final usage = body['usage'];
+    if (usage is! Map) return;
+    final promptTokens = (usage['prompt_tokens'] as num?)?.toInt();
+    if (promptTokens == null || promptTokens <= 0) return;
+    meter.recordUsage(
+      id: 'embedding_${DateTime.now().microsecondsSinceEpoch}',
+      feature: PrepCategory.embeddings.taskTypeKey,
+      modelId: modelId,
+      inputTokens: promptTokens,
+      outputTokens: 0,
+      taskType: PrepCategory.embeddings.taskTypeKey,
+    );
   }
 
   /// Parses the embedding vector from the provider-specific response

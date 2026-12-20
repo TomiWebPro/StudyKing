@@ -208,6 +208,30 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['model'], 'llama3',
           reason: 'Should fall back to default model for ollama');
+      // The reported model must be the model actually applied via the
+      // callback, not the raw (absent) argument.
+      expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first['model'], 'llama3');
+      expect(receivedCalls.first['model'], result['model']);
+    });
+
+    test('applies the provider default model when model is omitted',
+        () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'provider': 'openRouter',
+        'apiKey': 'sk-test-123',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['model'], 'gemini-2.0-flash');
+      expect(receivedCalls, hasLength(1));
+      expect(receivedCalls.first['model'], 'gemini-2.0-flash');
+      expect(receivedCalls.first['model'], result['model'],
+          reason: 'reported model and applied model must agree');
+      expect(result['message'],
+          contains('Switched to openRouter with model gemini-2.0-flash'));
     });
 
     test('missing provider argument returns failure', () async {

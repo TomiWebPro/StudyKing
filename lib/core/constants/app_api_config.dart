@@ -40,7 +40,7 @@ bool _isLoopbackOrLanHost(String host) {
   if(host=='localhost' || host=='::1') return true;
   // LAN mDNS hosts (Bonjour/Zeroconf, e.g. ollama.local) never leave the
   // local network, so plaintext http to them is acceptable for local
-  // providers (Ollama and custom loopback/LAN endpoints).
+  // services (Ollama, self-hosted Whisper, custom loopback/LAN endpoints).
   if(host.endsWith('.local')) return true;
   final parts=host.split('.');
   if(parts.length!=4 || parts.any((s)=>!RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(s)||int.parse(s)>255))return false;
@@ -59,15 +59,17 @@ bool isLoopbackOrLanEndpoint(String value) {
   return _isLoopbackOrLanHost(uri.host);
 }
 
-bool isAllowedEndpoint(String value,{bool ollama=false,bool local=false}) {
+bool isAllowedEndpoint(String value,{bool ollama=false,bool localService=false}) {
   final uri=Uri.tryParse(value);
   if(uri==null || !uri.hasAuthority || uri.host.isEmpty || uri.userInfo.isNotEmpty ||
-     uri.hasQuery || uri.hasFragment || value.contains('\\') || RegExp(r'\s').hasMatch(value)) { return false; }
+     uri.hasQuery || uri.hasFragment || value.contains('\\') || RegExp(r'\s').hasMatch(value)) {
+    return false;
+  }
   if(uri.scheme=='https') return true;
   // Plaintext http is only allowed for local providers (Ollama, or a
   // custom provider) when the host is loopback/LAN/mDNS. Public hosts
   // over http stay rejected.
-  if(!(ollama||local) || uri.scheme!='http') return false;
+  if(!(ollama||localService) || uri.scheme!='http') return false;
   return _isLoopbackOrLanHost(uri.host);
 }
 

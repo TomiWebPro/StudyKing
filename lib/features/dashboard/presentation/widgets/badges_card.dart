@@ -47,7 +47,7 @@ class BadgesCard extends StatelessWidget {
             Icon(Icons.emoji_events, color: Theme.of(context).colorScheme.primary),
             const SizedBox(width: 8),
             Semantics(
-              headingLevel: 3,
+              headingLevel: 2,
               child: Text(l10n.achievements, style: Theme.of(context).textTheme.titleMedium),
             ),
           ],

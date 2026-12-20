@@ -62,6 +62,28 @@ void main() {
       expect(restored.providerName, model.providerName);
     });
 
+    test('UTC generatedAt round-trips with isUtc and equality intact (#2416)',
+        () {
+      final adapter = LessonRecapAdapter();
+      final generatedAt = DateTime.utc(2026, 1, 2, 3, 4, 5);
+      final model = LessonRecapModel(
+        id: 'r-utc',
+        sessionId: 's1',
+        studentId: 'student-1',
+        subjectId: 'subj-1',
+        topicId: 'topic-1',
+        topicTitle: 'Photosynthesis',
+        generatedAt: generatedAt,
+      );
+
+      final cache = <int, dynamic>{};
+      adapter.write(TestBinaryWriter(cache), model);
+
+      final restored = adapter.read(TestBinaryReader(cache));
+      expect(restored.generatedAt, generatedAt);
+      expect(restored.generatedAt.isUtc, isTrue);
+    });
+
     test('read and write round-trips with null and empty fields', () {
       final adapter = LessonRecapAdapter();
       final model = LessonRecapModel(

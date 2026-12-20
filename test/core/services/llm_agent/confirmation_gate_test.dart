@@ -55,6 +55,65 @@ void main() {
       );
     });
 
+    test('treats numeric strings as the numbers they denote', () {
+      final gate = ConfirmationGate();
+
+      final token = gate.propose({'action': 'extend', 'extendDays': 90});
+
+      expect(
+        gate.consume(token, {'action': 'extend', 'extendDays': '90'}),
+        isTrue,
+      );
+    });
+
+    test('treats decimal numeric strings like decimal numbers', () {
+      final gate = ConfirmationGate();
+
+      final token = gate.propose({'minutes': 40.5});
+
+      expect(gate.consume(token, {'minutes': ' 40.5 '}), isTrue);
+    });
+
+    test('still refuses a genuinely different numeric string', () {
+      final gate = ConfirmationGate();
+
+      final token = gate.propose({'extendDays': 90});
+
+      expect(gate.consume(token, {'extendDays': '91'}), isFalse);
+    });
+
+    test('does not collapse distinct spellings of the same value (#2218)', () {
+      final gate = ConfirmationGate();
+
+      final decimalToken = gate.propose({'planId': '1.10'});
+      expect(gate.consume(decimalToken, {'planId': '1.1'}), isFalse);
+
+      final paddedToken = gate.propose({'planId': '007'});
+      expect(gate.consume(paddedToken, {'planId': '7'}), isFalse);
+
+      expect(
+        ConfirmationGate.fingerprint({'x': '1e3'}),
+        isNot(ConfirmationGate.fingerprint({'x': 1000})),
+      );
+    });
+
+    test('proposing a NaN argument does not throw (#2218)', () {
+      final gate = ConfirmationGate();
+
+      late String token;
+      expect(() => token = gate.propose({'x': 'NaN'}), returnsNormally);
+      expect(gate.consume(token, {'x': 'NaN'}), isTrue);
+    });
+
+    test('proposing non-finite numbers does not throw (#2218)', () {
+      final gate = ConfirmationGate();
+
+      expect(
+        () => gate.propose({'x': double.nan, 'y': double.infinity}),
+        returnsNormally,
+      );
+    });
+
     test('ignores the confirmationToken field when fingerprinting', () {
       final gate = ConfirmationGate();
 

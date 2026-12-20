@@ -1,4 +1,3 @@
-import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/llm_defaults.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -14,10 +13,11 @@ import 'package:studyking/core/utils/string_extensions.dart';
 ///
 /// The tool validates the provider name and optional arguments, then delegates
 /// the actual configuration update to [onSwitch] — a callback that, in production,
-/// updates the Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
-/// `apiBaseUrlProvider`, `selectedModelProvider`) and persists to Hive via
-/// `SettingsController.updateSettings`. In tests this callback is a simple
-/// recording stub.
+/// persists provider/endpoint/model via `SettingsController.updateSettings`,
+/// saves the API key through `SecureApiKeyService`, and then updates the
+/// Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
+/// `apiBaseUrlProvider`, `selectedModelProvider`) so the switch survives a
+/// restart (#2125). In tests this callback is a simple recording stub.
 ///
 /// Ollama (local) does not require an API key; all other providers require one.
 class SwitchProviderTool extends AgentTool {
@@ -120,14 +120,10 @@ class SwitchProviderTool extends AgentTool {
       };
     }
 
-    // Ollama is local and does not require an API key; a custom provider
-    // at a loopback/LAN endpoint is likewise keyless-capable (#1030).
-    // All other providers require a non-empty API key.
-    final isKeylessLocal = provider == LlmProvider.ollama ||
-        (provider == LlmProvider.custom &&
-            baseUrl != null &&
-            isLoopbackOrLanEndpoint(baseUrl));
-    if (!isKeylessLocal) {
+    // One capability rule from LlmConfiguration: Ollama, or a custom
+    // provider at a loopback/LAN endpoint, runs keyless (#1030); every
+    // other provider needs a non-empty API key.
+    if (!LlmConfiguration.isKeylessEndpoint(provider, baseUrl)) {
       if (apiKey == null || apiKey.normalized.isEmpty) {
         _logger.w('Provider switch to $providerName rejected: API key required');
         return {
@@ -148,7 +144,7 @@ class SwitchProviderTool extends AgentTool {
       provider: provider,
       apiKey: apiKey,
       baseUrl: baseUrl,
-      model: model,
+      model: effectiveModel,
     );
 
     return {
