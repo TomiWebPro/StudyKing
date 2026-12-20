@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider, questionVariantServiceProvider;
@@ -45,6 +46,28 @@ class _ControllableQuestionRepository extends QuestionRepository {
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) =>
       _completer.future;
+}
+
+class _RecordingQuestionRepository extends QuestionRepository {
+  final Result<List<Question>> result;
+  final List<Question> created = [];
+
+  _RecordingQuestionRepository(this.result);
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
+
+  @override
+  Future<Result<List<Question>>> getAll() async => result;
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    created.add(question);
+    return Result.success(null);
+  }
 }
 
 /// Fails [getBySubject] for its first [failures] calls, then succeeds,
@@ -162,6 +185,71 @@ void main() {
     await tester.tap(find.text('Topic a').last);
     await tester.pumpAndSettle();
     expect(topic().value, 'a');
+  });
+
+  testWidgets('create multi choice question stores the canonical key',
+      (tester) async {
+    final repo = _RecordingQuestionRepository(Result.success([
+      question(
+        id: 'q1',
+        text: 'Q1',
+        type: QuestionType.singleChoice,
+        markschemeText: 'a',
+        options: ['a', 'b'],
+      ),
+    ]));
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([]),
+      questionRepository: repo,
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(_l10n.createQuestion));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byWidgetPredicate((w) =>
+          w is TextField && w.decoration?.labelText == _l10n.questionText),
+      'Pick the pair',
+    );
+    await tester.pump();
+
+    final typeDropdown = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(DropdownButton<String>),
+    ).first;
+    await tester.ensureVisible(typeDropdown);
+    await tester.tap(typeDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Multiple Select').last);
+    await tester.pumpAndSettle();
+
+    final option1 = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.hintText == '${_l10n.addOption} 1',
+    );
+    final option2 = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.hintText == '${_l10n.addOption} 2',
+    );
+    await tester.enterText(option1, 'A, B');
+    await tester.enterText(option2, 'C');
+    await tester.pump();
+
+    final checkboxes = find.byType(Checkbox);
+    expect(checkboxes, findsNWidgets(2));
+    await tester.tap(checkboxes.at(0));
+    await tester.pump();
+    await tester.tap(checkboxes.at(1));
+    await tester.pump();
+
+    final save = find.widgetWithText(FilledButton, _l10n.save);
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    expect(repo.created, hasLength(1));
+    expect(repo.created.single.markscheme?.correctAnswer,
+        MultiAnswerCodec.encode(['A, B', 'C']));
   });
 
   group('create question dialog topics/sources load (#2108)', () {
