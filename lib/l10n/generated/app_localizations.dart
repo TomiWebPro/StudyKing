@@ -12124,6 +12124,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore backup'**
   String get restoreBackup;
+
+  /// Accessible label for a math toolbar button; {name} is the spoken name of the symbol
+  ///
+  /// In en, this message translates to:
+  /// **'Insert {name}'**
+  String insertMathSymbol(String name);
+
+  /// No description provided for @mathSymbolPower.
+  ///
+  /// In en, this message translates to:
+  /// **'power'**
+  String get mathSymbolPower;
+
+  /// No description provided for @mathSymbolSubscript.
+  ///
+  /// In en, this message translates to:
+  /// **'subscript'**
+  String get mathSymbolSubscript;
+
+  /// No description provided for @mathSymbolSquareRoot.
+  ///
+  /// In en, this message translates to:
+  /// **'square root'**
+  String get mathSymbolSquareRoot;
+
+  /// No description provided for @mathSymbolPi.
+  ///
+  /// In en, this message translates to:
+  /// **'pi'**
+  String get mathSymbolPi;
+
+  /// No description provided for @mathSymbolTheta.
+  ///
+  /// In en, this message translates to:
+  /// **'theta'**
+  String get mathSymbolTheta;
+
+  /// No description provided for @mathSymbolAlpha.
+  ///
+  /// In en, this message translates to:
+  /// **'alpha'**
+  String get mathSymbolAlpha;
+
+  /// No description provided for @mathSymbolBeta.
+  ///
+  /// In en, this message translates to:
+  /// **'beta'**
+  String get mathSymbolBeta;
+
+  /// No description provided for @mathSymbolInfinity.
+  ///
+  /// In en, this message translates to:
+  /// **'infinity'**
+  String get mathSymbolInfinity;
+
+  /// No description provided for @mathSymbolSum.
+  ///
+  /// In en, this message translates to:
+  /// **'sum'**
+  String get mathSymbolSum;
+
+  /// No description provided for @mathSymbolIntegral.
+  ///
+  /// In en, this message translates to:
+  /// **'integral'**
+  String get mathSymbolIntegral;
+
+  /// No description provided for @mathSymbolFraction.
+  ///
+  /// In en, this message translates to:
+  /// **'fraction'**
+  String get mathSymbolFraction;
+
+  /// No description provided for @mathSymbolPlusMinus.
+  ///
+  /// In en, this message translates to:
+  /// **'plus-minus'**
+  String get mathSymbolPlusMinus;
+
+  /// No description provided for @mathSymbolTimes.
+  ///
+  /// In en, this message translates to:
+  /// **'times'**
+  String get mathSymbolTimes;
+
+  /// No description provided for @mathSymbolRightArrow.
+  ///
+  /// In en, this message translates to:
+  /// **'right arrow'**
+  String get mathSymbolRightArrow;
+
+  /// No description provided for @mathSymbolGreaterOrEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'greater than or equal'**
+  String get mathSymbolGreaterOrEqual;
+
+  /// No description provided for @mathSymbolLessOrEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'less than or equal'**
+  String get mathSymbolLessOrEqual;
+
+  /// No description provided for @mathSymbolNotEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'not equal'**
+  String get mathSymbolNotEqual;
 }
 
 class _AppLocalizationsDelegate

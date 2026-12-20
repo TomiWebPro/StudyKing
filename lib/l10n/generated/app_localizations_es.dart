@@ -7587,4 +7587,60 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restaurar copia';
+
+  @override
+  String insertMathSymbol(String name) {
+    return 'Insertar $name';
+  }
+
+  @override
+  String get mathSymbolPower => 'potencia';
+
+  @override
+  String get mathSymbolSubscript => 'subíndice';
+
+  @override
+  String get mathSymbolSquareRoot => 'raíz cuadrada';
+
+  @override
+  String get mathSymbolPi => 'pi';
+
+  @override
+  String get mathSymbolTheta => 'theta';
+
+  @override
+  String get mathSymbolAlpha => 'alfa';
+
+  @override
+  String get mathSymbolBeta => 'beta';
+
+  @override
+  String get mathSymbolInfinity => 'infinito';
+
+  @override
+  String get mathSymbolSum => 'sumatoria';
+
+  @override
+  String get mathSymbolIntegral => 'integral';
+
+  @override
+  String get mathSymbolFraction => 'fracción';
+
+  @override
+  String get mathSymbolPlusMinus => 'más menos';
+
+  @override
+  String get mathSymbolTimes => 'multiplicación';
+
+  @override
+  String get mathSymbolRightArrow => 'flecha a la derecha';
+
+  @override
+  String get mathSymbolGreaterOrEqual => 'mayor o igual que';
+
+  @override
+  String get mathSymbolLessOrEqual => 'menor o igual que';
+
+  @override
+  String get mathSymbolNotEqual => 'distinto de';
 }
