@@ -153,10 +153,11 @@ class ScheduleRestDayTool extends AgentTool {
         'success': false,
         'requiresConfirmation': true,
         'message':
-            'The confirmation token is unknown, expired, already used, or does '
-            'not match this date. Nothing was changed. Present the proposal '
-            'again (call schedule_rest_day without a token) and ask the student '
-            'to confirm.',
+            'Student confirmation is required and the token could not be '
+            'used: it is unknown, expired, already used, does not match this '
+            'date, or it was minted in this same turn. Nothing was changed. '
+            'Present the proposal to the student and wait for their reply '
+            'confirming it before calling schedule_rest_day again.',
       };
     }
 

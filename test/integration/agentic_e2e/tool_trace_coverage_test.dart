@@ -28,6 +28,7 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -1952,9 +1953,14 @@ void main() {
         ]);
 
         final plannerService = tool_fakes.FakePlannerService();
+        // One gate shared by the tool and both runs, exactly like production:
+        // the proposal is minted in the first student turn and the student's
+        // confirmation arrives in the second (#3708).
+        final gate = ConfirmationGate();
         final tool = ScheduleRestDayTool(
           plannerService: plannerService,
           localeName: 'en',
+          confirmationGate: gate,
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -1962,6 +1968,7 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
 
         final response = await loop.run(
@@ -1997,6 +2004,7 @@ void main() {
           llmService: confirmLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
         final confirmResponse = await confirmLoop.run(
           userMessage: 'Yes, please confirm the rest day.',
@@ -2029,9 +2037,14 @@ void main() {
         ]);
 
         final plannerService = tool_fakes.FakePlannerService();
+        // One gate shared by the tool and both runs, exactly like production:
+        // the proposal is minted in the first student turn and the student's
+        // confirmation arrives in the second (#3708).
+        final gate = ConfirmationGate();
         final tool = ScheduleRestDayTool(
           plannerService: plannerService,
           localeName: 'en',
+          confirmationGate: gate,
         );
 
         final registry = ToolRegistry()..register(tool);
@@ -2039,6 +2052,7 @@ void main() {
           llmService: fakeLlm,
           modelId: 'test-model',
           toolRegistry: registry,
+          confirmationGate: gate,
         );
 
         final response = await loop.run(
