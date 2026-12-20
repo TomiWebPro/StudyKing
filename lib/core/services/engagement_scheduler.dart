@@ -27,6 +27,8 @@ import 'package:studyking/features/planner/data/models/engagement_nudge_model.da
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/services/proactive_engagement_triggers.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 
 class EngagementSchedulerConfig {
   /// Id used when the persisted student id is unavailable (tests, or a very
@@ -93,12 +95,16 @@ class EngagementScheduler {
   AppLocalizations _l10n;
   SettingsBox? _settingsBox;
   final   PlannerService? _plannerService;
-
   /// Proactive mentor used by the daily check. Mutable (not a constructor
   /// snapshot) so a key saved/rotated after startup can replace it in the
   /// same session via [updateMentorService] (#1127).
   MentorService? _mentorService;
+  final SpacedRepetitionService? _spacedRepetitionService;
+  final ProactiveEngagementTriggers? _proactiveTriggers;
   final Clock _clock;
+
+  Timer? _proactiveTimer;
+  final Set<String> _sentProactiveKeys = {};
 
   /// Reads the student's configured daily study cap in minutes
   /// (0 = no limit). Defaults to [SettingsService.getDailyCapMinutes];
@@ -157,6 +163,14 @@ class EngagementScheduler {
   /// either records the key and stack two reminders for one lesson.
   Future<void>? _lessonCheckInFlight;
 
+  /// Future of the proactive send currently running, if any. The periodic
+  /// timer, the morning check and the settings "run now" action can all
+  /// invoke [sendProactiveTriggerNudges] concurrently; without this guard
+  /// two overlapping runs both pass the dedupe check before either records
+  /// its key and stack duplicate persisted nudges + notifications (same
+  /// race class as [_lessonCheckInFlight]).
+  Future<Result<void>>? _proactiveSendInFlight;
+
   /// Drops every tracked key for [lessonId] (any previous start time).
   void _forgetNotifiedLesson(String lessonId) {
     _notifiedLessonKeys.removeWhere((key) => key.startsWith('$lessonId|'));
@@ -197,11 +211,20 @@ class EngagementScheduler {
   /// restarted app does not re-send the same week's digest on every launch.
   static const String _weeklyDigestLastSentKey = 'weekly_digest_last_sent';
 
-  /// Settings-box key holding the ISO timestamp of the last completed daily
-  /// nudge batch. The 09:00 timer fires only while the app runs, so a launch
-  /// after the check time must catch the batch up once; persisting the date
-  /// keeps a same-day relaunch from duplicating it.
+  /// Settings-box key holding the ISO timestamp of the last completed
+  /// morning nudge batch. The 09:00 timer fires only while the app runs, so
+  /// a launch after the check time must catch the batch up once; persisting
+  /// the date keeps a same-day relaunch from duplicating it. The evening
+  /// check keeps its own marker (see [_eveningCheckLastRunKey]) so a morning
+  /// run cannot mask it.
   static const String _dailyCheckLastRunKey = 'daily_check_last_run';
+
+  /// Settings-box key holding the ISO timestamp of the last completed
+  /// evening check. Separate from [_dailyCheckLastRunKey] because the two
+  /// checks evaluate disjoint signals: a morning run must not skip the
+  /// overwork evaluation when the app is reopened after 21:00 (#3383).
+  static const String _eveningCheckLastRunKey =
+      'daily_evening_check_last_run';
 
   /// Settings-box key holding the ISO timestamp of the last scheduler
   /// activity. Refreshed by the daily/evening checks (not only at
@@ -222,6 +245,10 @@ class EngagementScheduler {
   /// when Hive is unavailable (e.g. unit tests without a settings box).
   DateTime? _lastDailyCheckRunAt;
 
+  /// In-memory mirror of [_eveningCheckLastRunKey], also used as the baseline
+  /// when Hive is unavailable (e.g. unit tests without a settings box).
+  DateTime? _lastEveningCheckRunAt;
+
   EngagementScheduler({
     required StudyProgressTracker tracker,
     required MasteryGraphService masteryService,
@@ -236,6 +263,8 @@ class EngagementScheduler {
     SettingsBox? settingsBox,
     PlannerService? plannerService,
     MentorService? mentorService,
+    SpacedRepetitionService? spacedRepetitionService,
+    ProactiveEngagementTriggers? proactiveTriggers,
     Clock? clock,
     int Function()? dailyCapMinutes,
   })  :         _tracker = tracker,
@@ -251,6 +280,8 @@ class EngagementScheduler {
         _settingsBox = settingsBox,
         _plannerService = plannerService,
         _mentorService = mentorService,
+        _spacedRepetitionService = spacedRepetitionService,
+        _proactiveTriggers = proactiveTriggers,
         _clock = clock ?? SystemClock(),
         _dailyCapMinutes = dailyCapMinutes ?? SettingsService.getDailyCapMinutes;
 
@@ -376,6 +407,10 @@ class EngagementScheduler {
     _l10n = l10n;
     _notificationService.setAppLocalizations(l10n);
     _planOrchestrator?.updateLocalization(l10n);
+    final triggers = _proactiveTriggers;
+    if (triggers != null) {
+      await triggers.updateLocalization(l10n);
+    }
     return Result.success(null);
   }
 
@@ -449,6 +484,7 @@ class EngagementScheduler {
       _scheduleDailyCheck();
       _scheduleEveningCheck();
       _startLessonCheckTimer();
+      await armProactiveLessonReminders();
       final success = Result.success(null);
       _initResult = success;
       return success;
@@ -577,7 +613,22 @@ class EngagementScheduler {
 
   Future<void> _runEveningChecks() async {
     _scheduleEveningCheck();
-    await runEveningChecksNow();
+    await _runEveningCheckIfDue();
+  }
+
+  /// Runs the evening check once per day at the first opportunity after its
+  /// time has passed, and records the evening marker on success. Shared by
+  /// the 21:00 timer and the startup/resume catch-up so the two can never
+  /// both evaluate the overwork signal for one day (#3383).
+  Future<void> _runEveningCheckIfDue() async {
+    final now = _clock.now();
+    if (!_isEveningCheckDue(now)) return;
+    final lastRun = await _readEveningCheckLastRun();
+    if (lastRun != null && calendarDaysBetween(now, lastRun) == 0) return;
+    final result = await runEveningChecksNow();
+    if (result.isSuccess) {
+      await _persistEveningCheckLastRun(now);
+    }
   }
 
   /// The check time for [now] has passed once [now] reaches today's
@@ -594,11 +645,27 @@ class EngagementScheduler {
     return !now.isBefore(checkTime);
   }
 
-  /// Runs the daily nudge batch (morning and evening checks) once when
-  /// today's check is due but has not run yet (app launched or resumed after
-  /// the check time). The per-day persisted guard means a same-day relaunch
-  /// does not duplicate the batch; the 09:00 timer path is untouched and
-  /// still fires while the app stays open.
+  /// The evening check time for [now] has passed once [now] reaches today's
+  /// configured evening hour/minute. The overwork signal is only meaningful
+  /// after the day's sessions, so the catch-up must not evaluate it in the
+  /// morning even though the morning check is already due.
+  bool _isEveningCheckDue(DateTime now) {
+    final checkTime = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      _config.eveningCheckHour,
+      _config.eveningCheckMinute,
+    );
+    return !now.isBefore(checkTime);
+  }
+
+  /// Runs the daily nudge batch once when it is due but has not run yet (app
+  /// launched or resumed after the check time). The morning and evening
+  /// checks complete on separate per-day markers: a morning run must not
+  /// mask the evening overwork evaluation when the app reopens after 21:00
+  /// (#3383). Same-day relaunches do not duplicate either check; the timer
+  /// paths are untouched and still fire while the app stays open.
   ///
   /// Public entry point for the app-resume hook. Returns a failure when the
   /// batch itself cannot run (e.g. the clock or persistence throws); the
@@ -608,11 +675,10 @@ class EngagementScheduler {
       final now = _clock.now();
       if (!_isDailyCheckDue(now)) return Result.success(null);
       final lastRun = await _readDailyCheckLastRun();
-      if (lastRun != null && calendarDaysBetween(now, lastRun) == 0) {
-        return Result.success(null);
+      if (lastRun == null || calendarDaysBetween(now, lastRun) != 0) {
+        await runMorningChecksNow();
       }
-      await runMorningChecksNow();
-      await runEveningChecksNow();
+      await _runEveningCheckIfDue();
       return Result.success(null);
     } catch (e) {
       _logger.w('runDailyCheckCatchUpIfDue failed: $e');
@@ -695,7 +761,8 @@ class EngagementScheduler {
   }
 
   /// Morning automatic check (default 09:00): revision, plan-adjustment,
-  /// weak-topic, adherence, mentor-wellbeing and weekly-digest signals.
+  /// weak-topic, adherence, mentor-wellbeing, weekly-digest and proactive
+  /// (streak-at-risk / revision-due / pre-lesson) signals.
   /// The today-based overwork signal is intentionally excluded — at 09:00
   /// today's study total is still ~0, so it is evaluated by the evening
   /// check instead. Also invoked by the morning timer.
@@ -708,6 +775,8 @@ class EngagementScheduler {
       await _sendAdherenceNudges(_config.studentId);
       await _sendMentorNudges();
       await _sendWeeklyDigestIfDue();
+      await sendProactiveTriggerNudges();
+      await armProactiveLessonReminders();
       await _persistDailyCheckLastRun(_clock.now());
       return Result.success(null);
     } catch (e) {
@@ -1417,6 +1486,36 @@ class EngagementScheduler {
     }
   }
 
+  Future<DateTime?> _readEveningCheckLastRun() async {
+    if (_lastEveningCheckRunAt != null) return _lastEveningCheckRunAt;
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      final raw = box.get(_eveningCheckLastRunKey) as String?;
+      final parsed = raw != null ? DateTime.tryParse(raw) : null;
+      _lastEveningCheckRunAt = parsed;
+      return parsed;
+    } catch (e) {
+      _logger.w('Failed to read evening check last-run baseline: $e');
+      return null;
+    }
+  }
+
+  Future<void> _persistEveningCheckLastRun(DateTime at) async {
+    _lastEveningCheckRunAt = at;
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      await box.put(_eveningCheckLastRunKey, at.toIso8601String());
+    } catch (e) {
+      // Hive unavailable (unit tests / storage failure): the in-memory
+      // baseline still prevents duplicate evening checks for this session.
+      _logger.w('Failed to persist evening check last-run baseline: $e');
+    }
+  }
+
   /// Terminal teardown: cancels every timer and detaches any in-flight
   /// lesson check so its result is dropped (see the `_disposed` guards in
   /// [_checkUpcomingLessonsInner]) instead of notifying after the owner has
@@ -1432,7 +1531,302 @@ class EngagementScheduler {
     _lessonCheckTimer?.cancel();
     _lessonCheckTimer = null;
     _lessonCheckInFlight = null;
+    _proactiveSendInFlight = null;
     _notifiedLessonKeys.clear();
+    _proactiveTimer?.cancel();
+  }
+
+  ProactiveEngagementTriggers? _resolveProactiveTriggers() {
+    final direct = _proactiveTriggers;
+    if (direct != null) return direct;
+    final sessionRepo = _sessionRepository;
+    final spacedService = _spacedRepetitionService;
+    final planner = _plannerService;
+    if (sessionRepo == null || spacedService == null || planner == null) {
+      return null;
+    }
+    return ProactiveEngagementTriggers(
+      sessionRepository: sessionRepo,
+      dueReviewCountLoader: ({DateTime? asOf}) async {
+        final dueResult =
+            await spacedService.getQuestionsDueForReview(asOf: asOf);
+        if (dueResult.isFailure) {
+          return Result.failure(dueResult.error);
+        }
+        return Result.success((dueResult.data ?? []).length);
+      },
+      scheduledLessonsLoader: () => planner.getScheduledLessons(),
+      l10n: _l10n,
+      clock: _clock,
+    );
+  }
+
+  /// Maps a core-local trigger spec onto the persistable planner nudge
+  /// model. This scheduler is allowlisted core→feature wiring, so the
+  /// mapping lives here rather than in the core-only trigger service.
+  EngagementNudgeModel _toEngagementNudge(TriggerNudgeSpec spec) {
+    return EngagementNudgeModel(
+      id: spec.id,
+      studentId: spec.studentId,
+      nudgeType: spec.nudgeType,
+      message: spec.message,
+      severity: spec.severity,
+      topicId: spec.topicId,
+      sentAt: spec.sentAt,
+    );
+  }
+
+  /// Evaluates streak-at-risk, revision-due and pre-lesson triggers without
+  /// opening chat. Returns an empty list when the proactive dependencies
+  /// were not wired (preserves legacy scheduler behavior).
+  Future<Result<List<EngagementNudgeModel>>> evaluateProactiveTriggers({
+    int preLessonWindowDays = 1,
+  }) async {
+    try {
+      final triggers = _resolveProactiveTriggers();
+      if (triggers == null) return Result.success(const []);
+      await triggers.updateLocalization(_l10n);
+      final specsResult = await triggers.buildTriggerNudges(
+        _config.studentId,
+        preLessonWindowDays: preLessonWindowDays,
+      );
+      if (specsResult.isFailure) {
+        return Result.failure(specsResult.error);
+      }
+      return Result.success(
+        (specsResult.data ?? []).map(_toEngagementNudge).toList(),
+      );
+    } catch (e) {
+      _logger.w('evaluateProactiveTriggers failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  String _proactiveDedupeKey(EngagementNudgeModel nudge, String todayStr) {
+    if (nudge.nudgeType == NudgeType.planAdjustment.name &&
+        nudge.id.startsWith('proactive_streak')) {
+      return 'proactive_streak_$todayStr';
+    }
+    if (nudge.nudgeType == NudgeType.revision.name &&
+        nudge.id.startsWith('proactive_revision')) {
+      return 'proactive_revision_$todayStr';
+    }
+    return 'proactive_${nudge.nudgeType}_${nudge.message.hashCode}_$todayStr';
+  }
+
+  /// Persists + notifies for every firing proactive trigger. Safe to call
+  /// from timers and app-start hooks: no chat, no screen open required.
+  /// Repeats on the same calendar day are deduped so periodic ticks do not
+  /// stack duplicates; per-type settings toggles are respected.
+  ///
+  /// Single-flight: overlapping callers share the in-flight run instead of
+  /// racing the check-then-await-then-record dedupe below, so two triggers
+  /// firing at once (timer tick + morning check + settings run-now) cannot
+  /// persist or notify the same nudge twice.
+  Future<Result<void>> sendProactiveTriggerNudges() async {
+    if (_disposed) return Result.success(null);
+    final inFlight = _proactiveSendInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _sendProactiveTriggerNudgesInner();
+    _proactiveSendInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_proactiveSendInFlight, future)) {
+        _proactiveSendInFlight = null;
+      }
+    }
+  }
+
+  Future<Result<void>> _sendProactiveTriggerNudgesInner() async {
+    try {
+      if (_disposed) return Result.success(null);
+      final triggers = _resolveProactiveTriggers();
+      if (triggers == null) return Result.success(null);
+      await triggers.updateLocalization(_l10n);
+
+      final nudgesResult = await triggers.buildTriggerNudges(
+        _config.studentId,
+      );
+      // Disposed while the trigger evaluation was in flight: drop the
+      // result instead of persisting/notifying from a torn-down scheduler.
+      if (_disposed) return Result.success(null);
+      if (nudgesResult.isFailure) {
+        _logger.w(
+          'Failed to evaluate proactive triggers',
+          nudgesResult.error,
+        );
+        return Result.failure(nudgesResult.error);
+      }
+      final nudges =
+          (nudgesResult.data ?? []).map(_toEngagementNudge).toList();
+      if (nudges.isEmpty) return Result.success(null);
+
+      final todayStr = _clock.now().dateOnly.toIso8601String();
+      _sentProactiveKeys.removeWhere((k) => !k.endsWith(todayStr));
+
+      // Lesson start times for pre-lesson notifications: the nudge carries
+      // the formatted wall-clock string, so resolve the raw startTime from
+      // the trigger evaluation instead of re-parsing localized text.
+      final lessonsById = <String, Session>{};
+      final lessonsResult = await triggers.getImminentLessons();
+      if (lessonsResult.isSuccess) {
+        for (final lesson in lessonsResult.data ?? <Session>[]) {
+          lessonsById[lesson.id] = lesson;
+        }
+      }
+
+      for (final nudge in nudges) {
+        if (_disposed) return Result.success(null);
+        final toggleKey = switch (nudge.nudgeType) {
+          'planAdjustment' => 'planAdjustment',
+          'revision' => 'revision',
+          'lessonReminder' => 'lessonReminder',
+          _ => nudge.nudgeType,
+        };
+        if (!_isNotificationEnabled(toggleKey)) {
+          _logger.d(
+            'Proactive ${nudge.nudgeType} nudge suppressed by settings',
+          );
+          continue;
+        }
+        final dedupeKey = _proactiveDedupeKey(nudge, todayStr);
+        if (_sentProactiveKeys.contains(dedupeKey)) continue;
+
+        final createResult = await _nudgeRepository.create(nudge);
+        if (createResult.isFailure) {
+          _logger.w(
+            'Failed to persist proactive ${nudge.nudgeType} nudge',
+            createResult.error,
+          );
+          continue;
+        }
+
+        final notifResult = await _notifyProactiveNudge(nudge, lessonsById);
+        if (notifResult.isFailure) {
+          _logger.w(
+            'Failed to show proactive ${nudge.nudgeType} notification',
+            notifResult.error,
+          );
+          continue;
+        }
+        _sentProactiveKeys.add(dedupeKey);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('sendProactiveTriggerNudges failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  Future<Result<void>> _notifyProactiveNudge(
+    EngagementNudgeModel nudge,
+    Map<String, Session> lessonsById,
+  ) async {
+    try {
+      if (nudge.nudgeType == NudgeType.lessonReminder.name) {
+        final lessonId = _lessonIdFromPreLessonNudgeId(nudge.id);
+        final lesson = lessonId != null ? lessonsById[lessonId] : null;
+        if (lesson != null) {
+          final title = lesson.tutorMetadata?.topicTitle ??
+              lesson.topicId ??
+              _l10n.lesson;
+          return await _notificationService.showLessonReminder(
+            id: _notificationIdCounter++,
+            lessonTitle: title,
+            startTime: lesson.startTime,
+          );
+        }
+        _notificationService.setAppLocalizations(_l10n);
+        return await _notificationService.showNotification(
+          id: _notificationIdCounter++,
+          title: _l10n.notifTitleUpcomingLesson,
+          body: nudge.message,
+          payload: 'pre_lesson',
+          channelId: NotificationChannelIds.lessons,
+          channelName: _l10n.notifChannelLessons,
+        );
+      }
+      if (nudge.nudgeType == NudgeType.revision.name) {
+        _notificationService.setAppLocalizations(_l10n);
+        return await _notificationService.showNotification(
+          id: _notificationIdCounter++,
+          title: _l10n.notifTitleTimeToReview,
+          body: nudge.message,
+          payload: 'revision_due',
+          channelId: NotificationChannelIds.revision,
+          channelName: _l10n.notifChannelRevision,
+        );
+      }
+      return await _notificationService.showMentorMessage(
+        id: _notificationIdCounter++,
+        title: _l10n.mentorCheckIn,
+        body: nudge.message.length > 120
+            ? '${nudge.message.substring(0, 120)}...'
+            : nudge.message,
+      );
+    } catch (e) {
+      _logger.w('Proactive nudge notify failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  String? _lessonIdFromPreLessonNudgeId(String nudgeId) {
+    const prefix = 'proactive_prelesson_';
+    if (!nudgeId.startsWith(prefix)) return null;
+    final rest = nudgeId.substring(prefix.length);
+    final sep = rest.lastIndexOf('_');
+    if (sep <= 0) return null;
+    return rest.substring(0, sep);
+  }
+
+  /// Arms OS one-shot alarms for imminent lessons so pre-lesson nudges fire
+  /// while the app is backgrounded or terminated. Returns the number of
+  /// newly armed reminders.
+  Future<Result<int>> armProactiveLessonReminders() async {
+    try {
+      if (_disposed) return Result.success(0);
+      final triggers = _resolveProactiveTriggers();
+      if (triggers == null) return Result.success(0);
+      await triggers.updateLocalization(_l10n);
+      return await triggers.armPreLessonReminders(
+        notificationService: _notificationService,
+      );
+    } catch (e) {
+      _logger.w('armProactiveLessonReminders failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Starts a periodic background evaluation of the proactive triggers so
+  /// nudges fire without opening chat. The timer only evaluates + notifies;
+  /// navigation and LLM chat are never involved.
+  Future<Result<void>> startProactiveTriggerChecks({
+    Duration interval = const Duration(minutes: 15),
+  }) async {
+    try {
+      if (_disposed) return Result.success(null);
+      _proactiveTimer?.cancel();
+      _proactiveTimer = Timer.periodic(interval, (_) async {
+        await sendProactiveTriggerNudges();
+        await armProactiveLessonReminders();
+      });
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('startProactiveTriggerChecks failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  Future<Result<void>> stopProactiveTriggerChecks() async {
+    try {
+      _proactiveTimer?.cancel();
+      _proactiveTimer = null;
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('stopProactiveTriggerChecks failed', e);
+      return Result.failure(e.toString());
+    }
   }
 }
 

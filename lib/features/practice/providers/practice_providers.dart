@@ -11,6 +11,7 @@ import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
@@ -102,11 +103,17 @@ final examSessionServiceProvider = Provider<ExamSessionService>((ref) {
   );
 });
 
+/// In-progress session drafts shared by the practice and exam screens.
+final sessionDraftRepositoryProvider = Provider<SessionDraftRepository>((ref) {
+  return SessionDraftRepository();
+});
+
 final mistakeReviewServiceProvider = Provider<MistakeReviewService>((ref) {
   return MistakeReviewService(
     attemptRepo: ref.watch(attemptRepositoryProvider),
     questionRepo: ref.watch(questionRepositoryProvider),
   );
 });
+
 
 

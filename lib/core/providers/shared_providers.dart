@@ -186,7 +186,11 @@ class SettingsController extends StateNotifier<SettingsBox> {
       return Result.failure(updateResult.error);
     }
     if (llmProvider != null) {
-      await _repository.saveProvider(llmProvider);
+      final providerResult = await _repository.saveProvider(llmProvider);
+      if (providerResult.isFailure) {
+        _logger.w('Error saving provider: ${providerResult.error}');
+        return Result.failure(providerResult.error ?? 'Failed to save provider');
+      }
     }
     // #2679: the write succeeded, so reflect it in state before the
     // best-effort reload. A failed reload must not snap the UI back to the
@@ -201,18 +205,21 @@ class SettingsController extends StateNotifier<SettingsBox> {
     return Result.success(null);
   }
 
-  Future<void> saveApiKey(String key) async {
+  Future<Result<void>> saveApiKey(String key) async {
     final result = await _repository.saveApiKey(service: 'default', key: key);
     if (result.isFailure) {
       _logger.w('Error saving API key: ${result.error}');
-      return;
+      return Result.failure(result.error ?? 'Failed to save API key');
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       state = settingsResult.data!;
-    } else {
-      _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
+      return Result.success(null);
     }
+    _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
+    return Result.failure(
+      settingsResult.error ?? 'Failed to load settings after saving API key',
+    );
   }
 
   Future<void> updateStats({

@@ -7,7 +7,7 @@ import 'package:studyking/core/providers/shared_providers.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show masteryGraphServiceProvider;
+    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
     show topicRepositoryProvider;
 import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
@@ -120,6 +120,10 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     displayNameResolver: ref.watch(displayNameResolverProvider),
     plannerService: ref.watch(engagementPlannerServiceProvider),
     mentorService: ref.watch(mentorServiceProvider(studentId)),
+    // Without this the scheduler cannot resolve its proactive triggers
+    // (streak/revision/pre-lesson) and every proactive entry point is a
+    // silent no-op in the shipped app.
+    spacedRepetitionService: ref.watch(spacedRepetitionServiceProvider),
     // Vision: proactive nudges/backfill/weekly digest belong to the persisted
     // student. Without this config the scheduler falls back to `'default'`,
     // so every nudge it persists is invisible to the real student.
