@@ -31,13 +31,14 @@ class _FakeSessionRepository extends SessionRepository {
 Session _session({
   required String id,
   required String subjectId,
+  String studentId = 'student-1',
   int questionsAnswered = 10,
   int correctAnswers = 8,
   int timeSpentMs = 3600000,
 }) {
   return Session(
     id: id,
-    studentId: 'student-1',
+    studentId: studentId,
     subjectId: subjectId,
     type: SessionType.practice,
     startTime: DateTime(2024, 6, 15, 10, 30),
@@ -69,6 +70,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -90,6 +92,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -109,6 +112,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -128,6 +132,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -149,6 +154,7 @@ void main() {
           subjectId: testSubjectId,
           onSessionTap: (_) {},
           sessionRepository: repo,
+            fixedStudentId: 'student-1',
         ),
       );
 
@@ -172,6 +178,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -195,6 +202,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -218,6 +226,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -243,6 +252,7 @@ void main() {
               subjectId: testSubjectId,
               onSessionTap: (_) {},
               sessionRepository: repo,
+            fixedStudentId: 'student-1',
             ),
           ),
         );
@@ -269,6 +279,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -294,6 +305,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -315,6 +327,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -336,6 +349,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -343,6 +357,28 @@ void main() {
 
       expect(find.text('Session 1'), findsOneWidget);
       expect(find.text('Session 2'), findsNothing);
+    });
+
+    testWidgets('shows only the current student\'s sessions on the subject (#1774)', (tester) async {
+      final repo = _FakeSessionRepository([
+        _session(id: 's1', subjectId: testSubjectId, studentId: 'student-1'),
+        _session(id: 's2', subjectId: testSubjectId, studentId: 'other-student'),
+      ]);
+      await tester.pumpWidget(
+        _buildTestApp(
+          SubjectHistoryTab(
+            subjectId: testSubjectId,
+            onSessionTap: (_) {},
+            sessionRepository: repo,
+            fixedStudentId: 'student-1',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Session 1'), findsOneWidget);
+      expect(find.text('Session 2'), findsNothing);
+      expect(find.byType(Card), findsOneWidget);
     });
 
     testWidgets('calls onSessionTap when tapping a session', (tester) async {
@@ -356,6 +392,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (s) => tappedSession = s,
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -383,6 +420,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -401,6 +439,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -419,6 +458,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -444,6 +484,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -470,6 +511,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -496,6 +538,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -525,6 +568,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -555,6 +599,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -585,6 +630,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -598,7 +644,7 @@ void main() {
       final repo = _FakeSessionRepository([
         Session(
           id: 's1',
-          studentId: 's',
+          studentId: 'student-1',
           subjectId: testSubjectId,
           type: SessionType.focus,
           startTime: DateTime(2024, 6, 15, 10, 30),
@@ -610,7 +656,7 @@ void main() {
         ),
         Session(
           id: 's2',
-          studentId: 's',
+          studentId: 'student-1',
           subjectId: testSubjectId,
           type: SessionType.tutoring,
           startTime: DateTime(2024, 6, 15, 11, 0),
@@ -622,7 +668,7 @@ void main() {
         ),
         Session(
           id: 's3',
-          studentId: 's',
+          studentId: 'student-1',
           subjectId: testSubjectId,
           type: SessionType.manual,
           startTime: DateTime(2024, 6, 15, 12, 0),
@@ -639,6 +685,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -668,6 +715,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -692,6 +740,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -716,6 +765,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -737,6 +787,7 @@ void main() {
               subjectId: testSubjectId,
               onSessionTap: (_) {},
               sessionRepository: repo,
+            fixedStudentId: 'student-1',
             ),
           ),
         );
@@ -761,6 +812,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -781,6 +833,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -800,6 +853,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
@@ -826,6 +880,7 @@ void main() {
             subjectId: testSubjectId,
             onSessionTap: (_) {},
             sessionRepository: repo,
+            fixedStudentId: 'student-1',
           ),
         ),
       );
