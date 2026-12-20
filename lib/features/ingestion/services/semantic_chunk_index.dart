@@ -8,7 +8,6 @@ import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
-import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -20,10 +19,11 @@ import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 /// Chunked at ingest: [indexSourceChunks] embeds each chunk of a [Source]
 /// individually via [EmbeddingService] and persists the vectors keyed by
 /// `<sourceId>:<chunkIndex>` so [SourceRepository.searchChunks] can rank by
-/// cosine similarity. Every embed (chunk or query) is metered through
-/// [LlmTaskManager]/[LlmUsageMeter] under [PrepCategory.embeddings] so
-/// embedding spend is visible in the task-manager portal (previously
-/// invisible).
+/// cosine similarity. Every embed (chunk or query) runs as an
+/// [LlmTaskManager] task under [PrepCategory.embeddings] so embedding work is
+/// visible in the task-manager portal. Token accounting stays with
+/// [EmbeddingService], the single owner that sees the provider-reported
+/// usage; this index never records a second, estimated entry.
 ///
 /// All I/O methods return [Result]; pure helpers ([cosineSimilarity],
 /// [embeddingFor], [hasEmbeddings]) return plain values.
@@ -41,7 +41,6 @@ class SemanticChunkIndex {
 
   final EmbeddingService? _embeddingService;
   final LlmTaskManager? _taskManager;
-  final LlmUsageMeter? _usageMeter;
   final String _embeddingModelId;
 
   final Map<String, List<double>> _embeddings = {};
@@ -55,13 +54,11 @@ class SemanticChunkIndex {
   SemanticChunkIndex({
     EmbeddingService? embeddingService,
     LlmTaskManager? taskManager,
-    LlmUsageMeter? usageMeter,
     String embeddingModelId = defaultEmbeddingModelId,
     Map<String, List<double>>? initialEmbeddings,
     Future<void> Function(String key, Map<String, dynamic> value)? persist,
   })  : _embeddingService = embeddingService,
         _taskManager = taskManager,
-        _usageMeter = usageMeter,
         _embeddingModelId = embeddingModelId.isNotEmpty
             ? embeddingModelId
             : defaultEmbeddingModelId,
@@ -282,9 +279,11 @@ class SemanticChunkIndex {
     return _embedAndMeter(text: query, modelId: modelId);
   }
 
-  /// Single metered embed: creates/completes an [LlmTaskManager] task and
-  /// records an [LlmUsageMeter] entry under the embeddings task-type so the
-  /// prep-budget surfaces see embedding spend.
+  /// Single embed tracked as an [LlmTaskManager] task: the task is created,
+  /// started and completed (or failed) so the portal shows embedding work.
+  /// Token accounting is deliberately NOT recorded here - [EmbeddingService]
+  /// is the single owner that records the provider-reported usage on the
+  /// app-wide meter, and a second estimated entry would double-count spend.
   Future<Result<List<double>>> _embedAndMeter({
     required String text,
     required String modelId,
@@ -332,16 +331,6 @@ class SemanticChunkIndex {
           estimatedCost: cost,
         );
       }
-      _usageMeter?.recordUsage(
-        id: taskId.isNotEmpty
-            ? taskId
-            : 'embed_${DateTime.now().millisecondsSinceEpoch}',
-        feature: embeddingsFeature,
-        modelId: modelId,
-        inputTokens: inputTokens,
-        outputTokens: 0,
-        taskType: PrepCategory.embeddings.taskTypeKey,
-      );
       return Result.success(vector);
     } catch (e) {
       if (taskId.isNotEmpty) {

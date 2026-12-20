@@ -6,7 +6,6 @@ import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
-import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 
@@ -271,14 +270,11 @@ void main() {
       expect(result.data!.matches.first.chunkIndex, 0);
     });
 
-    test('query embedding spend is metered via task manager and usage meter',
-        () async {
+    test('query embedding runs as a task-manager task', () async {
       final tasks = LlmTaskManager();
-      final meter = LlmUsageMeter();
       final index = SemanticChunkIndex(
         embeddingService: FakeEmbeddingService(),
         taskManager: tasks,
-        usageMeter: meter,
         initialEmbeddings: {
           's1:0': [1.0, 0.0],
         },
@@ -295,8 +291,6 @@ void main() {
       ));
       await repo.searchChunks('aldol', 'stu-1');
       expect(tasks.tasks.any((t) => t.feature == 'embeddings'), isTrue);
-      expect(meter.getTotalTokensPerTaskType()['embeddings'] ?? 0,
-          greaterThan(0));
     });
 
     test('searchChunks returns failure when loading sources throws',

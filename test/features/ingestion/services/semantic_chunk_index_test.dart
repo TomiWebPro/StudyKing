@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -14,6 +16,26 @@ import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
+
+/// Hand-written fake HTTP client (no mockito/mocktail) - AGENTS.md.
+class _FakeHttpClient extends http.BaseClient {
+  Future<http.Response> Function(http.Request)? handler;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final req = request is http.Request
+        ? request
+        : http.Request(request.method, request.url)
+          ..headers.addAll(request.headers);
+    final response = await handler!(req);
+    return http.StreamedResponse(
+      Stream.fromIterable([utf8.encode(response.body)]),
+      response.statusCode,
+      contentLength: response.contentLength,
+      headers: response.headers,
+    );
+  }
+}
 
 /// Hand-written fake (no mockito/mocktail) — AGENTS.md.
 class FakeEmbeddingService extends EmbeddingService {
@@ -155,11 +177,9 @@ void main() {
         'beta text': [0.0, 1.0],
       });
       final tasks = LlmTaskManager();
-      final meter = LlmUsageMeter();
       final index = SemanticChunkIndex(
         embeddingService: service,
         taskManager: tasks,
-        usageMeter: meter,
       );
       final source = _source('src-1', [
         {'chunkIndex': 0, 'text': 'alpha text'},
@@ -174,29 +194,25 @@ void main() {
       expect(index.embeddingFor('src-1', 1), [0.0, 1.0]);
     });
 
-    test('metering records embedding spend on task manager and usage meter',
-        () async {
+    test('records the embedding task on the task manager', () async {
       final service = FakeEmbeddingService(vectorsByText: {
         'alpha text': [1.0, 0.0],
       });
       final tasks = LlmTaskManager();
-      final meter = LlmUsageMeter();
       final index = SemanticChunkIndex(
         embeddingService: service,
         taskManager: tasks,
-        usageMeter: meter,
       );
       final source = _source('src-1', [
         {'chunkIndex': 0, 'text': 'alpha text'},
       ]);
       await index.indexSourceChunks(source);
-      // Behavioral: embedding spend is now visible (previously invisible).
-      expect(
-        tasks.tasks.any((t) => t.feature == 'embeddings'),
-        isTrue,
-      );
-      final byType = meter.getTotalTokensPerTaskType();
-      expect(byType['embeddings'] ?? 0, greaterThan(0));
+      // Behavioral: embedding work is now visible in the portal (previously
+      // invisible). Token accounting belongs to EmbeddingService, so the
+      // index must not add a usage entry of its own.
+      final task = tasks.tasks.singleWhere((t) => t.feature == 'embeddings');
+      expect(task.status, LlmTaskStatus.done);
+      expect(task.tokensUsed, greaterThan(0));
     });
 
     test('completed embedding task carries the core-priced estimated cost',
@@ -313,20 +329,56 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test('meters query embeds under the embeddings task type', () async {
+    test('tracks query embeds on the task manager', () async {
       final service = FakeEmbeddingService(vectorsByText: {
         'hello': [0.0, 1.0],
       });
-      final meter = LlmUsageMeter();
+      final tasks = LlmTaskManager();
       final index = SemanticChunkIndex(
         embeddingService: service,
-        usageMeter: meter,
+        taskManager: tasks,
       );
       final result = await index.embedQuery('hello');
       expect(result.isSuccess, isTrue);
       expect(result.data, [0.0, 1.0]);
-      expect(meter.getTotalTokensPerTaskType()['embeddings'] ?? 0,
-          greaterThan(0));
+      final task = tasks.tasks.singleWhere((t) => t.feature == 'embeddings');
+      expect(task.status, LlmTaskStatus.done);
+    });
+
+    test('records exactly one usage entry per embed (service owns accounting)',
+        () async {
+      final client = _FakeHttpClient();
+      client.handler = (_) async => http.Response(
+            jsonEncode({
+              'data': [
+                {'embedding': [0.1, 0.2]}
+              ],
+              'usage': {'prompt_tokens': 7, 'total_tokens': 7},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+      final service = EmbeddingService(
+        apiKey: 'key',
+        httpClient: client,
+        usageMeter: meter,
+      );
+      final index = SemanticChunkIndex(
+        embeddingService: service,
+        taskManager: LlmTaskManager(),
+      );
+
+      final result = await index.embedQuery('hello world');
+
+      expect(result.isSuccess, isTrue);
+      final records = meter.getRecords();
+      // The index used to record a second, heuristic (len ~/ 4) entry for the
+      // same embed on top of the service's provider-reported one.
+      expect(records, hasLength(1));
+      expect(records.single.inputTokens, 7);
+      expect(meter.getTotalTokensPerTaskType()['embeddings'], 7);
     });
 
     test('passes an explicit embedding model id through to the service',

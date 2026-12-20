@@ -13,8 +13,7 @@ import 'package:studyking/core/providers/llm_providers.dart'
         llmServiceProvider,
         modelRouterProvider,
         embeddingServiceProvider,
-        llmTaskManagerProvider,
-        llmUsageMeterProvider;
+        llmTaskManagerProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
@@ -108,7 +107,6 @@ final semanticChunkIndexProvider = Provider<SemanticChunkIndex>((ref) {
   final index = SemanticChunkIndex(
     embeddingService: ref.watch(embeddingServiceProvider),
     taskManager: ref.watch(llmTaskManagerProvider),
-    usageMeter: ref.watch(llmUsageMeterProvider),
   );
   unawaited(index.init());
   return index;

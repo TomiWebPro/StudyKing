@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -15,6 +17,7 @@ import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart'
     show LlmConfiguration, LlmProvider, LlmService;
 import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart'
     show ApiCredential;
 import 'package:studyking/core/services/student_id_service.dart';
@@ -43,6 +46,26 @@ class _FakeEmbeddingService extends EmbeddingService {
   }) async {
     if (fail) return Result.failure('simulated embed failure');
     return Result.success(vectorsByText[text] ?? const [1.0, 0.0]);
+  }
+}
+
+/// Hand-written fake HTTP client (no mocking framework - AGENTS.md).
+class _FakeHttpClient extends http.BaseClient {
+  Future<http.Response> Function(http.Request)? handler;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final req = request is http.Request
+        ? request
+        : http.Request(request.method, request.url)
+          ..headers.addAll(request.headers);
+    final response = await handler!(req);
+    return http.StreamedResponse(
+      Stream.fromIterable([utf8.encode(response.body)]),
+      response.statusCode,
+      contentLength: response.contentLength,
+      headers: response.headers,
+    );
   }
 }
 
@@ -168,6 +191,47 @@ void main() {
       isTrue,
       reason: 'the ranker swap must be visible to the agent',
     );
+  });
+
+  test('production wiring records exactly one usage entry per embed',
+      () async {
+    final client = _FakeHttpClient();
+    client.handler = (_) async => http.Response(
+          jsonEncode({
+            'data': [
+              {'embedding': [0.1, 0.2]}
+            ],
+            'usage': {'prompt_tokens': 7, 'total_tokens': 7},
+          }),
+          200,
+          headers: {'Content-Type': 'application/json'},
+        );
+    final meter = LlmUsageMeter();
+    addTearDown(meter.dispose);
+    final container = ProviderContainer(
+      overrides: [
+        llmUsageMeterProvider.overrideWithValue(meter),
+        embeddingServiceProvider.overrideWithValue(
+          EmbeddingService(
+            apiKey: 'key',
+            httpClient: client,
+            usageMeter: meter,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final index = container.read(semanticChunkIndexProvider);
+    await index.init();
+    final result = await index.embedQuery('hello world');
+
+    expect(result.isSuccess, isTrue);
+    final records = meter.getRecords();
+    // EmbeddingService records the provider-reported 7 tokens; the index used
+    // to add a second, heuristic (len ~/ 4) entry for the same call.
+    expect(records, hasLength(1));
+    expect(records.single.inputTokens, 7);
   });
 
   test('embeddingServiceProvider follows the provider capability decision', () {
