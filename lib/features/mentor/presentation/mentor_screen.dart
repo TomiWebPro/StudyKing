@@ -783,17 +783,26 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
+      // Defensive: the only caller (_handlePostChatIntents) opens this dialog
+      // only for a non-null goal, and MentorPlanningIntentResolver trims a
+      // blank goal to null, so neither branch is reachable today. Kept so a
+      // future caller can never crash on `plan.goal!`.
+      final goal = plan.goal;
+      if (goal == null || goal.trim().isEmpty) {
+        _logger.w('Roadmap creation skipped: plan goal is missing');
+        return false;
+      }
       final result = await ref
           .read(plannerProvider.notifier)
           .createRoadmap(
-            goal: plan.goal!,
+            goal: goal,
             days: plan.days,
             l10n: l10nCtx,
             subjectId: plan.subjectId,
           );
       // Only claim the roadmap exists when creation actually succeeded.
       final content = result.isSuccess && result.data != null
-          ? l10nCtx.roadmapCreated(plan.goal!)
+          ? l10nCtx.roadmapCreated(goal)
           : l10nCtx.failedToCreateRoadmap;
       final msgObj = ConversationMessage(
         id: 'roadmap_${DateTime.now().millisecondsSinceEpoch}',
