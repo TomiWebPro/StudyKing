@@ -152,6 +152,7 @@ class LlmAgent {
 class AgentFactory {
   static LlmAgent create({
     required LlmService llmService,
+    LlmService Function()? llmServiceResolver,
     required String modelId,
     required String studentId,
     LlmTaskManager? taskManager,
@@ -200,6 +201,7 @@ class AgentFactory {
 
     final loop = AgentLoop(
       llmService: llmService,
+      llmServiceResolver: llmServiceResolver,
       modelId: modelId,
       toolRegistry: toolRegistry,
       taskManager: taskManager,

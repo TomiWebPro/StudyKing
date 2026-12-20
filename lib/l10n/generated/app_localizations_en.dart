@@ -432,6 +432,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'No questions available for your weak areas.';
 
   @override
+  String get selectSyllabusToPracticeWeakAreas =>
+      'Select a syllabus to practice all your weak areas together.';
+
+  @override
   String get noQuestionsAvailable => 'No Questions Available';
 
   @override
@@ -986,6 +990,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'Nothing was restored: every selected record was skipped.';
+
+  @override
+  String importRestoredWithMigrationError(String error) {
+    return 'Data restored, but legacy sessions could not be migrated: $error. A restart may be needed.';
+  }
 
   @override
   String clearStudyDataFailed(String error) {
@@ -6984,6 +6993,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get slideGridTooltip => 'Slide grid';
+
+  @override
+  String slideThumbnailLabel(int number) {
+    return 'Slide $number';
+  }
 
   @override
   String get subjectAlreadyInPlan => 'Subject already in plan';

@@ -38,8 +38,8 @@ class LessonBlockCard extends StatefulWidget {
   State<LessonBlockCard> createState() => _LessonBlockCardState();
 }
 
-/// Outcome of submitting a quiz answer.
-enum _QuizVerdict { correct, incorrect, manualReview }
+/// Outcome of submitting a quiz or exercise answer.
+enum _AnswerVerdict { correct, incorrect, manualReview }
 
 class _LessonBlockCardState extends State<LessonBlockCard>
     with AutomaticKeepAliveClientMixin<LessonBlockCard> {
@@ -54,9 +54,10 @@ class _LessonBlockCardState extends State<LessonBlockCard>
 
   String _quizAnswer = '';
   bool _quizSubmitted = false;
-  _QuizVerdict _quizVerdict = _QuizVerdict.manualReview;
+  _AnswerVerdict _quizVerdict = _AnswerVerdict.manualReview;
   String _exerciseAnswer = '';
   bool _exerciseSubmitted = false;
+  _AnswerVerdict _exerciseVerdict = _AnswerVerdict.manualReview;
 
   @override
   Widget build(BuildContext context) {
@@ -265,7 +266,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
   ///
   /// Legacy `answer:` prose is deliberately not consulted: it is display
   /// content and must never act as a key (#2347).
-  String _expectedQuizAnswer() {
+  String _expectedAnswer() {
     for (final alternative in widget.block.answerKey.split('||')) {
       final trimmed = alternative.trim();
       if (trimmed.isNotEmpty) return trimmed;
@@ -322,7 +323,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                 child: Text(l10n.submitAnswer),
               ),
             ] else ...[
-              _buildQuizVerdict(context, l10n),
+              _buildVerdict(context, l10n, _quizVerdict),
               const SizedBox(height: 8),
               if (widget.onStartTutor != null)
                 OutlinedButton.icon(
@@ -337,18 +338,22 @@ class _LessonBlockCardState extends State<LessonBlockCard>
     );
   }
 
-  /// Post-submit verdict.
+  /// Post-submit verdict shared by quiz and exercise blocks.
   ///
-  /// [_QuizVerdict.manualReview] is the fail-closed outcome when the block
+  /// [_AnswerVerdict.manualReview] is the fail-closed outcome when the block
   /// has no structured answer key: the answer is neither correct nor
-  /// incorrect, it is kept for a tutor to review (#2345, #2347).
-  Widget _buildQuizVerdict(BuildContext context, AppLocalizations l10n) {
+  /// incorrect, it is kept for a tutor to review (#2345, #2347, #3394).
+  Widget _buildVerdict(
+    BuildContext context,
+    AppLocalizations l10n,
+    _AnswerVerdict verdict,
+  ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final (IconData icon, Color color, String label) = switch (_quizVerdict) {
-      _QuizVerdict.correct => (Icons.check_circle, cs.primary, l10n.correct),
-      _QuizVerdict.incorrect => (Icons.cancel, cs.error, l10n.incorrectAnswer),
-      _QuizVerdict.manualReview => (
+    final (IconData icon, Color color, String label) = switch (verdict) {
+      _AnswerVerdict.correct => (Icons.check_circle, cs.primary, l10n.correct),
+      _AnswerVerdict.incorrect => (Icons.cancel, cs.error, l10n.incorrectAnswer),
+      _AnswerVerdict.manualReview => (
           Icons.rate_review_outlined,
           cs.tertiary,
           l10n.answerSubmittedForReview,
@@ -369,10 +374,10 @@ class _LessonBlockCardState extends State<LessonBlockCard>
             ),
           ],
         ),
-        if (_expectedQuizAnswer().isNotEmpty) ...[
+        if (_expectedAnswer().isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(
-            l10n.correctAnswerIs(_expectedQuizAnswer()),
+            l10n.correctAnswerIs(_expectedAnswer()),
             style: theme.textTheme.bodyMedium,
           ),
         ],
@@ -427,21 +432,28 @@ class _LessonBlockCardState extends State<LessonBlockCard>
         return;
       }
     }
+    final verdict = _verdictFor(correct);
     setState(() {
       _grading = false;
       if (block.type == LessonBlockType.quiz) {
         _quizSubmitted = true;
-        _quizVerdict = switch (correct) {
-          true => _QuizVerdict.correct,
-          false => _QuizVerdict.incorrect,
-          null => _QuizVerdict.manualReview,
-        };
+        _quizVerdict = verdict;
       } else {
         _exerciseSubmitted = true;
+        _exerciseVerdict = verdict;
       }
     });
     widget.onAnswered?.call(block, correct);
   }
+
+  /// Single mapping from the reported correctness to the displayed verdict,
+  /// shared by quiz and exercise so the UI can never drift from
+  /// [LessonBlockCard.onAnswered].
+  _AnswerVerdict _verdictFor(bool? correct) => switch (correct) {
+    true => _AnswerVerdict.correct,
+    false => _AnswerVerdict.incorrect,
+    null => _AnswerVerdict.manualReview,
+  };
 
   Widget _buildExerciseCard(BuildContext context) {
     final theme = Theme.of(context);
@@ -488,13 +500,6 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                     onPressed: _grading || _exerciseAnswer.trim().isEmpty ? null : () => _submit(_exerciseAnswer),
                     child: Text(l10n.submitAnswer),
                   ),
-                  const SizedBox(width: 12),
-                  if (widget.onStartTutor != null)
-                    OutlinedButton.icon(
-                      onPressed: widget.onStartTutor,
-                      icon: const Icon(Icons.smart_toy, size: AppIconSize.small),
-                      label: Text(l10n.aiTutor),
-                    ),
                 ],
               ),
             ] else ...[
@@ -513,6 +518,16 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                   ],
                 ),
               ),
+              const SizedBox(height: 12),
+              _buildVerdict(context, l10n, _exerciseVerdict),
+              if (widget.onStartTutor != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: widget.onStartTutor,
+                  icon: const Icon(Icons.smart_toy, size: AppIconSize.small),
+                  label: Text(l10n.aiTutor),
+                ),
+              ],
             ],
           ],
         ),

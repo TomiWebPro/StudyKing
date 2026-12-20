@@ -66,6 +66,10 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   bool _isLoadingModels = false;
   String? _modelLoadError;
 
+  /// Monotonic id of the latest model listing request: a completion from an
+  /// older request must not touch state owned by a newer one.
+  int _modelRequestId = 0;
+
   static String _providerLabel(LlmProvider provider) {
     switch (provider) {
       case LlmProvider.openRouter:
@@ -497,19 +501,30 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
   Future<void> _loadModels() async {
     final l10n = AppLocalizations.of(context)!;
+    // Snapshot the request identity: a slow listing must not be applied to a
+    // provider/URL/key the user has since changed.
+    final requestProvider = _selectedProvider;
+    final requestBaseUrl = _baseUrlController.text.trim();
+    final requestApiKey = _apiKeyController.text.trim();
+    final requestId = ++_modelRequestId;
+    bool isCurrentRequest() =>
+        requestId == _modelRequestId &&
+        _selectedProvider == requestProvider &&
+        _baseUrlController.text.trim() == requestBaseUrl &&
+        _apiKeyController.text.trim() == requestApiKey;
     setState(() {
       _isLoadingModels = true;
       _modelLoadError = null;
     });
     try {
       final service = ModelListingService(
-        apiKey: _apiKeyController.text.trim(),
-        baseUrl: _baseUrlController.text.trim(),
-        provider: _selectedProvider,
+        apiKey: requestApiKey,
+        baseUrl: requestBaseUrl,
+        provider: requestProvider,
       );
       final result =
           await service.fetchAvailableModels().timeout(Timeouts.apiCall);
-      if (!mounted) return;
+      if (!mounted || !isCurrentRequest()) return;
       if (result.isFailure) {
         setState(() => _modelLoadError = l10n.somethingWentWrong);
         return;
@@ -519,9 +534,15 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       setState(() => _availableModels = models);
     } catch (e) {
       _logger.w('Failed to load models', e);
-      if (mounted) setState(() => _modelLoadError = l10n.somethingWentWrong);
+      if (mounted && isCurrentRequest()) {
+        setState(() => _modelLoadError = l10n.somethingWentWrong);
+      }
     } finally {
-      if (mounted) setState(() => _isLoadingModels = false);
+      // Only the latest request owns the spinner: clearing it from a stale
+      // completion would hide a newer in-flight load.
+      if (mounted && requestId == _modelRequestId) {
+        setState(() => _isLoadingModels = false);
+      }
     }
   }
 
