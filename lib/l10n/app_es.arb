@@ -486,6 +486,10 @@
   "@yourAnswer": {
     "description": "Label for answer input field"
   },
+  "binaryAnswerPlaceholder": "Respuesta de dibujo o imagen",
+  "@binaryAnswerPlaceholder": {
+    "description": "Shown instead of the raw payload when the answer was a drawing or image"
+  },
   "yourAnswerCharacters": "Su Respuesta ({count} caracteres)",
   "@yourAnswerCharacters": {
     "description": "Label for essay answer input with character count",
@@ -9520,6 +9524,8 @@
       "failed": { "type": "int" }
     }
   },
+  "questionTextRequired": "El texto de la pregunta es obligatorio",
+  "optionCannotBeEmpty": "La opción no puede estar vacía",
   "transcriptionUnavailable": "La transcripción no está disponible. Configure un modelo de reconocimiento de voz o de IA en Ajustes.",
   "transcriptionFileUnreadable": "No se pudo leer el archivo de audio.",
   "transcriptionServiceFailed": "El servicio de transcripción falló. Inténtelo de nuevo más tarde.",

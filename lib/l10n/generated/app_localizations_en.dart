@@ -455,6 +455,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get yourAnswer => 'Your Answer';
 
   @override
+  String get binaryAnswerPlaceholder => 'Drawing or image answer';
+
+  @override
   String yourAnswerCharacters(int count) {
     return 'Your Answer ($count characters)';
   }
@@ -7415,6 +7418,12 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get questionTextRequired => 'Question text is required';
+
+  @override
+  String get optionCannotBeEmpty => 'Option cannot be empty';
 
   @override
   String get transcriptionUnavailable =>
