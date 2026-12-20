@@ -14,6 +14,7 @@ import 'package:studyking/features/planner/data/repositories/roadmap_repository.
 import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -28,6 +29,10 @@ import 'package:studyking/features/planner/presentation/planner_screen.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
+import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
+import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
+import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -137,11 +142,15 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 }
 
 class FakeTopicRepository extends TopicRepository {
+  final Map<String, Topic> _topics = {};
+
+  void addTopic(Topic topic) => _topics[topic.id] = topic;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<Topic?>> get(String id) async => Result.success(null);
+  Future<Result<Topic?>> get(String id) async => Result.success(_topics[id]);
 
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
@@ -264,6 +273,34 @@ class FakePendingActionRepository extends PendingActionRepository {
   }
 
   @override
+  Future<Result<void>> markExecuting(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'executing');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> markPending(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'pending');
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     final action = _storage[id];
     if (action != null) {
@@ -369,14 +406,16 @@ Widget buildPlannerTestApp({
   final topicRepo = topicRepository ?? FakeTopicRepository();
   final subjectRepo = subjectRepository ?? FakeSubjectRepository();
   final fakePlanRepo = planRepository ?? FakePlanRepository();
+  final fakeMasteryService = _FakeMasteryGraphService();
   final fakePlanService = PersonalLearningPlanService(
     repository: repo,
     topicRepository: topicRepo,
     planRepository: fakePlanRepo,
+    masteryService: fakeMasteryService,
   );
   final svc = PlannerService(
     planRepo: fakePlanRepo,
-    masteryService: MasteryGraphService(),
+    masteryService: fakeMasteryService,
     repository: repo,
     topicRepository: topicRepo,
     roadmapRepo: roadmapRepository ?? FakeRoadmapRepository(),
@@ -393,6 +432,9 @@ Widget buildPlannerTestApp({
     overrides: [
       plannerServiceProvider.overrideWith((ref) => svc),
       subjectRepositoryProvider.overrideWith((ref) => subjectRepo),
+      subjectListProvider.overrideWith(
+        (ref) async => (await subjectRepo.getAll()).data ?? const <Subject>[],
+      ),
       topicRepositoryProvider.overrideWith((ref) => topicRepo),
       if (clock != null) clockProvider.overrideWithValue(clock),
     ],
@@ -405,4 +447,66 @@ Widget buildPlannerTestApp({
       home: PlannerScreen(fixedStudentId: id),
     ),
   );
+}
+
+/// Mastery graph service backed only by in-memory fakes.
+///
+/// Planner tests only read weak topics, readiness, review urgency and topic
+/// mastery, so the real Hive-backed repositories are never constructed and
+/// never touched (see AGENTS.md: hand-written fakes over real dependencies).
+class _FakeMasteryGraphService extends MasteryGraphService {
+  _FakeMasteryGraphService()
+      : super(
+          masteryStateRepo: _NoopMasteryStateRepository(),
+          questionMasteryRepo: _NoopQuestionMasteryStateRepository(),
+          topicDependencyRepo: _NoopTopicDependencyRepository(),
+          questionEvaluationRepo: _NoopQuestionEvaluationRepository(),
+        );
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+      {String? subjectId}) async {
+    return Result.success([]);
+  }
+
+  @override
+  Future<Result<double>> getReadinessScore(
+      String studentId, String topicId) async {
+    return Result.success(0.5);
+  }
+
+  @override
+  Future<Result<double>> getReviewUrgency(
+      String studentId, String topicId) async {
+    return Result.success(0.0);
+  }
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+      String studentId) async {
+    return Result.success([]);
+  }
+}
+
+class _NoopMasteryStateRepository extends MasteryStateRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _NoopQuestionMasteryStateRepository extends QuestionMasteryStateRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _NoopTopicDependencyRepository extends TopicDependencyRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _NoopQuestionEvaluationRepository extends QuestionEvaluationRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 }

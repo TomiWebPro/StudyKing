@@ -116,7 +116,7 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (_throwOnGetByDate) throw Exception('getByDate error');
     if (_returnNullData) return Result.success(<Session>[]);
     return Result.success(_sessions ?? []);
@@ -350,7 +350,7 @@ void main() {
           masteryService: _FakeMasteryGraphService(),
           sessionRepo: _FakeSessionRepo(),
         );
-        final stats = await service.getFocusStats();
+        final stats = await service.getFocusStats('s1');
         expect(stats.data, isNull);
       });
 
@@ -363,7 +363,7 @@ void main() {
                 startTime: now, actualDurationMs: 1800000, completed: true),
           ]),
         );
-        final stats = await service.getFocusStats();
+        final stats = await service.getFocusStats('s1');
         expect(stats.data, isNull);
       });
 
@@ -380,7 +380,7 @@ void main() {
                 plannedDurationMinutes: 30),
           ]),
         );
-        final stats = await service.getFocusStats();
+        final stats = await service.getFocusStats('s1');
         expect(stats.data, isNotNull);
         expect(stats.data!.totalSeconds, 5400);
         expect(stats.data!.completedSessions, 1);
@@ -394,7 +394,7 @@ void main() {
           masteryService: _FakeMasteryGraphService(),
           sessionRepo: _FakeSessionRepo(throwOnGetByDate: true),
         );
-        final stats = await service.getFocusStats();
+        final stats = await service.getFocusStats('s1');
         expect(stats.data, isNull);
       });
     });
@@ -566,7 +566,7 @@ void main() {
           masteryService: _FakeMasteryGraphService(),
           sessionRepo: _FakeSessionRepo(returnNullData: true),
         );
-        final stats = await service.getFocusStats();
+        final stats = await service.getFocusStats('s1');
         expect(stats.data, isNull);
       });
     });

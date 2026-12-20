@@ -4,11 +4,11 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/conversation_memory.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/date_utils.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -52,7 +52,8 @@ class MentorScheduleHandler {
         _memory = memory;
 
   ScheduleProposal extractScheduleProposal(
-      String topicTitle, int extractedDurationMinutes) {
+      String topicTitle, int extractedDurationMinutes,
+      {String? topicId, String? subjectId}) {
     final proposedTime = DateTime.now().add(Timeouts.hour);
     final nextHour = DateTime(
       proposedTime.year,
@@ -68,6 +69,8 @@ class MentorScheduleHandler {
 
     return ScheduleProposal(
       topicTitle: topicTitle,
+      topicId: topicId,
+      subjectId: subjectId,
       proposedTime: nextHour,
       durationMinutes: durationMinutes,
     );
@@ -93,26 +96,84 @@ class MentorScheduleHandler {
     return Result.failure(msg);
   }
 
-  Future<Result<String>> _confirmScheduleInner(ScheduleProposal proposal) async {
-    String? topicId;
-    String? subjectId;
-    if (proposal.topicTitle.isNotEmpty && proposal.topicTitle != 'general') {
-      await _database.topicRepository.init();
-      final allTopicsResult = await _database.topicRepository.getAll();
-      final allTopics = allTopicsResult.data ?? [];
-      final match = allTopics.where(
-        (t) => t.title.normalized.contains(proposal.topicTitle.normalized),
-      ).firstOrNull;
-      topicId = match?.id;
-      subjectId = match?.subjectId;
+  /// Resolves a student-confirmed [proposal] to concrete topic/subject ids.
+  ///
+  /// The topic is resolved ONCE, by the LLM tool call, before the dialog
+  /// shows it (#2836). This method only validates that structured result:
+  /// a proposal without a [ScheduleProposal.topicId] is refused, and the
+  /// subject id is filled from the topic repository by id when the proposal
+  /// lacks it. Title matching is deliberately NOT done here: re-resolving
+  /// "algebra" against topic titles at confirm time would book the wrong
+  /// topic (or an orphan) after the student already saw something else.
+  /// Returns null when unresolved — the caller must then book nothing.
+  Future<({String topicId, String subjectId})?> _resolveTopicIds(
+    ScheduleProposal proposal,
+  ) async {
+    final proposalTopicId = proposal.topicId?.trim() ?? '';
+    final proposalSubjectId = proposal.subjectId?.trim() ?? '';
+
+    if (proposalTopicId.isEmpty) {
+      _logger.w(
+        'confirmSchedule: no resolved topicId '
+        '(topicTitle="${proposal.topicTitle}"); refusing to book',
+      );
+      return null;
     }
+    if (proposalSubjectId.isNotEmpty) {
+      return (topicId: proposalTopicId, subjectId: proposalSubjectId);
+    }
+
+    await _database.topicRepository.init();
+    final allTopicsResult = await _database.topicRepository.getAll();
+    if (allTopicsResult.isFailure) {
+      _logger.w(
+        'confirmSchedule: failed to load topics: ${allTopicsResult.error}',
+      );
+      return null;
+    }
+    final byId = (allTopicsResult.data ?? [])
+        .where((t) => t.id == proposalTopicId)
+        .firstOrNull;
+    if (byId == null) {
+      _logger.w('confirmSchedule: unknown topicId "$proposalTopicId"');
+      return null;
+    }
+    if (byId.subjectId.isEmpty) {
+      _logger.w('confirmSchedule: topic "$proposalTopicId" has no subjectId');
+      return null;
+    }
+    return (topicId: proposalTopicId, subjectId: byId.subjectId);
+  }
+
+  Future<Result<String>> _confirmScheduleInner(ScheduleProposal proposal) async {
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+
+    final resolved = await _resolveTopicIds(proposal);
+    if (resolved == null) {
+      final msg = l10n.mentorScheduleTopicNotFound(proposal.topicTitle);
+      await _memory.addAssistantMessage(msg);
+      return Result.failure(msg);
+    }
+    final topicId = resolved.topicId;
+    final subjectId = resolved.subjectId;
 
     final hasConflictResult = await _plannerService.hasSchedulingConflict(
       startTime: proposal.proposedTime,
       durationMinutes: proposal.durationMinutes,
     );
 
-    final l10n = lookupAppLocalizations(Locale(_localeName));
+    if (hasConflictResult.isFailure) {
+      // Fail closed (#2033/#2048): an unreadable schedule is not a free
+      // slot — refuse to book on top of an unknown schedule.
+      _logger.w(
+        'Failed to check scheduling conflict before booking '
+        '"${proposal.topicTitle}"; refusing to book',
+        hasConflictResult.error,
+      );
+      final msg = l10n.mentorScheduleFail;
+      await _memory.addAssistantMessage(msg);
+      return Result.failure(msg);
+    }
 
     if (hasConflictResult.data ?? false) {
       final existingLessonsResult = await _plannerService.getScheduledLessons();
@@ -127,22 +188,62 @@ class MentorScheduleHandler {
     }
 
     final successResult = await _plannerService.scheduleLesson(
-      topicId: topicId ?? '',
+      topicId: topicId,
       topicTitle: proposal.topicTitle,
-      subjectId: subjectId ?? '',
+      subjectId: subjectId,
       scheduledTime: proposal.proposedTime,
       durationMinutes: proposal.durationMinutes,
     );
-    final success = successResult.data ?? false;
 
-    final msg = success
-        ? l10n.mentorScheduleSuccess(
-            proposal.topicTitle,
-            localizedDateTime(proposal.proposedTime, _localeName),
-          )
-        : l10n.mentorScheduleFail;
+    final String msg;
+    final bool success;
+    if (successResult.isSuccess && successResult.data == true) {
+      success = true;
+      msg = l10n.mentorScheduleSuccess(
+        proposal.topicTitle,
+        localizedDateTime(proposal.proposedTime, _localeName),
+      );
+    } else {
+      success = false;
+      msg = await _scheduleFailureMessage(l10n, proposal, successResult);
+      _logger.w(
+        'scheduleLesson failed for "${proposal.topicTitle}": '
+        '${successResult.error ?? 'no reason returned'}',
+      );
+    }
     await _memory.addAssistantMessage(msg);
     return success ? Result.success(msg) : Result.failure(msg);
+  }
+
+  /// Turns a failed booking into an actionable, localized message instead of
+  /// collapsing every reason to the generic failure (#2840): the daily-cap
+  /// refusal names the cap and the minutes already planned (read from the
+  /// planner, never parsed out of the error text), and any other failure with
+  /// a reason includes that reason. The generic string stays as the fallback.
+  Future<String> _scheduleFailureMessage(
+    AppLocalizations l10n,
+    ScheduleProposal proposal,
+    Result<bool> successResult,
+  ) async {
+    if (successResult.isFailure) {
+      final capStatus =
+          await _plannerService.dailyCapStatus(proposal.proposedTime);
+      if (capStatus.isSuccess) {
+        final cap = capStatus.data!.capMinutes;
+        final planned = capStatus.data!.plannedMinutes;
+        if (cap > 0 && planned + proposal.durationMinutes > cap) {
+          return l10n.mentorScheduleCapExceeded(cap, planned);
+        }
+      } else {
+        _logger.w(
+          'Failed to read daily cap status while explaining a booking failure',
+          capStatus.error,
+        );
+      }
+      final reason = successResult.error?.trim() ?? '';
+      if (reason.isNotEmpty) return l10n.mentorScheduleFailWithReason(reason);
+    }
+    return l10n.mentorScheduleFail;
   }
 
   DateTime _findNextFreeSlot(List<Session> existingLessons, int durationMinutes) {
@@ -166,7 +267,19 @@ class MentorScheduleHandler {
     return candidate;
   }
 
-  Future<Result<String>> suggestReschedule(String sessionId) async {
+  // #2299 (architect redirect: shared-inflight-guard): a second concurrent
+  // call for the same session awaits the first instead of recording another
+  // pending action and another message.
+  final InFlightGuard _rescheduleGuard = InFlightGuard();
+
+  Future<Result<String>> suggestReschedule(String sessionId) {
+    return _rescheduleGuard.run(
+      'reschedule:$sessionId',
+      () => _suggestRescheduleOnce(sessionId),
+    );
+  }
+
+  Future<Result<String>> _suggestRescheduleOnce(String sessionId) async {
     final result = await Result.capture(
         () => _suggestRescheduleInner(sessionId),
         context: 'suggestReschedule');
@@ -179,51 +292,151 @@ class MentorScheduleHandler {
   }
 
   Future<Result<String>> _suggestRescheduleInner(String sessionId) async {
-    final sessionResult = await _database.tutorSessionRepository.getSession(sessionId);
-    final session = sessionResult.data;
-    if (session == null) {
-      final msg = lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNotFound;
-      await _memory.addSystemMessage(msg);
-      return Result.failure(msg);
+    // Callers pass planner `Session` ids (see `getScheduledLessons`):
+    // resolve them against the planner sessions first. The
+    // tutor-sessions box is only a legacy fallback — `TutorSession`
+    // ids are minted independently and never coincide with planner ids.
+    final plannerResult = await _plannerService.getSession(sessionId);
+    final plannerSession = plannerResult.data;
+
+    final String topicTitle;
+    final String? topicId;
+    final String? subjectId;
+    final DateTime startTime;
+    final int durationMinutes;
+    if (plannerSession != null) {
+      topicTitle = plannerSession.tutorMetadata?.topicTitle ??
+          plannerSession.topicId ??
+          '';
+      topicId = plannerSession.topicId;
+      subjectId = plannerSession.subjectId;
+      startTime = plannerSession.startTime;
+      durationMinutes = plannerSession.plannedDurationMinutes ??
+          defaultSessionDurationMinutes;
+    } else {
+      final sessionResult =
+          await _database.tutorSessionRepository.getSession(sessionId);
+      final session = sessionResult.data;
+      if (session == null) {
+        final msg =
+            lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNotFound;
+        await _memory.addSystemMessage(msg);
+        return Result.failure(msg);
+      }
+      topicTitle = session.topicTitle;
+      topicId = session.topicId;
+      subjectId = session.subjectId;
+      startTime = session.startTime;
+      durationMinutes = session.plannedDurationMinutes;
     }
 
     final existingLessonsResult = await _plannerService.getScheduledLessons();
     final existingLessons = existingLessonsResult.data ?? [];
     final nextFree = _findNextFreeSlot(
       existingLessons.where((l) => l.id != sessionId).toList(),
-      session.plannedDurationMinutes,
+      durationMinutes,
     );
 
     final hasConflictResult = await _plannerService.hasSchedulingConflict(
       startTime: nextFree,
-      durationMinutes: session.plannedDurationMinutes,
+      durationMinutes: durationMinutes,
       excludeSessionId: sessionId,
     );
 
+    if (hasConflictResult.isFailure) {
+      // Fail closed (#2033/#2048): never record a reschedule pending
+      // action when the schedule could not be read.
+      _logger.w(
+        'Failed to check scheduling conflict for reschedule of $sessionId; '
+        'refusing to record a pending action',
+        hasConflictResult.error,
+      );
+      final msg = lookupAppLocalizations(Locale(_localeName))
+          .mentorRescheduleNoFreeSlot(topicTitle);
+      await _memory.addSystemMessage(msg);
+      return Result.failure(msg);
+    }
+
     if (hasConflictResult.data ?? false) {
       final msg = lookupAppLocalizations(Locale(_localeName)).mentorRescheduleNoFreeSlot(
-        session.topicTitle,
+        topicTitle,
       );
       await _memory.addSystemMessage(msg);
       return Result.failure(msg);
     }
 
     final studentId = _plannerService.studentId;
+    final actionId = 'resched_$sessionId';
+    await _pendingActionRepo.init();
+
+    // #2299 (architect redirect: shared-inflight-guard): one pending
+    // reschedule per session. The deterministic id makes a concurrent
+    // second write an upsert instead of a duplicate action, and an action
+    // that is still pending (or being executed) is reused as-is instead of
+    // being overwritten.
+    PendingActionModel? existing;
+    final byIdResult = await _pendingActionRepo.get(actionId);
+    if (byIdResult.isFailure) {
+      _logger.w(
+        'Failed to read pending action $actionId',
+        byIdResult.error,
+      );
+    }
+    final byId = byIdResult.data;
+    if (byId != null && byId.status != 'completed' && byId.status != 'rejected') {
+      existing = byId;
+    }
+    if (existing == null) {
+      // Older builds minted timestamp ids, so a pending reschedule for this
+      // session may exist under another id; never create a second one.
+      final pendingResult = await _pendingActionRepo.getPending(studentId);
+      if (pendingResult.isFailure) {
+        _logger.w(
+          'Failed to read pending actions before rescheduling $sessionId; '
+          'falling back to the deterministic id',
+          pendingResult.error,
+        );
+      }
+      existing = pendingResult.data
+          ?.where(
+            (a) =>
+                a.actionType == PendingActionType.reschedule.name &&
+                a.sessionId == sessionId,
+          )
+          .firstOrNull;
+    }
+    if (existing != null) {
+      // Report the reschedule that already exists; no second action, no
+      // second system message.
+      final existingTime =
+          DateTime.tryParse(existing.payload['scheduledTime'] as String? ?? '');
+      return Result.success(
+        lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
+          existing.topicTitle,
+          localizedDateTime(existingTime ?? nextFree, _localeName),
+        ),
+      );
+    }
+
+    final msg = lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
+      topicTitle,
+      localizedDateTime(nextFree, _localeName),
+    );
+
     final action = PendingActionModel(
-      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+      id: actionId,
       studentId: studentId,
       actionType: PendingActionType.reschedule.name,
-      topicTitle: session.topicTitle,
+      topicTitle: topicTitle,
       sessionId: sessionId,
       payload: {
-        'topicId': session.topicId,
-        'subjectId': session.subjectId,
+        'topicId': topicId,
+        'subjectId': subjectId,
         'scheduledTime': nextFree.toIso8601String(),
-        'durationMinutes': session.plannedDurationMinutes,
-        'originalSessionStart': session.startTime.toIso8601String(),
+        'durationMinutes': durationMinutes,
+        'originalSessionStart': startTime.toIso8601String(),
       },
     );
-    await _pendingActionRepo.init();
     final createResult = await _pendingActionRepo.create(action);
     if (createResult.isFailure) {
       _logger.w(
@@ -233,10 +446,6 @@ class MentorScheduleHandler {
       return Result.failure(createResult.error);
     }
 
-    final msg = lookupAppLocalizations(Locale(_localeName)).mentorReschedulePending(
-      session.topicTitle,
-      localizedDateTime(nextFree, _localeName),
-    );
     await _memory.addSystemMessage(msg);
     return Result.success(msg);
   }

@@ -32,7 +32,7 @@ class SyllabusBreakdownCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
-          headingLevel: 3,
+          headingLevel: 2,
           child: Text(
             l10n.syllabusBreakdownTitle,
             style: Theme.of(context).textTheme.titleMedium,
