@@ -7,6 +7,7 @@ import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Result of evaluating a rich answer (graph drawing, file upload, audio).
@@ -625,7 +626,7 @@ class LlmAnswerEvaluator {
       final bytes = await file.readAsBytes();
       return bytes.isEmpty ? null : bytes;
     } catch (e) {
-      _logger.w('Failed to read uploaded file: $path', e);
+      _logger.w('Failed to read uploaded file: ${redactPath(path)}', e);
       return null;
     }
   }
