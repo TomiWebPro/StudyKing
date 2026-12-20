@@ -53,6 +53,7 @@ void main() {
               context,
               title: 'Test Title',
               message: 'Test Message',
+              destructive: false,
             ),
             child: const Text('Open'),
           ),
@@ -76,6 +77,7 @@ void main() {
                 context,
                 title: 'Title',
                 message: 'Message',
+                destructive: false,
               );
             },
             child: const Text('Open'),
@@ -102,6 +104,7 @@ void main() {
                 context,
                 title: 'Title',
                 message: 'Message',
+                destructive: false,
               );
             },
             child: const Text('Open'),
@@ -128,6 +131,7 @@ void main() {
                 context,
                 title: 'Title',
                 message: 'Message',
+                destructive: false,
               );
             },
             child: const Text('Open'),
@@ -153,6 +157,7 @@ void main() {
               title: 'Title',
               message: 'Message',
               confirmLabel: 'Yes',
+              destructive: false,
             ),
             child: const Text('Open'),
           ),
@@ -174,6 +179,7 @@ void main() {
               title: 'Title',
               message: 'Message',
               cancelLabel: 'No',
+              destructive: false,
             ),
             child: const Text('Open'),
           ),
@@ -184,6 +190,96 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No'), findsOneWidget);
+    });
+
+    testWidgets(
+        'destructive confirmation uses one error-filled anatomy (#283)',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.lightTheme(),
+        home: Builder(
+          builder: (context) => ElevatedButton(
+            onPressed: () => showConfirmationDialog(
+              context,
+              title: 'Delete account?',
+              message: 'This cannot be undone.',
+              destructive: true,
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      final colorScheme =
+          Theme.of(tester.element(find.byType(AlertDialog))).colorScheme;
+      final button = tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Delete'));
+      expect(button.style?.backgroundColor?.resolve({}), colorScheme.error);
+      expect(button.style?.foregroundColor?.resolve({}), colorScheme.onError);
+
+      final icon = tester.widget<Icon>(
+          find.byIcon(Icons.warning_amber_rounded));
+      expect(icon.color, colorScheme.error);
+    });
+
+    testWidgets(
+        'non-destructive confirmation keeps the neutral anatomy',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.lightTheme(),
+        home: Builder(
+          builder: (context) => ElevatedButton(
+            onPressed: () => showConfirmationDialog(
+              context,
+              title: 'Redistribute?',
+              message: 'Move missed minutes.',
+              destructive: false,
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(TextButton, 'Confirm'), findsOneWidget);
+      expect(find.byType(FilledButton), findsNothing);
+      expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+    });
+
+    testWidgets(
+        'actions stay right-aligned in cancel -> confirm order',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.lightTheme(),
+        home: Builder(
+          builder: (context) => ElevatedButton(
+            onPressed: () => showConfirmationDialog(
+              context,
+              title: 'Delete?',
+              message: 'This cannot be undone.',
+              destructive: true,
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      final dialogRect = tester.getRect(find.byType(AlertDialog));
+      final cancelRect =
+          tester.getRect(find.widgetWithText(TextButton, 'Cancel'));
+      final deleteRect =
+          tester.getRect(find.widgetWithText(FilledButton, 'Delete'));
+      expect(cancelRect.left, lessThan(deleteRect.left));
+      expect(cancelRect.right, greaterThan(dialogRect.center.dx));
+      expect(deleteRect.right, greaterThan(dialogRect.center.dx));
     });
   });
 }
