@@ -2,6 +2,7 @@ import 'dart:async' show Completer, TimeoutException;
 import 'dart:convert' show utf8, jsonDecode, jsonEncode;
 import 'dart:io' show Directory, File;
 import 'dart:typed_data' show Uint8List;
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 
 import 'package:flutter/material.dart';
@@ -1342,6 +1343,79 @@ void main() {
       expect(parsed[0].mimeType, 'image/jpeg');
     });
 
+    test('image-only DOCX fails the pipeline and never stores the file URI',
+        () async {
+      // #3712: a figures-only office document used to "succeed" with empty
+      // text, so the pipeline fell back to the `file://` URI as content for
+      // classification and chunking. It must now fail before those stages.
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+      final documentXml =
+          '<w:document xmlns:w="w" xmlns:r="r" xmlns:a="a" xmlns:wp="wp">'
+          '<w:body>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId1"/>'
+          '</wp:inline></w:drawing></w:r></w:p>'
+          '</w:body>'
+          '</w:document>';
+      final relsXml = '<Relationships xmlns="r">'
+          '<Relationship Id="rId1" Type="image" Target="media/image1.png"/>'
+          '</Relationships>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+            'word/document.xml', documentXml.length, utf8.encode(documentXml)))
+        ..addFile(ArchiveFile('word/_rels/document.xml.rels',
+            relsXml.length, utf8.encode(relsXml)))
+        ..addFile(ArchiveFile(
+            'word/media/image1.png', pngBytes.length, pngBytes));
+
+      final dir = await Directory.systemTemp.createTemp('sk_pipeline_img_only');
+      try {
+        final path = '${dir.path}/image_only.docx';
+        await File(path).writeAsBytes(ZipEncoder().encode(archive)!);
+        final sourceRepo = FakeSourceRepository();
+        final pipeline = buildPipeline(
+          docExtractor: DocumentExtractor(
+            modelId: 'm',
+            localeName: 'en',
+            ocrExtractor: FakeOcrExtractor(),
+            pdfExtractor: FakePdfExtractor(),
+            transcriptionExtractor: FakeTranscriptionExtractor(),
+          ),
+          chunked: FakeChunkedContentProcessor(
+            ClassificationResult(topicId: '', confidence: 0),
+          ),
+          sourceRepo: sourceRepo,
+          topicRepo: FakeTopicRepository([]),
+          webScraper: FakeWebScraper(
+            Result.success(ScrapedPage(
+              content: '',
+              metadata: const PageMetadata(),
+            )),
+          ),
+        );
+
+        final result = await pipeline.processFullPipeline(
+          title: 'Image only',
+          content: 'file://$path',
+          type: SourceType.document,
+          studentId: 's1',
+          classificationModelId: 'm',
+          summarizationModelId: 'm',
+          generationModelId: 'm',
+        );
+
+        expect(result.isFailure, isTrue);
+        final storedSources = (await sourceRepo.getAll()).data ?? [];
+        expect(storedSources, isNotEmpty);
+        for (final source in storedSources) {
+          expect(source.extractedText, isNot(contains('file://')));
+          expect(source.chunks, isNot(contains('file://')));
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
     for (final mode in ['mixed', 'all', 'partial index', 'no topics']) {
       test('Jev keeps uncertain material and source provenance ($mode)', () async {
         final llm = ModelCapturingLlmService();
@@ -2120,8 +2194,61 @@ void main() {
       expect(result.isSuccess, isTrue);
       final stored = sourceRepo.getStored(result.data!.id)!;
       expect(stored.errorMessage, isNot(contains('Lesson generation failed')));
+      expect(stored.generatedLessonIds, ['lesson-1'],
+          reason: 'the created lesson must be linked back to its source (#3479)');
       final meta = jsonDecode(stored.extractionMeta);
       expect(meta.containsKey('lessonGenerationFailed'), isFalse);
+    });
+
+    test('reprocessing replaces the lesson backlink instead of accumulating it (#3479)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final lesson = Lesson(
+        id: 'lesson-new',
+        subjectId: '',
+        title: 'T',
+        topicId: 'topic-1',
+        generatedBy: GeneratedBy.ai,
+        createdAt: DateTime(2024, 1, 1),
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([biologyTopic()]),
+        webScraper: webScraper(),
+        lessonAgentService: FakeLessonAgentService(lesson),
+      );
+      final existing = Source(
+        id: 'src-1',
+        title: 'T',
+        type: SourceType.pdf,
+        content: 'original content',
+        studentId: 's1',
+        extractedText: 'extracted text here',
+        generatedLessonIds: ['lesson-old'],
+      );
+      await sourceRepo.create(existing);
+
+      final result = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateLessons: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored('src-1')!;
+      expect(stored.generatedLessonIds, ['lesson-new']);
+      expect(stored.generatedLessonIds, isNot(contains('lesson-old')));
     });
 
     test('all question saves failing surfaces a failure, not silent completion (#826)',

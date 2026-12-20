@@ -420,12 +420,6 @@ class DataBackupService {
       }
       await _applyRestoreWrites(writes, merge: merge);
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
-      if (migrated.isFailure) {
-        return Result.failure(
-          'Backup restored, but legacy data could not be migrated: '
-          '${migrated.error}',
-        );
-      }
       return Result.success(
         RestoreOutcome(
           appliedBoxes:
@@ -435,6 +429,9 @@ class DataBackupService {
             (int total, write) => total + write.records.length,
           ),
           skippedRecords: skippedRecords,
+          // The restore itself is applied; report the migration failure as a
+          // partial success so the caller can still refresh its state.
+          migrationError: migrated.isFailure ? migrated.error : null,
         ),
       );
     } catch (e, stackTrace) {
@@ -1422,6 +1419,7 @@ class RestoreOutcome {
     required this.appliedBoxes,
     required this.appliedRecords,
     required this.skippedRecords,
+    this.migrationError,
   });
 
   /// Boxes that received at least one record.
@@ -1432,6 +1430,11 @@ class RestoreOutcome {
 
   /// Records left untouched because merge mode already had their key.
   final int skippedRecords;
+
+  /// Set when the restore writes succeeded but the follow-up legacy session
+  /// migration failed. The data is in place, so this is not a failed restore:
+  /// callers must still refresh their state, but word it as partial success.
+  final String? migrationError;
 
   /// True when merge mode left every record untouched: nothing was written
   /// and something was skipped, so reporting a full success would hide it.
