@@ -348,7 +348,6 @@ class EngagementScheduler {
     );
     if (spec == _lastAppliedDailyReminder) return;
     try {
-      _notificationService.setAppLocalizations(_l10n);
       final initResult = await _notificationService.init();
       if (initResult.isFailure) {
         _logger.w('NotificationService init failed: ${initResult.error}');
@@ -388,7 +387,6 @@ class EngagementScheduler {
 
   Future<Result<void>> updateLocalization(AppLocalizations l10n) async {
     _l10n = l10n;
-    _notificationService.setAppLocalizations(l10n);
     _planOrchestrator?.updateLocalization(l10n);
     final triggers = _proactiveTriggers;
     if (triggers != null) {
