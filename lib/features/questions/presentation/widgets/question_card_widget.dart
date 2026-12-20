@@ -11,6 +11,7 @@ import '../../../../core/utils/responsive.dart';
 import '../../../../core/widgets/rich_content_renderer.dart';
 import '../../../../core/providers/service_providers.dart' show visionInterpretationServiceProvider;
 import 'package:studyking/core/utils/label_helpers.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'single_answer_widget.dart';
 import 'canvas_drawing_widget.dart';
 import 'graph_drawing_widget.dart';
@@ -66,7 +67,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
         widget.currentAnswer!.isNotEmpty) {
       _multiSelected
         ..clear()
-        ..addAll(widget.currentAnswer!.split('||').map((e) => e.trim()).where((e) => e.isNotEmpty));
+        ..addAll(MultiAnswerCodec.decode(widget.currentAnswer!));
     }
   }
 
@@ -80,10 +81,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
       if (widget.question.type == QuestionType.multiChoice) {
         _multiSelected
           ..clear()
-          ..addAll((widget.currentAnswer ?? '')
-              .split('||')
-              .map((e) => e.trim())
-              .where((e) => e.isNotEmpty));
+          ..addAll(MultiAnswerCodec.decode(widget.currentAnswer ?? ''));
       }
     }
   }
@@ -285,7 +283,8 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
                         } else {
                           _multiSelected.remove(option);
                         }
-                        _localAnswer = _multiSelected.join('||');
+                        _localAnswer =
+                            MultiAnswerCodec.encode(_multiSelected);
                       });
                       widget.onAnswerChanged?.call(_localAnswer);
                     },
