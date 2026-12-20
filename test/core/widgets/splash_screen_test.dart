@@ -3,11 +3,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/splash_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _buildApp({String? message}) {
+Widget _buildApp({String? message, TextScaler? textScaler}) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
-    home: SplashScreen(message: message),
+    home: Builder(
+      builder: (context) => MediaQuery(
+        data: textScaler == null
+            ? MediaQuery.of(context)
+            : MediaQuery.of(context).copyWith(textScaler: textScaler),
+        child: SplashScreen(message: message),
+      ),
+    ),
   );
 }
 
@@ -40,5 +47,35 @@ void main() {
     await tester.pump();
 
     expect(find.text('Initializing...'), findsNothing);
+  });
+
+  group('SplashScreen short viewport at large text scale (#2525)', () {
+    Future<void> pumpAt(
+      WidgetTester tester,
+      Size size, {
+      TextScaler textScaler = const TextScaler.linear(2.0),
+    }) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_buildApp(textScaler: textScaler));
+      await tester.pump();
+    }
+
+    testWidgets('320x640 at text scale 2.0 renders without overflow',
+        (tester) async {
+      await pumpAt(tester, const Size(320, 640));
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'short split-screen height at text scale 2.0 scrolls instead of '
+        'overflowing', (tester) async {
+      await pumpAt(tester, const Size(320, 320));
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SingleChildScrollView), findsOneWidget);
+    });
   });
 }

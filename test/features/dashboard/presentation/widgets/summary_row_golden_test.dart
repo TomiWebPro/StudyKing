@@ -81,6 +81,9 @@ void main() {
       sizes: state == 'summary_row'
           ? const [phone, Size(900, 1024), desktop]
           : const [phone, desktop],
+      // The unit suffix only changes with text scale, so sweep the phone size
+      // for the populated state (1x/1.5x/2x goldens).
+      sweep: state == 'summary_row' ? const [phone] : const [],
     );
   }
 }

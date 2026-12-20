@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -6,24 +7,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show engagementAdherenceRepoProvider, settingsProvider;
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
-import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider;
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
-import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/presentation/utils/session_utils.dart';
 import 'package:studyking/features/sessions/presentation/widgets/session_analytics.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+enum _TrackerBackAction { stay, save, discard }
 
 class SessionTrackerScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
@@ -67,6 +71,14 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     try {
       final repo = ref.read(subjectRepositoryProvider);
       final result = await repo.getAll();
+      if (result.isFailure) {
+        // getAll() reports box errors as Result.failure (it does not
+        // throw), so without this check a failed read would silently
+        // hide the subject picker (#1664).
+        _logger.w('Failed to load subjects in session tracker', result.error);
+        _showSubjectsLoadError();
+        return;
+      }
       if (mounted) {
         setState(() {
           _subjects = result.data ?? [];
@@ -77,18 +89,21 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       }
     } catch (e) {
       _logger.w('Failed to load subjects in session tracker', e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(AppLocalizations.of(context)!.failedToLoadSubjects),
-            action: SnackBarAction(
-              label: AppLocalizations.of(context)!.retry,
-              onPressed: _loadSubjects,
-            ),
-          ),
-        );
-      }
+      _showSubjectsLoadError();
     }
+  }
+
+  void _showSubjectsLoadError() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context)!.failedToLoadSubjects),
+        action: SnackBarAction(
+          label: AppLocalizations.of(context)!.retry,
+          onPressed: _loadSubjects,
+        ),
+      ),
+    );
   }
 
   @override
@@ -116,6 +131,20 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     });
     try {
       final sessionsResult = await _sessionRepository.getAll();
+      if (sessionsResult.isFailure) {
+        // getAll() reports read failures as Result.failure (it does not
+        // throw), so without this check the failure would render as an
+        // empty history (0 streak) and the error/retry state would be
+        // unreachable.
+        _logger.w('Failed to load sessions', sessionsResult.error);
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _hasError = true;
+          });
+        }
+        return;
+      }
       final sessions = sessionsResult.data ?? [];
       if (mounted) {
         setState(() {
@@ -124,7 +153,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
             ..sort((a, b) => b.startTime.millisecondsSinceEpoch.compareTo(a.startTime.millisecondsSinceEpoch));
           _isLoading = false;
         });
-        _calculateStats();
+        await _calculateStats();
       }
     } catch (e) {
       _logger.w('Error loading sessions', e);
@@ -137,23 +166,31 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     }
   }
 
-  void _calculateStats() {
-    final today = DateTime.now();
-
-    int streak = 0;
-    DateTime checkDate = today;
-
-    while (true) {
-      final hasSessionToday = _allSessions.any((s) => s.startTime.isSameDay(checkDate));
-      if (hasSessionToday) {
-        streak++;
-        checkDate = checkDate.subtract(Timeouts.day);
-      } else {
-        break;
+  Future<void> _calculateStats() async {
+    // Delegate to SessionRepository.getConsecutiveStudyDays, which
+    // filters to actually studied sessions (completed or with a
+    // positive duration, so planned/zero-duration rows do not extend
+    // the streak) and steps back by calendar day
+    // (DateTime(year, month, day - i)) instead of an exact 24h span.
+    // A 24h step lands on the previous evening across a DST
+    // spring-forward and skips the transition day.
+    try {
+      final streakResult = await _sessionRepository.getConsecutiveStudyDays();
+      if (!mounted) return;
+      if (streakResult.isFailure) {
+        _logger.w('Failed to load consecutive study days', streakResult.error);
+        // A failed read must surface the error/retry state, never a
+        // plausible "0-day streak" (architect-marker: failure-as-empty).
+        setState(() => _hasError = true);
+        return;
+      }
+      setState(() => _currentStreak = streakResult.data ?? 0);
+    } catch (e) {
+      _logger.w('Failed to calculate streak', e);
+      if (mounted) {
+        setState(() => _hasError = true);
       }
     }
-
-    _currentStreak = streak;
   }
 
   void _startSession() {
@@ -164,6 +201,77 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     });
 
     _timer = Timer.periodic(Timeouts.second, (_) => _updateElapsed());
+  }
+
+  /// Back during tracking must not silently drop the tracked period
+  /// (#1753): offer Stay (timer keeps running), Save and Exit (persists
+  /// exactly one completed session for the tracked elapsed time), or
+  /// Discard and Exit (repository left unchanged).
+  Future<void> _confirmBackDuringTracking() async {
+    if (!_isTrackingSession || _isEndingSession || !mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    final navigator = Navigator.of(context);
+    final action = await showDialog<_TrackerBackAction>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.unsavedChanges),
+        content: Text(l10n.unsavedChangesDescription),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _TrackerBackAction.stay),
+            child: Text(l10n.stay),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _TrackerBackAction.discard),
+            child: Text(l10n.discardAndExit),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, _TrackerBackAction.save),
+            child: Text(l10n.saveAndExit),
+          ),
+        ],
+      ),
+    );
+    if (action == null ||
+        action == _TrackerBackAction.stay ||
+        !mounted ||
+        !_isTrackingSession) {
+      return;
+    }
+
+    if (action == _TrackerBackAction.discard) {
+      _timer?.cancel();
+      setState(() {
+        _isTrackingSession = false;
+        _sessionStartTime = null;
+        _elapsedSeconds = 0;
+      });
+      // Pop after the rebuild so PopScope (canPop now true) allows it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) navigator.pop();
+      });
+      return;
+    }
+
+    // Save and exit: capture the elapsed period at confirmation time so
+    // the persisted duration matches the tracked time even if the write
+    // itself takes a while. Delegates to the same completion routine as
+    // the End button so persistence, adherence/mastery bookkeeping, the
+    // refresh and error handling exist once (#1753).
+    final startTime = _sessionStartTime;
+    if (startTime == null) return;
+    final endTime = DateTime.now();
+    setState(() => _isEndingSession = true);
+    final saved = await _completeTrackedSession(
+      startTime: startTime,
+      endTime: endTime,
+      questionsAnswered: 0,
+      correctAnswers: 0,
+    );
+    if (!saved || !mounted) return;
+    // The completion routine already reset the tracking state, so
+    // PopScope's canPop is true and the route can pop normally.
+    navigator.pop();
   }
 
   void _updateElapsed() {
@@ -180,6 +288,165 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     _timer = Timer.periodic(Timeouts.second, (_) => _updateElapsed());
   }
 
+  /// Reads the student id for session completion.
+  ///
+  /// Returns null (after surfacing the failure) when the id cannot be
+  /// read, so a session is never silently persisted under an empty
+  /// student id.
+  String? _readStudentId() {
+    final fixed = widget.fixedStudentId;
+    if (fixed != null && fixed.isNotEmpty) return fixed;
+    final result = ref.read(studentIdServiceProvider).getStudentId();
+    final id = result.data ?? '';
+    if (result.isFailure || id.isEmpty) {
+      _logger.w('Failed to read student id for session completion',
+          result.error ?? 'empty student id');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+        );
+      }
+      return null;
+    }
+    return id;
+  }
+
+  /// The single completion path for a tracked period, shared by the End
+  /// button and the back-save action (#1753): persists exactly one
+  /// completed [Session], then runs the plan-adherence and mastery
+  /// bookkeeping and refreshes the session list.
+  ///
+  /// Returns false when nothing was persisted (student id unavailable or
+  /// save failed) and leaves the in-flight flag cleared; the caller
+  /// decides whether to keep tracking and resume the timer.
+  Future<bool> _completeTrackedSession({
+    required DateTime startTime,
+    required DateTime endTime,
+    required int questionsAnswered,
+    required int correctAnswers,
+  }) async {
+    final studentId = _readStudentId();
+    if (studentId == null) {
+      if (mounted) setState(() => _isEndingSession = false);
+      return false;
+    }
+    final duration = endTime.difference(startTime).inMilliseconds;
+
+    try {
+      final session = Session(
+        id: IdGenerator.generate('session'),
+        startTime: startTime,
+        endTime: endTime,
+        actualDurationMs: duration,
+        questionsAnswered: questionsAnswered,
+        correctAnswers: correctAnswers,
+        studentId: studentId,
+        subjectId: _selectedSubjectId.isEmpty ? null : _selectedSubjectId,
+        type: SessionType.manual,
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      final saveResult = await _sessionRepository.save(session.id, session);
+      if (saveResult.isFailure) {
+        // Repository.save reports write failures as Result.failure (it does
+        // not throw), so the checked result — not the catch below — is the
+        // realistic failure path.
+        _logger.w('Failed to save manual session', saveResult.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(AppLocalizations.of(context)!
+                  .failedToSaveSession(saveResult.error ?? '')),
+            ),
+          );
+          setState(() => _isEndingSession = false);
+        }
+        // Skip adherence/mastery tracking for the session that was not
+        // persisted.
+        return false;
+      }
+    } catch (e) {
+      _logger.w('Failed to save manual session', e);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.failedToSaveSession(''))),
+        );
+        setState(() => _isEndingSession = false);
+      }
+      return false;
+    }
+
+    // Track plan adherence via InstrumentationService
+    try {
+      final planRepo = ref.read(planRepositoryProvider);
+      await planRepo.init();
+      final planResult = await planRepo.loadPlan(studentId);
+      final plan = planResult.data;
+      if (plan != null) {
+        final now = DateTime.now();
+        final todayPlan = plan.dailyPlans.where((d) =>
+            d.date.year == now.year &&
+            d.date.month == now.month &&
+            d.date.day == now.day).firstOrNull;
+        if (todayPlan != null) {
+          final adherenceRepo = ref.read(engagementAdherenceRepoProvider);
+          final initResult = await adherenceRepo.init();
+          if (initResult.isFailure) {
+            _logger.w('Failed to init plan adherence repository', initResult.error);
+          } else {
+            final instrumentation = InstrumentationService(
+              adherenceRepository: adherenceRepo,
+            );
+            final recordResult = await instrumentation.recordPlanAdherence(
+              studentId: studentId,
+              date: now,
+              plannedQuestions: todayPlan.targetQuestions,
+              actualQuestions: questionsAnswered,
+              plannedMinutes: todayPlan.targetMinutes,
+              actualMinutes: duration ~/ msPerMinute,
+            );
+            if (recordResult.isFailure) {
+              _logger.w('Failed to record plan adherence for $studentId: ${recordResult.error}');
+            }
+          }
+        }
+      }
+    } catch (e) {
+      _logger.w('Failed to track plan adherence after session', e);
+    }
+
+    // Track mastery improvement for topics practiced. The tracker comes
+    // from a long-lived provider: a fresh tracker per session would forget
+    // the previous mastery state and never persist an improvement metric
+    // (#2448).
+    try {
+      final instrumentation = ref.read(instrumentationServiceProvider);
+      await instrumentation.init();
+      final masteryService = ref.read(masteryGraphServiceProvider);
+      await masteryService.init();
+      final weakResult = await masteryService.getWeakTopics(studentId);
+      if (weakResult.isSuccess) {
+        for (final state in weakResult.data!) {
+          await instrumentation.trackMasteryImprovement(studentId, state.topicId);
+        }
+      }
+    } catch (e) {
+      _logger.w('Failed to track mastery improvement after session', e);
+    }
+
+    if (!mounted) return true;
+
+    _timer?.cancel();
+    setState(() {
+      _isTrackingSession = false;
+      _sessionStartTime = null;
+      _isEndingSession = false;
+    });
+
+    await _loadSessions();
+    return true;
+  }
+
   Future<void> _endSession() async {
     if (_isEndingSession) return;
     _timer?.cancel();
@@ -188,7 +455,6 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
 
     final endTime = DateTime.now();
     final startTime = _sessionStartTime!;
-    final duration = endTime.difference(startTime).inMilliseconds;
 
     if (!mounted) return;
 
@@ -211,117 +477,15 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       return;
     }
 
-    final questionsAnswered = stats.questionsAnswered;
-    final correctAnswers = stats.correctAnswers;
-    final studentId = widget.fixedStudentId ?? (ref.read(studentIdServiceProvider).getStudentId().data ?? '');
-
-    final id = IdGenerator.generate('session');
-
-    try {
-      final session = Session(
-        id: id,
-        startTime: startTime,
-        endTime: endTime,
-        actualDurationMs: duration,
-        questionsAnswered: questionsAnswered,
-        correctAnswers: correctAnswers,
-        studentId: studentId,
-        subjectId: _selectedSubjectId,
-        type: SessionType.manual,
-      );
-      final saveResult =
-          await _sessionRepository.save(session.id, session);
-      if (saveResult.isFailure) {
-        // Repository.save reports write failures as Result.failure (it does
-        // not throw), so the checked result — not the catch below — is the
-        // realistic failure path.
-        _logger.w('Failed to save manual session', saveResult.error);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(AppLocalizations.of(context)!
-                  .failedToSaveSession(saveResult.error ?? '')),
-            ),
-          );
-          // Keep tracking so the period is not lost; re-enable End and
-          // resume the timer so the failure can be retried.
-          setState(() => _isEndingSession = false);
-          _resumeTimer();
-        }
-        // Skip adherence/mastery tracking for the session that was not
-        // persisted.
-        return;
-      }
-    } catch (e) {
-      _logger.w('Failed to save manual session', e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.failedToSaveSession(''))),
-        );
-        setState(() => _isEndingSession = false);
-        _resumeTimer();
-      }
-      return;
-    }
-
-    // Track plan adherence via InstrumentationService
-    try {
-      final planRepo = PlanRepository();
-      await planRepo.init();
-      final planResult = await planRepo.loadPlan(studentId);
-      final plan = planResult.data;
-      if (plan != null) {
-        final todayPlan = plan.dailyPlans.where((d) =>
-            d.date.year == DateTime.now().year &&
-            d.date.month == DateTime.now().month &&
-            d.date.day == DateTime.now().day).firstOrNull;
-        if (todayPlan != null) {
-          final instrumentation = InstrumentationService(
-            adherenceRepository: PlanAdherenceRepository(),
-          );
-          await instrumentation.init();
-          final recordResult = await instrumentation.recordPlanAdherence(
-            studentId: studentId,
-            date: DateTime.now(),
-            plannedQuestions: todayPlan.targetQuestions,
-            actualQuestions: questionsAnswered,
-            plannedMinutes: todayPlan.targetMinutes,
-            actualMinutes: duration ~/ msPerMinute,
-          );
-          if (recordResult.isFailure) {
-            _logger.w('Failed to record plan adherence for $studentId: ${recordResult.error}');
-          }
-        }
-      }
-    } catch (e) {
-      _logger.w('Failed to track plan adherence after session', e);
-    }
-
-    // Track mastery improvement for topics practiced
-    try {
-      final instrumentation = InstrumentationService();
-      await instrumentation.init();
-      final masteryService = MasteryGraphService();
-      await masteryService.init();
-      final weakResult = await masteryService.getWeakTopics(studentId);
-      if (weakResult.isSuccess) {
-        for (final state in weakResult.data!) {
-          await instrumentation.trackMasteryImprovement(studentId, state.topicId);
-        }
-      }
-    } catch (e) {
-      _logger.w('Failed to track mastery improvement after session', e);
-    }
-
-    if (!mounted) return;
-
-    setState(() {
-      _isTrackingSession = false;
-      _sessionStartTime = null;
-      _isEndingSession = false;
-    });
-
-    await _loadSessions();
+    final saved = await _completeTrackedSession(
+      startTime: startTime,
+      endTime: endTime,
+      questionsAnswered: stats.questionsAnswered,
+      correctAnswers: stats.correctAnswers,
+    );
+    // A failed completion keeps tracking so the period is not lost;
+    // resume the timer so it can be retried.
+    if (!saved && mounted) _resumeTimer();
   }
 
   @override
@@ -367,7 +531,13 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       );
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_isTrackingSession,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        await _confirmBackDuringTracking();
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(l10n.studySessionTracker),
       ),
@@ -404,16 +574,20 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                     ),
                     const SizedBox(height: 8),
                     Semantics(
-                      liveRegion: true,
+                      // Readable on demand, but never a live region: the
+                      // label changes every tick and would interrupt all
+                      // other speech for the whole session (#3349, #1376).
                       label: _isTrackingSession
                           ? '${l10n.currentSession}: ${formatDurationFromContext(context, Duration(seconds: _elapsedSeconds))}'
                           : l10n.tapStartToBegin,
-                      child: Text(
-                        _isTrackingSession ? formatDurationFromContext(context, Duration(seconds: _elapsedSeconds)) : l10n.tapStartToBegin,
-                        style: theme.textTheme.displayLarge?.copyWith(
-                          fontWeight: AppWeight.title,
-                          fontSize: (MediaQuery.sizeOf(context).shortestSide * 0.09).clamp(36.0, 64.0),
-                          color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
+                      child: ExcludeSemantics(
+                        child: Text(
+                          _isTrackingSession ? formatDurationFromContext(context, Duration(seconds: _elapsedSeconds)) : l10n.tapStartToBegin,
+                          style: theme.textTheme.displayLarge?.copyWith(
+                            fontWeight: AppWeight.title,
+                            fontSize: (MediaQuery.sizeOf(context).shortestSide * 0.09).clamp(36.0, 64.0),
+                            color: _isTrackingSession ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color,
+                          ),
                         ),
                       ),
                     ),
@@ -434,7 +608,9 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                             child: Text(s.name, overflow: TextOverflow.ellipsis),
                           )).toList(),
                           onChanged: (v) {
-                            if (v != null) setState(() => _selectedSubjectId = v);
+                            if (v != null) {
+                              setState(() => _selectedSubjectId = v);
+                            }
                           },
                         ),
                       ),
@@ -477,6 +653,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
               SessionAnalyticsWidget(
                 sessions: _allSessions,
                 currentStreak: _currentStreak,
+                subjectNames: {for (final s in _subjects) s.id: s.name},
                 reduceMotion: ref.watch(settingsProvider).reduceMotion,
               ),
               const SizedBox(height: 24),
@@ -503,8 +680,16 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                       Semantics(
                         label: l10n.viewAll,
                         child: TextButton(
-                          onPressed: () {
-                            Navigator.pushNamed(context, AppRoutes.sessionHistory);
+                          onPressed: () async {
+                            // Sessions can be deleted, undone or dismissed in
+                            // history, so reload on return: the tracker only
+                            // read them in initState before (#1205).
+                            await Navigator.pushNamed(
+                              context,
+                              AppRoutes.sessionHistory,
+                            );
+                            if (!mounted) return;
+                            await _loadSessions();
                           },
                           child: Text(l10n.viewAll),
                         ),
@@ -521,6 +706,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         ),
       ),
       ),
+    ),
     );
   }
 

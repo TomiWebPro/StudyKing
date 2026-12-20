@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -106,6 +107,10 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
       _index++;
       _revealed = false;
     });
+    // The dashboard keeps this provider subscribed (wantKeepAlive), so a
+    // cached Future would otherwise show the pre-review due count until an
+    // app restart. Invalidate so the next read refetches.
+    ref.invalidate(flashcardDueCountProvider);
   }
 
   @override
@@ -226,33 +231,26 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
           ),
           const SizedBox(height: 16),
           Expanded(
+            // One merged node: the child text would otherwise be read a
+            // second time on top of the label. When the answer is revealed
+            // the node becomes a live region so a screen reader announces it.
             child: Semantics(
-              button: !_revealed,
-              label: _revealed ? card.back : card.front,
+              container: true,
+              excludeSemantics: true,
+              liveRegion: _revealed,
+              label: _revealed ? '${card.front}\n${card.back}' : card.front,
               child: Card(
-                child: InkWell(
-                  onTap: _revealed ? null : _revealAnswer,
-                  borderRadius: BorderRadius.circular(12),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(card.front, style: theme.textTheme.headlineSmall),
-                        if (_revealed) ...[
-                          const Divider(height: 32),
-                          Text(card.back, style: theme.textTheme.bodyLarge),
-                        ] else ...[
-                          const SizedBox(height: 24),
-                          Text(
-                            l10n.flashcardTapToReveal,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(card.front, style: theme.textTheme.headlineSmall),
+                      if (_revealed) ...[
+                        const Divider(height: 32),
+                        Text(card.back, style: theme.textTheme.bodyLarge),
                       ],
-                    ),
+                    ],
                   ),
                 ),
               ),

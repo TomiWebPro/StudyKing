@@ -44,6 +44,7 @@ class TopicSelectionSheet extends StatelessWidget {
   }) {
     return showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: AppTheme.bottomSheetShape,
       builder: (_) =>
           TopicSelectionSheet(topics: topics, onTopicSelected: onTopicSelected),

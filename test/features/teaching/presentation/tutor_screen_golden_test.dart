@@ -94,6 +94,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield fixtureLocale.languageCode == 'es'
         ? r'''## Funciones lineales
@@ -283,13 +284,14 @@ class _FakeTutorService extends TutorService {
       );
 
   @override
-  Future<ConversationManager> startLesson({
+  Future<Result<ConversationManager>> startLesson({
     required String studentId,
     required String subjectId,
     required String topicId,
     required String topicTitle,
     int durationMinutes = 45,
     String? scheduledSessionId,
+    String? openedLessonId,
     required String localeName,
   }) async {
     final manager = ConversationManager(
@@ -302,10 +304,11 @@ class _FakeTutorService extends TutorService {
       topicId: topicId,
       exerciseEvaluator: _FakeExerciseEvaluator(),
       localeName: localeName,
+      intentResolver: FakeConversationIntentResolver(),
     );
     await manager.initialize();
     lastManager = manager;
-    return manager;
+    return Result.success(manager);
   }
 
   @override
