@@ -651,26 +651,10 @@ Widget _buildDashboardApp({
       ),
       subjectListProvider.overrideWith((ref) async => <Subject>[]),
     ],
-    child: MaterialApp(
-      debugShowCheckedModeBanner: false,
-      locale: locale,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      theme: themeData,
-      darkTheme: themeData,
-      themeMode: theme,
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(
-          textScaler: TextScaler.linear(textScale),
-          boldText: variant == 'boldText',
-        ),
-        child: child!,
-      ),
+    child: screenGoldenApp(
       // DashboardScreen does not own a Scaffold; wrap it so AppBar/Tooltip
       // overlays and scroll physics behave as in production.
-      initialRoute: variant == 'settings' ? '/settings' : '/',
-      routes: {'/settings': (_) => const _SettingsGoldenPage()},
-      home: shell
+      shell
           ? StudyKingShell(
               selectedIndex: 0,
               onSelected: (_) {},
@@ -684,6 +668,13 @@ Widget _buildDashboardApp({
                     )
                   : DashboardScreen(studentId: studentId),
             ),
+      locale: locale,
+      theme: theme,
+      textScale: textScale,
+      themeData: themeData,
+      boldText: variant == 'boldText',
+      routes: {'/settings': (_) => const _SettingsGoldenPage()},
+      initialRoute: variant == 'settings' ? '/settings' : null,
     ),
   );
 }

@@ -52,7 +52,8 @@ class SyllabusResolver {
       final topics = topicsResult.data ?? [];
       if (topics.isEmpty) {
         return Result.failure(
-          l10n?.noTopicsFoundForSubject(subjectId),
+          l10n?.noTopicsFoundForSubject(subjectId) ??
+              'No topics found for subject $subjectId',
         );
       }
 

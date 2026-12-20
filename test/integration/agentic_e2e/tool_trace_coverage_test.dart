@@ -2222,7 +2222,7 @@ void main() {
         // registered in llmAgentToolsProvider (llm_agent_providers.dart),
         // including search_sources, read_source_content, revisit_sources,
         // and reconstruct_chart (Vision Next-Term §24).
-        expect(registeredToolNames, hasLength(27));
+        expect(registeredToolNames, hasLength(28));
         // Verify no duplicate registration by checking the set size.
         expect(registeredToolNames.length, registeredToolNames.toSet().length);
       });
