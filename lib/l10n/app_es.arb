@@ -2220,6 +2220,7 @@
   "@mastered": {
     "description": "Label for mastered count"
   },
+  "masteredOfTotal": "Dominados {mastered} / {total}",
   "topics": "Temas",
   "@topics": {
     "description": "Label for topics count"
@@ -2368,6 +2369,7 @@
       }
     }
   },
+  "selectedFilesCount": "{count, plural, =1{1 archivo seleccionado} other{{count} archivos seleccionados}}",
   "planSummary": "Resumen del plan",
   "@planSummary": {
     "description": "Section title for plan summary"

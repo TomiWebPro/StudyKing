@@ -1775,6 +1775,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mastered => 'Mastered';
 
   @override
+  String masteredOfTotal(String mastered, String total) {
+    return 'Mastered $mastered / $total';
+  }
+
+  @override
   String get topics => 'Topics';
 
   @override
@@ -1883,6 +1888,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String uploadFailed(String error) {
     return 'Upload failed: $error';
+  }
+
+  @override
+  String selectedFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files selected',
+      one: '1 file selected',
+    );
+    return '$_temp0';
   }
 
   @override
