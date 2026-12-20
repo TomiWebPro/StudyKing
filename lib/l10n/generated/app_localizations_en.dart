@@ -3136,6 +3136,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get examDraftExpiredTitle => 'Exam draft expired';
+
+  @override
+  String examDraftExpiredBody(int answered, int total, int minutes) {
+    return 'This unfinished exam is older than its $minutes-minute time limit, so it cannot be resumed. $answered of $total questions were answered. View the result, or discard the draft?';
+  }
+
+  @override
+  String get viewResults => 'View results';
+
+  @override
   String get pause => 'Pause';
 
   @override
