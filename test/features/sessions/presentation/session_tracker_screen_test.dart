@@ -18,13 +18,14 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show engagementAdherenceRepoProvider, settingsProvider, SettingsController;
+    show planOrchestratorProvider, settingsProvider, SettingsController;
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
+import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show
         instrumentationServiceProvider,
         masteryImprovementTrackerProvider,
         studentIdServiceProvider;
-import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -277,17 +278,32 @@ class _FailingStudentIdService extends StudentIdService {
   Future<void> init() async {}
 }
 
-/// Records every adherence write instead of touching Hive.
+/// In-memory adherence store mirroring Hive `put`/`delete` semantics, so
+/// the canonical day-merge path (read today's rows, delete superseded,
+/// upsert the merged row) can run without Hive.
 class _RecordingAdherenceRepository extends PlanAdherenceRepository {
-  final List<PlanAdherenceModel> created = [];
+  final Map<String, PlanAdherenceModel> rows = {};
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(PlanAdherenceModel model) async {
-    created.add(model);
+    rows[model.id] = model;
     return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    rows.remove(key);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async {
+    final matching = rows.values.where((m) => m.studentId == studentId).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    return Result.success(matching);
   }
 }
 
@@ -326,6 +342,27 @@ class _FakeSettingsRepository extends SettingsRepository {
       Result.success(null);
 }
 
+/// Plan orchestrator over in-memory fakes.
+///
+/// The real one opens the encrypted Hive boxes on first use, and that open
+/// never completes in a widget test (no plugin bindings), which would leave
+/// the shared adherence write queue stuck for every later test in this file.
+PlanAdherenceOrchestrator _fakePlanOrchestrator({
+  PlanRepository? planRepository,
+  PlanAdherenceRepository? adherenceRepository,
+}) {
+  final planRepo = planRepository ?? _FakePlanRepository();
+  final adherenceRepo = adherenceRepository ?? _RecordingAdherenceRepository();
+  return PlanAdherenceOrchestrator(
+    planRepository: planRepo,
+    adherenceRepository: adherenceRepo,
+    planService: PersonalLearningPlanService(
+      planRepository: planRepo,
+      adherenceRepository: adherenceRepo,
+    ),
+  );
+}
+
 Widget _buildTestApp(
   _FakeSessionRepository repository, {
   TestNavigatorObserver? navigatorObserver,
@@ -336,7 +373,7 @@ Widget _buildTestApp(
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
       subjectRepositoryProvider.overrideWithValue(subjectRepository ?? _FakeSubjectRepository()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
-      planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
+      planOrchestratorProvider.overrideWith((ref) => _fakePlanOrchestrator()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -967,7 +1004,7 @@ void main() {
           settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
           subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
           studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
-          planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
+          planOrchestratorProvider.overrideWith((ref) => _fakePlanOrchestrator()),
           masteryImprovementTrackerProvider.overrideWithValue(tracker),
           masteryGraphServiceProvider.overrideWithValue(_FakeMasteryGraphService()),
           instrumentationServiceProvider.overrideWith((ref) => InstrumentationService(
@@ -1363,7 +1400,7 @@ void main() {
           // End, which reads the plan for adherence and the mastery
           // services for bookkeeping: stub them so the widget test never
           // opens the real Hive boxes.
-          planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
+          planOrchestratorProvider.overrideWith((ref) => _fakePlanOrchestrator()),
           masteryGraphServiceProvider.overrideWithValue(_FakeMasteryGraphService()),
           masteryImprovementTrackerProvider
               .overrideWithValue(MasteryImprovementTracker(box: _RecordingBox())),
@@ -1489,9 +1526,11 @@ void main() {
           settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
           subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
           studentIdServiceProvider.overrideWithValue(studentIdService ?? _FakeStudentIdService()),
-          if (planRepository != null) planRepositoryProvider.overrideWithValue(planRepository),
-          if (adherenceRepository != null)
-            engagementAdherenceRepoProvider.overrideWithValue(adherenceRepository),
+          if (planRepository != null || adherenceRepository != null)
+            planOrchestratorProvider.overrideWith((ref) => _fakePlanOrchestrator(
+                  planRepository: planRepository,
+                  adherenceRepository: adherenceRepository,
+                )),
           if (masteryGraphService != null)
             masteryGraphServiceProvider.overrideWithValue(masteryGraphService),
           if (improvementTracker != null) ...[
@@ -1570,10 +1609,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.sessions, hasLength(1));
-      expect(adherence.created, hasLength(1),
+      expect(adherence.rows, hasLength(1),
           reason: 'back-save must record plan adherence like End');
-      expect(adherence.created.single.studentId, 'test-student');
-      expect(adherence.created.single.actualQuestions, 0);
+      expect(adherence.rows.values.single.studentId, 'test-student');
+      expect(adherence.rows.values.single.actualQuestions, 0);
       expect(mastery.weakTopicReads, 1,
           reason: 'back-save must run mastery bookkeeping like End');
 
@@ -1589,8 +1628,11 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
 
-      expect(adherence.created, hasLength(2));
-      expect(adherence.created.last.actualQuestions, 4);
+      // Second session on the same day merges into the first row (summed
+      // actuals) instead of writing a second row (#3419).
+      expect(adherence.rows, hasLength(1),
+          reason: 'two sessions on one day must produce one merged row');
+      expect(adherence.rows.values.single.actualQuestions, 4);
       expect(mastery.weakTopicReads, 2);
       // The second completion compares against the first one's mastery
       // state through the shared tracker, so exactly one improvement is
@@ -1598,6 +1640,47 @@ void main() {
       expect(recordingBox.added, hasLength(1));
       final ended = repo.sessions.firstWhere((s) => s.questionsAnswered == 4);
       expect(ended.correctAnswers, 3);
+    });
+
+    testWidgets('a tracked session on a rest day writes no adherence row',
+        (tester) async {
+      final repo = _FakeSessionRepository();
+      final adherence = _RecordingAdherenceRepository();
+      final mastery = _RecordingMasteryGraphService();
+
+      await openAndStart(
+        tester,
+        pushedApp(
+          repo,
+          planRepository: _TodayPlanRepository(
+            dailyPlan: DailyPlan(
+              date: DateTime.now(),
+              dayNumber: 1,
+              priorityTopics: const [],
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 0,
+              targetMinutes: 0,
+              focus: 'Rest and review',
+              isRestDay: true,
+            ),
+          ),
+          adherenceRepository: adherence,
+          masteryGraphService: mastery,
+          improvementTracker: MasteryImprovementTracker(box: _RecordingBox()),
+        ),
+      );
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Questions Answered'), '4');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(repo.sessions, hasLength(1));
+      expect(adherence.rows, isEmpty,
+          reason: 'a rest day has no planned workload, so nothing is recorded');
     });
 
     testWidgets('student id read failure surfaces and persists nothing (End)',
