@@ -198,7 +198,7 @@ class SettingsController extends StateNotifier<SettingsBox> {
     // #2679: the write succeeded, so reflect it in state before the
     // best-effort reload. A failed reload must not snap the UI back to the
     // pre-update value for a change that is already persisted.
-    state = update.applyTo(state);
+    if (mounted) state = update.applyTo(state);
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
       if (mounted) state = settingsResult.data!;
