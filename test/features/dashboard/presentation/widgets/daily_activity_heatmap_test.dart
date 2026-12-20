@@ -244,6 +244,68 @@ void main() {
         }
       },
     );
+    testWidgets(
+      'trailing year is reachable by scrolling at 800px in 1x and 2x',
+      (tester) async {
+        // At 1200px a full year fits (fit >= 20 -> weekPitch = fit), so the
+        // extent is zero by design (covered above). At 800px fit < 20, so the
+        // 53-week grid must keep its full pitch and overflow instead of
+        // squeezing weeks below the row pitch; the trailing year is then only
+        // reachable by scrolling the strip.
+        final anchor = DateTime(2026, 10, 23);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        for (final scale in [1.0, 2.0]) {
+          tester.view.physicalSize = const Size(800, 800);
+          await tester.pumpWidget(
+            _buildTestApp(
+              MediaQuery(
+                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                child: DailyActivityHeatmap(
+                  key: ValueKey(scale),
+                  now: anchor,
+                  dailyTrend: const [],
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final viewport = find.byType(SingleChildScrollView);
+          final strip = tester.getRect(viewport);
+          final scroll = tester
+              .widget<SingleChildScrollView>(viewport)
+              .controller!;
+          expect(
+            scroll.position.maxScrollExtent,
+            greaterThan(0),
+            reason: 'the 53-week grid must overflow at 800px (${scale}x)',
+          );
+          expect(
+            tester
+                .widgetList<Scrollbar>(find.byType(Scrollbar))
+                .any((bar) => bar.thumbVisibility == true),
+            isTrue,
+          );
+
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          expect(find.text('Oct 2025'), findsOneWidget);
+          for (final label
+              in find
+                  .textContaining(RegExp(r'^[A-Z][a-z]{2}( \d{4})?$'))
+                  .evaluate()) {
+            final rect = tester.getRect(find.byWidget(label.widget));
+            expect(rect.left, greaterThanOrEqualTo(strip.left));
+            expect(rect.right, lessThanOrEqualTo(strip.right));
+          }
+
+          scroll.jumpTo(0);
+          await tester.pumpAndSettle();
+          expect(find.text('Oct 2026'), findsOneWidget);
+        }
+      },
+    );
+
     for (final brightness in Brightness.values) {
       testWidgets(
         'scroll thumb contrasts with dashboard and scaffold in $brightness',
