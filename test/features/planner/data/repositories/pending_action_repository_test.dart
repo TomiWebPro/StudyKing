@@ -491,6 +491,7 @@ void main() {
       final dir = await Directory.systemTemp.createTemp('pa_repo_test_');
       hivePath = dir.path;
       Hive.init(hivePath);
+      PendingActionRepository.clearInProcessClaims();
       repository = PendingActionRepository();
       await repository.init();
     });
@@ -568,6 +569,18 @@ void main() {
       final pending = await repository.getPending('s1');
       expect(pending.isSuccess, isTrue);
       expect(pending.data!.map((a) => a.id), contains('stuck-1'));
+    });
+
+    test('init does not reset a claim held by this process', () async {
+      await repository.create(createTestAction(id: 'live-1', studentId: 's1'));
+      expect((await repository.markExecuting('live-1')).isSuccess, isTrue);
+      // Every planner load, accept and dismiss calls init(); a concurrent
+      // init must not resurrect the in-flight claim as retryable.
+      final concurrent = await repository.init();
+      expect(concurrent.isSuccess, isTrue);
+      expect((await repository.get('live-1')).data?.status, 'executing');
+      expect((await repository.getPending('s1')).data, isEmpty);
+      expect((await repository.markPending('live-1')).isSuccess, isTrue);
     });
 
     test('resetStaleExecutingActions leaves completed rows untouched', () async {
