@@ -186,7 +186,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       case AppLifecycleState.detached:
         // Best effort: the OS may kill the process right after this, so the
         // in-progress practice state is written before it can vanish
-        // (#3437).
+        // (#3437). The answer being typed right now is snapshotted too - the
+        // draft only received it on Back/Next before (#3710).
+        _saveDraftAnswer();
         unawaited(_persistDraft());
       case AppLifecycleState.resumed:
         break;
@@ -313,6 +315,23 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   /// student continues exactly where the process died.
   Future<void> _restoreDraft(SessionDraft draft) async {
     final byId = {for (final q in _questions) q.id: q};
+    // Answered questions may be absent from the new selection (the practice
+    // cap, re-scoring on relaunch, or spaced repetition excluding items with a
+    // future nextReview), so load every missing draft question from the box
+    // by id instead of intersecting with the selection (#3710).
+    final missingIds = <String>{
+      ...draft.questionIds,
+      for (final answer in draft.answers) answer.questionId,
+    }.where((id) => !byId.containsKey(id));
+    for (final id in missingIds) {
+      final result = await _questionRepo.get(id);
+      if (result.isFailure) {
+        _logger.w('Failed to load draft question $id', result.error);
+        continue;
+      }
+      final question = result.data;
+      if (question != null) byId[id] = question;
+    }
     final ordered = <Question>[];
     for (final id in draft.questionIds) {
       final question = byId.remove(id);

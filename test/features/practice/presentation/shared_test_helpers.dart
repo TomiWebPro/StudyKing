@@ -47,7 +47,11 @@ import '../../../helpers/fakes.dart' show InMemoryMasteryGraphService;
 class FakeQuestionRepository extends QuestionRepository {
   final Result<List<Question>> result;
 
-  FakeQuestionRepository(this.result);
+  /// Questions still present in the box but not in the current selection
+  /// (e.g. answered items the spaced-repetition reload no longer serves).
+  final List<Question> byIdExtra;
+
+  FakeQuestionRepository(this.result, {this.byIdExtra = const []});
 
   @override
   Future<void> init() async {}
@@ -60,7 +64,7 @@ class FakeQuestionRepository extends QuestionRepository {
 
   @override
   Future<Result<Question?>> get(String key) async {
-    final list = result.data ?? [];
+    final list = [...?result.data, ...byIdExtra];
     try {
       return Result.success(list.firstWhere((q) => q.id == key));
     } catch (_) {
