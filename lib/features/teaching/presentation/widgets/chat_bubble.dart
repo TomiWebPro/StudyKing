@@ -199,14 +199,15 @@ class ChatBubble extends StatelessWidget {
       ),
     );
 
-    if (message.isStreaming) {
-      return Semantics(
-        liveRegion: message.content.length < 50,
-        child: textWidget,
-      );
-    }
-
-    return textWidget;
+    // Announce the answer once it is complete: while it streams the node is
+    // not a live region (no per-chunk interruptions), and the final label is
+    // announced exactly once when streaming ends.
+    return _CompletionAnnouncement(
+      // A new message in the same slot must start silent again.
+      key: ValueKey(message.id),
+      isStreaming: message.isStreaming,
+      child: textWidget,
+    );
   }
 
   String _evaluationSemanticLabel(BuildContext context, double score) {
@@ -290,6 +291,47 @@ class ChatBubble extends StatelessWidget {
             'Unable to display evaluation result',
       );
     }
+  }
+}
+
+/// Turns its child into a semantics live region only on the
+/// streaming -> complete transition, so a screen reader announces a streamed
+/// answer once with its final text instead of on every chunk. Completed
+/// messages that were never streamed while mounted stay silent, so rebuilding
+/// a chat history does not re-announce old answers.
+class _CompletionAnnouncement extends StatefulWidget {
+  final bool isStreaming;
+  final Widget child;
+
+  const _CompletionAnnouncement({
+    super.key,
+    required this.isStreaming,
+    required this.child,
+  });
+
+  @override
+  State<_CompletionAnnouncement> createState() =>
+      _CompletionAnnouncementState();
+}
+
+class _CompletionAnnouncementState extends State<_CompletionAnnouncement> {
+  bool _announce = false;
+
+  @override
+  void didUpdateWidget(_CompletionAnnouncement oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isStreaming && widget.isStreaming) {
+      // A new stream started in this slot (retry/regenerate): stop announcing
+      // until it completes again.
+      _announce = false;
+    } else if (oldWidget.isStreaming && !widget.isStreaming) {
+      _announce = true;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(liveRegion: _announce, child: widget.child);
   }
 }
 

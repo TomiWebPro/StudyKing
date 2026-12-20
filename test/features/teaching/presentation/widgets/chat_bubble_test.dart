@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
@@ -1004,6 +1005,135 @@ void main() {
       ));
 
       expect(find.byIcon(Icons.volume_up), findsOneWidget);
+    });
+
+    group('streaming live region (#3741)', () {
+      List<SemanticsNode> liveRegionNodes(WidgetTester tester) {
+        final nodes = <SemanticsNode>[];
+        void visit(SemanticsNode node) {
+          if (node.getSemanticsData().flagsCollection.isLiveRegion) {
+            nodes.add(node);
+          }
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+
+        visit(
+          tester
+              .binding
+              .renderViews
+              .first
+              .owner!
+              .semanticsOwner!
+              .rootSemanticsNode!,
+        );
+        return nodes;
+      }
+
+      String subtreeLabel(SemanticsNode node) {
+        final buffer = StringBuffer(node.getSemanticsData().label);
+        node.visitChildren((child) {
+          final text = subtreeLabel(child);
+          if (text.isNotEmpty) buffer.write(' $text');
+          return true;
+        });
+        return buffer.toString();
+      }
+
+      List<String> liveRegionTexts(WidgetTester tester) => [
+        for (final node in liveRegionNodes(tester)) subtreeLabel(node),
+      ];
+
+      ChatBubble streamingBubble(String content, {required bool streaming}) =>
+          ChatBubble(
+            message: ConversationMessage(
+              id: 'stream-1',
+              sessionId: 's1',
+              role: MessageRole.tutor,
+              type: MessageType.text,
+              content: content,
+              timestamp: now,
+              isStreaming: streaming,
+            ),
+          );
+
+      testWidgets(
+        '100 streamed chunks announce exactly once, with the final answer',
+        (tester) async {
+          final handle = tester.ensureSemantics();
+
+          var content = '';
+          final observed = <String>[];
+          for (var i = 1; i <= 100; i++) {
+            content += 'word$i ';
+            await tester.pumpWidget(
+              wrapApp(streamingBubble(content, streaming: true)),
+            );
+            observed.addAll(liveRegionTexts(tester));
+          }
+          // The stream completes.
+          await tester.pumpWidget(
+            wrapApp(streamingBubble(content, streaming: false)),
+          );
+          observed.addAll(liveRegionTexts(tester));
+
+          // Collapse repeated labels per pump into the sequence of changes.
+          final changes = <String>[];
+          for (final label in observed) {
+            if (changes.isEmpty || changes.last != label) changes.add(label);
+          }
+          expect(
+            changes.length,
+            1,
+            reason: 'expected one announcement, got $changes',
+          );
+          expect(changes.single.trim(), content.trim());
+          handle.dispose();
+        },
+      );
+
+      testWidgets(
+        'a retried stream stops announcing until it completes again',
+        (tester) async {
+          final handle = tester.ensureSemantics();
+
+          await tester.pumpWidget(
+            wrapApp(streamingBubble('first answer', streaming: true)),
+          );
+          await tester.pumpWidget(
+            wrapApp(streamingBubble('first answer', streaming: false)),
+          );
+          expect(liveRegionTexts(tester), hasLength(1));
+
+          // Regenerate: the same slot streams again.
+          await tester.pumpWidget(
+            wrapApp(streamingBubble('second', streaming: true)),
+          );
+          expect(liveRegionTexts(tester), isEmpty);
+          await tester.pumpWidget(
+            wrapApp(streamingBubble('second answer', streaming: false)),
+          );
+          final texts = liveRegionTexts(tester);
+          expect(texts, hasLength(1));
+          expect(texts.single.trim(), 'second answer');
+          handle.dispose();
+        },
+      );
+
+      testWidgets(
+        'a completed message that never streamed is not a live region',
+        (tester) async {
+          final handle = tester.ensureSemantics();
+
+          await tester.pumpWidget(
+            wrapApp(streamingBubble('history answer', streaming: false)),
+          );
+          expect(liveRegionTexts(tester), isEmpty);
+          handle.dispose();
+        },
+      );
     });
   });
 }
