@@ -41,8 +41,7 @@ import 'package:studyking/features/teaching/data/models/conversation_message_mod
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
 import 'package:studyking/features/teaching/presentation/widgets/lesson_feedback_widget.dart';
-import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
-import 'package:studyking/features/questions/data/models/drawing_models.dart';
+import 'package:studyking/features/teaching/presentation/widgets/drawing_canvas_dialog.dart';
 
 class TutorScreen extends ConsumerStatefulWidget {
   final String topicId;
@@ -632,7 +631,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     final result = await showDialog<CanvasSubmitResult>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => _DrawingCanvasDialog(
+      builder: (ctx) => DrawingCanvasDialog(
         l10n: l10n,
         largeTouchTargets: ref.watch(settingsProvider).largeTouchTargets,
       ),
@@ -1587,88 +1586,6 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     return SlidesPresentationWidget(
       blocks: blocks,
       onClose: () => setState(() => _showSlides = false),
-    );
-  }
-}
-
-class CanvasSubmitResult {
-  final Uint8List? imageData;
-  final String? text;
-  final bool isText;
-
-  const CanvasSubmitResult({this.imageData, this.text, this.isText = false});
-}
-
-class _DrawingCanvasDialog extends StatefulWidget {
-  final AppLocalizations l10n;
-  final bool largeTouchTargets;
-
-  const _DrawingCanvasDialog({
-    required this.l10n,
-    required this.largeTouchTargets,
-  });
-
-  @override
-  State<_DrawingCanvasDialog> createState() => _DrawingCanvasDialogState();
-}
-
-class _DrawingCanvasDialogState extends State<_DrawingCanvasDialog> {
-  CanvasInputMode _inputMode = CanvasInputMode.draw;
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      insetPadding: const EdgeInsets.all(16),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  widget.l10n.drawingCanvas,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: MaterialLocalizations.of(context).closeButtonLabel,
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Flexible(
-              child: SingleChildScrollView(
-                child: CanvasDrawingWidget(
-                  onDrawingComplete: (data) {
-                    Navigator.pop(context, CanvasSubmitResult(imageData: data));
-                  },
-                  onTextRecognized: (text) {
-                    Navigator.pop(
-                      context,
-                      CanvasSubmitResult(text: text, isText: true),
-                    );
-                  },
-                  inputMode: _inputMode,
-                  onInputModeChanged: (mode) {
-                    setState(() {
-                      _inputMode = mode;
-                    });
-                  },
-                  largeTouchTargets: widget.largeTouchTargets,
-                  showTools: true,
-                  showColorPicker: true,
-                  showStrokeWidth: true,
-                  showInputModeSelector: true,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
