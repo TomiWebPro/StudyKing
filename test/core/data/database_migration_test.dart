@@ -2,23 +2,24 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/database_migration.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
 
 void main() {
   group('DatabaseMigration', () {
+    late Directory hiveDir;
     setUp(() async {
       TestWidgetsFlutterBinding.ensureInitialized();
-      final dir = await Directory.systemTemp.createTemp('hive_test_');
-      Hive.init(dir.path);
+      hiveDir = await Directory.systemTemp.createTemp('hive_test_');
+      Hive.init(hiveDir.path);
       addTearDown(() async {
         await Hive.close();
-        await dir.delete(recursive: true);
+        await hiveDir.delete(recursive: true);
       });
     });
 
@@ -120,6 +121,7 @@ void main() {
       expect(result.isValid, isTrue);
       expect(result.missingBoxes, isEmpty);
       expect(result.hasErrors, isFalse);
+      expect(result.currentVersion, DatabaseMigration.currentVersionNum);
     });
 
     test('validateSchema handles errors gracefully', () async {
@@ -127,29 +129,65 @@ void main() {
 
       expect(result.isValid, isFalse);
       expect(result.hasErrors, isTrue);
+      expect(result.missingBoxes, isNotEmpty);
+      expect(result.currentVersion, 0);
+      expect(result.error, isNull);
     });
 
     test(
-      'validateSchema logs the error when the version box is missing',
+      'validateSchema reports the missing version box without throwing',
       () async {
-        final logs = <String>[];
-        final original = debugPrint;
-        debugPrint = (String? message, {int? wrapWidth}) {
-          if (message != null) logs.add(message);
-        };
-        addTearDown(() => debugPrint = original);
-
-        // dbVersion box was never opened, so validateSchema hits its outer catch.
+        // A missing db_version box used to throw out of the unguarded read.
         final result = await DatabaseMigration.validateSchema();
 
         expect(result.isValid, isFalse);
-        expect(result.hasErrors, isTrue);
         expect(
-          logs.where(
-            (l) => l.contains('[W]') && l.contains('Schema validation failed'),
-          ),
-          isNotEmpty,
+          result.missingBoxes,
+          contains(DatabaseMigration.versionBoxName),
         );
+        expect(result.currentVersion, 0);
+        expect(result.error, isNull);
+      },
+    );
+
+    test('validateSchema reports a corrupt box as invalid (#795)', () async {
+      await HiveInitializer.initialize();
+      // mastery_states is not in the old hand-maintained list, and its file
+      // exists after initialize, so only a real open+read can catch this.
+      final box = Hive.box<MasteryState>(HiveBoxNames.masteryStates);
+      await box.close();
+      final file = File('${hiveDir.path}/${HiveBoxNames.masteryStates}.hive');
+      expect(await file.exists(), isTrue);
+      await file.writeAsBytes(<int>[0, 0, 0, 4, 0, 0, 0, 0, 1, 2, 3, 4]);
+
+      final result = await DatabaseMigration.validateSchema();
+
+      expect(result.isValid, isFalse);
+      expect(result.missingBoxes, [HiveBoxNames.masteryStates]);
+    });
+
+    test(
+      'validateSchema ignores the retired answers and sessions boxes (#795)',
+      () async {
+        await HiveInitializer.initialize();
+        final corruptions = <Future<void>>[];
+        const retired = {HiveBoxNames.answers, HiveBoxNames.sessions};
+        HiveInitializer.visitBoxes(<T>(String name) {
+          if (!retired.contains(name)) return;
+          corruptions.add(() async {
+            final box = await HiveInitializer.box<T>(name);
+            await box.close();
+            final file = File('${hiveDir.path}/$name.hive');
+            expect(await file.exists(), isTrue);
+            await file.writeAsBytes(<int>[0, 0, 0, 4, 0, 0, 0, 0, 1, 2, 3, 4]);
+          }());
+        });
+        await Future.wait(corruptions);
+
+        final result = await DatabaseMigration.validateSchema();
+
+        expect(result.isValid, isTrue);
+        expect(result.missingBoxes, isEmpty);
       },
     );
 
