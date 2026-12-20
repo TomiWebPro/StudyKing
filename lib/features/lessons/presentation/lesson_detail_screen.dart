@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'dart:ui' show AppExitResponse;
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
@@ -69,9 +70,30 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // A paused app can be killed without dispose(): checkpoint the visit
-    // first so its study time and answered blocks survive (#3569).
-    if (state == AppLifecycleState.paused) _checkpointLessonStudy();
+    // The OS can kill a backgrounded app without dispose(): checkpoint the
+    // visit first so its study time and answered blocks survive (#3569).
+    // `hidden` is synthesized before `paused` on mobile and is the desktop
+    // minimize state; `detached` is the desktop window close; `inactive`
+    // precedes both on desktop. `paused` stays for platforms that do not
+    // synthesize `hidden`. Same states the practice/exam screens persist on
+    // (#3437/#3482).
+    switch (state) {
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        unawaited(_checkpointLessonStudy());
+      case AppLifecycleState.resumed:
+        break;
+    }
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    // Desktop window close asks before exiting, so the final checkpoint can
+    // be awaited instead of racing the process teardown (#3569).
+    await _checkpointLessonStudy();
+    return AppExitResponse.exit;
   }
 
   /// Collects one answered block for the session record written on leave.
@@ -80,38 +102,37 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen>
   void _onBlockAnswered(LessonBlock block, bool? isCorrect) {
     if (!_answeredBlockIds.add(block.id)) return;
     _outcomes.add(LessonStudyOutcome(blockId: block.id, isCorrect: isCorrect));
-    _checkpointLessonStudy();
+    unawaited(_checkpointLessonStudy());
   }
 
   /// Persists the in-flight visit as one running session row, keyed by
   /// [_studySessionId]. Best-effort: a checkpoint failure is logged and the
   /// final record still lands on leave.
-  void _checkpointLessonStudy() {
+  Future<void> _checkpointLessonStudy() async {
     final lesson = _lesson;
     final recorder = _studyRecorder;
     if (lesson == null || recorder == null) return;
     final argsSubjectId = widget.args.subjectId;
     final subjectId =
         argsSubjectId != null && argsSubjectId.isNotEmpty ? argsSubjectId : null;
-    unawaited(recorder
-        .checkpointStudy(
-          sessionId: _studySessionId,
-          studentId: _studentId,
-          lesson: lesson,
-          subjectId: subjectId,
-          elapsed: _elapsed,
-          outcomes: List<LessonStudyOutcome>.unmodifiable(_outcomes),
-        )
-        .then((result) {
+    try {
+      final result = await recorder.checkpointStudy(
+        sessionId: _studySessionId,
+        studentId: _studentId,
+        lesson: lesson,
+        subjectId: subjectId,
+        elapsed: _elapsed,
+        outcomes: List<LessonStudyOutcome>.unmodifiable(_outcomes),
+      );
       if (result.isFailure) {
         _logger.w(
           'Failed to checkpoint lesson study for ${lesson.id}',
           result.error,
         );
       }
-    }).catchError((Object e) {
+    } catch (e) {
       _logger.w('Failed to checkpoint lesson study for ${lesson.id}', e);
-    }));
+    }
   }
 
   /// Persists the studied lesson (minutes, answered/correct counts, mastery)
