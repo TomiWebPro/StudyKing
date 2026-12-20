@@ -408,7 +408,9 @@ class DataBackupService {
         }
         writes.add(_RestoreWrite(entry.key, target, records));
       }
+      final previousPlanContext = _planContextSnapshot();
       await _applyRestoreWrites(writes, merge: merge);
+      await _reconcilePlanContext(previousPlanContext);
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
       return Result.success(
         RestoreOutcome(
@@ -505,6 +507,77 @@ class DataBackupService {
           }),
     ]);
     if (failure != null) throw _AtomicBatchException(failure);
+  }
+
+  /// Captures the active-plan pointers that exist before a restore writes.
+  ///
+  /// Used by [_reconcilePlanContext] so a restore that leaves a dangling
+  /// pointer can fall back to the pointer that resolved before it. Returns
+  /// null when the box is not open (nothing to reconcile against).
+  Map<String, String>? _planContextSnapshot() {
+    if (!Hive.isBoxOpen(HiveBoxNames.planContext)) return null;
+    try {
+      return Map<String, String>.from(
+        Hive.box<String>(HiveBoxNames.planContext).toMap(),
+      );
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not snapshot plan context before restore',
+        e,
+        stackTrace,
+      );
+      return null;
+    }
+  }
+
+  /// Keeps a restored active-plan pointer only when it resolves to a plan
+  /// that exists after the restore (#3341).
+  ///
+  /// `plan_context` maps student id -> active plan id. A restore that brings
+  /// back the pointer without the pointed plan (selective restore, skipped
+  /// record, overwrite of a newer plan set) leaves it dangling: every plan
+  /// read then reports "no plan" while plans exist, and the plan switcher
+  /// asserts on a value absent from its items. A pointer that no longer
+  /// resolves is reverted to the pre-restore pointer when that one still
+  /// resolves, otherwise it is dropped, so the legacy student-id key can
+  /// resolve instead. Best-effort: a failure is logged and never turns an
+  /// already-applied restore into a reported failure.
+  Future<void> _reconcilePlanContext(Map<String, String>? previous) async {
+    if (!Hive.isBoxOpen(HiveBoxNames.planContext) ||
+        !Hive.isBoxOpen(HiveBoxNames.learningPlans)) {
+      return;
+    }
+    try {
+      final planContext = Hive.box<String>(HiveBoxNames.planContext);
+      final planIds =
+          Hive.box<PersonalLearningPlan>(HiveBoxNames.learningPlans)
+              .keys
+              .toSet();
+      for (final studentId in planContext.keys.toList()) {
+        final planId = planContext.get(studentId);
+        if (planId == null || planId.isEmpty || planIds.contains(planId)) {
+          continue;
+        }
+        final fallback = previous?[studentId];
+        if (fallback != null &&
+            fallback.isNotEmpty &&
+            planIds.contains(fallback)) {
+          await planContext.put(studentId, fallback);
+          _logger.w(
+            'Restored active plan $planId for $studentId does not exist; '
+            'kept previous plan $fallback',
+          );
+        } else {
+          await planContext.delete(studentId);
+          _logger.w(
+            'Dropped restored active plan $planId for $studentId: '
+            'plan does not exist after restore',
+          );
+        }
+      }
+    } catch (e, stackTrace) {
+      _logger.w('Could not reconcile restored plan context', e, stackTrace);
+    }
   }
 
   /// Clears every open study-data box as one atomic batch.

@@ -469,7 +469,12 @@ class _PlanSwitcher extends ConsumerWidget {
     return plansAsync.when(
       data: (plans) {
         if (plans.isEmpty) return const SizedBox.shrink();
-        final currentId = activeId ?? plans.first.planId;
+        // An active id can outlive its plan (dangling plan_context pointer,
+        // deleted plan): ignore it instead of passing a value that is not
+        // among the items (#3341).
+        final currentId = plans.any((p) => p.planId == activeId)
+            ? activeId!
+            : plans.first.planId;
         return ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 140),
           child: Tooltip(

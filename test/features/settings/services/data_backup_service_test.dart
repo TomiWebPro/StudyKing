@@ -23,7 +23,10 @@ import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
+import 'package:studyking/features/planner/data/adapters/personal_learning_plan_adapter.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
+import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -905,6 +908,103 @@ void main() {
         expect(applied.error, isNull);
         expect(planContext.get('student-1'), 'plan-123');
       });
+
+      PersonalLearningPlan planFor(String studentId, String planId) =>
+          PersonalLearningPlan(
+            studentId: studentId,
+            planId: planId,
+            generatedAt: DateTime.utc(2026, 1, 1),
+            dailyPlans: [],
+            summary: PlanSummary(
+              totalQuestions: 1,
+              totalMinutes: 30,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.1,
+              focusAreas: [],
+            ),
+            recommendations: [],
+          );
+
+      void registerPlanAdapters() {
+        if (!Hive.isAdapterRegistered(19)) {
+          Hive.registerAdapter(PersonalLearningPlanAdapter());
+        }
+        if (!Hive.isAdapterRegistered(20)) {
+          Hive.registerAdapter(DailyPlanAdapter());
+        }
+        if (!Hive.isAdapterRegistered(21)) {
+          Hive.registerAdapter(PlannedTopicAdapter());
+        }
+        if (!Hive.isAdapterRegistered(22)) {
+          Hive.registerAdapter(PlanSummaryAdapter());
+        }
+        if (!Hive.isAdapterRegistered(23)) {
+          Hive.registerAdapter(PlanRecommendationAdapter());
+        }
+      }
+
+      test(
+        'keeps a working local plan pointer over a restored dangling one (#3341)',
+        () async {
+          registerPlanAdapters();
+          final plans = await Hive.openBox<PersonalLearningPlan>(
+            HiveBoxNames.learningPlans,
+          );
+          final planContext = await Hive.openBox<String>(
+            HiveBoxNames.planContext,
+          );
+          await plans.put('local-plan', planFor('student-1', 'local-plan'));
+          await planContext.put('student-1', 'local-plan');
+
+          // Selective restore: the pointer comes back, its plan does not.
+          final applied = await service.applyRestore({
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'student-1', '_backupValue': 'foreign-plan'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(applied.error, isNull);
+          expect(planContext.get('student-1'), 'local-plan');
+
+          final repository = PlanRepository();
+          await repository.init();
+          final loaded = await repository.loadPlan('student-1');
+          expect(loaded.data, isNotNull);
+          expect(loaded.data!.planId, 'local-plan');
+        },
+      );
+
+      test(
+        'drops a restored pointer when neither it nor the previous one resolves (#3341)',
+        () async {
+          registerPlanAdapters();
+          final plans = await Hive.openBox<PersonalLearningPlan>(
+            HiveBoxNames.learningPlans,
+          );
+          final planContext = await Hive.openBox<String>(
+            HiveBoxNames.planContext,
+          );
+          // Legacy row: the plan id is the student id.
+          await plans.put('student-1', planFor('student-1', 'student-1'));
+          await planContext.put('student-1', 'stale-plan');
+
+          final applied = await service.applyRestore({
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'student-1', '_backupValue': 'foreign-plan'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(applied.error, isNull);
+          expect(planContext.get('student-1'), isNull);
+
+          final repository = PlanRepository();
+          await repository.init();
+          final loaded = await repository.loadPlan('student-1');
+          expect(loaded.data, isNotNull);
+          expect(loaded.data!.planId, 'student-1');
+        },
+      );
 
       test('cross-device restore remaps student-id-derived keys', () async {
         if (!Hive.isAdapterRegistered(35)) {
