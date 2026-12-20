@@ -455,6 +455,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get yourAnswer => 'Your Answer';
 
   @override
+  String get binaryAnswerPlaceholder => 'Drawing or image answer';
+
+  @override
   String yourAnswerCharacters(int count) {
     return 'Your Answer ($count characters)';
   }
@@ -7022,6 +7025,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get fullScreenTooltip => 'Full screen';
 
   @override
+  String get slideAnswerCorrect => 'Correct answer from the slide deck';
+
+  @override
+  String get slideAnswerIncorrect => 'Incorrect answer from the slide deck';
+
+  @override
+  String get slideAnswerUngraded => 'The slide answer could not be graded';
+
+  @override
   String get slideGridTooltip => 'Slide grid';
 
   @override
@@ -7415,6 +7427,12 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get questionTextRequired => 'Question text is required';
+
+  @override
+  String get optionCannotBeEmpty => 'Option cannot be empty';
 
   @override
   String get transcriptionUnavailable =>

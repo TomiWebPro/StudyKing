@@ -759,6 +759,22 @@ class DataBackupService {
       );
       return shareResult;
     }
+    // Only the default temporary slot owns disposable generations. Never
+    // remove persistent backup history or infer siblings of custom names.
+    final file = File(filePath);
+    final name = path.basename(filePath);
+    if (name == 'studyking_backup.skbak' || name == 'studyking_backup.json') {
+      try {
+        final temp = await getTemporaryDirectory();
+        if (!path.equals(file.parent.path, temp.path)) return shareResult;
+        for (var i = 1; i < backupRetentionCount; i++) {
+          await _deleteBackupFile(_generationFile(file, i).path);
+        }
+      } catch (e) {
+        _logger.w('Could not verify temporary backup directory', e);
+        return shareResult;
+      }
+    }
     await _deleteBackupFile(filePath);
     return shareResult;
   }

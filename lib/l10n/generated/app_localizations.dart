@@ -740,6 +740,12 @@ abstract class AppLocalizations {
   /// **'Your Answer'**
   String get yourAnswer;
 
+  /// Shown instead of the raw payload when the answer was a drawing or image
+  ///
+  /// In en, this message translates to:
+  /// **'Drawing or image answer'**
+  String get binaryAnswerPlaceholder;
+
   /// Label for essay answer input with character count
   ///
   /// In en, this message translates to:
@@ -11399,6 +11405,24 @@ abstract class AppLocalizations {
   /// **'Full screen'**
   String get fullScreenTooltip;
 
+  /// Explanation stored for a correct quiz/exercise answer submitted from the slides view
+  ///
+  /// In en, this message translates to:
+  /// **'Correct answer from the slide deck'**
+  String get slideAnswerCorrect;
+
+  /// Explanation stored for an incorrect quiz/exercise answer submitted from the slides view
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect answer from the slide deck'**
+  String get slideAnswerIncorrect;
+
+  /// Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded
+  ///
+  /// In en, this message translates to:
+  /// **'The slide answer could not be graded'**
+  String get slideAnswerUngraded;
+
   /// Tooltip for toggling the slide thumbnail grid
   ///
   /// In en, this message translates to:
@@ -11992,6 +12016,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
+
+  /// Validation message shown when a question is saved with an empty stem
+  ///
+  /// In en, this message translates to:
+  /// **'Question text is required'**
+  String get questionTextRequired;
+
+  /// Validation message shown on a blank choice option when saving a question
+  ///
+  /// In en, this message translates to:
+  /// **'Option cannot be empty'**
+  String get optionCannotBeEmpty;
 
   /// Error when no ASR or LLM service is configured for transcription
   ///
