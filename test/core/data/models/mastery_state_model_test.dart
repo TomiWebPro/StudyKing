@@ -28,6 +28,16 @@ void main() {
       expect(state.subjectId, 'chemistry-101');
     });
 
+    test('initial factory uses an epoch lastAttempt sentinel (#2450)', () {
+      // A never-attempted state must not look like fresh activity to
+      // streak/recency walks, so lastAttempt is the epoch, not now.
+      final before = DateTime.now();
+      final state = MasteryState.initial(studentId: 'stu1', topicId: 'topic1');
+      expect(state.totalAttempts, 0);
+      expect(state.lastAttempt.year, 1970);
+      expect(state.lastAttempt.isBefore(before), isTrue);
+    });
+
     test('toJson and fromJson round-trip', () {
       final state = MasteryState(
         studentId: 'stu1',
@@ -168,6 +178,58 @@ void main() {
       expect(MasteryLevel.developing.index, 2);
       expect(MasteryLevel.proficient.index, 3);
       expect(MasteryLevel.expert.index, 4);
+    });
+
+    group('reviewUrgencyAt (#1351)', () {
+      MasteryState stateAt(DateTime lastAttempt, {double reviewUrgency = 0.0}) =>
+          MasteryState(
+            studentId: 'stu1',
+            topicId: 'topic1',
+            lastAttempt: lastAttempt,
+            lastUpdated: lastAttempt,
+            reviewUrgency: reviewUrgency,
+            forgettingRisk: 0.2,
+          );
+
+      test('grows with the time since the last attempt', () {
+        final state = stateAt(baseTime);
+
+        final sameDay = state.reviewUrgencyAt(baseTime.add(const Duration(hours: 2)));
+        final oneDay = state.reviewUrgencyAt(baseTime.add(const Duration(days: 1)));
+        final fiveDays = state.reviewUrgencyAt(baseTime.add(const Duration(days: 5)));
+        final thirtyDays = state.reviewUrgencyAt(baseTime.add(const Duration(days: 30)));
+
+        expect(sameDay, lessThan(oneDay));
+        expect(oneDay, lessThan(fiveDays));
+        expect(fiveDays, lessThan(thirtyDays));
+      });
+
+      test('ignores the urgency persisted at write time', () {
+        // The neglected topic was stored with a low urgency right after its
+        // last review; the fresh one carries a high urgency from before its
+        // review. Read-time urgency must invert that stale ranking.
+        final neglected = stateAt(
+          baseTime.subtract(const Duration(days: 20)),
+          reviewUrgency: 0.1,
+        );
+        final fresh = stateAt(baseTime, reviewUrgency: 0.9);
+
+        expect(
+          neglected.reviewUrgencyAt(baseTime),
+          greaterThan(fresh.reviewUrgencyAt(baseTime)),
+        );
+      });
+
+      test('shares its bands with the write-time calculation', () {
+        // Same inputs as MasteryCalculationService.recordAttempt: the band
+        // values are the single source both paths use.
+        expect(MasteryState.reviewUrgencyFor(0, 0.2), closeTo(0.1, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(1, 0.2), closeTo(0.3, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(3, 0.2), closeTo(0.54, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(5, 0.2), closeTo(0.73, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(30, 0.2), closeTo(0.92, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(30, 5.0), 1.0, reason: 'clamped');
+      });
     });
   });
 }
