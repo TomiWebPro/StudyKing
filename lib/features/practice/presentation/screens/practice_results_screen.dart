@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/share_helper.dart';
@@ -173,6 +176,17 @@ class PracticeResultsScreen extends StatelessWidget {
             itemCount: answeredReviews.length,
             itemBuilder: (ctx, i) {
               final item = answeredReviews[i];
+              final isMultiChoice =
+                  item.question.type == QuestionType.multiChoice;
+              final rawUserAnswer = item.userAnswer ?? '';
+              final userAnswer = isMultiChoice
+                  ? MultiAnswerCodec.display(rawUserAnswer)
+                  : isBinaryAnswer(rawUserAnswer)
+                  ? l10n.binaryAnswerPlaceholder
+                  : rawUserAnswer;
+              final correctAnswer = isMultiChoice
+                  ? MultiAnswerCodec.display(item.correctAnswer ?? '')
+                  : item.correctAnswer;
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
                 child: Padding(
@@ -208,7 +222,7 @@ class PracticeResultsScreen extends StatelessWidget {
                       const SizedBox(height: 8),
                       if (item.userAnswer != null && item.userAnswer!.isNotEmpty)
                         Text(
-                          '${l10n.yourAnswer}: ${item.userAnswer}',
+                          '${l10n.yourAnswer}: $userAnswer',
                           style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                             color: item.isCorrect
                                 ? Theme.of(ctx).colorScheme.primary
@@ -219,7 +233,7 @@ class PracticeResultsScreen extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
-                            '${l10n.correctAnswer}: ${item.correctAnswer}',
+                            '${l10n.correctAnswer}: $correctAnswer',
                             style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                               color: Theme.of(ctx).colorScheme.primary,
                               fontWeight: AppWeight.title,
