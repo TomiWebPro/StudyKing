@@ -236,7 +236,7 @@ void main() {
         expect(updated.totalAttempts, 1);
       });
 
-      test('handles zero confidence without crashing', () {
+      test('a missing confidence stays out of the history and trend', () {
         final state = initialState('t1');
         final updated = service.recordAttempt(
           current: state,
@@ -244,7 +244,45 @@ void main() {
           confidence: 0,
           timeSpentMs: 10000,
         );
-        expect(updated.recentConfidence, contains(0));
+        expect(updated.recentConfidence, isEmpty);
+        expect(updated.confidenceTrend, state.confidenceTrend);
+        expect(updated.totalAttempts, 1);
+        expect(updated.correctAttempts, 0);
+      });
+
+      test('a zero-confidence attempt leaves recentConfidence and '
+          'confidenceTrend unchanged while accuracy and counters advance', () {
+        final state = MasteryState(
+          studentId: 's1',
+          topicId: 't1',
+          lastAttempt: DateTime(2024, 1, 1),
+          lastUpdated: DateTime(2024, 1, 1),
+          recentConfidence: const [4, 5],
+          confidenceTrend: 0.9,
+        );
+        final updated = service.recordAttempt(
+          current: state,
+          isCorrect: true,
+          confidence: 0,
+          timeSpentMs: 5000,
+        );
+        expect(updated.recentConfidence, [4, 5]);
+        expect(updated.confidenceTrend, 0.9);
+        expect(updated.totalAttempts, 1);
+        expect(updated.correctAttempts, 1);
+        expect(updated.accuracy, 1.0);
+      });
+
+      test('a reported confidence still enters the history and trend', () {
+        final state = initialState('t1');
+        final updated = service.recordAttempt(
+          current: state,
+          isCorrect: true,
+          confidence: 3,
+          timeSpentMs: 1000,
+        );
+        expect(updated.recentConfidence, [3]);
+        expect(updated.confidenceTrend, closeTo(0.6, 1e-9));
       });
 
       test('updateAccuracy with zero totalAttempts returns 0.0', () {

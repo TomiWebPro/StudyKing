@@ -20,8 +20,16 @@ class MasteryCalculationService {
     final averageTimeMs =
         (current.averageTimeMs * (totalAttempts - 1) + timeSpentMs) / totalAttempts;
 
-    final recentConfidence = [...current.recentConfidence, confidence];
-    if (recentConfidence.length > 20) recentConfidence.removeAt(0);
+    // Confidence is a self-reported observation on a 1-5 scale; 0 means it
+    // was not observed (e.g. an in-class answer nobody rated). Missing
+    // observations stay out of the history so they cannot drag the average
+    // down as if the student had reported zero confidence (#3312). The
+    // question-level state guards the same way.
+    var recentConfidence = current.recentConfidence;
+    if (confidence > 0) {
+      recentConfidence = [...current.recentConfidence, confidence];
+      if (recentConfidence.length > 20) recentConfidence.removeAt(0);
+    }
 
     final recentAccuracyVal = isCorrect ? 1.0 : 0.0;
     final recentAccuracy = [...current.recentAccuracy, recentAccuracyVal];
