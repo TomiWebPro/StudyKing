@@ -10,10 +10,7 @@ class ConversationRepository extends Repository<ConversationMessage> {
   ConversationRepository() : super(boxName: HiveBoxNames.conversations);
 
   Future<Result<void>> init() async {
-    final result = await Result.capture(
-      () => openBox(HiveBoxNames.conversations),
-      context: 'ConversationRepository.init',
-    );
+    final result = await openBox(HiveBoxNames.conversations);
     if (result.isFailure) {
       _logger.w('Failed to initialize conversations box', result.error);
     }

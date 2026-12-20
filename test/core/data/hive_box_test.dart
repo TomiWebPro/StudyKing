@@ -64,7 +64,8 @@ void main() {
       final dir = await Directory.systemTemp.createTemp('hive_box_open_');
       Hive.init(dir.path);
       final repo = _BoxRepository();
-      await repo.openBox('opened_box');
+      final result = await repo.openBox('opened_box');
+      expect(result.isSuccess, isTrue);
       expect(repo.isOpen, isTrue);
       if (Hive.isBoxOpen('opened_box')) {
         await Hive.deleteBoxFromDisk('opened_box');

@@ -28,9 +28,7 @@ class SourceRepository extends Repository<Source> {
   SemanticChunkIndex? get semanticIndex => _semanticIndex;
 
   Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.sources);
-    }, context: 'SourceRepository.init');
+    return openBox(HiveBoxNames.sources);
   }
 
   Future<Result<void>> _ensureReady() => ensureOpen();

@@ -49,9 +49,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       dayScore != null && dayScore >= lowAdherenceThreshold;
 
   Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.planAdherence);
-    }, context: 'init');
+    return openBox(HiveBoxNames.planAdherence);
   }
 
   Future<Result<void>> create(PlanAdherenceModel model) async {

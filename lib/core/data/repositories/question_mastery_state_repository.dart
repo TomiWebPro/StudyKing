@@ -8,10 +8,8 @@ class QuestionMasteryStateRepository extends Repository<QuestionMasteryState> {
   QuestionMasteryStateRepository() : super(boxName: HiveBoxNames.questionMasteryStates);
   static final Logger _logger = const Logger('QuestionMasteryStateRepository');
 
-  Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await openBox(HiveBoxNames.questionMasteryStates);
-    }, context: 'QuestionMasteryStateRepository.init');
+  Future<Result<void>> init() {
+    return openBox(HiveBoxNames.questionMasteryStates);
   }
 
   Future<Result<QuestionMasteryState>> getQuestionMasteryState(
