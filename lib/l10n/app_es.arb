@@ -458,6 +458,10 @@
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
   },
+  "selectSyllabusToPracticeWeakAreas": "Selecciona un plan de estudios para practicar todas tus áreas por mejorar.",
+  "@selectSyllabusToPracticeWeakAreas": {
+    "description": "Message when the weak areas span several subjects and a practice session needs one subject"
+  },
   "noQuestionsAvailable": "No hay preguntas disponibles",
   "@noQuestionsAvailable": {
     "description": "Dialog title when no questions available"
@@ -494,6 +498,10 @@
   "submitAnswer": "Enviar respuesta",
   "@submitAnswer": {
     "description": "Button label to submit answer"
+  },
+  "gradingAnswer": "Calificando su respuesta…",
+  "@gradingAnswer": {
+    "description": "Announced while a submitted answer is being graded"
   },
   "correctFeedback": "¡Correcto!",
   "@correctFeedback": {
@@ -2212,6 +2220,7 @@
   "@mastered": {
     "description": "Label for mastered count"
   },
+  "masteredOfTotal": "Dominados {mastered} / {total}",
   "topics": "Temas",
   "@topics": {
     "description": "Label for topics count"
@@ -2360,6 +2369,7 @@
       }
     }
   },
+  "selectedFilesCount": "{count, plural, =1{1 archivo seleccionado} other{{count} archivos seleccionados}}",
   "planSummary": "Resumen del plan",
   "@planSummary": {
     "description": "Section title for plan summary"
@@ -4009,6 +4019,9 @@
   },
   "resumeSessionTitle": "¿Reanudar la sesión?",
   "resumeSessionBody": "Tiene una sesión sin terminar con {answered} de {total} preguntas respondidas. ¿Desea continuar donde la dejó?",
+  "examDraftExpiredTitle": "Borrador de examen caducado",
+  "examDraftExpiredBody": "Este examen sin terminar es más antiguo que su límite de {minutes} minutos, así que no se puede reanudar. Se respondieron {answered} de {total} preguntas. ¿Ver el resultado o descartar el borrador?",
+  "viewResults": "Ver resultados",
   "sessionCompleted": "Sesión completada: {minutes}m",
   "@sessionCompleted": {
     "description": "Label showing completed session duration in minutes",
@@ -9040,6 +9053,15 @@
   "slideGridTooltip": "Cuadrícula de diapositivas",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
+  },
+  "slideThumbnailLabel": "Diapositiva {number}",
+  "@slideThumbnailLabel": {
+    "description": "Semantics label for a slide thumbnail button in the slide grid",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "subjectAlreadyInPlan": "La materia ya está en el plan",
   "@subjectAlreadyInPlan": {

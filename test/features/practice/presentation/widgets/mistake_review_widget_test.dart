@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -34,12 +35,13 @@ MistakeEntry _createMistake({
   String? topic = 'Algebra',
   String topicId = 't1',
   List<String> variantIds = const [],
+  QuestionType type = QuestionType.typedAnswer,
 }) {
   return MistakeEntry(
     question: Question(
       id: 'q1',
       text: questionText,
-      type: QuestionType.typedAnswer,
+      type: type,
       subjectId: 's1',
       topicId: topicId,
       topic: topic,
@@ -464,6 +466,27 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Try Variant'), findsOneWidget);
       expect(find.text('Schedule Lesson'), findsOneWidget);
+    });
+
+    testWidgets('renders structured multi choice answers readably',
+        (tester) async {
+      _sizeView(tester);
+      await tester.pumpWidget(_buildTestApp(
+        MistakeReviewWidget(
+          mistakes: [
+            _createMistake(
+              type: QuestionType.multiChoice,
+              correctAnswer: MultiAnswerCodec.encode(const ['A, B', 'C']),
+              userAnswer: MultiAnswerCodec.encode(const ['A, B']),
+            ),
+          ],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Structured keys are decoded for display, never shown as JSON.
+      expect(find.text('A, B, C'), findsOneWidget);
+      expect(find.text('["A, B","C"]'), findsNothing);
     });
   });
 }

@@ -698,6 +698,12 @@ abstract class AppLocalizations {
   /// **'No questions available for your weak areas.'**
   String get noWeakAreasQuestions;
 
+  /// Message when the weak areas span several subjects and a practice session needs one subject
+  ///
+  /// In en, this message translates to:
+  /// **'Select a syllabus to practice all your weak areas together.'**
+  String get selectSyllabusToPracticeWeakAreas;
+
   /// Dialog title when no questions available
   ///
   /// In en, this message translates to:
@@ -745,6 +751,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Submit Answer'**
   String get submitAnswer;
+
+  /// Announced while a submitted answer is being graded
+  ///
+  /// In en, this message translates to:
+  /// **'Grading your answer…'**
+  String get gradingAnswer;
 
   /// Feedback message for correct answer
   ///
@@ -3028,6 +3040,12 @@ abstract class AppLocalizations {
   /// **'Mastered'**
   String get mastered;
 
+  /// Mastered topics out of the total; both counts are preformatted for the locale
+  ///
+  /// In en, this message translates to:
+  /// **'Mastered {mastered} / {total}'**
+  String masteredOfTotal(String mastered, String total);
+
   /// Label for topics count
   ///
   /// In en, this message translates to:
@@ -3219,6 +3237,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Upload failed: {error}'**
   String uploadFailed(String error);
+
+  /// Number of files picked for upload
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file selected} other{{count} files selected}}'**
+  String selectedFilesCount(int count);
 
   /// Section title for plan summary
   ///
@@ -5211,6 +5235,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You have an unfinished session with {answered} of {total} questions answered. Resume where you left off?'**
   String resumeSessionBody(int answered, int total);
+
+  /// Title of the dialog shown when an interrupted exam draft is older than the exam time limit
+  ///
+  /// In en, this message translates to:
+  /// **'Exam draft expired'**
+  String get examDraftExpiredTitle;
+
+  /// Body of the dialog shown when an interrupted exam draft has expired
+  ///
+  /// In en, this message translates to:
+  /// **'This unfinished exam is older than its {minutes}-minute time limit, so it cannot be resumed. {answered} of {total} questions were answered. View the result, or discard the draft?'**
+  String examDraftExpiredBody(int answered, int total, int minutes);
+
+  /// Button label to open the result report of an expired exam draft
+  ///
+  /// In en, this message translates to:
+  /// **'View results'**
+  String get viewResults;
 
   /// Button label to pause a running timer
   ///
@@ -11362,6 +11404,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Slide grid'**
   String get slideGridTooltip;
+
+  /// Semantics label for a slide thumbnail button in the slide grid
+  ///
+  /// In en, this message translates to:
+  /// **'Slide {number}'**
+  String slideThumbnailLabel(int number);
 
   /// Error when adding a subject that is already in the study plan
   ///

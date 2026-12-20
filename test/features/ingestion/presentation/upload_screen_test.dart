@@ -1673,6 +1673,10 @@ void main() {
         await tester.tap(find.text('File'));
         await tester.pumpAndSettle();
 
+        // The selected-file count is a plural ARB message, not a literal.
+        expect(find.text('2 files selected'), findsOneWidget);
+        expect(find.text('2 file(s) selected'), findsNothing);
+
         // No title entered — submit via Upload & Analyze.
         final uploadButton =
             find.widgetWithText(FilledButton, 'Upload & Analyze');
@@ -1699,6 +1703,9 @@ void main() {
         await tester.ensureVisible(find.text('File'));
         await tester.tap(find.text('File'));
         await tester.pumpAndSettle();
+
+        // Singular branch of the plural ARB message.
+        expect(find.text('1 file selected'), findsOneWidget);
 
         await tester.enterText(find.byType(TextField).first, '   ');
         await tester.pump();
