@@ -436,7 +436,9 @@ class AppTheme {
         backgroundColor: nestedSurface(colorScheme),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: largeTouchTargets ? 88 : null,
+        // Navigation destinations are already >= 64dp tall in Material 3
+        // (the bar is 80dp), so `largeTouchTargets` - which raises 48dp-default
+        // controls to 56dp - deliberately does not grow the bar (#292).
         elevation: 2,
         surfaceTintColor: Colors.transparent,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
@@ -470,6 +472,8 @@ class AppTheme {
             : IconThemeData(color: colorScheme.onPrimary),
         labelType: NavigationRailLabelType.all,
         groupAlignment: -0.8,
+        // Same contract as the bar: rail destinations are already >= 64dp
+        // tall, so `largeTouchTargets` does not resize the rail (#292).
         minWidth: 80,
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(

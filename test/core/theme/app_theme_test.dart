@@ -269,6 +269,20 @@ void main() {
       expect(theme.navigationRailTheme.minWidth, 80);
     });
 
+    test('largeTouchTargets leaves navigation destinations alone', () {
+      for (final large in [false, true]) {
+        final theme = AppTheme.lightTheme(largeTouchTargets: large);
+        // Navigation destinations are already >= 64dp tall in Material 3,
+        // so the 48->56dp control bump must not resize the bar or the rail.
+        expect(theme.navigationBarTheme.height, isNull);
+        expect(theme.navigationRailTheme.minWidth, 80);
+        expect(
+          theme.iconButtonTheme.style!.minimumSize!.resolve({})!.height,
+          large ? 56 : 48,
+        );
+      }
+    });
+
     test('bottomSheet theme uses the static shape', () {
       final theme = AppTheme.lightTheme();
       expect(theme.bottomSheetTheme.shape, AppTheme.bottomSheetShape);
