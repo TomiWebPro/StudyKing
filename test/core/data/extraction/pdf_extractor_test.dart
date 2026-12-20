@@ -1178,7 +1178,7 @@ void main() {
           final message = result.fold((_) => '', (e) => e.toString());
           expect(message, contains('/Count 3'));
           expect(message, contains('1 page(s) were collected'));
-          expect(message, contains('missing page numbers [2, 3]'));
+          expect(message, contains('2 page(s) unaccounted for'));
         },
       );
 
@@ -1205,6 +1205,52 @@ void main() {
         final data = result.fold((d) => d, (_) => null);
         expect(data!.pageCount, 1);
         expect(logs.any((l) => l.contains('no /Count')), isTrue);
+      });
+
+      test('indirect /Count equal to collected pages succeeds', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectPageCount(1),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 1);
+        expect(data.pages!.single.text, contains('IndirectCountPage'));
+      });
+
+      test(
+        'indirect /Count greater than collected pages returns failure',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithIndirectPageCount(3),
+          );
+          expect(result.isSuccess, isFalse);
+          final message = result.fold((_) => '', (e) => e.toString());
+          expect(message, contains('/Count 3'));
+          expect(message, contains('1 page(s) were collected'));
+        },
+      );
+
+      test('chained indirect /Count is resolved', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithChainedPageCount(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 1);
+      });
+
+      test('unresolvable /Count warns and keeps the extracted pages', () async {
+        final logs = _captureDebugPrint();
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithUnresolvedPageCount(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 1);
+        expect(
+          logs.any((l) => l.contains('no integer could be resolved')),
+          isTrue,
+        );
       });
     });
 
@@ -1612,6 +1658,44 @@ Uint8List _buildPdfWithoutPageCount() {
     '<< /Type /Pages /Kids [3 0 R] >>',
     '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
     _streamBody('', 'BT /F1 12 Tf (NoCountText) Tj ET'.codeUnits),
+  ]);
+}
+
+/// One-page PDF whose page tree declares `/Count 5 0 R` (#360, gate-2):
+/// object 5 holds [declared]. The reference must be resolved through the
+/// object graph instead of comparing the object number 5.
+Uint8List _buildPdfWithIndirectPageCount(int declared) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (IndirectCountPage) Tj ET'.codeUnits),
+    '$declared',
+  ]);
+}
+
+/// Like [_buildPdfWithIndirectPageCount] but `/Count` chains through two
+/// objects: 5 -> 6 0 R, 6 -> 1 (#360).
+Uint8List _buildPdfWithChainedPageCount() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (ChainedCountPage) Tj ET'.codeUnits),
+    '6 0 R',
+    '1',
+  ]);
+}
+
+/// One-page PDF whose page tree declares `/Count 9 0 R` but object 9 does
+/// not exist (#360): the count is unverifiable, so extraction keeps the
+/// pages and warns instead of rejecting a valid document.
+Uint8List _buildPdfWithUnresolvedPageCount() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 9 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (UnresolvedCountPage) Tj ET'.codeUnits),
   ]);
 }
 

@@ -253,7 +253,7 @@ class _PdfParser {
       throw PdfParseException('Pages object $pagesNum is missing');
     }
     final pagesNode = _parseDict(pagesObj.dict);
-    final declaredPageCount = _intValue(pagesNode['/Count']);
+    final declaredPageCount = _pageCount(pagesNode, pagesObj.dict);
 
     final pageTexts = <PdfPageText>[];
     final pageImages = <PdfPageImage>[];
@@ -263,24 +263,17 @@ class _PdfParser {
     // than were collected must not be reported as a short success - the
     // student would otherwise study from silently incomplete content.
     if (declaredPageCount != null && declaredPageCount > pageTexts.length) {
-      final missingPages = <int>[
-        for (var page = pageTexts.length + 1; page <= declaredPageCount; page++)
-          page,
-      ];
       final unresolved = _unresolvedPageObjects.isEmpty
           ? ''
           : '; unresolved page objects ${_unresolvedPageObjects.toSet().toList()}';
       throw PdfParseException(
         'Page count mismatch: page tree declares /Count $declaredPageCount '
-        'but only ${pageTexts.length} page(s) were collected; missing page '
-        'numbers $missingPages$unresolved',
+        'but only ${pageTexts.length} page(s) were collected; '
+        '${declaredPageCount - pageTexts.length} page(s) unaccounted for'
+        '$unresolved',
       );
     }
-    if (declaredPageCount == null) {
-      PdfExtractor._logger.w(
-        'Page tree has no /Count; page completeness cannot be verified',
-      );
-    } else if (declaredPageCount < pageTexts.length) {
+    if (declaredPageCount != null && declaredPageCount < pageTexts.length) {
       PdfExtractor._logger.w(
         'Page tree /Count ($declaredPageCount) is smaller than the '
         '${pageTexts.length} collected page(s); keeping all collected pages',
@@ -433,6 +426,58 @@ class _PdfParser {
       );
     }
     return obj;
+  }
+
+  /// Resolves the page-tree `/Count` (#360). The dictionary parser returns
+  /// an indirect reference as its object number, indistinguishable from a
+  /// direct integer, so the raw dictionary text decides: `/Count N G R` is
+  /// a reference to object N, followed through the object graph, while any
+  /// other `/Count` is the direct number. Returns null - completeness
+  /// unverifiable - when the entry is absent, non-numeric or unresolvable,
+  /// warning in each case.
+  int? _pageCount(Map<String, dynamic> pagesNode, String pagesDict) {
+    final raw = pagesNode['/Count'];
+    if (raw == null) {
+      PdfExtractor._logger.w(
+        'Page tree has no /Count; page completeness cannot be verified',
+      );
+      return null;
+    }
+    final value = _intValue(raw);
+    if (value == null) {
+      PdfExtractor._logger.w(
+        'Page tree /Count is not a number; page completeness cannot be '
+        'verified',
+      );
+      return null;
+    }
+    final reference = _refIn(pagesDict, '/Count');
+    if (reference == null || reference != value) return value;
+    final resolved = _followReferenceChain(reference, 'page tree /Count');
+    if (resolved == null) {
+      PdfExtractor._logger.w(
+        'Page tree /Count references object $reference but no integer could '
+        'be resolved; page completeness cannot be verified',
+      );
+    }
+    return resolved;
+  }
+
+  /// Follows an indirect reference chain from [start] to an integer value.
+  /// Returns null for a missing or non-integer target, or for a cycle.
+  int? _followReferenceChain(int start, String context) {
+    final seen = <int>{};
+    var current = start;
+    while (seen.add(current)) {
+      final obj = _resolveObject(current, context);
+      if (obj == null) return null;
+      final value = _intValue(_parseTopLevelValue(obj.dict));
+      if (value == null) return null;
+      final next = _refIn(obj.dict, '');
+      if (next == null || next != value) return value;
+      current = next;
+    }
+    return null;
   }
 
   int? _findRoot() {
