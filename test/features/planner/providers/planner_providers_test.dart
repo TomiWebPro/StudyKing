@@ -36,7 +36,7 @@ class _FakePlanRepository extends PlanRepository {
   final bool _throwOnSavePlan = false;
 
   void setThrowOnLoadPlan() => _throwOnLoadPlan = true;
-  void setPlan(PersonalLearningPlan p) => _plan = p;
+  void setPlan(PersonalLearningPlan? p) => _plan = p;
 
   @override
   Future<Result<void>> init() async {
@@ -285,6 +285,7 @@ class _FakeSessionRepo extends SessionRepository {
 class _FakePendingActionRepo extends PendingActionRepository {
   final Map<String, PendingActionModel> _actions = {};
   bool _throwOnGetPending = false;
+  int getPendingCalls = 0;
 
   void setThrowOnGetPending() => _throwOnGetPending = true;
   void addAction(PendingActionModel action) => _actions[action.id] = action;
@@ -294,6 +295,7 @@ class _FakePendingActionRepo extends PendingActionRepository {
 
   @override
   Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
+    getPendingCalls++;
     if (_throwOnGetPending) throw Exception('get pending error');
     return Result.success(_actions.values
         .where((a) => a.studentId == studentId && a.status == 'pending')
@@ -492,6 +494,7 @@ class _FakeErrorPlannerService extends PlannerService {
   final bool throwOnScheduleLesson;
   final bool throwOnAcceptPendingAction;
   final bool throwOnDismissPendingAction;
+  final bool failOnDismissPendingAction;
   final bool throwOnRedistribute;
   final bool throwOnAdjustPace;
   final bool throwOnUpdateSyllabusGoalHours;
@@ -516,6 +519,7 @@ class _FakeErrorPlannerService extends PlannerService {
     this.throwOnScheduleLesson = false,
     this.throwOnAcceptPendingAction = false,
     this.throwOnDismissPendingAction = false,
+    this.failOnDismissPendingAction = false,
     this.throwOnRedistribute = false,
     this.throwOnAdjustPace = false,
     this.throwOnUpdateSyllabusGoalHours = false,
@@ -593,6 +597,7 @@ class _FakeErrorPlannerService extends PlannerService {
       return Result.failure('dismiss action failed');
     }
     if (throwOnDismissPendingAction) throw Exception('dismiss error');
+    if (failOnDismissPendingAction) return Result.failure('dismiss failed');
     return super.dismissPendingAction(actionId);
   }
 
@@ -684,6 +689,7 @@ _FakeErrorPlannerService _createErrorService({
   bool throwOnScheduleLesson = false,
   bool throwOnAcceptPendingAction = false,
   bool throwOnDismissPendingAction = false,
+  bool failOnDismissPendingAction = false,
   bool throwOnRedistribute = false,
   bool throwOnAdjustPace = false,
   bool throwOnUpdateSyllabusGoalHours = false,
@@ -708,6 +714,7 @@ _FakeErrorPlannerService _createErrorService({
     throwOnScheduleLesson: throwOnScheduleLesson,
     throwOnAcceptPendingAction: throwOnAcceptPendingAction,
     throwOnDismissPendingAction: throwOnDismissPendingAction,
+    failOnDismissPendingAction: failOnDismissPendingAction,
     throwOnRedistribute: throwOnRedistribute,
     throwOnAdjustPace: throwOnAdjustPace,
     throwOnUpdateSyllabusGoalHours: throwOnUpdateSyllabusGoalHours,
@@ -757,6 +764,13 @@ void main() {
       expect(state.successMessage, isNull);
     });
 
+    test('clearError clears only the error', () {
+      final state = PlannerState(error: 'err', successMessage: 'ok')
+          .clearError();
+      expect(state.error, isNull);
+      expect(state.successMessage, 'ok');
+    });
+
     test('copyWith preserves existing values for null fields', () {
       final state = PlannerState(
         plan: null,
@@ -768,9 +782,54 @@ void main() {
       );
       final copied = state.copyWith(activeTab: 3);
       expect(copied.isGenerating, true);
-      expect(copied.error, isNull);
-      expect(copied.successMessage, isNull);
+      expect(copied.error, 'err');
+      expect(copied.successMessage, 'ok');
       expect(copied.activeTab, 3);
+    });
+
+    test('an unrelated copyWith preserves error and successMessage (#2052)',
+        () {
+      final state = PlannerState(error: 'err', successMessage: 'ok');
+      final copied = state.copyWith(isGenerating: true);
+      expect(copied.error, 'err',
+          reason: 'a pending error must survive an unrelated state update');
+      expect(copied.successMessage, 'ok');
+    });
+
+    test('clearPlan explicitly clears a loaded plan (#2052)', () {
+      final plan = PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: DateTime(2026, 1, 1),
+        dailyPlans: const [],
+        summary: PlanSummary(
+          totalQuestions: 0,
+          totalMinutes: 0,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0,
+          focusAreas: [],
+        ),
+        recommendations: const [],
+      );
+      final state = PlannerState(plan: plan, activeTab: 1);
+      // copyWith cannot clear: null means "keep the current value".
+      expect(state.copyWith().plan, same(plan));
+
+      final cleared = state.clearPlan();
+      expect(cleared.plan, isNull);
+      expect(cleared.activeTab, 1, reason: 'only the plan is cleared');
+    });
+
+    test('clearDeviation explicitly clears adherenceDeviation (#2052)', () {
+      final state = PlannerState(
+        adherenceDeviation: const AdherenceDeviation(consecutiveLowDays: 3),
+        successMessage: 'ok',
+      );
+      expect(state.copyWith().adherenceDeviation, isNotNull);
+
+      final cleared = state.clearDeviation();
+      expect(cleared.adherenceDeviation, isNull);
+      expect(cleared.successMessage, 'ok', reason: 'only the deviation is cleared');
     });
   });
 
@@ -1501,6 +1560,38 @@ void main() {
         expect(throwingNotifier.currentState.error, 'Failed to dismiss action');
       });
 
+      test(
+          'dismissPendingAction surfaces a Result.failure and reloads the '
+          'persisted list (#2369/#367)', () async {
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-6',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+        ));
+        final failingService = _createErrorService(
+          planRepo: planRepo,
+          masteryRepo: masteryRepo,
+          topicRepo: topicRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          failOnDismissPendingAction: true,
+        );
+        final failingNotifier = PlannerNotifier(failingService);
+        await failingNotifier.loadPendingActions();
+        expect(failingNotifier.currentState.pendingActions, hasLength(1));
+        final reloadsBefore = pendingActionRepo.getPendingCalls;
+
+        await failingNotifier.dismissPendingAction('action-6', l10n);
+
+        expect(failingNotifier.currentState.error, l10n.failedToDismissAction);
+        expect(pendingActionRepo.getPendingCalls, greaterThan(reloadsBefore),
+            reason: 'a failed save can leave partial state behind (#367), '
+                'so reload to show what persisted - the error explains it');
+      });
+
       test('acceptPendingAction on non-existent action', () async {
         await notifier.acceptPendingAction('non-existent', l10n);
 
@@ -1638,6 +1729,43 @@ void main() {
         await notifier.loadExistingPlan();
 
         expect(notifier.currentState.plan, isNull);
+      });
+
+      test('clears the stale plan when no plan exists anymore (#2052)', () async {
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+        await notifier.loadExistingPlan();
+        expect(notifier.currentState.plan, isNotNull);
+
+        planRepo.setPlan(null);
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.plan, isNull,
+            reason: 'a plan that no longer exists must not stay displayed');
+      });
+
+      test('keeps an unshown error across a later load (#2052)', () async {
+        // With no plan seeded, adjusting the pace fails and sets an error.
+        await notifier.adjustPace(45, l10n);
+        final error = notifier.currentState.error;
+        expect(error, l10n.failedToAdjustPlan);
+
+        await notifier.loadPendingActions();
+
+        expect(notifier.currentState.error, error,
+            reason: 'only a clearMessages call may dismiss a pending error');
       });
 
       test('handles exception gracefully', () async {

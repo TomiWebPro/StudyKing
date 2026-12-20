@@ -1953,6 +1953,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
+      // The legacy session migration already ran inside applyRestore
+      // (DatabaseMigration.resumeSessionMigrationAfterRestore): a v1 backup
+      // restores legacy session boxes while db_version is device state, so
+      // the service clears the one-shot flag and re-runs it exactly once.
       final restored = restore.data!;
       if (mounted) {
         ref.invalidate(settingsProvider);
@@ -1967,6 +1971,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           // backup counts as a success would hide the dropped records.
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.importNothingRestored)),
+          );
+          return;
+        }
+        final migrationError = restored.migrationError;
+        if (migrationError != null) {
+          // The data is restored but legacy sessions could not be migrated:
+          // the providers above are already invalidated, so report the
+          // partial success instead of a clean import.
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.importRestoredWithMigrationError(migrationError)),
+            ),
           );
           return;
         }

@@ -303,9 +303,10 @@ void main() {
       });
 
       test('books exactly the confirmed proposal duration', () async {
-        // The confirmation dialog clamps out-of-range proposals onto
-        // its 5-180 slider grid before popping; whatever duration it
-        // confirms must be the duration booked here, unchanged.
+        // The confirmation dialog snaps proposals onto its 5-minute
+        // slider grid (5-480, the resolver's range) before popping;
+        // whatever duration it confirms must be the duration booked
+        // here, unchanged - 240 is not capped to 180 (#3565).
         final planner = _FakePlannerService();
         planner.setHasConflict(false);
         planner.setScheduleResult(true);
@@ -316,12 +317,12 @@ void main() {
           topicId: 'topic-1',
           subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
-          durationMinutes: 180,
+          durationMinutes: 240,
         );
         final result = await handler.confirmSchedule(proposal);
 
         expect(result.isSuccess, isTrue);
-        expect(planner.lastScheduledDurationMinutes, equals(180));
+        expect(planner.lastScheduledDurationMinutes, equals(240));
       });
 
       test('returns conflict message when scheduling conflict detected', () async {

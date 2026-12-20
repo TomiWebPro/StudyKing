@@ -996,6 +996,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se restauró nada: todos los registros seleccionados se omitieron.';
 
   @override
+  String importRestoredWithMigrationError(String error) {
+    return 'Datos restaurados, pero no se pudieron migrar las sesiones anteriores: $error. Puede que necesite reiniciar.';
+  }
+
+  @override
   String clearStudyDataFailed(String error) {
     return 'No se pudieron borrar los datos de estudio: $error';
   }
@@ -3154,6 +3159,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get resume => 'Reanudar';
+
+  @override
+  String get resumeSessionTitle => '¿Reanudar la sesión?';
+
+  @override
+  String resumeSessionBody(int answered, int total) {
+    return 'Tiene una sesión sin terminar con $answered de $total preguntas respondidas. ¿Desea continuar donde la dejó?';
+  }
 
   @override
   String get pause => 'Pausar';
