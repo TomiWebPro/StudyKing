@@ -26,6 +26,33 @@ void main() {
       expect(update.dailyReminderMinute, isNull);
       expect(update.firstFocusVisit, isNull);
       expect(update.dailyReminderEnabled, isNull);
+      expect(update.ocrMode, isNull);
+    });
+
+    test('toJson never emits API key material (#1183)', () {
+      const update = SettingsUpdate(
+        apiKey: 'sk-live-primary-secret',
+        backupApiKey: 'sk-live-backup-secret',
+        apiBaseUrl: 'https://api.example.com',
+        backupBaseUrl: 'https://backup.example.com',
+      );
+
+      final json = update.toJson();
+
+      expect(json.containsKey('apiKey'), isFalse);
+      expect(json.containsKey('backupApiKey'), isFalse);
+      expect(json.toString(), isNot(contains('sk-live-primary-secret')));
+      expect(json.toString(), isNot(contains('sk-live-backup-secret')));
+      // Non-secret fields are still serialized.
+      expect(json['apiBaseUrl'], 'https://api.example.com');
+      expect(json['backupBaseUrl'], 'https://backup.example.com');
+    });
+
+    test('carries OCR mode in copyWith and toJson', () {
+      final update = const SettingsUpdate(ocrMode: 'fast');
+      expect(update.ocrMode, 'fast');
+      expect(update.copyWith(ocrMode: 'accurate').ocrMode, 'accurate');
+      expect(update.toJson()['ocrMode'], 'fast');
     });
 
     test('creates with all values set', () {

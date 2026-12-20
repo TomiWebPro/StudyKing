@@ -6,6 +6,7 @@ import 'package:studyking/features/practice/data/repositories/question_evaluatio
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'mastery_calculation_service.dart';
 
 /// Orchestrates mastery recording (recordAttempt, recordTopicAttempt,
@@ -13,6 +14,7 @@ import 'mastery_calculation_service.dart';
 /// delegations to the injected repositories — prefer calling the
 /// repositories directly when adding new functionality.
 class MasteryGraphService {
+  static final Logger _logger = const Logger('MasteryGraphService');
   final MasteryStateRepository masteryStateRepo;
   final QuestionMasteryStateRepository questionMasteryRepo;
   final TopicDependencyRepository topicDependencyRepo;
@@ -73,6 +75,8 @@ class MasteryGraphService {
     required bool isCorrect,
     required int confidence,
     required int timeSpentMs,
+    DateTime? sm2NextReview,
+    DateTime? now,
   }) async {
     final questionMasteryResult =
         await questionMasteryRepo.getQuestionMasteryState(
@@ -86,16 +90,19 @@ class MasteryGraphService {
       isCorrect: isCorrect,
       confidence: confidence,
       timeSpentMs: timeSpentMs,
-      now: DateTime.now(),
+      now: now ?? DateTime.now(),
+      sm2NextReview: sm2NextReview,
     );
 
     return questionMasteryRepo.updateQuestionMasteryState(updated);
   }
 
   /// Thin wrapper that calls [recordTopicAttempt] and [recordQuestionAttempt]
-  /// sequentially. Note: these are NOT transactionally atomic — if the topic
-  /// attempt succeeds but the question attempt fails, the topic state will
-  /// already have been updated.
+  /// sequentially. This is the single authoritative write for one answer:
+  /// question mastery counters/streak/history are incremented exactly once
+  /// (here, with the caller's SM-2 [sm2NextReview]), and the topic snapshot
+  /// taken before the topic write is restored if the question write fails,
+  /// so a failed call leaves no partially-applied topic update behind.
   Future<Result<void>> recordAttempt({
     required String studentId,
     required String topicId,
@@ -105,7 +112,19 @@ class MasteryGraphService {
     required int timeSpentMs,
     String? subtopicId,
     String? subjectId,
+    DateTime? sm2NextReview,
+    DateTime? now,
   }) async {
+    final topicSnapshotResult = await masteryStateRepo.getMasteryState(
+      studentId,
+      topicId,
+      subjectId: subjectId,
+    );
+    if (topicSnapshotResult.isFailure) {
+      return Result.failure(topicSnapshotResult.error);
+    }
+    final topicSnapshot = topicSnapshotResult.data!;
+
     final topicResult = await recordTopicAttempt(
       studentId: studentId,
       topicId: topicId,
@@ -117,13 +136,26 @@ class MasteryGraphService {
     );
     if (topicResult.isFailure) return topicResult;
 
-    return recordQuestionAttempt(
+    final questionResult = await recordQuestionAttempt(
       studentId: studentId,
       questionId: questionId,
       isCorrect: isCorrect,
       confidence: confidence,
       timeSpentMs: timeSpentMs,
+      sm2NextReview: sm2NextReview,
+      now: now,
     );
+    if (questionResult.isFailure) {
+      final restoreResult =
+          await masteryStateRepo.updateMasteryState(topicSnapshot);
+      if (restoreResult.isFailure) {
+        _logger.w(
+          'Failed to restore topic mastery after question mastery failure for topic $topicId',
+          restoreResult.error,
+        );
+      }
+    }
+    return questionResult;
   }
 
   // proxy: delegates to masteryStateRepo.getMasteryState
@@ -185,14 +217,12 @@ class MasteryGraphService {
     required String questionId,
     String? markscheme,
     String? correctAnswer,
-    List<String>? options,
     String? explanation,
   }) {
     return questionEvaluationRepo.migrateFromLegacy(
       questionId: questionId,
       markscheme: markscheme,
       correctAnswer: correctAnswer,
-      options: options,
       explanation: explanation,
     );
   }

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
@@ -18,6 +19,7 @@ import 'package:studyking/features/mentor/providers/mentor_providers.dart'
     show mentorServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -25,6 +27,7 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/mentor/data/models/mentor_action.dart';
 import 'package:studyking/features/mentor/services/mentor_schedule_handler.dart';
+import 'package:studyking/features/mentor/services/mentor_planning_intent_resolver.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/mentor/presentation/widgets/reported_feedback_panel.dart';
@@ -56,6 +59,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   final List<ChatMessageData> _messages = [];
   StreamSubscription<String>? _voiceSubscription;
   bool _isSending = false;
+  bool _isLoadingReport = false;
   bool _voiceOutputEnabled = false;
   bool _isInitialized = false;
   bool _initError = false;
@@ -65,9 +69,15 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   MentorAction? _suggestedAction;
   bool _suggestedActionError = false;
   bool _didInit = false;
+  String _studentId = '';
   List<Session> _upcomingLessons = [];
   bool _isLoadingUpcoming = false;
   Timer? _throttleTimer;
+  // Defense-in-depth re-entrancy guard for the reschedule entry paths; the
+  // service-side idempotency in MentorScheduleHandler is authoritative.
+  final InFlightGuard _rescheduleGuard = InFlightGuard();
+
+  String _rescheduleKey(String sessionId) => 'reschedule:$sessionId';
 
   @override
   void initState() {
@@ -88,58 +98,65 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   Future<void> _loadUnreadNudges() async {
     try {
-      final recentNudgesResult = await _mentorService.getRecentNudges(limit: 5);
-      if (recentNudgesResult.isFailure) {
-        _logger.w('Failed to load pending messages', recentNudgesResult.error);
+      // Only unacted-upon nudges: showing the latest nudges regardless of
+      // wasActedUpon replayed the same ones on every Mentor entry (#1254).
+      final unactedResult = await _mentorService.getUnactedNudges();
+      if (unactedResult.isFailure) {
+        _logger.w('Failed to load pending messages', unactedResult.error);
         return;
       }
-      final recentNudges = recentNudgesResult.data ?? [];
-      if (recentNudges.isNotEmpty && mounted) {
-        final l10n = _localizations(context);
-        setState(() {
-          final nudgeMessages = recentNudges
-              .map(
-                (n) => ChatMessageData(
-                  message: ConversationMessage(
-                    id: 'nudge_${n.id}',
-                    sessionId: 'mentor',
-                    role: MessageRole.system,
-                    type: MessageType.text,
-                    content: n.message,
-                    timestamp: DateTime.now(),
-                  ),
-                  isComplete: true,
-                ),
-              )
-              .toList();
-          if (nudgeMessages.isNotEmpty) {
-            _messages.addAll([
-              ChatMessageData(
+      // Cap what one entry shows; the rest stay unacted for the next entry.
+      final nudges = (unactedResult.data ?? []).take(5).toList();
+      if (nudges.isEmpty || !mounted) return;
+      final l10n = _localizations(context);
+      setState(() {
+        final nudgeMessages = nudges
+            .map(
+              (n) => ChatMessageData(
                 message: ConversationMessage(
-                  id: 'while_away',
+                  id: 'nudge_${n.id}',
                   sessionId: 'mentor',
                   role: MessageRole.system,
                   type: MessageType.text,
-                  content: l10n.whileYouWereAway,
+                  content: n.message,
                   timestamp: DateTime.now(),
                 ),
                 isComplete: true,
               ),
-              ...nudgeMessages,
-              ChatMessageData(
-                message: ConversationMessage(
-                  id: 'while_away_end',
-                  sessionId: 'mentor',
-                  role: MessageRole.system,
-                  type: MessageType.text,
-                  content: l10n.endOfPendingMessages,
-                  timestamp: DateTime.now(),
-                ),
-                isComplete: true,
-              ),
-            ]);
-          }
-        });
+            )
+            .toList();
+        _messages.addAll([
+          ChatMessageData(
+            message: ConversationMessage(
+              id: 'while_away',
+              sessionId: 'mentor',
+              role: MessageRole.system,
+              type: MessageType.text,
+              content: l10n.whileYouWereAway,
+              timestamp: DateTime.now(),
+            ),
+            isComplete: true,
+          ),
+          ...nudgeMessages,
+          ChatMessageData(
+            message: ConversationMessage(
+              id: 'while_away_end',
+              sessionId: 'mentor',
+              role: MessageRole.system,
+              type: MessageType.text,
+              content: l10n.endOfPendingMessages,
+              timestamp: DateTime.now(),
+            ),
+            isComplete: true,
+          ),
+        ]);
+      });
+      // Mark each shown nudge acted upon so it appears exactly once.
+      for (final nudge in nudges) {
+        final markResult = await _mentorService.markNudgeActedUpon(nudge.id);
+        if (markResult.isFailure) {
+          _logger.w('Failed to mark nudge ${nudge.id} as shown', markResult.error);
+        }
       }
     } catch (e) {
       _logger.w('Failed to load pending messages', e);
@@ -150,6 +167,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     try {
       final studentId =
           ref.read(studentIdServiceProvider).getStudentId().data ?? '';
+      _studentId = studentId;
       _mentorService = ref.read(mentorServiceProvider(studentId));
 
       final initResult = await _mentorService.initialize();
@@ -205,6 +223,39 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     }
   }
 
+  /// Adopts a rebuilt [MentorService] (API key/provider or locale change)
+  /// without restarting the screen (#1469).
+  ///
+  /// `mentorServiceProvider` watches `llmServiceProvider` and `l10nProvider`,
+  /// so a settings change disposes the old `LlmService` and creates a new
+  /// service. Keeping the first instance would leave the screen sending
+  /// through a closed client with a stale locale; instead we switch to the
+  /// new instance, carry the in-progress conversation into its fresh memory
+  /// and initialize it.
+  Future<void> _adoptRebuiltMentorService(MentorService next) async {
+    if (identical(_mentorService, next)) return;
+    final previous = _mentorService;
+    _mentorService = next;
+    final initResult = await next.initialize();
+    if (initResult.isFailure) {
+      _logger.w('Mentor re-initialization failed', initResult.error);
+      if (mounted) {
+        setState(() => _initError = true);
+      }
+      return;
+    }
+    // The rebuilt service owns a fresh ConversationMemory; replay the
+    // conversation so the mentor keeps context across the rebuild. Skip
+    // messages already loaded from a persisted session (same id).
+    final existingIds = next.memory.messages.map((m) => m.id).toSet();
+    next.memory.messages.addAll(
+      previous.memory.getHistory().where((m) => !existingIds.contains(m.id)),
+    );
+    if (mounted) {
+      setState(() => _initError = false);
+    }
+  }
+
   Future<void> _sendWelcomeMessage() async {
     if (!mounted) return;
     final l10n = _localizations(context);
@@ -224,7 +275,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     setState(() {
       _messages.add(ChatMessageData(message: welcome, isComplete: true));
     });
-    _scrollToBottom();
+    _scrollToStart();
   }
 
   void _clearConversation() {
@@ -431,38 +482,45 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       } else if (rescheduleSessionId != null) {
         _mentorService.clearPendingReschedule();
         if (!mounted) return;
-        final l10n = _localizations(context);
-        final result = await _mentorService.suggestReschedule(
-          rescheduleSessionId,
-        );
-        final content = result.isSuccess
-            ? result.data!
-            : (result.error ?? l10n.errorOccurred);
-        if (mounted) {
-          setState(() {
-            _messages.add(
-              ChatMessageData(
-                message: ConversationMessage(
-                  id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
-                  sessionId: 'mentor',
-                  role: MessageRole.mentor,
-                  type: MessageType.text,
-                  content: content,
-                  timestamp: DateTime.now(),
-                ),
-                isComplete: true,
-              ),
+        final key = _rescheduleKey(rescheduleSessionId);
+        if (_rescheduleGuard.tryEnter(key)) {
+          try {
+            final l10n = _localizations(context);
+            final result = await _mentorService.suggestReschedule(
+              rescheduleSessionId,
             );
-          });
-          _scrollToBottom();
+            final content = result.isSuccess
+                ? result.data!
+                : (result.error ?? l10n.errorOccurred);
+            if (mounted) {
+              setState(() {
+                _messages.add(
+                  ChatMessageData(
+                    message: ConversationMessage(
+                      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+                      sessionId: 'mentor',
+                      role: MessageRole.mentor,
+                      type: MessageType.text,
+                      content: content,
+                      timestamp: DateTime.now(),
+                    ),
+                    isComplete: true,
+                  ),
+                );
+              });
+              _scrollToBottom();
+            }
+          } finally {
+            _rescheduleGuard.leave(key);
+          }
         }
       } else if (plan != null) {
         _mentorService.clearPendingPlan();
         if (!mounted) return;
         final l10nCtx = _localizations(context);
         if (plan.goal != null) {
-          final created = await _showRoadmapConfirmationDialog(plan, l10nCtx);
-          if (created) return;
+          final handled = await _showRoadmapConfirmationDialog(plan, l10nCtx);
+          if (handled) return;
         }
         final msg = _mentorService.planDaysMessage(plan.days);
         if (!mounted) return;
@@ -525,7 +583,43 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   ) async {
     final l10n = _localizations(context);
     final dateStr = localizedDateTime(proposal.proposedTime, l10n.localeName);
-    var editableDuration = proposal.durationMinutes;
+
+    // Topic candidates come from the same repository the LLM tool call
+    // resolved against. The dialog books the already-resolved topicId and
+    // never re-resolves title text (#2836); a failed read just means no
+    // candidates, so Confirm stays disabled.
+    final topicsResult = await _mentorService.loadTopicChoices();
+    if (topicsResult.isFailure) {
+      _logger.w(
+        'Failed to load topics for the schedule dialog: ${topicsResult.error}',
+      );
+    }
+    final topics = <MentorTopicCandidate>[...(topicsResult.data ?? const [])];
+    final proposalTopic = proposal.topicId == null
+        ? null
+        : MentorTopicCandidate(
+            topicId: proposal.topicId!,
+            subjectId: proposal.subjectId ?? '',
+            title: proposal.topicTitle,
+          );
+    if (proposalTopic != null &&
+        !topics.any((t) => t.topicId == proposalTopic.topicId)) {
+      topics.insert(0, proposalTopic);
+    }
+    MentorTopicCandidate? selectedTopic = proposalTopic == null
+        ? null
+        : topics.where((t) => t.topicId == proposalTopic.topicId).firstOrNull;
+    if (!mounted) return;
+
+    // Proposals can carry up to 480 minutes (see
+    // MentorService._extractDurationMinutes), but the slider spans
+    // 5-180 in 5-minute divisions. Clamp and snap the initial value
+    // onto that grid so the Slider's value>=min && value<=max assert
+    // cannot fire, and reuse the same snap for every later change so
+    // the confirmed duration is always the booked duration.
+    int snapDuration(int value) =>
+        (((value.clamp(5, 180) / 5).round()) * 5).clamp(5, 180).toInt();
+    var editableDuration = snapDuration(proposal.durationMinutes);
 
     final resultDuration = await showDialog<int>(
       context: context,
@@ -554,8 +648,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           icon: const Icon(Icons.remove_circle_outline),
                           tooltip: l10n.decreaseDuration,
                           onPressed: editableDuration > 5
-                              ? () =>
-                                    setDialogState(() => editableDuration -= 5)
+                              ? () => setDialogState(
+                                    () => editableDuration = snapDuration(
+                                      editableDuration - 5,
+                                    ),
+                                  )
                               : null,
                         ),
                         Expanded(
@@ -566,7 +663,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                             divisions: 35,
                             label: l10n.minutesValue(editableDuration),
                             onChanged: (v) => setDialogState(
-                              () => editableDuration = v.round(),
+                              () => editableDuration = snapDuration(v.round()),
                             ),
                           ),
                         ),
@@ -574,8 +671,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           icon: const Icon(Icons.add_circle_outline),
                           tooltip: l10n.increaseDuration,
                           onPressed: editableDuration < 180
-                              ? () =>
-                                    setDialogState(() => editableDuration += 5)
+                              ? () => setDialogState(
+                                    () => editableDuration = snapDuration(
+                                      editableDuration + 5,
+                                    ),
+                                  )
                               : null,
                         ),
                       ],
@@ -584,7 +684,25 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              Text(l10n.mentorScheduleTopic(proposal.topicTitle)),
+              if (topics.isEmpty)
+                Text(l10n.mentorNoSubjects)
+              else
+                DropdownButtonFormField<MentorTopicCandidate>(
+                  initialValue: selectedTopic,
+                  decoration: InputDecoration(
+                    labelText: l10n.mentorSchedulePickTopic,
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final topic in topics)
+                      DropdownMenuItem(
+                        value: topic,
+                        child: Text(topic.title),
+                      ),
+                  ],
+                  onChanged: (topic) =>
+                      setDialogState(() => selectedTopic = topic),
+                ),
             ],
           ),
           actions: [
@@ -593,7 +711,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               child: Text(l10n.cancel),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(editableDuration),
+              // Unresolved topic = no booking: the handler refuses a
+              // proposal without a resolved topicId anyway (fail closed).
+              onPressed: selectedTopic == null
+                  ? null
+                  : () => Navigator.of(ctx).pop(
+                        snapDuration(editableDuration),
+                      ),
               child: Text(l10n.confirm),
             ),
           ],
@@ -601,14 +725,16 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
 
-    if (resultDuration != null && mounted) {
+    final confirmedTopic = selectedTopic;
+    if (resultDuration != null && confirmedTopic != null && mounted) {
       final l10n = _localizations(context);
       final updatedProposal = ScheduleProposal(
-        topicTitle: proposal.topicTitle,
-        topicId: proposal.topicId,
-        subjectId: proposal.subjectId,
+        topicTitle: confirmedTopic.title,
+        topicId: confirmedTopic.topicId,
+        subjectId:
+            confirmedTopic.subjectId.isEmpty ? null : confirmedTopic.subjectId,
         proposedTime: proposal.proposedTime,
-        durationMinutes: resultDuration,
+        durationMinutes: resultDuration.clamp(5, 180).toInt(),
       );
       final result = await _mentorService.confirmSchedule(updatedProposal);
       final content = result.isSuccess
@@ -657,7 +783,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
-      await ref
+      final result = await ref
           .read(plannerProvider.notifier)
           .createRoadmap(
             goal: plan.goal!,
@@ -665,12 +791,16 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             l10n: l10nCtx,
             subjectId: plan.subjectId,
           );
+      // Only claim the roadmap exists when creation actually succeeded.
+      final content = result.isSuccess && result.data != null
+          ? l10nCtx.roadmapCreated(plan.goal!)
+          : l10nCtx.failedToCreateRoadmap;
       final msgObj = ConversationMessage(
         id: 'roadmap_${DateTime.now().millisecondsSinceEpoch}',
         sessionId: 'mentor',
         role: MessageRole.mentor,
         type: MessageType.text,
-        content: l10nCtx.roadmapCreated(plan.goal!),
+        content: content,
         timestamp: DateTime.now(),
       );
       if (mounted) {
@@ -685,21 +815,53 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   void _scrollToBottom() {
+    _scrollToEdge(toStart: false);
+  }
+
+  /// Scrolls to the visual start of the message list.
+  ///
+  /// The list is reversed, so offset 0 is the visual *end*: the welcome
+  /// message would otherwise open scrolled to its last lines at large text
+  /// scales (#239). `maxScrollExtent` is the visual start.
+  void _scrollToStart() {
+    _scrollToEdge(toStart: true);
+    // Content built right after init (cards above the list) can still change
+    // the extent for a frame or two; re-pin while it settles.
+    _keepAtStart();
+  }
+
+  void _scrollToEdge({required bool toStart}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
+        final target = toStart
+            ? _scrollController.position.maxScrollExtent
+            : _scrollController.position.minScrollExtent;
         final reduceMotion =
             ref.read(settingsProvider).reduceMotion ||
             MediaQuery.disableAnimationsOf(context);
         if (reduceMotion) {
-          _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+          _scrollController.jumpTo(target);
         } else {
           _scrollController.animateTo(
-            _scrollController.position.minScrollExtent,
+            target,
             duration: Timeouts.ms100,
             curve: Curves.easeOut,
           );
         }
       }
+    });
+  }
+
+  /// Re-pins to the visual start for a bounded number of frames.
+  void _keepAtStart([int remaining = 2]) {
+    if (remaining <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final target = _scrollController.position.maxScrollExtent;
+      if ((target - _scrollController.position.pixels).abs() > 0.5) {
+        _scrollController.jumpTo(target);
+      }
+      _keepAtStart(remaining - 1);
     });
   }
 
@@ -724,12 +886,18 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           final voiceResult = await voiceService.startListening(
             localeName: l10n.localeName,
           );
-          if (voiceResult.isFailure && mounted) {
+          // startListening awaits engine/mic initialization, which can take
+          // arbitrarily long. The screen may be disposed meanwhile (tab
+          // switch), and subscribing then would leak a listener onto a dead
+          // State and write to the disposed text controller (#2371).
+          if (!mounted) return;
+          if (voiceResult.isFailure) {
             ScaffoldMessenger.maybeOf(context)?.showSnackBar(
               SnackBar(
                 content: Text(voiceResult.error ?? 'Failed to start listening'),
               ),
             );
+            return;
           }
           _voiceSubscription?.cancel();
           _voiceSubscription = voiceService.transcribedText.listen((text) {
@@ -738,7 +906,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               TextPosition(offset: text.length),
             );
           });
-          if (mounted) setState(() {});
+          setState(() {});
         }
       },
     );
@@ -758,6 +926,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   Widget build(BuildContext context) {
     final l10n = _localizations(context);
 
+    // A locale or LLM-config change rebuilds the mentor service provider and
+    // disposes the old LlmService; adopt the rebuilt instance so later sends
+    // never use the disposed one (#1469).
+    ref.listen<MentorService>(mentorServiceProvider(_studentId), (_, next) {
+      unawaited(_adoptRebuiltMentorService(next));
+    });
+
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
@@ -767,7 +942,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           AppBarAction(
             Icons.analytics_outlined,
             l10n.progressReport,
-            _showProgressReport,
+            _isLoadingReport ? null : _showProgressReport,
             primary: true,
           ),
           if (_isInitialized)
@@ -837,16 +1012,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   Semantics(
                     liveRegion: true,
                     label: l10n.pleaseWait,
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 4,
-                      ),
+                    child: _buildInlineStatusBand(
+                      bandKey: const ValueKey('mentorThrottleBand'),
                       color: Theme.of(context)
                           .colorScheme
                           .surfaceContainerHighest
                           .withValues(alpha: 0.7),
+                      verticalPadding: 4,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -902,7 +1074,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     return ErrorRetryWidget(
       title: l10n.mentorLoadFailed,
       message: l10n.checkApiSettingsHint,
-      retryLabel: _isRetrying ? l10n.retrying : l10n.retry,
       retrying: _isRetrying,
       onRetry: () {
         setState(() => _isRetrying = true);
@@ -1085,8 +1256,57 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     );
   }
 
+  /// Inline status band shared by the retry and throttling notices (#237).
+  ///
+  /// The band follows the screen content gutter instead of a fixed 16 px
+  /// inset, so its fill matches the app bar/form column and its icon/text
+  /// line up with chat bubbles and cards at every width (12 px on phones,
+  /// 32 px at desktop inside the 840 px form column).
+  Widget _buildInlineStatusBand({
+    required Key bandKey,
+    required Color color,
+    required Widget child,
+    double verticalPadding = 8,
+  }) {
+    return Padding(
+      // Horizontal gutter only: the band joins the screen's content column
+      // without adding vertical bulk that would overflow at large text.
+      padding: EdgeInsets.symmetric(
+        horizontal: ResponsiveUtils.screenPadding(context).left,
+      ),
+      child: Container(
+        key: bandKey,
+        width: double.infinity,
+        padding: EdgeInsets.symmetric(vertical: verticalPadding),
+        color: color,
+        child: child,
+      ),
+    );
+  }
+
   Widget _buildRetryBanner(AppLocalizations l10n) {
     final cs = Theme.of(context).colorScheme;
+    final icon = Icon(
+      Icons.error_outline,
+      size: AppIconSize.inline,
+      color: cs.onErrorContainer,
+    );
+    final messageText = Text(
+      l10n.messageFailedRetry,
+      // Bounded so an extreme text scale can never squeeze the band past the
+      // viewport; the full sentence stays in the band's semantics label.
+      maxLines: 4,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: cs.onErrorContainer,
+      ),
+    );
+    final action = TextButton.icon(
+      style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
+      onPressed: _retryLastMessage,
+      icon: const Icon(Icons.refresh, size: AppIconSize.inline),
+      label: Text(l10n.retry),
+    );
     // The localized message already includes the retry instruction. Expose
     // the whole banner as one action so the button label isn't repeated.
     return Semantics(
@@ -1096,32 +1316,15 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       excludeSemantics: true,
       label: l10n.messageFailedRetry,
       onTap: _retryLastMessage,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: _buildInlineStatusBand(
+        bandKey: const ValueKey('mentorRetryBand'),
         color: cs.errorContainer,
         child: Row(
           children: [
-            Icon(
-              Icons.error_outline,
-              size: AppIconSize.inline,
-              color: cs.onErrorContainer,
-            ),
+            icon,
             const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                l10n.messageFailedRetry,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
-              ),
-            ),
-            TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
-              onPressed: _retryLastMessage,
-              icon: const Icon(Icons.refresh, size: AppIconSize.inline),
-              label: Text(l10n.retry),
-            ),
+            Expanded(child: messageText),
+            action,
           ],
         ),
       ),
@@ -1129,6 +1332,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   Future<void> _onRescheduleLesson(Session lesson) async {
+    final key = _rescheduleKey(lesson.id);
+    // Defense-in-depth (#2299): a double tap must not reach the service
+    // twice; MentorScheduleHandler is idempotent per session regardless.
+    if (!_rescheduleGuard.tryEnter(key)) return;
+    setState(() {});
     try {
       final l10n = _localizations(context);
       final result = await _mentorService.suggestReschedule(lesson.id);
@@ -1165,6 +1373,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ),
         );
       }
+    } finally {
+      _rescheduleGuard.leave(key);
+      if (mounted) setState(() {});
     }
   }
 
@@ -1174,7 +1385,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       padding: ResponsiveUtils.screenPadding(context),
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: ResponsiveUtils.cardPadding(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -1219,7 +1430,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       TextButton.icon(
-                        onPressed: () => _onRescheduleLesson(lesson),
+                        onPressed:
+                            _rescheduleGuard.isInFlight(
+                              _rescheduleKey(lesson.id),
+                            )
+                            ? null
+                            : () => _onRescheduleLesson(lesson),
                         icon: const Icon(
                           Icons.refresh,
                           size: AppIconSize.small,
@@ -1329,7 +1545,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   Future<void> _showProgressReport() async {
-    if (!_isInitialized) return;
+    if (!_isInitialized || _isLoadingReport) return;
+    setState(() => _isLoadingReport = true);
 
     final l10n = _localizations(context);
     try {
@@ -1354,7 +1571,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       if (!mounted) return;
 
       try {
-        showDialog(
+        await showDialog<void>(
           context: context,
           builder: (ctx) {
             final theme = Theme.of(ctx);
@@ -1374,13 +1591,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Semantics(
-                      headingLevel: 3,
-                      child: _reportSectionHeader(
-                        ctx,
-                        Icons.track_changes,
-                        l10n.mentorAccuracy,
-                      ),
+                    _reportSectionHeader(
+                      ctx,
+                      Icons.track_changes,
+                      l10n.mentorAccuracy,
                     ),
                     if (report.totalAttempts == 0)
                       Padding(
@@ -1479,13 +1693,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ),
                     if (report.weakTopics.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.warning_amber_rounded,
-                          l10n.weakAreas,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.warning_amber_rounded,
+                        l10n.weakAreas,
                       ),
                       ...report.weakTopics
                           .take(3)
@@ -1558,13 +1769,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.badges.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.emoji_events,
-                          l10n.mentorBadges,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.emoji_events,
+                        l10n.mentorBadges,
                       ),
                       Wrap(
                         spacing: 8,
@@ -1591,13 +1799,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     ],
                     if (report.recommendations.isNotEmpty) ...[
                       const Divider(height: 24),
-                      Semantics(
-                        headingLevel: 3,
-                        child: _reportSectionHeader(
-                          ctx,
-                          Icons.lightbulb_outline,
-                          l10n.mentorRecommendationsSection,
-                        ),
+                      _reportSectionHeader(
+                        ctx,
+                        Icons.lightbulb_outline,
+                        l10n.mentorRecommendationsSection,
                       ),
                       ...report.recommendations
                           .take(3)
@@ -1659,6 +1864,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isLoadingReport = false);
     }
   }
 
@@ -1711,34 +1918,58 @@ class _AnimatedMessageItem extends StatefulWidget {
 
 class _AnimatedMessageItemState extends State<_AnimatedMessageItem>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _animation;
+  // Nullable: the controller only exists while motion is allowed. Message
+  // items are keyed by message id, so State survives a reduce-motion toggle
+  // (settings provider re-read on every rebuild, or an OS animation change);
+  // didUpdateWidget must create/dispose it to match.
+  AnimationController? _controller;
+  Animation<double>? _animation;
+
+  void _startAnimation() {
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+    _animation = CurvedAnimation(parent: _controller!, curve: Curves.easeIn);
+    _controller!.forward();
+  }
+
+  void _stopAnimation() {
+    _controller?.dispose();
+    _controller = null;
+    _animation = null;
+  }
 
   @override
   void initState() {
     super.initState();
     if (!widget.reduceMotion) {
-      _controller = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 300),
-      );
-      _animation = CurvedAnimation(parent: _controller, curve: Curves.easeIn);
-      _controller.forward();
+      _startAnimation();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_AnimatedMessageItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reduceMotion == widget.reduceMotion) return;
+    if (widget.reduceMotion) {
+      _stopAnimation();
+    } else {
+      _startAnimation();
     }
   }
 
   @override
   void dispose() {
-    if (!widget.reduceMotion) {
-      _controller.dispose();
-    }
+    _stopAnimation();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.reduceMotion) return widget.child;
-    return FadeTransition(opacity: _animation, child: widget.child);
+    final animation = _animation;
+    if (widget.reduceMotion || animation == null) return widget.child;
+    return FadeTransition(opacity: animation, child: widget.child);
   }
 }
 
