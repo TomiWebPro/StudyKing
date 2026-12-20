@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show Locale;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +9,7 @@ import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _StubLlmClient extends MultimodalLlmClient {
   Result<LlmEvaluation>? nextResult;
@@ -793,6 +795,51 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(engine.callCount, 0);
+    });
+  });
+
+  group('ValidationMessagesForEvaluator.fromLocalizations (#3573)', () {
+    test('English localizations map every field to its English ARB value', () {
+      final en = lookupAppLocalizations(const Locale('en'));
+      final messages = ValidationMessagesForEvaluator.fromLocalizations(en);
+
+      expect(messages.noDrawingDetected, en.noDrawingDetected);
+      expect(messages.pleaseProvideAnswer, en.addAnswerBeforeSubmitting);
+      expect(messages.specialHandlingRequired, en.specialHandlingRequired);
+      expect(messages.markschemeUnavailable, en.markschemeUnavailable);
+      expect(messages.correct, en.correctFeedback);
+      expect(messages.incorrect, en.incorrectFeedback);
+    });
+
+    test('Spanish localizations map every field to its Spanish ARB value', () {
+      final es = lookupAppLocalizations(const Locale('es'));
+      final messages = ValidationMessagesForEvaluator.fromLocalizations(es);
+
+      expect(messages.noDrawingDetected, es.noDrawingDetected);
+      expect(messages.pleaseProvideAnswer, es.addAnswerBeforeSubmitting);
+      expect(messages.specialHandlingRequired, es.specialHandlingRequired);
+      expect(messages.markschemeUnavailable, es.markschemeUnavailable);
+      expect(messages.correct, es.correctFeedback);
+      expect(messages.incorrect, es.incorrectFeedback);
+    });
+
+    test('the no-drawing verdict is Spanish end to end', () async {
+      final es = lookupAppLocalizations(const Locale('es'));
+      final evaluator = LlmAnswerEvaluator(
+        llmClient: _StubLlmClient(),
+        transcriptionService: _StubTranscription(),
+        messages: ValidationMessagesForEvaluator.fromLocalizations(es),
+      );
+
+      final result = await evaluator.evaluateGraphDrawing('', _markscheme('y=2x'));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.feedback, es.noDrawingDetected);
+      expect(
+        result.data!.feedback,
+        isNot(ValidationMessagesForEvaluator.english.noDrawingDetected),
+        reason: 'the Spanish no-drawing hint differs from the English default',
+      );
     });
   });
 }

@@ -6,6 +6,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Result of evaluating a rich answer (graph drawing, file upload, audio).
 class EvaluationResult {
@@ -603,4 +604,21 @@ class ValidationMessagesForEvaluator {
   });
 
   static const ValidationMessagesForEvaluator english = ValidationMessagesForEvaluator();
+
+  /// Messages for the app's resolved locale.
+  ///
+  /// Every string maps to an ARB key that already exists in `en` and `es`
+  /// (the same keys `ValidationMessages` used), so no new keys are needed.
+  factory ValidationMessagesForEvaluator.fromLocalizations(
+    AppLocalizations l10n,
+  ) {
+    return ValidationMessagesForEvaluator(
+      noDrawingDetected: l10n.noDrawingDetected,
+      pleaseProvideAnswer: l10n.addAnswerBeforeSubmitting,
+      specialHandlingRequired: l10n.specialHandlingRequired,
+      markschemeUnavailable: l10n.markschemeUnavailable,
+      correct: l10n.correctFeedback,
+      incorrect: l10n.incorrectFeedback,
+    );
+  }
 }

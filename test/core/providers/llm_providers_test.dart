@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
@@ -17,7 +18,9 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 /// Hand-written fake: counts [close] calls so provider-lifecycle tests can
 /// prove the previous service's client is closed on rebuild (#769).
@@ -568,6 +571,62 @@ void main() {
       await reloaded.init();
       expect(reloaded.getRecords().map((r) => r.id),
           contains('provider-window-1'));
+    });
+  });
+
+  group('llmAnswerEvaluatorProvider messages (#3573)', () {
+    test('falls back to English before the app locale is resolved', () async {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+
+      expect(container.read(l10nProvider), isNull);
+      final evaluator = container.read(llmAnswerEvaluatorProvider);
+      final result = await evaluator.evaluateGraphDrawing('', null);
+
+      expect(
+        result.data!.feedback,
+        ValidationMessagesForEvaluator.english.noDrawingDetected,
+      );
+    });
+
+    test('uses the Spanish ARB verdicts once l10nProvider holds es', () async {
+      final es = lookupAppLocalizations(const Locale('es'));
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      container.read(l10nProvider.notifier).state = es;
+
+      final evaluator = container.read(llmAnswerEvaluatorProvider);
+      final drawing = await evaluator.evaluateGraphDrawing('', null);
+      final upload = await evaluator.evaluateFileUpload('', null);
+
+      expect(drawing.data!.feedback, es.noDrawingDetected);
+      expect(upload.data!.feedback, es.addAnswerBeforeSubmitting);
+      expect(
+        drawing.data!.feedback,
+        isNot(ValidationMessagesForEvaluator.english.noDrawingDetected),
+      );
+    });
+
+    test('rebuilds the evaluator when the locale changes', () async {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+
+      final before = container.read(llmAnswerEvaluatorProvider);
+      container.read(l10nProvider.notifier).state =
+          lookupAppLocalizations(const Locale('es'));
+      final after = container.read(llmAnswerEvaluatorProvider);
+
+      expect(identical(before, after), isFalse);
+      final result = await after.evaluateGraphDrawing('', null);
+      expect(
+        result.data!.feedback,
+        lookupAppLocalizations(const Locale('es')).noDrawingDetected,
+      );
+      final beforeResult = await before.evaluateGraphDrawing('', null);
+      expect(
+        beforeResult.data!.feedback,
+        ValidationMessagesForEvaluator.english.noDrawingDetected,
+      );
     });
   });
 }
