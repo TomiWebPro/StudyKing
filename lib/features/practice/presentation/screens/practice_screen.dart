@@ -1422,7 +1422,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   /// keep the full size (#229).
   Widget _metrics(List<MetricCard> tiles) {
     if (tiles.isEmpty) return const SizedBox.shrink();
-    final columns = ResponsiveUtils.breakpointOf(context).isLg ? 3 : 2;
+    // Phones stay 2-up; from sm up every KPI group is one row of equal
+    // cards, matching the density of the Practice Modes grid below (#228).
+    final columns = ResponsiveUtils.breakpointOf(context).isXs ? 2 : 3;
     final gap = ResponsiveUtils.verticalSpacing(context);
     final valueStyle = AppTheme.kpiStyle(context);
     final textScaler = MediaQuery.textScalerOf(context);

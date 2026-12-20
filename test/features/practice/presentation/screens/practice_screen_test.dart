@@ -2468,6 +2468,97 @@ void main() {
     });
   });
 
+  // #228: phones keep the 2-up KPI layout; from sm up every three-tile KPI
+  // group is a single row of equal cards instead of stranding its third
+  // tile full-width.
+  group('KPI columns (#228)', () {
+    List<Rect> kpiRects(WidgetTester tester) {
+      final cards = find.byType(MetricCard);
+      return [
+        for (var i = 0; i < cards.evaluate().length; i++)
+          tester.getRect(cards.at(i)),
+      ];
+    }
+
+    Map<double, List<Rect>> rowsByTop(List<Rect> rects) {
+      final byTop = <double, List<Rect>>{};
+      for (final rect in rects) {
+        byTop.putIfAbsent(rect.top, () => []).add(rect);
+      }
+      return byTop;
+    }
+
+    testWidgets('2-up on phones, one equal row per KPI group from 600px',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final box = _FakeSubjectBox()
+        ..addSubject(_subject(id: '1', name: 'Math'));
+      for (final (width, expectedRows) in [
+        (375.0, [2, 1, 2, 1]),
+        (600.0, [3, 3]),
+        (768.0, [3, 3]),
+        (1200.0, [3, 3]),
+        (1920.0, [3, 3]),
+      ]) {
+        tester.view.physicalSize = Size(width, 1200);
+        await tester.pumpWidget(
+          _buildTestApp(subjectRepo: _FakeSubjectRepository(box)),
+        );
+        await tester.pumpAndSettle();
+        final grouped = rowsByTop(kpiRects(tester));
+        expect(
+          grouped.values.map((row) => row.length).toList(),
+          expectedRows,
+          reason: 'KPI rows at ${width.toInt()}px',
+        );
+        for (final row in grouped.values) {
+          for (final rect in row) {
+            expect(
+              rect.width,
+              closeTo(row.first.width, 0.01),
+              reason: 'cards in one KPI row share the width at '
+                  '${width.toInt()}px',
+            );
+          }
+        }
+      }
+    });
+
+    testWidgets('phone KPI groups do not overflow at 1.0/1.5/2.0x en and es',
+        (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final box = _FakeSubjectBox()
+        ..addSubject(_subject(id: '1', name: 'Math'));
+      for (final locale in [const Locale('en'), const Locale('es')]) {
+        for (final scale in [1.0, 1.5, 2.0]) {
+          await tester.pumpWidget(
+            _buildTestApp(
+              subjectRepo: _FakeSubjectRepository(box),
+              locale: locale,
+              textScaler: TextScaler.linear(scale),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'KPI overflow at 375px ${locale.languageCode} ${scale}x',
+          );
+          final grouped = rowsByTop(kpiRects(tester));
+          expect(
+            grouped.values.map((row) => row.length).toList(),
+            [2, 1, 2, 1],
+            reason: 'KPI rows stay 2-up at 375px '
+                '${locale.languageCode} ${scale}x',
+          );
+        }
+      }
+    });
+  });
+
   group('PracticeScreen - Recent Sessions row (#231)', () {
     Session recentSession() => Session(
           id: 'session-recent-1',
