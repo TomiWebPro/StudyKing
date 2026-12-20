@@ -4297,6 +4297,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String welcomeBackExtendedDays(int days) {
+    return 'Welcome back! It\'s been $days days - let\'s start with one short, focused session.';
+  }
+
+  @override
   String get absenceDetectedTitle => 'Absence Detected';
 
   @override
