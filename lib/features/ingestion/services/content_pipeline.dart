@@ -1146,6 +1146,16 @@ class ContentPipeline {
             }
             updated = recorded.data!;
           } else {
+            // #3479: link the created lesson back to its source so it can
+            // be traced, refreshed and cleaned up. The list is replaced,
+            // never appended - a reprocess must not accumulate stale ids.
+            updated = updated.copyWith(
+              generatedLessonIds: <String>[lessonResult.data!.id],
+            );
+            final lessonSave = await _saveSource(updated);
+            if (lessonSave.isFailure) {
+              return Result.failure(lessonSave.error);
+            }
             _logger.d('Stage 5 complete: lesson generated from source');
           }
         } else {

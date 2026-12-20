@@ -40,6 +40,7 @@ void main() {
         extractionMeta: '{"pages": 10}',
         createdAt: now,
         figuresJson: '[{"pageNumber":1,"bytes":"abc","caption":"Chart","mimeType":"image/png","source":"pdf"}]',
+        generatedLessonIds: ['lesson-1', 'lesson-2'],
       );
 
       final writeCache = <int, dynamic>{};
@@ -68,6 +69,35 @@ void main() {
       expect(restored.extractionMeta, source.extractionMeta);
       expect(restored.createdAt, source.createdAt);
       expect(restored.figuresJson, source.figuresJson);
+      expect(restored.generatedLessonIds, source.generatedLessonIds);
+    });
+
+    test(
+        'keeps topicIds, syllabusTopicIds and generatedLessonIds distinct after round-trip',
+        () {
+      // Field numbers are assigned per type; topicIds/syllabusTopicIds must not
+      // reuse the number of generatedLessonIds or Hive would silently swap the
+      // lists (all three are List<String>) on existing boxes.
+      final adapter = SourceAdapter();
+      final source = Source(
+        id: 'src-field-numbers',
+        title: 'Distinct list fields',
+        type: SourceType.syllabus,
+        generatedLessonIds: ['lesson-1', 'lesson-2'],
+        topicIds: ['topic-a', 'topic-b'],
+        syllabusTopicIds: ['syll-a', 'syll-b', 'syll-c'],
+      );
+
+      final writeCache = <int, dynamic>{};
+      final writer = TestBinaryWriter(writeCache);
+      adapter.write(writer, source);
+
+      final reader = TestBinaryReader(writeCache);
+      final restored = adapter.read(reader);
+
+      expect(restored.generatedLessonIds, ['lesson-1', 'lesson-2']);
+      expect(restored.topicIds, ['topic-a', 'topic-b']);
+      expect(restored.syllabusTopicIds, ['syll-a', 'syll-b', 'syll-c']);
     });
 
     test('read and write round-trips a Source with minimal fields', () {
@@ -92,6 +122,7 @@ void main() {
       expect(restored.subjectId, '');
       expect(restored.processingStatus, 'pending');
       expect(restored.generatedQuestionIds, []);
+      expect(restored.generatedLessonIds, []);
       expect(restored.createdAt, isNull);
     });
 

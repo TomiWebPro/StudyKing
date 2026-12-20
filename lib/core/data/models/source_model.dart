@@ -101,19 +101,26 @@ class Source extends HiveObject {
   @HiveField(25, defaultValue: '')
   final String topicClassifier;
 
+  /// Lessons generated from this source by the ingestion pipeline (#3479).
+  /// Replaced (not appended) whenever the source is reprocessed with lesson
+  /// generation, so a backlink always describes the latest run and stale
+  /// lessons never accumulate here. Empty when no lesson was generated.
+  @HiveField(26, defaultValue: [])
+  final List<String> generatedLessonIds;
+
   /// Full multi-topic assignment for this source. [topicId] remains the
   /// primary link for back-compat (first element of [topicIds] when non-empty).
   /// Populated by multi-topic classification (`matchTopicNames` +
   /// `resolveClassifiedTopics`) and by syllabus extraction (all extracted
   /// topics). Empty when no classification has run.
-  @HiveField(26, defaultValue: [])
+  @HiveField(27, defaultValue: [])
   final List<String> topicIds;
 
   /// Syllabus→topic edges: when [type] is `SourceType.syllabus`, the topic ids
   /// extracted from the syllabus content. Mirrors the [topicIds] for syllabus
   /// sources so syllabus→topic links are explicit and queryable without
   /// scanning all topics. Empty for non-syllabus sources.
-  @HiveField(27, defaultValue: [])
+  @HiveField(28, defaultValue: [])
   final List<String> syllabusTopicIds;
 
   Source({
@@ -145,6 +152,7 @@ class Source extends HiveObject {
     this.topicIds = const [],
     this.syllabusTopicIds = const [],
     this.topicClassifier = '',
+    this.generatedLessonIds = const [],
   });
 
   ProcessingStatus get statusEnum => ProcessingStatus.values.firstWhere(
@@ -198,6 +206,7 @@ class Source extends HiveObject {
     'topicIds': topicIds,
     'syllabusTopicIds': syllabusTopicIds,
     'topicClassifier': topicClassifier,
+    'generatedLessonIds': generatedLessonIds,
   };
 
   factory Source.fromJson(Map<String, dynamic> json) => Source(
@@ -241,6 +250,10 @@ class Source extends HiveObject {
             .toList() ??
         [],
     topicClassifier: json['topicClassifier'] as String? ?? '',
+    generatedLessonIds: (json['generatedLessonIds'] as List<dynamic>?)
+            ?.map((e) => e as String)
+            .toList() ??
+        [],
   );
 
   Source copyWith({
@@ -272,6 +285,7 @@ class Source extends HiveObject {
     List<String>? topicIds,
     List<String>? syllabusTopicIds,
     String? topicClassifier,
+    List<String>? generatedLessonIds,
   }) {
     return Source(
       id: id ?? this.id,
@@ -302,6 +316,7 @@ class Source extends HiveObject {
       topicIds: topicIds ?? this.topicIds,
       syllabusTopicIds: syllabusTopicIds ?? this.syllabusTopicIds,
       topicClassifier: topicClassifier ?? this.topicClassifier,
+      generatedLessonIds: generatedLessonIds ?? this.generatedLessonIds,
     );
   }
 }
