@@ -24,6 +24,9 @@ class _FakeBadgeRepository implements BadgeRepository {
   bool get isOpen => true;
 
   @override
+  Future<Result<void>> ensureOpen() async => Result.success(null);
+
+  @override
   Future<void> init() async {}
 
   @override
