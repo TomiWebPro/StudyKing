@@ -12,6 +12,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
@@ -59,6 +60,23 @@ class FakeSettingsRepository implements SettingsRepository {
     getSettingsCalls++;
     if (_shouldThrow) return Result.failure('Simulated error');
     return Result.success(settings);
+  }
+
+  @override
+  Future<Result<LlmProvider>> getProvider() async {
+    final provider = LlmProvider.tryParse(settings.llmProviderName);
+    if (provider == null) {
+      return Result.failure(
+        'Unknown stored LLM provider: ${settings.llmProviderName}',
+      );
+    }
+    return Result.success(provider);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    settings = settings.copyWith(llmProviderName: provider.name);
+    return Result.success(null);
   }
 
   @override

@@ -586,6 +586,25 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 
   @override
+  Future<Result<LlmProvider>> getProvider() async {
+    if (shouldThrow) return Result.failure('provider read error');
+    final provider = LlmProvider.tryParse(_settings.llmProviderName);
+    if (provider == null) {
+      return Result.failure(
+        'Unknown stored LLM provider: ${_settings.llmProviderName}',
+      );
+    }
+    return Result.success(provider);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    if (shouldThrow) return Result.failure('provider save error');
+    _settings = _settings.copyWith(llmProviderName: provider.name);
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (shouldThrow) return Result.failure('update error');
     _settings = _settings.copyWith(
