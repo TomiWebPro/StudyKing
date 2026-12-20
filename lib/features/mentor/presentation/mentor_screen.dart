@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
@@ -783,17 +784,26 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
+      // Defensive: the only caller (_handlePostChatIntents) opens this dialog
+      // only for a non-null goal, and MentorPlanningIntentResolver trims a
+      // blank goal to null, so neither branch is reachable today. Kept so a
+      // future caller can never crash on `plan.goal!`.
+      final goal = plan.goal;
+      if (goal == null || goal.trim().isEmpty) {
+        _logger.w('Roadmap creation skipped: plan goal is missing');
+        return false;
+      }
       final result = await ref
           .read(plannerProvider.notifier)
           .createRoadmap(
-            goal: plan.goal!,
+            goal: goal,
             days: plan.days,
             l10n: l10nCtx,
             subjectId: plan.subjectId,
           );
       // Only claim the roadmap exists when creation actually succeeded.
       final content = result.isSuccess && result.data != null
-          ? l10nCtx.roadmapCreated(plan.goal!)
+          ? l10nCtx.roadmapCreated(goal)
           : l10nCtx.failedToCreateRoadmap;
       final msgObj = ConversationMessage(
         id: 'roadmap_${DateTime.now().millisecondsSinceEpoch}',
@@ -947,6 +957,23 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ),
           if (_isInitialized)
             AppBarAction(
+              Icons.graphic_eq,
+              l10n.liveVoice,
+              _isSending
+                  ? null
+                  : () => showLiveVoice(
+                      context,
+                      ref,
+                      _messages
+                          .where((m) => m.isComplete)
+                          .map((m) => m.message)
+                          .where((m) => m.isLiveVoiceContext)
+                          .map((m) => m.liveVoiceTurn),
+                      clock: ref.read(clockProvider),
+                    ),
+            ),
+          if (_isInitialized)
+            AppBarAction(
               _voiceOutputEnabled ? Icons.volume_up : Icons.volume_off,
               l10n.readAloud,
               () {
@@ -1098,54 +1125,56 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           children: [
             Icon(Icons.auto_awesome, color: theme.colorScheme.primary),
             const SizedBox(width: 8),
-            Text(l10n.mentorHelpTitle),
+            Flexible(child: Text(l10n.mentorHelpTitle)),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              l10n.mentorCapabilitiesIntro,
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 16),
-            _helpCapabilityRow(
-              theme,
-              Icons.trending_up,
-              l10n.mentorCapabilityProgress,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.schedule,
-              l10n.mentorCapabilitySchedule,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.map_outlined,
-              l10n.mentorCapabilityPlan,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.emoji_events,
-              l10n.mentorCapabilityMotivate,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.lightbulb_outline,
-              l10n.mentorCapabilityTopics,
-            ),
-            const SizedBox(height: 8),
-            _helpCapabilityRow(
-              theme,
-              Icons.notifications_outlined,
-              l10n.mentorCapabilityNudge,
-            ),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.mentorCapabilitiesIntro,
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              _helpCapabilityRow(
+                theme,
+                Icons.trending_up,
+                l10n.mentorCapabilityProgress,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.schedule,
+                l10n.mentorCapabilitySchedule,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.map_outlined,
+                l10n.mentorCapabilityPlan,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.emoji_events,
+                l10n.mentorCapabilityMotivate,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.lightbulb_outline,
+                l10n.mentorCapabilityTopics,
+              ),
+              const SizedBox(height: 8),
+              _helpCapabilityRow(
+                theme,
+                Icons.notifications_outlined,
+                l10n.mentorCapabilityNudge,
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(

@@ -12,7 +12,6 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -137,7 +136,9 @@ class _FixedClock implements Clock {
 ///
 /// Since `MaterialApp` creates its own Theme/MediaQuery/Locale, we loop
 /// manually instead of using `renderGoldenMatrixFull` — each matrix cell
-/// gets its own `MaterialApp` widget tree.
+/// gets its own `MaterialApp` widget tree. `pushed: true` mirrors production,
+/// where the planner is reached through the app router, so the AppBar back
+/// affordance and pushed title gutter are captured.
 Widget buildPlannerGolden(
   Locale locale,
   ThemeMode theme,
@@ -146,10 +147,6 @@ Widget buildPlannerGolden(
   int tab = 0,
   bool populated = false,
 }) {
-  final themeData = theme == ThemeMode.dark
-      ? AppTheme.darkTheme()
-      : AppTheme.lightTheme();
-
   // Build a PlannerService with hand-written fakes (no Hive I/O), mirroring
   // the approach in `planner_screen_test_helpers.dart` `buildPlannerTestApp`.
   final fixture = populated ? _physicsPlan(locale, studentId) : null;
@@ -194,21 +191,8 @@ Widget buildPlannerGolden(
     fixedStudentId: studentId,
   );
 
-  return MaterialApp(
-    debugShowCheckedModeBanner: false,
-    locale: locale,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    theme: themeData,
-    darkTheme: themeData,
-    themeMode: theme,
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(textScaler: TextScaler.linear(textScale)),
-      child: child!,
-    ),
-    home: ProviderScope(
+  return screenGoldenApp(
+    ProviderScope(
       overrides: [
         plannerServiceProvider.overrideWithValue(svc),
         if (populated)
@@ -239,6 +223,10 @@ Widget buildPlannerGolden(
       ],
       child: PlannerScreen(fixedStudentId: studentId, initialTab: tab),
     ),
+    locale: locale,
+    theme: theme,
+    textScale: textScale,
+    pushed: true,
   );
 }
 

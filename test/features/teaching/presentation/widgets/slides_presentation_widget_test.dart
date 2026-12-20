@@ -1,18 +1,28 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/teaching/presentation/widgets/slides_presentation_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
+import '../../../../helpers/model_grader.dart';
 
 Widget buildApp(Widget widget, {Locale locale = const Locale('en')}) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: locale,
-    home: Scaffold(body: widget),
+    home: ProviderScope(
+      overrides: [
+        llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
+      ],
+      child: Scaffold(body: widget),
+    ),
   );
 }
 
@@ -50,6 +60,38 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Hello World'), findsOneWidget);
+    });
+
+    testWidgets('quiz answered in a slide reports verdict and answer once',
+        (tester) async {
+      final reported = <(bool?, String)>[];
+      await tester.pumpWidget(buildApp(SlidesPresentationWidget(
+        blocks: [
+          LessonBlock(
+            id: 'quiz-1',
+            subjectId: 'subj-1',
+            lessonId: 'lesson-1',
+            type: LessonBlockType.quiz,
+            content: 'Capital of France?',
+            answerKey: 'Paris',
+            options: const ['Paris', 'Rome'],
+          ),
+        ],
+        onAnswered: (block, isCorrect, answer) {
+          expect(block.id, 'quiz-1');
+          reported.add((isCorrect, answer));
+        },
+      )));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Paris'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      // One submit must be reported exactly once, with what was answered:
+      // the slides view used to drop both (#3775).
+      expect(reported, [(true, 'Paris')]);
     });
 
     testWidgets('shows page indicator', (tester) async {
@@ -242,6 +284,63 @@ void main() {
       await tester.pump();
 
       expect(find.text('Slide B'), findsOneWidget);
+    });
+
+    testWidgets('thumbnail can be focused and activated with the keyboard',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        SlidesPresentationWidget(
+          blocks: [
+            slideBlock(content: 'Slide A'),
+            slideBlock(content: 'Slide B'),
+          ],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.grid_view));
+      await tester.pumpAndSettle();
+
+      // Tab reaches the grid's back button first, then each thumbnail in order.
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(GridView), findsNothing);
+      expect(find.text('Slide B'), findsOneWidget);
+    });
+
+    testWidgets('thumbnail exposes button semantics with a slide label',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(buildApp(
+        SlidesPresentationWidget(
+          blocks: [
+            slideBlock(content: 'Slide A'),
+            slideBlock(content: 'Slide B'),
+          ],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.grid_view));
+      await tester.pumpAndSettle();
+
+      final first = tester.getSemantics(find.bySemanticsLabel('Slide 1'));
+      expect(first.getSemanticsData().flagsCollection.isButton, isTrue);
+      expect(first.getSemanticsData().flagsCollection.isSelected,
+          equals(Tristate.isTrue));
+
+      final second = tester.getSemantics(find.bySemanticsLabel('Slide 2'));
+      expect(second.getSemanticsData().flagsCollection.isButton, isTrue);
+      expect(second.getSemanticsData().flagsCollection.isSelected,
+          equals(Tristate.isFalse));
+
+      handle.dispose();
     });
 
     testWidgets('back button from grid returns to presentation', (tester) async {
