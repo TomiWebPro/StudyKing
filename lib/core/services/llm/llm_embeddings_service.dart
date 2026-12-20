@@ -15,14 +15,12 @@ import 'llm_chat_service.dart' show LlmProvider;
 /// every request is bounded by a timeout, so a hung provider can neither hang
 /// the caller nor make prep spend invisible (#1830, #2438).
 ///
-/// **Intentionally not constructed in production yet.** Nothing in `lib/`
-/// builds this service: the knowledge base stores chunk text only and
-/// `SourceRepository.searchChunks` is substring-based, so there is no vector
-/// index or semantic-search consumer to spend embedding tokens on. When the
-/// retrieval pipeline lands, instantiate it from a Riverpod provider that
-/// calls [dispose] from `ref.onDispose`, pass the shared [LlmUsageMeter], and
-/// drive it from knowledge-base ingestion. Until then its absence is
-/// deliberate, not an oversight (see #2438).
+/// Built in production by `embeddingServiceProvider`
+/// (`lib/core/providers/llm_providers.dart`), which disposes it with the
+/// provider and shares the app-wide [LlmUsageMeter]. Its consumer is the
+/// semantic retrieval stack: `SemanticChunkIndex` embeds source chunks at
+/// ingest and search queries at retrieval time, and `SourceChunkIndex`
+/// ranks by cosine similarity when vectors exist (see #2438).
 class EmbeddingService {
   final String apiKey;
   final String baseUrl;

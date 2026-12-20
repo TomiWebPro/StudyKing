@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
@@ -133,6 +134,30 @@ final jevDocumentServiceProvider = Provider<JevDocumentService?>((ref) {
     client: client,
     meter: ref.watch(llmUsageMeterProvider),
   );
+});
+
+/// Embeddings client shared by the semantic retrieval stack.
+///
+/// Null when the active provider needs an API key and none is configured:
+/// retrieval then stays on the lexical path (the documented fallback in
+/// `SourceChunkIndex.search`) instead of spending embedding tokens against
+/// an unusable endpoint. Keyless local providers (Ollama) still get a
+/// service. The service owns its HTTP client and is disposed with the
+/// provider (see [EmbeddingService.dispose]).
+final embeddingServiceProvider = Provider<EmbeddingService?>((ref) {
+  final apiKey = ref.watch(apiKeyProvider);
+  final provider = ref.watch(llmProviderProvider);
+  if (apiKey.isEmpty && !LlmConfiguration.isKeylessProvider(provider)) {
+    return null;
+  }
+  final service = EmbeddingService(
+    apiKey: apiKey.reveal(),
+    baseUrl: ref.watch(apiBaseUrlProvider),
+    provider: provider,
+    usageMeter: ref.watch(llmUsageMeterProvider),
+  );
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final llmServiceProvider = Provider<LlmService>((ref) {

@@ -1139,8 +1139,13 @@ class MentorContextBuilder {
 
     // One index per build: the sources were already read once for the
     // inventory, and each source's chunks are parsed once here instead of
-    // once per query (#2309).
-    final index = SourceChunkIndex(sources);
+    // once per query (#2309). The semantic index comes from the source
+    // repository so mentor grounding ranks with the same embeddings-backed
+    // vectors the ingest pipeline stored - never a second, lexical-only path.
+    final index = SourceChunkIndex(
+      sources,
+      semanticIndex: _sourceRepository?.semanticIndex,
+    );
     final seen = <String>{};
     final matches = <SourceChunkSearchMatch>[];
 

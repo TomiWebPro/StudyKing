@@ -114,6 +114,8 @@ class SearchSourcesTool extends AgentTool {
       query,
       matches.take(limit).map((m) => m.toMap()).toList(),
       hadMore: hasMore,
+      retrievalMode: result.data?.mode,
+      degraded: result.data?.degraded ?? false,
     );
   }
 
@@ -121,12 +123,19 @@ class SearchSourcesTool extends AgentTool {
     String query,
     List<Map<String, dynamic>> matches, {
     required bool hadMore,
+    RetrievalMode? retrievalMode,
+    bool degraded = false,
   }) =>
       {
         'success': true,
         'query': query,
         'matchCount': matches.length,
         'hasMore': hadMore,
+        if (retrievalMode != null) 'retrievalMode': retrievalMode.name,
+        // Surfaces the never-silent ranker swap: when the semantic path was
+        // configured but the query embed failed, matches are lexical-only and
+        // the agent is told instead of being misled about match quality.
+        'degraded': degraded,
         'results': matches,
       };
 }

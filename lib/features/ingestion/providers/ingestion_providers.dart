@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async' show unawaited;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
@@ -6,13 +7,21 @@ import 'package:studyking/core/providers/app_providers.dart' show localeProvider
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show whisperAsrEngineProvider, jevDocumentServiceProvider, llmServiceProvider, modelRouterProvider;
+    show
+        whisperAsrEngineProvider,
+        jevDocumentServiceProvider,
+        llmServiceProvider,
+        modelRouterProvider,
+        embeddingServiceProvider,
+        llmTaskManagerProvider,
+        llmUsageMeterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
+import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider, slideDeckGeneratorProvider;
@@ -86,8 +95,29 @@ final webScraperProvider = Provider<WebScraper>((ref) {
   return scraper;
 });
 
+/// Semantic chunk index shared by every retrieval consumer (source
+/// repository, content pipeline and mentor grounding).
+///
+/// The index embeds chunks at ingest and queries at search time through the
+/// app-wide [embeddingServiceProvider]; when that service is absent (no key
+/// for a key-requiring provider) the index has no vectors and
+/// `SourceChunkIndex.search` stays lexical by documented policy. `init()` is
+/// started eagerly like the other Hive-backed services (#2282): a failed box
+/// open is logged and the index keeps working in memory-only mode.
+final semanticChunkIndexProvider = Provider<SemanticChunkIndex>((ref) {
+  final index = SemanticChunkIndex(
+    embeddingService: ref.watch(embeddingServiceProvider),
+    taskManager: ref.watch(llmTaskManagerProvider),
+    usageMeter: ref.watch(llmUsageMeterProvider),
+  );
+  unawaited(index.init());
+  return index;
+});
+
 final ingestionSourceRepositoryProvider = Provider<SourceRepository>((ref) {
-  return SourceRepository();
+  return SourceRepository(
+    semanticIndex: ref.watch(semanticChunkIndexProvider),
+  );
 });
 
 final ingestionTopicRepositoryProvider = Provider<TopicRepository>((ref) {
@@ -138,6 +168,7 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
     webScraper: webScraper,
     transcriptionModelId: transcriptionModelId,
     localeName: locale.languageCode,
+    semanticIndex: ref.watch(semanticChunkIndexProvider),
   );
 });
 
