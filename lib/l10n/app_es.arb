@@ -9045,6 +9045,15 @@
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
   },
+  "slideThumbnailLabel": "Diapositiva {number}",
+  "@slideThumbnailLabel": {
+    "description": "Semantics label for a slide thumbnail button in the slide grid",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
   "subjectAlreadyInPlan": "La materia ya está en el plan",
   "@subjectAlreadyInPlan": {
     "description": "Error when adding a subject that is already in the study plan"

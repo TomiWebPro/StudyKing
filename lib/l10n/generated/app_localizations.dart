@@ -11369,6 +11369,12 @@ abstract class AppLocalizations {
   /// **'Slide grid'**
   String get slideGridTooltip;
 
+  /// Semantics label for a slide thumbnail button in the slide grid
+  ///
+  /// In en, this message translates to:
+  /// **'Slide {number}'**
+  String slideThumbnailLabel(int number);
+
   /// Error when adding a subject that is already in the study plan
   ///
   /// In en, this message translates to:

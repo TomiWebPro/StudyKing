@@ -7072,6 +7072,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get slideGridTooltip => 'Cuadrícula de diapositivas';
 
   @override
+  String slideThumbnailLabel(int number) {
+    return 'Diapositiva $number';
+  }
+
+  @override
   String get subjectAlreadyInPlan => 'La materia ya está en el plan';
 
   @override
