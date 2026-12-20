@@ -4,6 +4,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -181,6 +182,8 @@ class _MistakeCard extends StatelessWidget {
     final userAnswer = isMultiChoice && mistake.attempt != null
         ? MultiAnswerCodec.display(mistake.attempt!.userAnswer)
         : mistake.attempt?.userAnswer;
+    final userAnswerIsBinary =
+        !isMultiChoice && userAnswer != null && isBinaryAnswer(userAnswer);
     return Card(
       child: Padding(
         padding: ResponsiveUtils.cardPadding(context),
@@ -246,7 +249,9 @@ class _MistakeCard extends StatelessWidget {
             _buildAnswerRow(
               context,
               l10n.yourAnswer,
-              userAnswer?.isNotEmpty == true
+              userAnswerIsBinary
+                  ? l10n.binaryAnswerPlaceholder
+                  : userAnswer?.isNotEmpty == true
                   ? userAnswer!
                   : l10n.noAnswerProvided,
               isIncorrect: true,
