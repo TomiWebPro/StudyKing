@@ -717,6 +717,12 @@ class ContentPipeline {
 
       _chunkedProcessor.reset();
       var studyChunks = chunks;
+      // #3502: a syllabus that yields several topics is not pinned to one
+      // arbitrary topic. Questions are attributed per chunk when the chunks
+      // were classified against those topics, and the stages that produce a
+      // single artefact record the ambiguity instead of guessing.
+      var multiTopicSyllabus = false;
+      var chunkTopicIds = <int, String>{};
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
       if (possibleTopics.isNotEmpty) {
@@ -784,13 +790,44 @@ class ContentPipeline {
           }
           updated = recorded.data!;
         } else if (topicsResult.data!.isNotEmpty) {
-          final extractedTopicIds = topicsResult.data!;
-          updated = updated.copyWith(topicId: extractedTopicIds.first);
-          final syllabusSave = await _saveSource(updated);
+          final extractedTopics = topicsResult.data!;
+          final extractedTopicIds = [for (final t in extractedTopics) t.id];
+          // Persist every extracted topic id on the source: the single
+          // `topicId` field cannot honestly represent a multi-topic document
+          // (#3502).
+          var next = _withExtractionMeta(
+            updated,
+            'syllabusTopicIds',
+            extractedTopicIds,
+          );
+          if (extractedTopics.length == 1) {
+            next = next.copyWith(topicId: extractedTopics.single.id);
+          } else {
+            // Never attribute the whole document to the first topic the LLM
+            // happened to list. Classify each chunk against the extracted
+            // topics so generated questions keep a per-chunk topic when the
+            // evidence exists, and record the remaining ambiguity.
+            multiTopicSyllabus = true;
+            chunkTopicIds = await _classifyChunksAgainstSyllabusTopics(
+              chunks,
+              extractedTopics,
+              classificationModelId,
+              subjectId,
+            );
+            next = _withExtractionMeta(next, 'syllabusMultiTopic', true);
+            if (chunkTopicIds.isNotEmpty) {
+              next = _withExtractionMeta(next, 'chunkTopicIds', {
+                for (final entry in chunkTopicIds.entries)
+                  '${entry.key}': entry.value,
+              });
+            }
+          }
+          final syllabusSave = await _saveSource(next);
           if (syllabusSave.isFailure) {
             return Result.failure(syllabusSave.error);
           }
-          _logger.d('Stage 2 alternative: ${extractedTopicIds.length} topics extracted from syllabus');
+          updated = next;
+          _logger.d('Stage 2 alternative: ${extractedTopics.length} topics extracted from syllabus');
         }
       }
 
@@ -845,6 +882,7 @@ class ContentPipeline {
             chunks: studyChunks,
             subjectId: subjectId,
             topicId: updated.topicId,
+            chunkTopicIds: chunkTopicIds,
             sourceId: sourceId,
             studentId: studentId,
             generationModelId: generationModelId,
@@ -1064,9 +1102,10 @@ class ContentPipeline {
           // to silent success; record a skip marker + errorMessage.
           const skipMessage =
               'Lesson generation skipped for this source; no lesson was generated.';
-          final reason = updated.topicId.isEmpty
-              ? 'noTopic'
-              : 'generatorUnavailable';
+          final reason = _stageSkipReason(
+            updated,
+            multiTopicSyllabus: multiTopicSyllabus,
+          );
           _logger.w('Stage 5 skipped ($reason): ${updated.id}');
           onProgress?.call(
             ProcessingStatus.generatingQuestions,
@@ -1121,9 +1160,10 @@ class ContentPipeline {
         } else {
           const skipMessage =
               'Slide deck generation skipped for this source; no slide deck was generated.';
-          final reason = updated.topicId.isEmpty
-              ? 'noTopic'
-              : 'generatorUnavailable';
+          final reason = _stageSkipReason(
+            updated,
+            multiTopicSyllabus: multiTopicSyllabus,
+          );
           _logger.w('Stage 6 skipped ($reason): ${updated.id}');
           onProgress?.call(
             ProcessingStatus.generatingQuestions,
@@ -1185,9 +1225,10 @@ class ContentPipeline {
         } else {
           const skipMessage =
               'Flashcard generation skipped for this source; no flashcards were generated.';
-          final reason = updated.topicId.isEmpty
-              ? 'noTopic'
-              : 'generatorUnavailable';
+          final reason = _stageSkipReason(
+            updated,
+            multiTopicSyllabus: multiTopicSyllabus,
+          );
           _logger.w('Stage 7 skipped ($reason): ${updated.id}');
           onProgress?.call(
             ProcessingStatus.generatingFlashcards,
@@ -1666,6 +1707,7 @@ class ContentPipeline {
     required List<SourceChunk> chunks,
     required String subjectId,
     required String topicId,
+    Map<int, String> chunkTopicIds = const {},
     required String sourceId,
     required String studentId,
     required String generationModelId,
@@ -1708,6 +1750,8 @@ class ContentPipeline {
         }
 
         final qId = IdGenerator.generate('q');
+        final questionTopicId =
+            chunkTopicIds[chunkResult.chunkIndex] ?? topicId;
         final typeStr = qData['type'] as String? ?? 'singleChoice';
         final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
         final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
@@ -1721,7 +1765,7 @@ class ContentPipeline {
           text: text,
           type: questionType,
           subjectId: subjectId,
-          topicId: topicId,
+          topicId: questionTopicId,
           sourceIds: [sourceId],
           options: options,
           // Truthful provenance so the Question Bank can distinguish
@@ -1780,7 +1824,7 @@ class ContentPipeline {
   /// records the stage problem and creates zero topics instead of persisting
   /// guessed names. An empty list is returned only when the model actually
   /// replied `[]`.
-  Future<Result<List<String>>> _extractTopicsFromSyllabus(
+  Future<Result<List<({String id, String title})>>> _extractTopicsFromSyllabus(
     String content,
     String subjectId,
     String classificationModelId,
@@ -1847,7 +1891,7 @@ class ContentPipeline {
         if (seenNames.add(name.normalized)) uniqueNames.add(name);
       }
 
-      final createdIds = <String>[];
+      final createdTopics = <({String id, String title})>[];
       await _topicRepository.init();
       final existingResult = await _topicRepository.getAll();
       if (existingResult.isFailure) {
@@ -1878,7 +1922,7 @@ class ContentPipeline {
             );
             continue;
           }
-          createdIds.add(existingMatch.id);
+          createdTopics.add((id: existingMatch.id, title: existingMatch.title));
           continue;
         }
         final topic = Topic(
@@ -1911,15 +1955,56 @@ class ContentPipeline {
           // an extracted topic for this subject (#340).
           continue;
         }
-        createdIds.add(topic.id);
+        createdTopics.add((id: topic.id, title: topic.title));
         _logger.i('Auto-created syllabus topic "$name" under subject $subjectId');
       }
 
-      return Result.success(createdIds);
+      return Result.success(createdTopics);
     } catch (e) {
       _logger.w('Failed to extract topics from syllabus', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Classifies [chunks] against the topics extracted from a syllabus and
+  /// maps each chunk's canonical answer back to a topic id (#3502).
+  ///
+  /// Only chunks with a valid structured answer are present in the result -
+  /// an unclassified chunk stays absent so generated material from it keeps
+  /// an empty topic instead of an arbitrary one.
+  Future<Map<int, String>> _classifyChunksAgainstSyllabusTopics(
+    List<SourceChunk> chunks,
+    List<({String id, String title})> topics,
+    String classificationModelId,
+    String subjectId,
+  ) async {
+    if (chunks.isEmpty || topics.isEmpty) return const {};
+    final idByTitle = {
+      for (final topic in topics) topic.title.normalized: topic.id,
+    };
+    final classification = await _chunkedProcessor.classifyChunks(
+      chunks: chunks,
+      possibleTopics: [for (final topic in topics) topic.title],
+      modelId: classificationModelId,
+      subjectId: subjectId,
+    );
+    final resolved = <int, String>{};
+    for (final entry in classification.chunkTopics.entries) {
+      final id = idByTitle[entry.value.normalized];
+      if (id != null) resolved[entry.key] = id;
+    }
+    return resolved;
+  }
+
+  /// Why an optional generation stage cannot run for [source]: no topic at
+  /// all, a multi-topic document that was deliberately left unattributed
+  /// (#3502), or a missing generator.
+  String _stageSkipReason(
+    Source source, {
+    required bool multiTopicSyllabus,
+  }) {
+    if (source.topicId.isNotEmpty) return 'generatorUnavailable';
+    return multiTopicSyllabus ? 'multiTopicSource' : 'noTopic';
   }
 
   Future<String> _generateSummary(

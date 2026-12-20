@@ -337,6 +337,7 @@ class ChunkedContentProcessor {
     final boilerplate = <SourceChunk>{};
     final jevTally = _ClassifierTally();
     final llmTally = _ClassifierTally();
+    final chunkTopics = <int, String>{};
     final l10n = lookupAppLocalizations(Locale(_localeName));
 
     for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
@@ -362,12 +363,14 @@ class ChunkedContentProcessor {
       // the LLM answer through the same contract, so their votes are
       // comparable and "Biology" and "biology." cannot become two rival
       // votes for the same topic (#3304).
-      for (final result in results) {
+      for (var j = 0; j < results.length; j++) {
+        final result = results[j];
         if (result == null) continue;
         final tally = result.fromJev ? jevTally : llmTally;
         tally.attempted++;
         final answer = result.answer;
         if (answer == null) continue;
+        chunkTopics[batch[j].chunkIndex] = answer;
         tally.votes[answer] = (tally.votes[answer] ?? 0) + 1;
       }
 
@@ -394,6 +397,7 @@ class ChunkedContentProcessor {
         topicId: '',
         confidence: 0,
         studyChunks: studyChunks,
+        chunkTopics: chunkTopics,
       );
     }
 
@@ -430,6 +434,7 @@ class ChunkedContentProcessor {
       studyChunks: studyChunks,
       confidence: confidence,
       classifier: provenance,
+      chunkTopics: chunkTopics,
       classifierTallies: {
         if (jevTally.attempted > 0)
           classifierJev: (
@@ -831,12 +836,19 @@ class ClassificationResult {
 
   final List<SourceChunk>? studyChunks;
 
+  /// Per-chunk classification answers: chunk index -> canonical topic title
+  /// of the answer cast for that chunk (only chunks that got a valid answer).
+  /// Lets callers attribute generated material to the topic each chunk is
+  /// actually about instead of one aggregate winner (#3502).
+  final Map<int, String> chunkTopics;
+
   ClassificationResult({
     this.studyChunks,
     required this.topicId,
     required this.confidence,
     this.classifier = '',
     this.classifierTallies = const {},
+    this.chunkTopics = const {},
   });
 }
 

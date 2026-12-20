@@ -761,6 +761,59 @@ class ChunkedQuestionsProcessor extends FakeChunkedContentProcessor {
   }
 }
 
+/// Chunked processor for multi-topic syllabus attribution (#3502): splits
+/// the text into the given chunks, answers the per-chunk classification with
+/// [chunkTopics] and returns one valid question per chunk.
+class MultiTopicChunkedProcessor extends FakeChunkedContentProcessor {
+  final List<SourceChunk> chunksToReturn;
+  final Map<int, String> chunkTopics;
+
+  MultiTopicChunkedProcessor({
+    required this.chunksToReturn,
+    required this.chunkTopics,
+  }) : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  List<SourceChunk> splitIntoChunks(String text) => chunksToReturn;
+
+  @override
+  Future<ClassificationResult> classifyChunks({
+    required List<SourceChunk> chunks,
+    required List<String> possibleTopics,
+    required String modelId,
+    required String subjectId,
+  }) async {
+    classifyCalled = true;
+    return ClassificationResult(
+      topicId: '',
+      confidence: 0,
+      chunkTopics: chunkTopics,
+    );
+  }
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+    bool Function(Map<String, dynamic> questionData)? questionValidator,
+  }) async {
+    return [
+      for (final chunk in chunks)
+        ChunkQuestionResult(
+          chunkIndex: chunk.chunkIndex,
+          questionData: {
+            'text': 'Question for chunk ${chunk.chunkIndex}',
+            'type': 'singleChoice',
+            'correctAnswer': 'a',
+            'options': ['a', 'b'],
+            'explanation': 'explanation ${chunk.chunkIndex}',
+          },
+        ),
+    ];
+  }
+}
+
 /// Chunked processor returning an invalid then a valid question with the
 /// same normalized text (#1903): the invalid first occurrence (too few
 /// options) must not block the valid second one as a "duplicate".
@@ -3461,6 +3514,215 @@ void main() {
         result.data!.extractionMeta,
         isNot(contains('syllabusTopicExtractionFailed')),
       );
+    });
+  });
+
+  group('ContentPipeline multi-topic syllabus attribution (#3502)', () {
+    ContentPipeline buildMultiTopicPipeline({
+      required String llmReply,
+      required StoringTopicRepository topicRepo,
+      required RecordingLinkSubjectRepository subjectRepo,
+      required FakeChunkedContentProcessor chunked,
+      FakeSourceRepository? sourceRepo,
+      QuestionRepository? questionRepository,
+      LessonAgentService? lessonAgentService,
+      FlashcardGenerator? flashcardGenerator,
+    }) =>
+        ContentPipeline(
+          llmService: FakeLlmService(llmReply),
+          sourceRepository: sourceRepo ?? FakeSourceRepository(),
+          topicRepository: topicRepo,
+          questionRepository: questionRepository ?? FakeQuestionRepository(),
+          subjectRepository: subjectRepo,
+          lessonAgentService: lessonAgentService,
+          flashcardGenerator: flashcardGenerator,
+          documentExtractor: FakeDocumentExtractor(ExtractionResult(
+            text: 'syllabus text',
+            extractionMethod: 'pdf_text_direct',
+          )),
+          webScraper: FakeWebScraper(
+            Result.success(ScrapedPage(
+              content: '',
+              metadata: const PageMetadata(),
+            )),
+          ),
+          chunkedProcessor: chunked,
+          transcriptionModelId: 'm',
+          localeName: 'en',
+        );
+
+    test('does not pin a 3-topic syllabus source or its questions to the first topic',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final subjectRepo = RecordingLinkSubjectRepository();
+      final sourceRepo = FakeSourceRepository();
+      final questionRepo = StoringQuestionRepository();
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'Algebra basics'),
+        SourceChunk(chunkIndex: 1, text: 'Geometry basics'),
+        SourceChunk(chunkIndex: 2, text: 'Calculus basics'),
+      ];
+      final chunked = MultiTopicChunkedProcessor(
+        chunksToReturn: chunks,
+        chunkTopics: {0: 'Algebra', 1: 'Geometry', 2: 'Calculus'},
+      );
+      final pipeline = buildMultiTopicPipeline(
+        llmReply: '["Algebra","Geometry","Calculus"]',
+        topicRepo: topicRepo,
+        subjectRepo: subjectRepo,
+        chunked: chunked,
+        sourceRepo: sourceRepo,
+        questionRepository: questionRepo,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      // The source is not silently pinned to the first extracted topic.
+      expect(stored.topicId, isEmpty);
+      // Every extracted topic id is recorded on the source instead.
+      final meta = jsonDecode(stored.extractionMeta) as Map<String, dynamic>;
+      final recordedTopicIds =
+          (meta['syllabusTopicIds'] as List<dynamic>).cast<String>();
+      final byTitle = {for (final t in topicRepo.stored) t.title: t.id};
+      expect(byTitle, hasLength(3));
+      expect(recordedTopicIds, containsAll(byTitle.values));
+
+      // Questions are attributed per chunk to the topic each chunk is about.
+      final questionTopics =
+          questionRepo.stored.values.map((q) => q.topicId).toList();
+      expect(questionTopics, hasLength(3));
+      expect(questionTopics, containsAll(byTitle.values));
+      expect(
+        questionTopics.where((id) => id == byTitle['Algebra']),
+        hasLength(1),
+      );
+      expect(
+        questionTopics.where((id) => id == byTitle['Geometry']),
+        hasLength(1),
+      );
+      expect(
+        questionTopics.where((id) => id == byTitle['Calculus']),
+        hasLength(1),
+      );
+    });
+
+    test('records multi-topic ambiguity instead of pinning lessons and flashcards to topic 1',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final subjectRepo = RecordingLinkSubjectRepository();
+      final sourceRepo = FakeSourceRepository();
+      final lesson = Lesson(
+        id: 'lesson-1',
+        subjectId: 'sub1',
+        title: 'T',
+        topicId: 'topic-1',
+        generatedBy: GeneratedBy.ai,
+        createdAt: DateTime(2024, 1, 1),
+      );
+      final lessonService = FakeLessonAgentService(lesson);
+      final flashcardGenerator = FakeFlashcardGenerator(
+        Result.success([
+          Flashcard(
+            id: 'fc-1',
+            sourceId: 'src-x',
+            topicId: 'topic-1',
+            subjectId: 'sub-1',
+            front: 'Front',
+            back: 'Back',
+            createdAt: DateTime(2024, 1, 1),
+            updatedAt: DateTime(2024, 1, 1),
+          ),
+        ]),
+      );
+      final pipeline = buildMultiTopicPipeline(
+        llmReply: '["Algebra","Geometry","Calculus"]',
+        topicRepo: topicRepo,
+        subjectRepo: subjectRepo,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        lessonAgentService: lessonService,
+        flashcardGenerator: flashcardGenerator,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateLessons: true,
+        generateFlashcards: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.topicId, isEmpty);
+      // No lesson/flashcard is generated under one arbitrary topic.
+      expect(lessonService.generateFromSourceCalls, 0);
+      expect(flashcardGenerator.calls, 0);
+      final meta = jsonDecode(stored.extractionMeta) as Map<String, dynamic>;
+      expect(meta['lessonGenerationSkipped'], 'multiTopicSource');
+      expect(meta['flashcardGenerationSkipped'], 'multiTopicSource');
+    });
+
+    test('a single-topic syllabus keeps its topic and generated artefacts', () async {
+      final topicRepo = StoringTopicRepository();
+      final subjectRepo = RecordingLinkSubjectRepository();
+      final sourceRepo = FakeSourceRepository();
+      final lesson = Lesson(
+        id: 'lesson-1',
+        subjectId: 'sub1',
+        title: 'T',
+        topicId: 'topic-1',
+        generatedBy: GeneratedBy.ai,
+        createdAt: DateTime(2024, 1, 1),
+      );
+      final lessonService = FakeLessonAgentService(lesson);
+      final pipeline = buildMultiTopicPipeline(
+        llmReply: '["Algebra"]',
+        topicRepo: topicRepo,
+        subjectRepo: subjectRepo,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        lessonAgentService: lessonService,
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus T',
+        content: 'some syllabus content',
+        type: SourceType.syllabus,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateLessons: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.topicId, topicRepo.stored.single.id);
+      expect(lessonService.generateFromSourceCalls, 1);
+      expect(stored.generatedLessonIds, ['lesson-1']);
     });
   });
 
