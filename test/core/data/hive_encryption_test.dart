@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
@@ -234,7 +235,7 @@ void main() {
     });
 
     test(
-      'a corrupt legacy record keeps the plaintext box and startup proceeds',
+      'a corrupt legacy record is quarantined and its box becomes encrypted',
       () async {
         await withTempHive((dir) async {
           final legacy = await Hive.openBox<dynamic>('topics');
@@ -242,15 +243,86 @@ void main() {
           await legacy.close();
           final file = File('${dir.path}/topics.hive');
           final before = await file.readAsBytes();
+          expect(latin1.decode(before), contains('not-a-topic'));
 
           await HiveInitializer.initialize();
           expect(Hive.isBoxOpen('topics'), isTrue);
 
+          // The box is no longer left in plaintext: the manifest records it
+          // as encrypted (phase 2) and the preserved record is readable only
+          // through the encrypted quarantine box (#3817).
+          final manifest = Hive.box<int>('sk_cipher_v1');
+          expect(manifest.get('topics'), 2);
+
+          final summary = await HiveInitializer.quarantinedBoxes();
+          expect(summary.isSuccess, isTrue);
+          final entry = summary.data!.singleWhere((e) => e.boxName == 'topics');
+          expect(entry.recordCount, 1);
+
+          final key = base64Decode(
+            (await storage.read(key: keyName))!,
+          );
+          expect(key, isNotEmpty);
+          final quarantine = await Hive.openBox<dynamic>(
+            'topics_sk_quarantine',
+            encryptionCipher: HiveAesCipher(key),
+          );
+          expect(quarantine.get('bad'), 'not-a-topic');
+          expect(
+            latin1.decode(
+              await File('${dir.path}/topics_sk_quarantine.hive').readAsBytes(),
+            ),
+            isNot(contains('not-a-topic')),
+          );
+
+          // The record still cannot be read as a Topic, so a retry keeps it.
+          final retry = await HiveInitializer.retryQuarantinedRecords();
+          expect(retry.isSuccess, isTrue);
+          expect(retry.data!.repaired, 0);
+          expect(retry.data!.remaining, 1);
+          expect(retry.data!.isComplete, isFalse);
+
+          // Even with the boxes closed the original file stays encrypted:
+          // the plaintext copy was replaced, not just shadowed.
           await HiveInitializer.closeAll();
-          expect(await file.readAsBytes(), before);
+          expect(latin1.decode(await file.readAsBytes()), isNot(contains('not-a-topic')));
         });
       },
     );
+
+    test('retry moves a readable quarantined record back into its box', () async {
+      await withTempHive((dir) async {
+        await HiveInitializer.initialize();
+        final topics = Hive.box<Topic>('topics');
+        final key = base64Decode((await storage.read(key: keyName))!);
+        final quarantine = await Hive.openBox<dynamic>(
+          'topics_sk_quarantine',
+          encryptionCipher: HiveAesCipher(key),
+        );
+        final topic = Topic(
+          id: 'topic_repair',
+          subjectId: 'subject_1',
+          title: 'Recovered topic',
+          description: 'Preserved by an earlier migration',
+          syllabusText: '',
+        );
+        await quarantine.put('7', topic);
+
+        final summary = await HiveInitializer.quarantinedBoxes();
+        expect(
+          summary.data!.singleWhere((e) => e.boxName == 'topics').recordCount,
+          1,
+        );
+
+        final retry = await HiveInitializer.retryQuarantinedRecords();
+        expect(retry.isSuccess, isTrue);
+        expect(retry.data!.repaired, 1);
+        expect(retry.data!.remaining, 0);
+        expect(retry.data!.isComplete, isTrue);
+        expect(topics.get('7')?.id, 'topic_repair');
+        expect(quarantine.containsKey('7'), isFalse);
+      });
+    });
 
     test('a corrupt lesson recap does not abort startup or repeat', () async {
       await withTempHive((dir) async {
@@ -262,9 +334,18 @@ void main() {
 
         final versions = Hive.box<int>('db_version');
         expect(versions.get('recaps45'), 1);
+        // The unreadable recap is preserved in quarantine instead of being
+        // retried from the live box on every launch (#564, #3817).
         expect(
           Hive.box<LessonRecapModel>('lesson_recaps').keys,
-          contains('bad'),
+          isNot(contains('bad')),
+        );
+        final summary = await HiveInitializer.quarantinedBoxes();
+        expect(
+          summary.data!
+              .singleWhere((e) => e.boxName == 'lesson_recaps')
+              .recordCount,
+          1,
         );
       });
     });

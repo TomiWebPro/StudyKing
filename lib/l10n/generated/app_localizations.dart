@@ -1568,6 +1568,30 @@ abstract class AppLocalizations {
   /// **'Backup & Restore'**
   String get backupAndRestore;
 
+  /// Title of the quarantine warning tile in settings
+  ///
+  /// In en, this message translates to:
+  /// **'Some study records could not be read during the storage upgrade'**
+  String get storageRecoveryNeeded;
+
+  /// Subtitle of the quarantine warning tile, with the number of preserved records
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 record was preserved safely in encrypted quarantine.} other{{count} records were preserved safely in encrypted quarantine.}}'**
+  String storageRecoveryDescription(int count);
+
+  /// Snackbar when every quarantined record was moved back into its box
+  ///
+  /// In en, this message translates to:
+  /// **'All preserved records were recovered.'**
+  String get storageRecoveryComplete;
+
+  /// Snackbar when only some quarantined records could be recovered
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{The records could not be recovered yet and stay in quarantine.} =1{1 record was recovered; the rest stay in quarantine.} other{{count} records were recovered; the rest stay in quarantine.}}'**
+  String storageRecoveryPartial(int count);
+
   /// Semantic tooltip for backup and restore action
   ///
   /// In en, this message translates to:

@@ -933,6 +933,40 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupAndRestore => 'Copia de seguridad';
 
   @override
+  String get storageRecoveryNeeded =>
+      'Algunos registros de estudio no se pudieron leer durante la actualización del almacenamiento';
+
+  @override
+  String storageRecoveryDescription(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count registros se conservaron de forma segura en cuarentena cifrada.',
+      one: '1 registro se conservó de forma segura en cuarentena cifrada.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageRecoveryComplete =>
+      'Se recuperaron todos los registros conservados.';
+
+  @override
+  String storageRecoveryPartial(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Se recuperaron $count registros; el resto permanece en cuarentena.',
+      one: 'Se recuperó 1 registro; el resto permanece en cuarentena.',
+      zero:
+          'Los registros aún no se pudieron recuperar y permanecen en cuarentena.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get backupAndRestoreTooltip => 'Copia de seguridad y restaurar';
 
   @override

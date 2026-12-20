@@ -1098,6 +1098,32 @@
   "@backupAndRestore": {
     "description": "Section title for backup & restore in settings"
   },
+  "storageRecoveryNeeded": "Algunos registros de estudio no se pudieron leer durante la actualización del almacenamiento",
+  "@storageRecoveryNeeded": {
+    "description": "Title of the quarantine warning tile in settings"
+  },
+  "storageRecoveryDescription": "{count, plural, =1{1 registro se conservó de forma segura en cuarentena cifrada.} other{{count} registros se conservaron de forma segura en cuarentena cifrada.}}",
+  "@storageRecoveryDescription": {
+    "description": "Subtitle of the quarantine warning tile, with the number of preserved records",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "storageRecoveryComplete": "Se recuperaron todos los registros conservados.",
+  "@storageRecoveryComplete": {
+    "description": "Snackbar when every quarantined record was moved back into its box"
+  },
+  "storageRecoveryPartial": "{count, plural, =0{Los registros aún no se pudieron recuperar y permanecen en cuarentena.} =1{Se recuperó 1 registro; el resto permanece en cuarentena.} other{Se recuperaron {count} registros; el resto permanece en cuarentena.}}",
+  "@storageRecoveryPartial": {
+    "description": "Snackbar when only some quarantined records could be recovered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "backupAndRestoreTooltip": "Copia de seguridad y restaurar",
   "@backupAndRestoreTooltip": {
     "description": "Semantic tooltip for backup and restore action"
