@@ -414,7 +414,17 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       progressTracker: progressTracker,
       studentIdService: studentIdService,
     ),
-    GenerateLessonBlocksTool(lessonAgentService: lessonAgentService, localeName: localeName),
+    // #3750: same prep-gated implementation as pre_generate_lesson below,
+    // under the mentor-facing name, so budget, per-subject opt-in and
+    // deferral apply to it too.
+    GenerateLessonBlocksTool(
+      lessonAgentService: lessonAgentService,
+      localeName: localeName,
+      taskManager: taskManager,
+      usageMeter: usageMeter,
+      budgetService: budgetService,
+      notificationService: notificationService,
+    ),
     // The proposal is persisted as a PendingAction the student confirms in the
     // Planner UI; sharing the planner's repository keeps it in the same box.
     CreatePlanTool(
@@ -722,6 +732,13 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   // (init/monitor/dispose); the agent must not dispose it.
   final agent = AgentFactory.create(
     llmService: llmService,
+    // #2168: a switch_provider tool call rebuilds llmServiceProvider and
+    // disposes the previous LlmService (closing its HTTP client) while this
+    // agent turn is still running. Resolve the live service from the container
+    // before every LLM call so the next loop iteration never uses the closed
+    // instance. The container is used instead of this ref because applying the
+    // switch invalidates this very provider mid-turn.
+    llmServiceResolver: () => ref.container.read(llmServiceProvider),
     modelId: modelId,
     studentId: studentId,
     taskManager: taskManager,
