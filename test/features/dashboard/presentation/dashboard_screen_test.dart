@@ -433,6 +433,7 @@ Widget _buildTestApp(
   Future<void>? dashboardReady,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
+  List<Override> extraOverrides = const [],
 }) {
   return ProviderScope(
     overrides: [
@@ -446,6 +447,7 @@ Widget _buildTestApp(
         dashboardChecklistProgressProvider('student-1').overrideWith(
           (ref) => checklist,
         ),
+      ...extraOverrides,
       ..._optionalCardOverrides(
         ready: dashboardReady,
         populated: populatedOptionalCards,
@@ -2200,6 +2202,79 @@ void main() {
 
         // Checklist still shows when not complete, even with partial data (current lib behavior)
         expect(find.text('Getting Started'), findsWidgets);
+      });
+    });
+
+    group('checklist celebration (#538)', () {
+      testWidgets(
+          'celebrates once on incomplete -> complete, dismiss stays dismissed',
+          (tester) async {
+        final checklistValue = StateProvider<ChecklistProgress>(
+          (ref) => const ChecklistProgress(),
+        );
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          extraOverrides: [
+            dashboardChecklistProgressProvider('student-1')
+                .overrideWith((ref) => ref.watch(checklistValue)),
+          ],
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Getting Started'), findsOneWidget);
+        expect(find.byIcon(Icons.celebration), findsNothing);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(DashboardScreen)),
+        );
+        container.read(checklistValue.notifier).state = ChecklistProgress(
+          hasSubjects: true,
+          hasSources: true,
+          hasPracticeSessions: true,
+          hasScheduledLessons: true,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsOneWidget);
+        expect(find.text('Great job setting up!'), findsOneWidget);
+
+        await tester.tap(find.text('Get Started'));
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsNothing);
+        expect(find.text('Getting Started'), findsNothing);
+
+        // Recomputing the provider with the checklist still complete must
+        // not replay the celebration.
+        container.invalidate(
+          dashboardChecklistProgressProvider('student-1'),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsNothing);
+      });
+
+      testWidgets('does not celebrate when complete at first build',
+          (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          checklist: Future.value(const ChecklistProgress(
+            hasSubjects: true,
+            hasSources: true,
+            hasPracticeSessions: true,
+            hasScheduledLessons: true,
+          )),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.celebration), findsNothing);
+        expect(find.text('Getting Started'), findsNothing);
       });
     });
 

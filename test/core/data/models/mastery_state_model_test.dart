@@ -28,6 +28,16 @@ void main() {
       expect(state.subjectId, 'chemistry-101');
     });
 
+    test('initial factory uses an epoch lastAttempt sentinel (#2450)', () {
+      // A never-attempted state must not look like fresh activity to
+      // streak/recency walks, so lastAttempt is the epoch, not now.
+      final before = DateTime.now();
+      final state = MasteryState.initial(studentId: 'stu1', topicId: 'topic1');
+      expect(state.totalAttempts, 0);
+      expect(state.lastAttempt.year, 1970);
+      expect(state.lastAttempt.isBefore(before), isTrue);
+    });
+
     test('toJson and fromJson round-trip', () {
       final state = MasteryState(
         studentId: 'stu1',
