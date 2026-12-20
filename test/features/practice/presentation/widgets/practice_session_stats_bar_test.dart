@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_stats_bar.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 Widget _buildTestApp(Widget child) {
   return MaterialApp(
@@ -91,6 +92,22 @@ void main() {
       expect(find.byIcon(Icons.access_time), findsOneWidget);
       expect(find.byIcon(Icons.star), findsOneWidget);
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    });
+
+    testWidgets('renders time, score, and correct labels', (tester) async {
+      final l10n = AppLocalizationsEn();
+      await tester.pumpWidget(_buildTestApp(
+        PracticeSessionStatsBar(
+          elapsedTime: '1:00',
+          correctAnswers: 2,
+          answeredCount: 4,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text(l10n.time), findsOneWidget);
+      expect(find.text(l10n.score), findsOneWidget);
+      expect(find.text(l10n.correct), findsOneWidget);
     });
 
     testWidgets('renders Semantics widgets for each stat', (tester) async {

@@ -1,7 +1,8 @@
-import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -17,10 +18,19 @@ import '../data/repositories/question_lookup.dart';
 
 class StudyProgressTracker {
   static final Logger _logger = const Logger('StudyProgressTracker');
+
+  // The combined study-time projection is window-based; the lifetime figure
+  // uses the full representable range so it is simply the de-duplicated
+  // history total.
+  static final DateTime _lifetimeStart = DateTime.utc(1970);
+  static final DateTime _lifetimeEnd = DateTime.utc(2100);
+
   final AttemptRepository _attemptRepo;
   final MasteryGraphService _masteryService;
   final SessionRepository? _sessionRepo;
   final QuestionLookup? _questionRepo;
+  final BadgeService? _badgeService;
+  final Clock _clock;
   AppLocalizations _l10n;
 
   StudyProgressTracker({
@@ -28,11 +38,15 @@ class StudyProgressTracker {
     MasteryGraphService? masteryService,
     SessionRepository? sessionRepo,
     QuestionLookup? questionRepo,
+    BadgeService? badgeService,
+    Clock? clock,
     required AppLocalizations l10n,
   })  : _attemptRepo = attemptRepo,
         _masteryService = masteryService ?? MasteryGraphService(),
         _sessionRepo = sessionRepo,
         _questionRepo = questionRepo,
+        _badgeService = badgeService,
+        _clock = clock ?? SystemClock(),
         _l10n = l10n;
 
   void updateLocalization(AppLocalizations l10n) {
@@ -57,9 +71,25 @@ class StudyProgressTracker {
           ? totalTimeMs / totalAttempts
           : 0.0;
 
-      final now = DateTime.now();
-      final weekAgo = now.subtract(Timeouts.week);
-      final weeklyAttempts = attempts.where((a) => a.timestamp.isAfter(weekAgo)).length;
+      // One calendar-week window (Monday midnight to the next Monday
+      // midnight, from the canonical time_utils helpers) for every
+      // week-scoped figure: the rolling 7×24h window drifted across DST and
+      // disagreed with the adherence week, and mixing a rolling activity
+      // count with lifetime accuracy/hours under a "weekly" label was
+      // misleading in the digest (#1148).
+      final now = _clock.now();
+      final weekStart = startOfWeek(now);
+      final weekEnd = startOfNextWeek(now);
+      bool inWeek(DateTime moment) =>
+          !moment.isBefore(weekStart) && moment.isBefore(weekEnd);
+      final weeklyAttemptModels =
+          attempts.where((a) => inWeek(a.timestamp)).toList();
+      final weeklyAttempts = weeklyAttemptModels.length;
+      final weeklyCorrect =
+          weeklyAttemptModels.where((a) => a.isCorrect).length;
+      final weeklyAccuracy = weeklyAttempts > 0
+          ? (weeklyCorrect / weeklyAttempts * 100).round()
+          : 0;
 
       final today = now.dateOnly;
       final dailyAttempts = attempts.where((a) {
@@ -67,15 +97,15 @@ class StudyProgressTracker {
         return date == today;
       }).length;
 
-      var sessionTimeMs = 0;
       var sessionCount = 0;
       var tutorSessionCount = 0;
       var focusSessionCount = 0;
+      var sessions = <Session>[];
 
       if (_sessionRepo != null) {
         final sessionsResult = await _sessionRepo.getByStudent(studentId);
         if (sessionsResult.isSuccess) {
-          final sessions = sessionsResult.data!;
+          sessions = sessionsResult.data!;
           sessionCount = sessions.length;
           for (final s in sessions) {
             if (s.type == SessionType.tutoring) {
@@ -83,19 +113,44 @@ class StudyProgressTracker {
             } else if (s.type == SessionType.focus) {
               focusSessionCount++;
             }
-            sessionTimeMs += s.actualDurationMs;
           }
         }
       }
 
-      final totalStudyTimeMs = totalTimeMs + sessionTimeMs;
+      // One projection for session and attempt time: session credit comes
+      // from the canonical window rule and attempt time is only added
+      // outside the sessions that already measured it (#530). The previous
+      // arithmetic added raw session duration on top of every attempt, so
+      // practice/exam/tutor/lesson sessions were counted twice.
+      final totalStudyTimeMs = combinedStudyMs(
+        sessions: sessions,
+        attempts: attempts,
+        windowStart: _lifetimeStart,
+        windowEnd: _lifetimeEnd,
+        now: now,
+      );
+      final weeklyStudyTimeMs = combinedStudyMs(
+        sessions: sessions,
+        attempts: attempts,
+        windowStart: weekStart,
+        windowEnd: weekEnd,
+        now: now,
+      );
 
       return Result.success({
         'totalAttempts': totalAttempts,
         'correctAttempts': correctAttempts,
         'accuracy': (accuracy * 100).round(),
+        // Unrounded twin of `accuracy` for threshold checks: rounding first
+        // let a true 89.5% satisfy the gold badge's `>= 90` (#1264).
+        'accuracyExact': accuracy * 100,
         'avgTimePerQuestion': (avgTimePerQuestion / msPerSecond).round(),
         'totalStudyTimeHours': totalStudyTimeMs / 3600000,
+        // Week-scoped twins of `accuracy`/`totalStudyTimeHours`: the digest
+        // labels all its numbers as weekly, so it must read these instead of
+        // the lifetime values (#1148).
+        'weeklyAccuracy': weeklyAccuracy,
+        'weeklyStudyTimeHours': weeklyStudyTimeMs / 3600000,
         'weeklyActivity': weeklyAttempts,
         'dailyActivity': dailyAttempts,
         'topicsStudied': await _countDistinctTopicsStudied(attempts),
@@ -228,13 +283,18 @@ class StudyProgressTracker {
 
       // [now] is injectable so tests can pin the trend to fixed
       // dates (including DST-zone dates); production callers omit
-      // it and get the wall clock.
-      final effectiveNow = now ?? DateTime.now();
+      // it and get the injected Clock (SystemClock in production).
+      final effectiveNow = now ?? _clock.now();
+      // Every bucket is one calendar week anchored on the canonical
+      // Monday start (startOfWeek), not a rolling 7×24h span: a rolling
+      // window straddled two calendar weeks (so a week's attempts could
+      // be split across buckets) and its `weekStart` was "now minus 6
+      // days", which only happened to be a Monday when now was a Sunday.
+      final currentWeekStart = startOfWeek(effectiveNow);
 
       bool hasPriorData = false;
       for (final a in allAttempts) {
-        if (a.timestamp
-            .isBefore(effectiveNow.subtract(const Duration(days: 7)))) {
+        if (a.timestamp.isBefore(currentWeekStart)) {
           hasPriorData = true;
           break;
         }
@@ -247,17 +307,19 @@ class StudyProgressTracker {
       final weekAccuracies = <double>[];
 
       for (var i = 0; i < weeks; i++) {
-        final weekStart = effectiveNow.subtract(Duration(days: i * 7 + 6));
-        final windowStart = effectiveNow.subtract(Duration(days: (i + 1) * 7));
-        final windowEnd = effectiveNow.subtract(Duration(days: i * 7));
+        // One Monday-to-Monday calendar week per entry, walking back
+        // from the week containing [effectiveNow].
+        final weekStart = addCalendarDays(currentWeekStart, -7 * i);
+        final windowEnd = addCalendarDays(weekStart, 7);
 
-        // Half-open (windowStart, windowEnd] windows keep consecutive
+        // Half-open [weekStart, windowEnd) windows keep consecutive
         // weeks disjoint: an attempt on a boundary day lands in exactly
         // one bucket, and future-dated attempts (clock skew) are never
         // counted in the current week.
         final weekAttempts = allAttempts.where((a) {
-          return a.timestamp.isAfter(windowStart) &&
-                 !a.timestamp.isAfter(windowEnd);
+          return !a.timestamp.isBefore(weekStart) &&
+                 a.timestamp.isBefore(windowEnd) &&
+                 !a.timestamp.isAfter(effectiveNow);
         }).toList();
 
         final correct = weekAttempts.where((a) => a.isCorrect).length;
@@ -266,10 +328,19 @@ class StudyProgressTracker {
 
         final isGap = weekAttempts.isEmpty && hasPriorData;
 
+        // ISO week-year, not the calendar year of weekStart:
+        // ISO week 1 can start in December of the previous
+        // calendar year (e.g. Monday 2025-12-29 is ISO
+        // 2026-W01), so pairing weekStart.year with the ISO
+        // week number mislabels the week at every year boundary.
+        // The single canonical computation lives in time_utils.
+        final isoWeek = isoWeekYearAndNumber(weekStart);
+
         trend.add({
-          'week': weekStart.year,
+          'week': isoWeek.year,
+          'weekStart': weekStart,
           'month': weekStart.month,
-          'weekNumber': _isoWeekNumber(weekStart),
+          'weekNumber': isoWeek.week,
           'attempts': weekAttempts.length,
           'accuracy': (accuracy * 100).round(),
           'improvement': 0.0,
@@ -426,29 +497,6 @@ class StudyProgressTracker {
     }
   }
 
-  /// ISO 8601 week number (1-53) of the week containing [date].
-  ///
-  /// Weeks run Monday-Sunday and week 1 contains the year's first
-  /// Thursday, so the week number is unambiguous across years and
-  /// never confused with the calendar month (1-12).
-  int _isoWeekNumber(DateTime date) {
-    // Do the arithmetic on UTC midnights: DateTime.difference
-    // measures elapsed time, which is one hour short of a whole
-    // number of days between the year's first Thursday and any
-    // later Thursday after a spring-forward transition. inDays
-    // then truncates the 7k-day span to 7k-1 and the week number
-    // comes out one too few for every week between the DST
-    // transitions. UTC has no DST, so the day count is exact
-    // calendar days in every timezone.
-    final utcDate = DateTime.utc(date.year, date.month, date.day);
-    final thursday =
-        utcDate.add(Duration(days: DateTime.thursday - utcDate.weekday));
-    final firstJan = DateTime.utc(thursday.year, 1, 1);
-    final firstThursday =
-        firstJan.add(Duration(days: DateTime.thursday - firstJan.weekday));
-    return 1 + thursday.difference(firstThursday).inDays ~/ 7;
-  }
-
   Future<Result<List<Map<String, dynamic>>>> getRecommendations(String studentId) async {
     try {
       final statsResult = await getOverallStats(studentId);
@@ -522,7 +570,7 @@ class StudyProgressTracker {
 
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async {
     try {
-      final badgeService = BadgeService(
+      final badgeService = _badgeService ?? BadgeService(
         getStats: getOverallStats,
       );
       final badgesResult = await badgeService.getBadges(studentId);
@@ -630,7 +678,7 @@ class StudyProgressTracker {
 
       csvLines.add('"$studentId","totalAttempts","${stats['totalAttempts']}"');
       csvLines.add('"$studentId","correctAttempts","${stats['correctAttempts']}"');
-      csvLines.add('"$studentId","accuracy","${stats['accuracy']}%"');
+      csvLines.add('"$studentId","accuracy","${stats['accuracy']}"');
       csvLines.add('"$studentId","avgTimePerQuestion","${stats['avgTimePerQuestion']}"');
       csvLines.add('"$studentId","totalStudyTimeHours","${(stats['totalStudyTimeHours'] as num).toStringAsFixed(1)}"');
       csvLines.add('"$studentId","weeklyActivity","${stats['weeklyActivity']}"');
@@ -638,7 +686,7 @@ class StudyProgressTracker {
 
       csvLines.add('"Student ID","Week","Attempts","Accuracy"');
       for (var item in trend) {
-        csvLines.add('"$studentId","${item['week']}-W${item['weekNumber']}","${item['attempts']}","${item['accuracy']}%"');
+        csvLines.add('"$studentId",${item['week']}-W${'${item['weekNumber']}'.padLeft(2, '0')},"${item['attempts']}","${item['accuracy']}"');
       }
 
       csvLines.add('"Student ID","Badge Name","Date Unlocked"');

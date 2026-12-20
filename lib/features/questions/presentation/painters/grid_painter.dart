@@ -26,10 +26,13 @@ class GridPainter extends CustomPainter {
     final gridPaint = Paint()
       ..color = gridColor
       ..strokeWidth = 1.0;
-    for (double y = 0; y < size.height; y += 20) {
+    // Labels are placed with pixelsPerUnit, so the grid lines must use the
+    // same spacing or the ticks and the numbers disagree.
+    final step = pixelsPerUnit > 0 ? pixelsPerUnit : 20.0;
+    for (double y = 0; y < size.height; y += step) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
-    for (double x = 0; x < size.width; x += 20) {
+    for (double x = 0; x < size.width; x += step) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
     }
 
@@ -45,8 +48,11 @@ class GridPainter extends CustomPainter {
     canvas.drawLine(Offset(ox, 0), Offset(ox, size.height), axisPaint);
     canvas.drawLine(Offset(0, oy), Offset(size.width, oy), axisPaint);
 
-    _drawArrow(canvas, Offset(ox, 0), Offset(ox, -10), axisPaint);
-    _drawArrow(canvas, Offset(size.width, oy), Offset(size.width + 10, oy), axisPaint);
+    // Point the arrowheads inward from the canvas edges: the tip sits on the
+    // axis end and the wings extend into the canvas, so they are visible
+    // instead of being clipped outside the bounds.
+    _drawArrow(canvas, Offset(ox, math.min(10.0, size.height)), Offset(ox, 0), axisPaint);
+    _drawArrow(canvas, Offset(size.width - math.min(10.0, size.width), oy), Offset(size.width, oy), axisPaint);
 
     final labelStyle = TextStyle(color: axisColor, fontSize: 10);
 
@@ -117,5 +123,7 @@ class GridPainter extends CustomPainter {
       oldDelegate.showAxes != showAxes ||
       oldDelegate.axisColor != axisColor ||
       oldDelegate.originX != originX ||
-      oldDelegate.originY != originY;
+      oldDelegate.originY != originY ||
+      oldDelegate.pixelsPerUnit != pixelsPerUnit ||
+      oldDelegate.textDirection != textDirection;
 }

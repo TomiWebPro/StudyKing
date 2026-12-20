@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/providers/service_providers.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,6 +80,7 @@ Widget _buildMentorScreen(
     // MentorScreen already contains its own Scaffold.
     home: ProviderScope(
       overrides: [
+        databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
         sourceRepositoryProvider.overrideWithValue(
           FakeMentorSourceRepository(),
         ),

@@ -1,15 +1,48 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/models/question_model.dart';
 import '../../core/errors/result.dart';
+import 'csv_encoding.dart';
+import 'csv_utils.dart';
 import 'logger.dart';
+import 'secret_redaction.dart';
+import 'share_helper.dart';
+import 'share_origin.dart';
+import 'share_outcome.dart';
+
+/// An encoded question-bank export.
+///
+/// [bytes] are always available so the web build can share the export in
+/// memory (`XFile.fromData`); [path] is set only when the export was also
+/// written to disk on an IO platform (#2001).
+class QuestionExportFile {
+  final String fileName;
+  final String mimeType;
+  final Uint8List bytes;
+  final String? path;
+
+  const QuestionExportFile({
+    required this.fileName,
+    required this.mimeType,
+    required this.bytes,
+    this.path,
+  });
+}
 
 class QuestionExportUtils {
   static final Logger _logger = const Logger('QuestionExportUtils');
+
+  static const csvFileName = 'questions_export.csv';
+  static const jsonFileName = 'questions_export.json';
+  static const csvMimeType = 'text/csv';
+  static const jsonMimeType = 'application/json';
 
   static String _csvHeader() {
     return 'id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt';
@@ -22,78 +55,150 @@ class QuestionExportUtils {
     final variantIdsStr = q.variantIds.join('|');
     final tagsStr = q.tags.join(';');
     return [
-      q.id,
-      _csvEscape(q.text),
+      csvCell(q.id),
+      csvCell(q.text),
       q.type.index.toString(),
       q.difficulty.toString(),
-      q.subjectId,
-      q.topicId,
-      variantIdsStr,
-      sourceIdsStr,
-      optionsStr,
-      q.allowedAnswerTypes,
-      _csvEscape(correct),
-      _csvEscape(q.explanation ?? ''),
-      tagsStr,
-      q.model ?? '',
-      q.difficultyText ?? '',
+      csvCell(q.subjectId),
+      csvCell(q.topicId),
+      csvCell(variantIdsStr),
+      csvCell(sourceIdsStr),
+      csvCell(optionsStr),
+      csvCell(q.allowedAnswerTypes),
+      csvCell(correct),
+      csvCell(q.explanation ?? ''),
+      csvCell(tagsStr),
+      csvCell(q.model ?? ''),
+      csvCell(q.difficultyText ?? ''),
       q.nextReview?.toIso8601String() ?? '',
       q.createdAt.toIso8601String(),
       q.updatedAt.toIso8601String(),
     ].join(',');
   }
 
-  static String _csvEscape(String s) {
-    if (s.contains(',') || s.contains('"') || s.contains('\n')) {
-      return '"${s.replaceAll('"', '""')}"';
+  /// Encodes [questions] as CSV without touching the filesystem, so the
+  /// encoding is unit-testable on every platform (including web).
+  static String buildCsv(List<Question> questions) {
+    final buffer = StringBuffer();
+    buffer.writeln(_csvHeader());
+    for (final q in questions) {
+      buffer.writeln(_csvRow(q));
     }
-    return s;
+    return buffer.toString();
   }
 
-  static Future<Result<String>> exportAsCsv(List<Question> questions, {Directory? directory}) async {
-    try {
-      final buffer = StringBuffer();
-      buffer.writeln(_csvHeader());
-      for (final q in questions) {
-        buffer.writeln(_csvRow(q));
-      }
-      final dir = directory ?? await getTemporaryDirectory();
-      final file = File('${dir.path}/questions_export.csv');
-      await file.writeAsString(buffer.toString());
-      _logger.i('Exported ${questions.length} questions to CSV: ${file.path}');
-      return Result.success(file.path);
-    } catch (e) {
-      _logger.w('Failed to export CSV', e);
-      return Result.failure(e.toString());
-    }
+  /// Encodes [questions] as pretty-printed JSON without touching the
+  /// filesystem.
+  static String buildJson(List<Question> questions) {
+    final jsonList = questions.map((q) => q.toJson()).toList();
+    return const JsonEncoder.withIndent('  ').convert(jsonList);
   }
 
-  static Future<Result<String>> exportAsJson(List<Question> questions, {Directory? directory}) async {
-    try {
-      final jsonList = questions.map((q) => q.toJson()).toList();
-      final json = const JsonEncoder.withIndent('  ').convert(jsonList);
-      final dir = directory ?? await getTemporaryDirectory();
-      final file = File('${dir.path}/questions_export.json');
-      await file.writeAsString(json);
-      _logger.i('Exported ${questions.length} questions to JSON: ${file.path}');
-      return Result.success(file.path);
-    } catch (e) {
-      _logger.w('Failed to export JSON', e);
-      return Result.failure(e.toString());
-    }
+  static Future<Result<QuestionExportFile>> exportAsCsv(
+    List<Question> questions, {
+    Directory? directory,
+  }) {
+    return _export(
+      csvBytes(buildCsv(questions)),
+      fileName: csvFileName,
+      mimeType: csvMimeType,
+      questionCount: questions.length,
+      directory: directory,
+    );
   }
 
-  static Future<Result<void>> shareFile(
-    String filePath, {
-    SharePlus? sharePlus,
+  static Future<Result<QuestionExportFile>> exportAsJson(
+    List<Question> questions, {
+    Directory? directory,
+  }) {
+    return _export(
+      Uint8List.fromList(utf8.encode(buildJson(questions))),
+      fileName: jsonFileName,
+      mimeType: jsonMimeType,
+      questionCount: questions.length,
+      directory: directory,
+    );
+  }
+
+  /// On the web no file can be written, so the encoded bytes are returned
+  /// for an in-memory share; on IO platforms the file is written first and
+  /// its path returned alongside the bytes.
+  static Future<Result<QuestionExportFile>> _export(
+    Uint8List bytes, {
+    required String fileName,
+    required String mimeType,
+    required int questionCount,
+    Directory? directory,
   }) async {
+    if (kIsWeb) {
+      _logger.i('Encoded $questionCount questions as $fileName for web share');
+      return Result.success(QuestionExportFile(
+        fileName: fileName,
+        mimeType: mimeType,
+        bytes: bytes,
+      ));
+    }
     try {
-      await (sharePlus ?? SharePlus.instance)
-          .share(ShareParams(files: [XFile(filePath)]));
-      return Result.success(null);
-    } catch (e, stackTrace) {
-      _logger.w('Failed to share exported file $filePath', e, stackTrace);
-      return Result.failure('Failed to share file: $e');
+      final dir = directory ?? await getTemporaryDirectory();
+      final file = File('${dir.path}/$fileName');
+      await file.writeAsBytes(bytes);
+      _logger.i(
+        'Exported $questionCount questions to $fileName: ${redactPath(file.path)}',
+      );
+      return Result.success(QuestionExportFile(
+        fileName: fileName,
+        mimeType: mimeType,
+        bytes: bytes,
+        path: file.path,
+      ));
+    } catch (e) {
+      _logger.w('Failed to export $fileName', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Shares a previously encoded export through the app's single share
+  /// entry point ([ShareHelper.shareWithOutcome]).
+  ///
+  /// Web shares the bytes with `XFile.fromData` (a filesystem path cannot
+  /// be read there); IO platforms share the written file, falling back to
+  /// the bytes when no file was produced. The written file carries the
+  /// complete question bank - answer key and source ids included - so it
+  /// is deleted as soon as the share interaction ends, however it ends
+  /// (#3397).
+  static Future<Result<ShareOutcome>> shareFile(
+    QuestionExportFile export, {
+    Rect? sharePositionOrigin,
+  }) {
+    final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
+    final path = export.path;
+    final shareablePath = path != null && !kIsWeb ? path : null;
+    final file = shareablePath != null
+        ? XFile(shareablePath)
+        : XFile.fromData(
+            export.bytes,
+            name: export.fileName,
+            mimeType: export.mimeType,
+          );
+    return ShareHelper.shareWithOutcome(
+      ShareParams(files: [file], sharePositionOrigin: origin),
+      saveFileName: export.fileName,
+      cleanup: shareablePath != null
+          ? () => _deleteTempFile(shareablePath)
+          : null,
+    );
+  }
+
+  /// Removes a temporary export file, logging instead of throwing so the
+  /// share outcome is never lost to a cleanup failure.
+  static Future<void> _deleteTempFile(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (e) {
+      _logger.w('Failed to delete temporary export file', e);
     }
   }
 }
