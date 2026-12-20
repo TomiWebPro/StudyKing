@@ -1737,6 +1737,10 @@ void main() {
         subjectId: 's1',
         topicId: 't1',
         options: const ['Four', 'Five'],
+        // Inline practice grades through LlmAnswerEvaluator.gradeQuestion,
+        // which returns null (ungraded) without a markscheme - the tests
+        // then never reach the summary they exercise.
+        markscheme: Markscheme(questionId: 'q1', correctAnswer: 'Four'),
         createdAt: _now,
         updatedAt: _now,
       );
