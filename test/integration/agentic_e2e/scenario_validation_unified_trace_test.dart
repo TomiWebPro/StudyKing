@@ -501,7 +501,8 @@ void main() {
 
   group('Dry-run scenario: practice mistake review (unified trace)', () {
     test('mistake review full flow through AgentLoop', () async {
-      final idService = FakeStudentIdService()..setStudentId('review-student');
+      final idService = FakeStudentIdService();
+      await idService.setStudentId('review-student');
 
       final reviewTool = ReviewMistakesTool(
         mistakeReviewService: MistakeReviewService(
@@ -595,7 +596,8 @@ void main() {
         ),
       ]);
 
-      final idSvc = FakeStudentIdService()..setStudentId('ingest-student');
+      final idSvc = FakeStudentIdService();
+      await idSvc.setStudentId('ingest-student');
       final ingestTool = IngestPdfToKbTool(
         llmService: FakeAgentLlmService([
           '[{"heading":"Aldol","content":"Reaction between carbonyls."}]',

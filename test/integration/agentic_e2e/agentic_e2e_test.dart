@@ -543,8 +543,9 @@ void main() {
       });
 
       test('GetStudentStatsTool is reachable through AgentLoop', () async {
-        final fakeIdService =
-            FakeStudentIdService()..setStudentId('stats-student');
+        final fakeIdService = FakeStudentIdService();
+
+        await await fakeIdService.setStudentId('stats-student');
         final progressTracker = StudyProgressTracker(
           attemptRepo: FakeAttemptRepository(),
           sessionRepo: FakeSessionRepository(),
@@ -583,8 +584,9 @@ void main() {
       });
 
       test('GetWeakTopicsTool is reachable through AgentLoop', () async {
-        final fakeIdService =
-            FakeStudentIdService()..setStudentId('weak-student');
+        final fakeIdService = FakeStudentIdService();
+
+        await await fakeIdService.setStudentId('weak-student');
         final masteryService = MasteryGraphService(
           masteryStateRepo: _FakeMasteryStateRepo(),
           questionMasteryRepo: _FakeQuestionMasteryRepo(),
@@ -678,8 +680,10 @@ void main() {
           'All set. Your Chemistry plan covers 60 days, the Atoms lesson is scheduled, and here are your stats.',
         ]);
 
-        final fakeIdService =
-            FakeStudentIdService()..setStudentId('scenario-student');
+        final fakeIdService = FakeStudentIdService();
+
+
+        await await fakeIdService.setStudentId('scenario-student');
 
         // Weak topics tool with fakes.
         final weakTool = GetWeakTopicsTool(

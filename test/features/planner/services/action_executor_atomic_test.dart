@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/services/action_executor.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -29,7 +30,7 @@ class _OrderFakePlanner extends PlannerService {
   Future<Result<bool>> rescheduleLesson({
     required String sessionId,
     required DateTime newStartTime,
-    required int durationMinutes,
+    int durationMinutes = defaultSessionDurationMinutes,
   }) async {
     calls.add('reschedule:$sessionId');
     if (rescheduleShouldFail) return Result.failure('move failed');

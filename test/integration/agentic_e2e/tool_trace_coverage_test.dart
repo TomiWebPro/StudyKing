@@ -422,8 +422,10 @@ void main() {
           'You have no adherence data yet. Keep studying to build a trend analysis.',
         ]);
 
-        final idService = FakeStudentIdService()
-          ..setStudentId('adherence-student');
+        final idService = FakeStudentIdService();
+
+
+        await await idService.setStudentId('adherence-student');
 
         final fakeRepo = tool_fakes.FakePlanAdherenceRepository([]);
         final orchestrator =
@@ -476,8 +478,10 @@ void main() {
           'You have 1 lesson in your history. The most recent was "Introduction to Fractions".',
         ]);
 
-        final idService = FakeStudentIdService()
-          ..setStudentId('history-student');
+        final idService = FakeStudentIdService();
+
+
+        await await idService.setStudentId('history-student');
 
         final lessonRepo = tool_fakes.FakeLessonRepository([lesson]);
         final tutorRepo = tool_fakes.FakeTutorSessionRepository([]);
@@ -520,8 +524,10 @@ void main() {
           'I created a practice session targeting your weak areas in math. No weak topics detected yet — keep up the great work!',
         ]);
 
-        final idService = FakeStudentIdService()
-          ..setStudentId('practice-student');
+        final idService = FakeStudentIdService();
+
+
+        await await idService.setStudentId('practice-student');
 
         final questionRepo = FakeQuestionRepository();
         final masteryService = tool_fakes.FakeMasteryGraphService(weakTopics: []);
@@ -585,8 +591,10 @@ void main() {
           'You have 1 subject in your syllabus: Mathematics with 1 topic: Algebra.',
         ]);
 
-        final idService = FakeStudentIdService()
-          ..setStudentId('syllabus-student');
+        final idService = FakeStudentIdService();
+
+
+        await await idService.setStudentId('syllabus-student');
 
         final subjectRepo = tool_fakes.FakeSubjectRepository([subject]);
         final topicRepo = tool_fakes.FakeTopicRepository([topic]);
@@ -1402,7 +1410,8 @@ void main() {
           'Chapter 4 covers aldol condensation on pages 102-105.',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('search-student');
+        final idService = FakeStudentIdService();
+        await await idService.setStudentId('search-student');
 
         final tool = SearchSourcesTool(
           sourceRepo: FakeSourceRepository([
@@ -1475,7 +1484,8 @@ void main() {
           'bond-forming reaction..."',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('read-student');
+        final idService = FakeStudentIdService();
+        await await idService.setStudentId('read-student');
 
         final tool = ReadSourceContentTool(
           sourceRepo: FakeSourceRepository([
@@ -1544,7 +1554,8 @@ void main() {
           'recency: "Organic Chemistry" and "IB Biology Notes".',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('revisit-student');
+        final idService = FakeStudentIdService();
+        await await idService.setStudentId('revisit-student');
 
         final tool = RevisitSourcesTool(
           sourceRepo: FakeSourceRepository([
@@ -1616,7 +1627,8 @@ void main() {
           'You have 0 past lessons so far. Let\'s start building your study history!',
         ]);
 
-        final idService = FakeStudentIdService()..setStudentId('multi-student');
+        final idService = FakeStudentIdService();
+        await await idService.setStudentId('multi-student');
 
         // Syllabus structure tool dependencies
         final subject = Subject(id: 'subj-math', name: 'Mathematics');

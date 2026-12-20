@@ -959,7 +959,7 @@ void main() {
     test('returns failure when the student id is empty', () async {
       // An empty id must never degrade into "no filter" and show every
       // profile's exams (#1498).
-      studentIdService.setStudentId('');
+      await studentIdService.setStudentId('');
       final result = await ExamSessionService.getSavedExamResults(
         studentIdService: studentIdService,
       );
@@ -1027,14 +1027,14 @@ void main() {
         'result': <String, dynamic>{},
       });
 
-      studentIdService.setStudentId('student-a');
+      await await studentIdService.setStudentId('student-a');
       final asA = await ExamSessionService.getSavedExamResults(
         studentIdService: studentIdService,
       );
       expect(asA.isSuccess, isTrue);
       expect(asA.data!.map((e) => e['id']).toList(), ['exam_a']);
 
-      studentIdService.setStudentId('student-b');
+      await await studentIdService.setStudentId('student-b');
       final asB = await ExamSessionService.getSavedExamResults(
         studentIdService: studentIdService,
       );
@@ -1120,7 +1120,7 @@ void main() {
     test('finishExam persists the student id with the saved exam result',
         () async {
       final box = await freshExamResultsBox();
-      studentIdService.setStudentId('student-a');
+      await await studentIdService.setStudentId('student-a');
       final service = ExamSessionService(
         sessionRepo: _FakeSessionRepo(),
         studentIdService: studentIdService,

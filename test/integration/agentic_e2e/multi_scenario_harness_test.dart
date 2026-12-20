@@ -16,6 +16,8 @@
 /// [AgentLoop] runs occur within the same session.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -98,7 +100,8 @@ void main() {
       fixedStudentId: studentId,
     );
 
-    final idService = FakeStudentIdService()..setStudentId('harness-student');
+    final idService = FakeStudentIdService();
+    unawaited(idService.setStudentId('harness-student'));
 
     // All scenarios defined here as data-driven inputs.
     final List<_ScenarioDef> scenarios = [

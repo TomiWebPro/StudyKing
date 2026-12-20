@@ -53,7 +53,8 @@ void main() {
     });
 
     test('studentIdProvider resolves through the injected service (behavioral wiring)', () async {
-      final fakeIdService = FakeStudentIdService()..setStudentId('student-42');
+      final fakeIdService = FakeStudentIdService();
+      await await fakeIdService.setStudentId('student-42');
       final container = ProviderContainer(
         overrides: [
           studentIdServiceProvider.overrideWithValue(fakeIdService),
@@ -88,8 +89,9 @@ void main() {
       });
 
       test('awaits the future only when the synchronous id is empty', () async {
-        final fakeIdService = FakeStudentIdService()
-          ..setStudentId('async-student');
+        final fakeIdService = FakeStudentIdService();
+
+        await await fakeIdService.setStudentId('async-student');
         final container = ProviderContainer(
           overrides: [
             studentIdServiceProvider.overrideWithValue(fakeIdService),
@@ -204,7 +206,8 @@ void main() {
 
     test('fallback reads through the injected student id service (behavioral wiring)', () async {
       await Hive.openBox(HiveBoxNames.studentId);
-      final fakeIdService = FakeStudentIdService()..setStudentId('injected-student');
+      final fakeIdService = FakeStudentIdService();
+      await await fakeIdService.setStudentId('injected-student');
       final container = ProviderContainer(
         overrides: [
           studentIdServiceProvider.overrideWithValue(fakeIdService),

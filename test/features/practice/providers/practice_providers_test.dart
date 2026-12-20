@@ -514,7 +514,7 @@ void main() {
       } catch (_) {}
       final fakeSessionRepo = FakeSessionRepository();
       final fakeStudentId = FakeStudentIdService();
-      fakeStudentId.setStudentId('test-student');
+      await fakeStudentId.setStudentId('test-student');
       final now = DateTime(2026, 5, 1);
 
       final container = ProviderContainer(
