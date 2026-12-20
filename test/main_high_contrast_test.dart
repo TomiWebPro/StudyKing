@@ -82,4 +82,45 @@ void main() {
       },
     );
   });
+
+  group('AppMediaQueryOverrides textScaler clamp (#1789)', () {
+    Future<double> effectiveScale(
+        WidgetTester tester, double systemScale) async {
+      double? captured;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(systemScale)),
+            child: AppMediaQueryOverrides(
+              boldText: false,
+              highContrast: false,
+              disableAnimations: false,
+              child: Builder(
+                builder: (context) {
+                  captured = MediaQuery.textScalerOf(context).scale(1);
+                  return const SizedBox();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      return captured!;
+    }
+
+    testWidgets('system text scale 3.0 is capped at 2.0', (tester) async {
+      expect(await effectiveScale(tester, 3.0), 2.0);
+    });
+
+    testWidgets('system text scale below 1.0 is clamped up to 1.0',
+        (tester) async {
+      expect(await effectiveScale(tester, 0.5), 1.0);
+    });
+
+    testWidgets('system text scale within range is unchanged',
+        (tester) async {
+      expect(await effectiveScale(tester, 1.5), 1.5);
+    });
+  });
 }

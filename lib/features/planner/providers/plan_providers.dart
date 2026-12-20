@@ -3,7 +3,21 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
 
-final _logger = const Logger('PlanProviders');
+abstract final class _PlanProviders {
+  static final Logger _logger = const Logger('PlanProviders');
+}
+
+/// Thrown when [planProgressProvider] cannot compute real progress because a
+/// required read failed. The provider surfaces it as an `AsyncError` so the UI
+/// shows its retry state instead of fabricated zero progress (#1342,
+/// architect-marker: fabricated-metrics-default).
+class PlanProgressException implements Exception {
+  final String message;
+  const PlanProgressException(this.message);
+
+  @override
+  String toString() => 'PlanProgressException: $message';
+}
 
 class PlanProgressData {
   final int plannedMinutesToday;
@@ -48,7 +62,7 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   if (planResult.isFailure) {
     // A failed plan read must surface as AsyncError (the section's
     // retry branch) instead of masquerading as "no plan".
-    _logger.w(
+    _PlanProviders._logger.w(
       'Failed to load plan for progress: '
       '${planResult.error ?? 'unknown error'}',
     );
@@ -73,21 +87,41 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
 
   final metricsResult = await service.getAdherenceMetrics();
   if (metricsResult.isFailure) {
-    _logger.w(
-      'Failed to load adherence metrics for progress: '
-      '${metricsResult.error ?? 'unknown error'}',
+    // Never default a failed metrics read to zero (#1342): that would show a
+    // healthy "nothing done" ring and never trigger a retry. Surface the
+    // failure as an explicit provider error instead.
+    _PlanProviders._logger.w(
+      'Failed to load adherence metrics for plan progress',
+      metricsResult.error,
     );
+    throw PlanProgressException(metricsResult.error ?? 'Unknown error');
   }
   final metrics = metricsResult.data ?? <String, int>{};
-  // Failed/empty metrics degrade to 0 instead of a null-cast TypeError.
-  final actualMinutesToday = metrics['actualMinutesToday'] ?? 0;
-  final actualQuestionsToday = metrics['actualQuestionsToday'] ?? 0;
+  final actualMinutesToday = metrics['actualMinutesToday'];
+  final actualQuestionsToday = metrics['actualQuestionsToday'];
+  if (actualMinutesToday == null || actualQuestionsToday == null) {
+    _PlanProviders._logger.w('Adherence metrics missing required entries: $metrics');
+    throw const PlanProgressException(
+      'Adherence metrics missing required entries',
+    );
+  }
 
   final todayProgress = plannedMinutesToday > 0
       ? (actualMinutesToday / plannedMinutesToday).clamp(0.0, 1.5)
       : 0.0;
 
   final adherenceRecordsResult = await service.getAdherenceRecords();
+  if (adherenceRecordsResult.isFailure) {
+    // Same rule as the metrics read (#1342): a failed records read must not
+    // render as an empty week. Log and surface it as a provider error.
+    _PlanProviders._logger.w(
+      'Failed to load adherence records for plan progress',
+      adherenceRecordsResult.error,
+    );
+    throw PlanProgressException(
+      adherenceRecordsResult.error ?? 'Unknown error',
+    );
+  }
   final adherenceRecords = adherenceRecordsResult.data ?? [];
 
   final weeklyProgress = <DailyProgress>[];
@@ -119,14 +153,23 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
     ));
   }
 
+  // Adherence records are written per finished session, so a day can
+  // hold several records: aggregate to one mean score per calendar day
+  // (as in adherence_providers.dart) before deciding completion, so a
+  // single good record cannot mask several bad ones on the same day.
+  final scoresByDay = <DateTime, double>{};
+  final recordsByDay = <DateTime, List<double>>{};
+  for (final r in adherenceRecords) {
+    recordsByDay.putIfAbsent(r.date.dateOnly, () => []).add(r.adherenceScore);
+  }
+  for (final entry in recordsByDay.entries) {
+    scoresByDay[entry.key] =
+        entry.value.fold<double>(0, (sum, s) => sum + s) / entry.value.length;
+  }
   final completedDays = plan.dailyPlans.where((d) {
     if (d.isRestDay) return true;
-    for (final r in adherenceRecords) {
-      final rDay = r.date.dateOnly;
-      final dDay = d.date.dateOnly;
-      if (rDay == dDay && r.adherenceScore >= 0.5) return true;
-    }
-    return false;
+    final dayScore = scoresByDay[d.date.dateOnly];
+    return dayScore != null && dayScore >= 0.5;
   }).length;
 
   final totalPlanDays = plan.dailyPlans.length;

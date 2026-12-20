@@ -162,6 +162,108 @@ void main() {
       expect(data.focusAreas.first, 'topic-1');
     });
 
+    test('a single high record does not complete a day with a low mean', () async {
+      final now = DateTime.now();
+      final plan = PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: now,
+        dailyPlans: [
+          DailyPlan(
+            date: now,
+            dayNumber: 1,
+            priorityTopics: [
+              PlannedTopic(topicId: 'topic-1', topicTitle: 'Kinematics', priority: 0.9, reason: 'test', readinessScore: 0.5, reviewUrgency: 0.3, estimatedQuestions: 5, estimatedMinutes: 30, reasons: [], subjectId: 'sub-1'),
+              PlannedTopic(topicId: 'topic-2', topicTitle: 'Vectors', priority: 0.7, reason: 'test', readinessScore: 0.5, reviewUrgency: 0.3, estimatedQuestions: 5, estimatedMinutes: 30, reasons: [], subjectId: 'sub-1'),
+            ],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 10,
+            targetMinutes: 60,
+            focus: 'Study',
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 10, totalMinutes: 60, newTopics: 2, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: ['topic-1'],
+        ),
+        recommendations: [],
+      );
+
+      final service = _FakePlannerService();
+      service.setPlan(plan);
+      // Four sessions on the same day: one strong, three weak. The day mean is
+      // 0.3, so the day must not count as completed even though one record is 0.9.
+      service.setAdherenceRecords([
+        for (final score in [0.9, 0.1, 0.1, 0.1])
+          PlanAdherenceModel(
+            id: 'adh-$score', studentId: 'test-student', date: now,
+            plannedMinutes: 60, actualMinutes: 15,
+            plannedQuestions: 10, actualQuestions: 2,
+            adherenceScore: score,
+          ),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final data = await container.read(syllabusProgressProvider('test-student').future);
+      expect(data.completedTopics, 0);
+      expect(data.completionPercentage, 0.0);
+    });
+
+    test('completes a day when its mean adherence is at least 0.5', () async {
+      final now = DateTime.now();
+      final plan = PersonalLearningPlan(
+        studentId: 'test-student',
+        generatedAt: now,
+        dailyPlans: [
+          DailyPlan(
+            date: now,
+            dayNumber: 1,
+            priorityTopics: [
+              PlannedTopic(topicId: 'topic-1', topicTitle: 'Kinematics', priority: 0.9, reason: 'test', readinessScore: 0.5, reviewUrgency: 0.3, estimatedQuestions: 5, estimatedMinutes: 30, reasons: [], subjectId: 'sub-1'),
+            ],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 10,
+            targetMinutes: 60,
+            focus: 'Study',
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 10, totalMinutes: 60, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: ['topic-1'],
+        ),
+        recommendations: [],
+      );
+
+      final service = _FakePlannerService();
+      service.setPlan(plan);
+      // Mean of 0.4 and 0.8 is 0.6: the day counts even though one record is below 0.5.
+      service.setAdherenceRecords([
+        for (final score in [0.4, 0.8])
+          PlanAdherenceModel(
+            id: 'adh-$score', studentId: 'test-student', date: now,
+            plannedMinutes: 60, actualMinutes: 30,
+            plannedQuestions: 10, actualQuestions: 5,
+            adherenceScore: score,
+          ),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final data = await container.read(syllabusProgressProvider('test-student').future);
+      expect(data.completedTopics, 1);
+      expect(data.completionPercentage, 1.0);
+    });
+
     test('handles exception gracefully', () async {
       final service = _FakePlannerService();
       service.setThrowOnLoadPlan();

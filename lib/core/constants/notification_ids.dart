@@ -28,4 +28,16 @@ class NotificationIds {
   /// prep for the same lesson replaces — rather than stacks — the previous
   /// notification (Vision Next-Term §4.1 prep-to-live handoff).
   static const int lessonReadyBase = 2000000;
+
+  /// Base id for badge-unlocked notifications. Derived from the badge id
+  /// (see `BadgeService.badgeNotificationId`) so each badge owns a stable
+  /// id. The hash is masked with [badgeHashMask], keeping every badge id
+  /// inside the reserved band `[badgeBase, badgeBase + badgeHashMask]` —
+  /// well within the plugin's int32 range and clear of the fixed ids, the
+  /// scheduler counter, and the lesson bands above.
+  static const int badgeBase = 3000000;
+
+  /// Mask applied to the badge-id hash, bounding badge ids to
+  /// `[badgeBase, badgeBase + badgeHashMask]` (22 bits of hash space).
+  static const int badgeHashMask = 0x3FFFFF;
 }
