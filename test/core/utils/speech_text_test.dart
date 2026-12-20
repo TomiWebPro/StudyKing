@@ -124,5 +124,58 @@ void main() {
       expect(speechPlainText(''), '');
       expect(speechPlainText('   \n\t'), '');
     });
+
+    test(r'does not read \left or \leftarrow as \le', () {
+      final matrix = speechPlainText(r'$\left( \frac{a}{b} \right)$');
+      expect(matrix, contains('a over b'));
+      expect(matrix, isNot(contains('less than')));
+      expect(speechPlainText(r'$\leftarrow$'), isNot(contains('less than')));
+    });
+
+    test('keeps generic types inside inline code', () {
+      expect(speechPlainText('Use `List<int>` here'), 'Use List<int> here');
+      expect(
+        speechPlainText('A `Map<String, int>` works'),
+        'A Map<String, int> works',
+      );
+    });
+
+    test('keeps absolute-value math', () {
+      expect(speechPlainText(r'$|x|$'), '|x|');
+      expect(
+        speechPlainText(r'The length $|x|$ is positive.'),
+        'The length |x| is positive.',
+      );
+    });
+
+    test('drops tables written without outer pipes', () {
+      expect(speechPlainText('a | b\n--- | ---\n1 | 2\ndone'), 'done');
+    });
+
+    test('speaks multi-digit exponents', () {
+      expect(speechPlainText(r'$x^10$'), contains('to the power of 10'));
+    });
+
+    test('keeps escaped currency literal', () {
+      expect(speechPlainText(r'Price \$5, tax \$1.'), r'Price $5, tax $1.');
+    });
+
+    test('keeps reference link labels', () {
+      expect(speechPlainText('See [guide][1] now'), 'See guide now');
+    });
+
+    test('drops blockquoted code fences', () {
+      expect(
+        speechPlainText('Before\n> ```dart\n> final x = 1;\n> ```\nAfter'),
+        'Before\nAfter',
+      );
+    });
+
+    test('speaks nested LaTeX arguments', () {
+      expect(
+        speechPlainText(r'$$\frac{\sqrt{2}}{2}$$'),
+        contains('square root of 2 over 2'),
+      );
+    });
   });
 }

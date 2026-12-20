@@ -256,15 +256,16 @@ class VoiceService {
   Future<void> speak(String text, {String? localeName}) async {
     if (_tts == null) return;
     if (text.isEmpty) return;
-    // One choke point for every voice path (tutor replies, mentor chat and
-    // future callers): never read markdown, LaTeX, code or tables aloud.
-    final spokenText = speechPlainText(text);
-    if (spokenText.isEmpty) return;
 
     if (_isListening) {
       _logger.w('TTS blocked: voice input is active');
       return;
     }
+
+    // One choke point for every voice path (tutor replies, mentor chat and
+    // future callers): never read markdown, LaTeX, code or tables aloud.
+    final spokenText = speechPlainText(text);
+    if (spokenText.isEmpty) return;
 
     _isSpeaking = true;
     try {
