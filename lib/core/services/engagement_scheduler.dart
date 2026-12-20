@@ -771,8 +771,13 @@ class EngagementScheduler {
       await _sendAdherenceNudges(_config.studentId);
       await _sendMentorNudges();
       await _sendWeeklyDigestIfDue();
-      await sendProactiveTriggerNudges();
+      // Arm first: the arm pass persists `reminderScheduled` for every lesson
+      // whose OS one-shot alarm was actually armed, so the send pass that
+      // follows skips those lessons instead of double-firing a foreground
+      // nudge for the same lesson (#3709). A suppressed/failed arm leaves the
+      // flag unset and the foreground nudge still fires.
       await armProactiveLessonReminders();
+      await sendProactiveTriggerNudges();
       await _persistDailyCheckLastRun(_clock.now());
       return Result.success(null);
     } catch (e) {
@@ -1804,8 +1809,10 @@ class EngagementScheduler {
       if (_disposed) return Result.success(null);
       _proactiveTimer?.cancel();
       _proactiveTimer = Timer.periodic(interval, (_) async {
-        await sendProactiveTriggerNudges();
+        // Arm before send so a lesson that just got its OS alarm is skipped
+        // by the foreground nudge pass in the same tick (#3709).
         await armProactiveLessonReminders();
+        await sendProactiveTriggerNudges();
       });
       return Result.success(null);
     } catch (e) {
