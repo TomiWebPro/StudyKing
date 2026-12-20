@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
@@ -57,6 +58,50 @@ void main() {
         await service.markCompleted();
         final result = await service.isFirstLaunch();
         expect(result.data, isFalse);
+      });
+    });
+
+    group('resetOnboarding', () {
+      test('successful reset emits no warning or error log', () async {
+        await service.markCompleted();
+        await service.markDontShowAgain();
+
+        final logs = <String>[];
+        final originalDebugPrint = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        addTearDown(() => debugPrint = originalDebugPrint);
+
+        final result = await service.resetOnboarding();
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          logs.where((line) => line.contains('[W]') || line.contains('[E]')),
+          isEmpty,
+          reason: 'A successful reset must not be logged at warning level',
+        );
+        // Both flags were cleared, so onboarding is needed again.
+        final needed = await service.isOnboardingNeeded();
+        expect(needed.data, isTrue);
+      });
+
+      test('failed reset still logs a warning', () async {
+        final svc = OnboardingService(
+          storage: _WriteFailingOnboardingStorage(),
+        );
+
+        final logs = <String>[];
+        final originalDebugPrint = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        addTearDown(() => debugPrint = originalDebugPrint);
+
+        final result = await svc.resetOnboarding();
+
+        expect(result.isFailure, isTrue);
+        expect(logs.any((line) => line.contains('[W]')), isTrue);
       });
     });
 
@@ -129,8 +174,53 @@ void main() {
         final result = await svc.isOnboardingNeeded();
         expect(result.data, isTrue);
       });
+
+      test('markCompleted returns failure when the write fails', () async {
+        final svc = OnboardingService(
+          storage: _WriteFailingOnboardingStorage(),
+        );
+        final result = await svc.markCompleted();
+        expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
+        // Nothing was persisted, so onboarding is still needed.
+        final needed = await svc.isOnboardingNeeded();
+        expect(needed.data, isTrue);
+      });
+
+      test('markDontShowAgain returns failure when the write fails',
+          () async {
+        final svc = OnboardingService(
+          storage: _WriteFailingOnboardingStorage(),
+        );
+        final result = await svc.markDontShowAgain();
+        expect(result.isFailure, isTrue);
+        final needed = await svc.isOnboardingNeeded();
+        expect(needed.data, isTrue);
+      });
+
+      test('resetOnboarding returns failure when the write fails', () async {
+        final svc = OnboardingService(
+          storage: _WriteFailingOnboardingStorage(),
+        );
+        final result = await svc.resetOnboarding();
+        expect(result.isFailure, isTrue);
+      });
     });
   });
+}
+
+/// Reads succeed (nothing stored) but writes throw — the Hive
+/// failure mode where a swallowed error used to look like success.
+class _WriteFailingOnboardingStorage implements OnboardingStorage {
+  @override
+  Future<bool> getBool(String key, {bool defaultValue = false}) async {
+    return defaultValue;
+  }
+
+  @override
+  Future<void> setBool(String key, bool value) async {
+    throw Exception('Storage write failure');
+  }
 }
 
 class _ThrowingOnboardingStorage implements OnboardingStorage {
