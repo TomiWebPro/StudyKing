@@ -458,6 +458,10 @@
   "@noWeakAreasQuestions": {
     "description": "Message when no questions found for weak areas"
   },
+  "selectSyllabusToPracticeWeakAreas": "Selecciona un plan de estudios para practicar todas tus áreas por mejorar.",
+  "@selectSyllabusToPracticeWeakAreas": {
+    "description": "Message when the weak areas span several subjects and a practice session needs one subject"
+  },
   "noQuestionsAvailable": "No hay preguntas disponibles",
   "@noQuestionsAvailable": {
     "description": "Dialog title when no questions available"

@@ -698,6 +698,12 @@ abstract class AppLocalizations {
   /// **'No questions available for your weak areas.'**
   String get noWeakAreasQuestions;
 
+  /// Message when the weak areas span several subjects and a practice session needs one subject
+  ///
+  /// In en, this message translates to:
+  /// **'Select a syllabus to practice all your weak areas together.'**
+  String get selectSyllabusToPracticeWeakAreas;
+
   /// Dialog title when no questions available
   ///
   /// In en, this message translates to:
