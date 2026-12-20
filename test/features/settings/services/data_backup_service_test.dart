@@ -37,7 +37,7 @@ class _ThrowingRestoreTarget implements RestoreTarget {
   final RestoreTarget inner;
 
   @override
-  bool accepts(Object? value) => inner.accepts(value);
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
 
   @override
   bool containsKey(Object? key) => inner.containsKey(key);
@@ -63,7 +63,7 @@ class _ThrowingClearTarget implements RestoreTarget {
   bool _failed = false;
 
   @override
-  bool accepts(Object? value) => inner.accepts(value);
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
 
   @override
   bool containsKey(Object? key) => inner.containsKey(key);
@@ -93,7 +93,7 @@ class _UnrecoverableClearTarget implements RestoreTarget {
   final RestoreTarget inner;
 
   @override
-  bool accepts(Object? value) => inner.accepts(value);
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
 
   @override
   bool containsKey(Object? key) => inner.containsKey(key);
@@ -1666,6 +1666,24 @@ void main() {
         await store.init();
         expect(store.recallFact('current-student', 'theme'), 'dark');
         expect(store.recallFact('old-student', 'theme'), isNull);
+      });
+
+      test('an undeclared dynamic box rejects every record (fail closed)', () async {
+        final box = await Hive.openBox('uncontracted_test_box');
+        addTearDown(box.deleteFromDisk);
+        final target = service.openRestoreTarget('uncontracted_test_box');
+
+        expect(DataBackupService.dynamicBoxContract('uncontracted_test_box'), isNull);
+        expect(target.accepts('key', 'anything'), isFalse);
+        expect(target.accepts('key', {'a': 1}), isFalse);
+      });
+
+      test('every declared record contract belongs to a real backup box', () {
+        final backupBoxes = HiveBoxNames.allBackupBoxes.toSet();
+        for (final name in DataBackupService.declaredDynamicBoxNames) {
+          expect(backupBoxes, contains(name));
+          expect(DataBackupService.dynamicBoxContract(name), isNotNull);
+        }
       });
     });
 

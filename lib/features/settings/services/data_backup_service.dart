@@ -76,6 +76,8 @@ import '../../../core/data/hive_box_names.dart';
 import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/services/llm_agent/agent_memory.dart';
+import '../../../core/services/llm_task_manager.dart' show LlmTask;
+import '../../../core/services/llm_usage_meter.dart' show LlmUsageRecord;
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/secret_redaction.dart';
 import '../../../core/utils/share_outcome.dart';
@@ -92,6 +94,11 @@ enum BackupDirectory {
   /// Temporary directory: suitable for a file that is shared right away.
   temporary,
 }
+
+/// Contract for one record restored into a box opened as `Box<dynamic>`:
+/// Hive has no element type to check there, so the contract states which
+/// [value] shapes (and per-[key] variants) its consumers can actually read.
+typedef BackupRecordContract = bool Function(Object? key, Object? value);
 
 class DataBackupService {
   static final Logger _logger = const Logger('DataBackupService');
@@ -415,8 +422,7 @@ class DataBackupService {
               'Invalid backup record in ${entry.key} ($key): $e',
             );
           }
-          if (!target.accepts(value) ||
-              !_acceptsRestoreValue(entry.key, key, value)) {
+          if (!target.accepts(key, value)) {
             return Result.failure('Invalid backup record in ${entry.key} ($key)');
           }
           records[key] = value;
@@ -545,50 +551,61 @@ class DataBackupService {
     'lastLlmError',
   };
 
-  /// Real per-box validation for boxes opened as `Box<dynamic>`, where
-  /// [_BackupBox.accepts] (`value is T`) is always true. Each dynamic box
-  /// is checked against the contract its consumers actually assume, so a
-  /// wrong-typed record from another app version or an edited backup file
-  /// is rejected before any write instead of crashing a later cast
-  /// (agent-memory `as String?`, settings `as int` / `as String`, …).
-  /// Typed boxes keep relying on [RestoreTarget.accepts].
-  static bool _acceptsRestoreValue(String boxName, Object? key, Object? value) {
-    switch (boxName) {
-      case HiveBoxNames.agentMemory:
+  /// The single source of truth for what a box opened as `Box<dynamic>` may
+  /// contain. Hive carries no element type for those boxes, so without this
+  /// map a restore could only check "is anything", and every consumer cast
+  /// (`as int`, `as String?`, `as UserProfile`) was a latent crash.
+  ///
+  /// [RestoreTarget.accepts] consults it for every restored record. A
+  /// dynamic box that is missing here is rejected (fail closed): adding a
+  /// box to [HiveBoxNames.allBackupBoxes] without a contract must be a
+  /// deliberate act, never a silent accept-anything. Models decoded by
+  /// [decodeBackupRecord] are kept in this same file so a box's codec and
+  /// its accepted record shapes are reviewed together.
+  static final Map<String, BackupRecordContract> _dynamicBoxContracts = {
+    HiveBoxNames.agentMemory: (_, value) =>
         // AgentMemoryStore stores facts, summaries, session lists and
         // profiles exclusively as JSON strings.
+        value is String,
+    // Boxes whose repositories read every record as a Map.
+    HiveBoxNames.answers: _isMap,
+    HiveBoxNames.planAdherenceMetrics: _isMap,
+    HiveBoxNames.progress: _isMap,
+    HiveBoxNames.llmTasks: _isMap,
+    HiveBoxNames.llmUsageRecords: _isMap,
+    HiveBoxNames.examResults: _isMap,
+    HiveBoxNames.idleTasks: _isMap,
+    HiveBoxNames.bulkIngestionJobs: _isMap,
+    HiveBoxNames.lessonBlocks: (_, value) => value is LessonBlock,
+    HiveBoxNames.tasks: (_, value) => value is TaskModel,
+    HiveBoxNames.dashboardLayoutPrefs: (_, value) =>
+        value is String ||
+        value is num ||
+        value is bool ||
+        value is DateTime ||
+        value is Map,
+    HiveBoxNames.profile: (key, value) {
+      if (key == 'current_profile' ||
+          (key is String && key.startsWith('agent_'))) {
         return value is String;
-      case HiveBoxNames.answers:
-      case HiveBoxNames.planAdherenceMetrics:
-      case HiveBoxNames.progress:
-      case HiveBoxNames.llmTasks:
-      case HiveBoxNames.llmUsageRecords:
-      case HiveBoxNames.examResults:
-      case HiveBoxNames.idleTasks:
-      case HiveBoxNames.bulkIngestionJobs:
-        return value is Map;
-      case HiveBoxNames.lessonBlocks:
-        return value is LessonBlock;
-      case HiveBoxNames.tasks:
-        return value is TaskModel;
-      case HiveBoxNames.dashboardLayoutPrefs:
-        return value is String ||
-            value is num ||
-            value is bool ||
-            value is DateTime ||
-            value is Map;
-      case HiveBoxNames.profile:
-        if (key == 'current_profile' ||
-            (key is String && key.startsWith('agent_'))) {
-          return value is String;
-        }
-        return value is UserProfile;
-      case HiveBoxNames.settings:
-        return _acceptsSettingsValue(key, value);
-      default:
-        return true;
-    }
-  }
+      }
+      return value is UserProfile;
+    },
+    HiveBoxNames.settings: _acceptsSettingsValue,
+  };
+
+  /// Test seam: the declared contract for [boxName], or null when the box
+  /// has none (which makes restore reject its records).
+  @visibleForTesting
+  static BackupRecordContract? dynamicBoxContract(String boxName) =>
+      _dynamicBoxContracts[boxName];
+
+  /// Test seam: every dynamic box that declares a record contract.
+  @visibleForTesting
+  static Iterable<String> get declaredDynamicBoxNames =>
+      _dynamicBoxContracts.keys;
+
+  static bool _isMap(Object? _, Object? value) => value is Map;
 
   static bool _acceptsSettingsValue(Object? key, Object? value) {
     if (key == 'settings') return value is Map;
@@ -656,6 +673,108 @@ class DataBackupService {
       return separator > 0 ? rest.substring(0, separator) : null;
     }
     return null;
+  }
+
+  /// Rebuilds one stored Hive value from its JSON backup record.
+  ///
+  /// The inverse of [_serializeBackupRecord], per box. It lives beside
+  /// [_dynamicBoxContracts] on purpose: a box's codec and the record shapes
+  /// accepted for it are the same knowledge and must be maintained together
+  /// (a new box belongs in both, and its contract decides what the decoded
+  /// value may be).
+  static dynamic decodeBackupRecord(
+    String boxName,
+    Map<String, dynamic> json,
+  ) {
+    switch (boxName) {
+      case HiveBoxNames.subjects:
+        return Subject.fromJson(json);
+      case HiveBoxNames.topics:
+        return Topic.fromJson(json);
+      case HiveBoxNames.questions:
+        return Question.fromJson(json);
+      case HiveBoxNames.sources:
+        return Source.fromJson(json);
+      case HiveBoxNames.lessons:
+        return Lesson.fromJson(json);
+      case HiveBoxNames.sessionsTyped:
+        return Session.fromJson(json);
+      case HiveBoxNames.masteryStates:
+        return MasteryState.fromJson(json);
+      case HiveBoxNames.questionMasteryStates:
+        return QuestionMasteryState.fromJson(json);
+      case HiveBoxNames.questionEvaluations:
+        return QuestionEvaluation.fromJson(json);
+      case HiveBoxNames.learningPlans:
+        return PersonalLearningPlan.fromJson(json);
+      case HiveBoxNames.planAdherence:
+        return PlanAdherenceModel.fromJson(json);
+      case HiveBoxNames.planAdherenceMetrics:
+        // ok: stored as raw Map<String, dynamic> - metric aggregates
+        return json;
+      case HiveBoxNames.masteryImprovementMetrics:
+        // Metrics export as maps but live in a typed box: rebuild the
+        // object so the restore `accepts` check passes.
+        return decodeMasteryMetricRecord(json);
+      case HiveBoxNames.conversations:
+        return ConversationMessage.fromJson(json);
+      case HiveBoxNames.tutorSessions:
+        return TutorSession.fromJson(json);
+      case HiveBoxNames.topicDependencies:
+        return TopicDependency.fromJson(json);
+      case HiveBoxNames.lessonBlocks:
+        return LessonBlock.fromJson(json);
+      case HiveBoxNames.attempts:
+        return StudentAttempt.fromJson(json);
+      case HiveBoxNames.badges:
+        return BadgeModel.fromJson(json);
+      case HiveBoxNames.engagementNudges:
+        return EngagementNudgeModel.fromJson(json);
+      case HiveBoxNames.focusSessions:
+      case HiveBoxNames.sessions:
+        return jsonEncode(json);
+      case HiveBoxNames.pendingActions:
+        return PendingActionModel.fromJson(json);
+      case HiveBoxNames.tasks:
+        return TaskModel.fromJson(json);
+      case HiveBoxNames.settings:
+        // The settings box mixes a SettingsBox payload with unrelated raw
+        // values (prepBudgetCaps, quiet hours, ...): only the SettingsBox
+        // record may go through SettingsBox.fromJson.
+        return decodeSettingsRecord(json);
+      case HiveBoxNames.profile:
+        return UserProfile.fromJson(json);
+      case HiveBoxNames.studentAvailability:
+        return StudentAvailabilityModel.fromJson(json);
+      case HiveBoxNames.llmTasks:
+        return LlmTask.fromJson(json).toJson();
+      case HiveBoxNames.llmUsageRecords:
+        return LlmUsageRecord.fromJson(json).toJson();
+      case HiveBoxNames.answers:
+        // Answers are stored as raw Map<String, dynamic>
+        return json;
+      case HiveBoxNames.progress:
+        // Progress stats stored as raw Map<String, dynamic>
+        return json;
+      case HiveBoxNames.flashcards:
+        return Flashcard.fromJson(json);
+      case HiveBoxNames.studyGuides:
+        return StudyGuide.fromJson(json);
+      case HiveBoxNames.conceptMaps:
+        return ConceptMap.fromJson(json);
+      case HiveBoxNames.learningPreferences:
+        return LearningPreference.fromMap(json);
+      case HiveBoxNames.lessonRecaps:
+        return LessonRecapModel.fromJson(json);
+      case HiveBoxNames.lessonFeedback:
+        return LessonFeedbackModel.fromJson(json);
+      case HiveBoxNames.roadmaps:
+        return RoadmapModel.fromJson(json);
+      case HiveBoxNames.planAdvisorSuggestions:
+        return PlanAdvisorSuggestionModel.fromJson(json);
+      default:
+        return json;
+    }
   }
 
   /// Whether [candidatePath] resolves inside [directoryPath] once `.`/`..`
@@ -755,7 +874,10 @@ class DataBackupService {
 
   _BackupBox<dynamic> _openBackupBox(String name) {
     try {
-      return _BackupBox(Hive.box<dynamic>(name));
+      return _BackupBox(
+        Hive.box<dynamic>(name),
+        contract: _dynamicBoxContracts[name],
+      );
     } on HiveError catch (e) {
       // Hive requires the exact declared type for boxes opened by repositories.
       final typed = switch (name) {
@@ -1447,11 +1569,22 @@ class DataBackupService {
 }
 
 class _BackupBox<T> {
-  const _BackupBox(this.box);
+  const _BackupBox(this.box, {this.contract});
 
   final Box<T> box;
 
-  bool accepts(Object? value) => value is T;
+  /// Declared record contract for a `Box<dynamic>`; null for typed boxes,
+  /// whose element type [T] is the contract.
+  final BackupRecordContract? contract;
+
+  bool accepts(Object? key, Object? value) {
+    final contract = this.contract;
+    if (contract != null) return contract(key, value);
+    // Fail closed: a dynamic box without a declared contract has no known
+    // consumer shape, so nothing may be written into it.
+    if (T == dynamic) return false;
+    return value is T;
+  }
 
   Future<void> putAll(Map<dynamic, dynamic> records) =>
       box.putAll(Map<dynamic, T>.from(records));
@@ -1462,7 +1595,10 @@ class _BackupBox<T> {
 /// Production code adapts Hive boxes ([_HiveRestoreTarget]); tests implement
 /// this interface directly to inject a throwing box and verify rollback.
 abstract interface class RestoreTarget implements AtomicBoxTarget {
-  bool accepts(Object? value);
+  /// Whether [value] at [key] may be written back into this box: the Hive
+  /// element type for typed boxes, the declared record contract for
+  /// `Box<dynamic>` ones (fail closed when none is declared).
+  bool accepts(Object? key, Object? value);
   bool containsKey(Object? key);
 }
 
@@ -1472,7 +1608,7 @@ class _HiveRestoreTarget implements RestoreTarget {
   final _BackupBox<dynamic> _box;
 
   @override
-  bool accepts(Object? value) => _box.accepts(value);
+  bool accepts(Object? key, Object? value) => _box.accepts(key, value);
 
   @override
   bool containsKey(Object? key) => _box.box.containsKey(key);

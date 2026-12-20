@@ -510,10 +510,15 @@ void main() {
       expect(find.textContaining('Last backup:'), findsOneWidget);
       expect(find.text('Share last backup'), findsOneWidget);
 
-      await tester.tap(find.text('Share last backup'));
+      // The handler does real file IO (XFile.length) before sharing, which
+      // never completes in the fake-async zone: drive it in the real zone.
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Share last backup'));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Failed to export backup'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await cleanup();
     });

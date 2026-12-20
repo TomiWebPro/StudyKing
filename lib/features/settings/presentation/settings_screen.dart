@@ -1,6 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io' show File;
 import 'package:flutter/foundation.dart' show kIsWeb;
 
@@ -17,14 +16,9 @@ import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
-import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/core/data/models/subject_model.dart';
-import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
-import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -33,30 +27,12 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
-import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
-import 'package:studyking/features/lessons/data/models/lesson_model.dart';
-import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
-import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
-import 'package:studyking/features/dashboard/data/models/badge_model.dart';
-import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
-import 'package:studyking/features/planner/data/models/pending_action_model.dart';
-import 'package:studyking/features/planner/data/models/student_availability_model.dart';
-import 'package:studyking/features/planner/data/models/task_model.dart';
-import 'package:studyking/core/data/models/mastery_state_model.dart';
-import 'package:studyking/core/data/models/question_mastery_state_model.dart';
-import 'package:studyking/core/data/models/student_attempt_model.dart';
-import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
-import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
-import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
-import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
@@ -79,14 +55,6 @@ import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/data/models/learning_preference_model.dart';
-import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
-import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
-import 'package:studyking/features/planner/data/models/plan_advisor_suggestion_model.dart';
-import 'package:studyking/features/planner/data/models/roadmap_model.dart';
-import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
-import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
-import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
@@ -1048,7 +1016,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onPressed: () async {
                     final messenger = ScaffoldMessenger.of(ctx);
                     final failureText = l10n.somethingWentWrong;
-                    final lastBackupFile = XFile(lastBackupPath);
+                    final backupPath = lastBackupPath;
+                    if (backupPath == null) return;
+                    final lastBackupFile = XFile(backupPath);
                     final dateLabel = lastBackupDate != null
                         ? DateFormat.yMd(l10n.localeName).format(lastBackupDate)
                         : lastBackupFile.name;
@@ -1990,7 +1960,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final restore = await backupService.applyRestore(
         filteredData,
         merge: restoreMethod == 'merge',
-        deserialize: _deserializeRecord,
+        deserialize: DataBackupService.decodeBackupRecord,
         studentIdRemap: studentIdRemap,
       );
       if (restore.isFailure) {
@@ -2147,98 +2117,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Result<BackupSnapshot> _collectAllBoxData() {
     final service = ref.read(dataBackupServiceProvider);
     return service.collectAllBoxData();
-  }
-
-  dynamic _deserializeRecord(String boxName, Map<String, dynamic> json) {
-    switch (boxName) {
-      case HiveBoxNames.subjects:
-        return Subject.fromJson(json);
-      case HiveBoxNames.topics:
-        return Topic.fromJson(json);
-      case HiveBoxNames.questions:
-        return Question.fromJson(json);
-      case HiveBoxNames.sources:
-        return Source.fromJson(json);
-      case HiveBoxNames.lessons:
-        return Lesson.fromJson(json);
-      case HiveBoxNames.sessionsTyped:
-        return Session.fromJson(json);
-      case HiveBoxNames.masteryStates:
-        return MasteryState.fromJson(json);
-      case HiveBoxNames.questionMasteryStates:
-        return QuestionMasteryState.fromJson(json);
-      case HiveBoxNames.questionEvaluations:
-        return QuestionEvaluation.fromJson(json);
-      case HiveBoxNames.learningPlans:
-        return PersonalLearningPlan.fromJson(json);
-      case HiveBoxNames.planAdherence:
-        return PlanAdherenceModel.fromJson(json);
-      case HiveBoxNames.planAdherenceMetrics:
-        // ok: stored as raw Map<String, dynamic> — metric aggregates
-        return json;
-      case HiveBoxNames.masteryImprovementMetrics:
-        // Metrics export as maps but live in a typed box: rebuild the
-        // object so the restore `accepts` check passes.
-        return DataBackupService.decodeMasteryMetricRecord(json);
-      case HiveBoxNames.conversations:
-        return ConversationMessage.fromJson(json);
-      case HiveBoxNames.tutorSessions:
-        return TutorSession.fromJson(json);
-      case HiveBoxNames.topicDependencies:
-        return TopicDependency.fromJson(json);
-      case HiveBoxNames.lessonBlocks:
-        return LessonBlock.fromJson(json);
-      case HiveBoxNames.attempts:
-        return StudentAttempt.fromJson(json);
-      case HiveBoxNames.badges:
-        return BadgeModel.fromJson(json);
-      case HiveBoxNames.engagementNudges:
-        return EngagementNudgeModel.fromJson(json);
-      case HiveBoxNames.focusSessions:
-      case HiveBoxNames.sessions:
-        return jsonEncode(json);
-      case HiveBoxNames.pendingActions:
-        return PendingActionModel.fromJson(json);
-      case HiveBoxNames.tasks:
-        return TaskModel.fromJson(json);
-      case HiveBoxNames.settings:
-        // The settings box mixes a SettingsBox payload with unrelated raw
-        // values (prepBudgetCaps, quiet hours, ...): only the SettingsBox
-        // record may go through SettingsBox.fromJson.
-        return DataBackupService.decodeSettingsRecord(json);
-      case HiveBoxNames.profile:
-        return UserProfile.fromJson(json);
-      case HiveBoxNames.studentAvailability:
-        return StudentAvailabilityModel.fromJson(json);
-      case HiveBoxNames.llmTasks:
-        return LlmTask.fromJson(json).toJson();
-      case HiveBoxNames.llmUsageRecords:
-        return LlmUsageRecord.fromJson(json).toJson();
-      case HiveBoxNames.answers:
-        // Answers are stored as raw Map<String, dynamic>
-        return json;
-      case HiveBoxNames.progress:
-        // Progress stats stored as raw Map<String, dynamic>
-        return json;
-      case HiveBoxNames.flashcards:
-        return Flashcard.fromJson(json);
-      case HiveBoxNames.studyGuides:
-        return StudyGuide.fromJson(json);
-      case HiveBoxNames.conceptMaps:
-        return ConceptMap.fromJson(json);
-      case HiveBoxNames.learningPreferences:
-        return LearningPreference.fromMap(json);
-      case HiveBoxNames.lessonRecaps:
-        return LessonRecapModel.fromJson(json);
-      case HiveBoxNames.lessonFeedback:
-        return LessonFeedbackModel.fromJson(json);
-      case HiveBoxNames.roadmaps:
-        return RoadmapModel.fromJson(json);
-      case HiveBoxNames.planAdvisorSuggestions:
-        return PlanAdvisorSuggestionModel.fromJson(json);
-      default:
-        return json;
-    }
   }
 
   void _showTokenUsageDetails() {
