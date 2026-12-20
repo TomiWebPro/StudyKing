@@ -575,6 +575,22 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Lesson_not_found'));
       });
+
+      test('returns the intended failure instead of throwing when the box is closed', () async {
+        // The shared lessons box is open from setUp, and Repository.isOpen
+        // lazily attaches to a globally open box, so close it first to
+        // exercise the genuinely closed-box path.
+        await Hive.close();
+        final closedRepo = LessonRepository();
+
+        final result = await closedRepo.setValidationStatus(
+          'any-lesson',
+          ValidationStatus.approved,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Lesson_box_not_open');
+      });
     });
   });
 
@@ -673,14 +689,94 @@ void main() {
         expect(result.error, isNotNull);
       });
 
-      test('returns empty list when getAll returns failure result (null data fallback)', () async {
+      test('returns failure when getAll returns failure result', () async {
         final repo = _FailureGetAllLessonRepository();
         final result = await repo.getBlocksBySubject('math');
-        expect(result.isSuccess, isTrue);
-        expect(result.data, isEmpty);
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'getAll failed');
       });
     });
   });
+
+  group('LessonRepository save-failure propagation', () {
+    test('create surfaces a failed write', () async {
+      final repo = _FailingSaveLessonRepository(
+        getResult: Result.success(null),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result = await repo.create(createTestLesson());
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+    });
+
+    test('addBlock surfaces a failed write', () async {
+      final repo = _FailingSaveLessonRepository(
+        getResult: Result.success(createTestLesson(id: 'l1')),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+      final block = LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C');
+
+      final result = await repo.addBlock(block);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+    });
+
+    test('getBlocksForLesson surfaces a failed read', () async {
+      final repo = _FailingSaveLessonRepository(
+        getResult: Result.failure('Failed to get: box closed'),
+        saveResult: Result.success(null),
+      );
+
+      final result = await repo.getBlocksForLesson('l1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('box closed'));
+    });
+
+    test('getBlocksForLesson returns empty success for a missing lesson', () async {
+      final repo = _FailingSaveLessonRepository(
+        getResult: Result.success(null),
+        saveResult: Result.success(null),
+      );
+
+      final result = await repo.getBlocksForLesson('nonexistent');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isEmpty);
+    });
+
+    test('addBlock surfaces a failed read', () async {
+      final repo = _FailingSaveLessonRepository(
+        getResult: Result.failure('Failed to get: box closed'),
+        saveResult: Result.success(null),
+      );
+      final block = LessonBlock(id: 'b1', subjectId: 's1', lessonId: 'l1', type: LessonBlockType.text, content: 'C');
+
+      final result = await repo.addBlock(block);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('box closed'));
+    });
+  });
+}
+
+class _FailingSaveLessonRepository extends LessonRepository {
+  _FailingSaveLessonRepository({
+    required this.getResult,
+    required this.saveResult,
+  });
+
+  final Result<Lesson?> getResult;
+  final Result<void> saveResult;
+
+  @override
+  Future<Result<Lesson?>> get(String key) async => getResult;
+
+  @override
+  Future<Result<void>> save(String key, Lesson item) async => saveResult;
 }
 
 class _FailureGetAllLessonRepository extends LessonRepository {

@@ -9,24 +9,62 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 
-class SubjectListScreen extends ConsumerWidget {
-  static final Logger _logger = const Logger('SubjectListScreen');
+class SubjectListScreen extends ConsumerStatefulWidget {
   const SubjectListScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SubjectListScreen> createState() => _SubjectListScreenState();
+}
+
+class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
+  static final Logger _logger = const Logger('SubjectListScreen');
+
+  SubjectRepository? _repository;
+  Future<List<Subject>>? _subjectsFuture;
+
+  /// The subject read is cached per repository instance: a plain rebuild
+  /// (locale/theme change, session counts resolving, ...) must not start
+  /// another Hive read and flash the FutureBuilder back to loading. A new
+  /// repository (pull-to-refresh invalidates the provider) starts a fresh
+  /// read (#2250).
+  Future<List<Subject>> _subjectsFutureFor(SubjectRepository repository) {
+    if (!identical(_repository, repository) || _subjectsFuture == null) {
+      _repository = repository;
+      _subjectsFuture = repository.getAll().then((result) {
+        if (result.isFailure || result.data == null) {
+          throw StateError(result.error ?? 'Failed to load subjects');
+        }
+        return result.data!;
+      });
+    }
+    return _subjectsFuture!;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final subjectsAsync = ref.watch(subjectsRepositoryProvider);
+    final sessionCountsAsync = ref.watch(subjectSessionCountsProvider);
 
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
         title: Text(l10n.mySubjects),
         actions: [
+          Semantics(
+            label: l10n.topics,
+            child: IconButton(
+              icon: const Icon(Icons.topic),
+              tooltip: l10n.topics,
+              onPressed: () {
+                Navigator.pushNamed(context, AppRoutes.topicList);
+              },
+            ),
+          ),
           Semantics(
             label: l10n.addSubject,
             child: IconButton(
@@ -44,7 +82,11 @@ class SubjectListScreen extends ConsumerWidget {
           ref.invalidate(subjectsRepositoryProvider);
         },
         child: subjectsAsync.when(
-          data: (repository) => _buildSubjectList(context, ref, repository),
+          data: (repository) => _buildSubjectList(
+            context,
+            repository,
+            sessionCountsAsync,
+          ),
           loading: () => const Center(child: LoadingIndicator()),
           error: (error, stack) {
             _logger.w('Error loading subjects', error, stack);
@@ -66,12 +108,12 @@ class SubjectListScreen extends ConsumerWidget {
 
   Widget _buildSubjectList(
     BuildContext context,
-    WidgetRef ref,
     SubjectRepository repository,
+    AsyncValue<Map<String, int>> sessionCountsAsync,
   ) {
     final l10n = AppLocalizations.of(context)!;
     return FutureBuilder<List<Subject>>(
-      future: repository.getAll().then((r) => r.data ?? []),
+      future: _subjectsFutureFor(repository),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const LoadingIndicator();
@@ -104,14 +146,18 @@ class SubjectListScreen extends ConsumerWidget {
           itemCount: subjects.length,
           itemBuilder: (context, index) {
             final subject = subjects[index];
-            return _buildSubjectCard(context, subject);
+            return _buildSubjectCard(context, subject, sessionCountsAsync);
           },
         );
       },
     );
   }
 
-  Widget _buildSubjectCard(BuildContext context, Subject subject) {
+  Widget _buildSubjectCard(
+    BuildContext context,
+    Subject subject,
+    AsyncValue<Map<String, int>> sessionCountsAsync,
+  ) {
     final l10n = AppLocalizations.of(context)!;
     return Semantics(
       label: subject.name,
@@ -173,17 +219,47 @@ class SubjectListScreen extends ConsumerWidget {
                         children: [
                           const Icon(Icons.timer, size: 14),
                           const SizedBox(width: 4),
-                          FutureBuilder<int>(
-                            future: SessionRepository()
-                                .getBySubject(subject.id)
-                                .then((r) => (r.data ?? []).length)
-                                .catchError((_) => 0),
-                            builder: (context, snapshot) {
-                              final count = snapshot.data ?? 0;
+                          sessionCountsAsync.when(
+                            skipLoadingOnRefresh: true,
+                            data: (counts) {
+                              final count = counts[subject.id];
+                              // A missing count means the read failed;
+                              // never present it as "0 sessions".
+                              final label = count == null
+                                  ? l10n.somethingWentWrong
+                                  : count > 0
+                                      ? l10n.sessionsCount(count)
+                                      : l10n.practiceSessions;
                               return Text(
-                                count > 0
-                                    ? l10n.sessionsCount(count)
-                                    : l10n.practiceSessions,
+                                label,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                              );
+                            },
+                            loading: () => Text(
+                              '…',
+                              key: ValueKey(
+                                'session-count-loading-${subject.id}',
+                              ),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            error: (error, stack) {
+                              _logger.w(
+                                'Error loading session count for subject ${subject.id}',
+                                error,
+                                stack,
+                              );
+                              return Text(
+                                l10n.somethingWentWrong,
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: Theme.of(

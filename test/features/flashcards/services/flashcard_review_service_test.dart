@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -8,6 +9,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_review_service.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 
 class _FakeFlashcardRepository extends FlashcardRepository {
   final Map<String, Flashcard> _storage = {};
@@ -15,6 +17,14 @@ class _FakeFlashcardRepository extends FlashcardRepository {
   /// When non-null, [save] fails with this error without persisting,
   /// simulating a failed Hive write (e.g. box not open / disk full).
   String? saveFailure;
+
+  /// When true, [save] fails with a null error, simulating a repository
+  /// that reports failure without a cause.
+  bool saveFailsWithNullError = false;
+
+  /// When non-null, [get] fails with this error, simulating an
+  /// unreadable deck (e.g. box not open).
+  String? getFailure;
 
   /// When non-null, [getAll] fails with this error without returning cards,
   /// simulating an unavailable deck (e.g. box not open).
@@ -33,11 +43,17 @@ class _FakeFlashcardRepository extends FlashcardRepository {
 
   @override
   Future<Result<Flashcard?>> get(String id) async {
+    if (getFailure != null) {
+      return Result.failure(getFailure);
+    }
     return Result.success(_storage[id]);
   }
 
   @override
   Future<Result<void>> save(String key, Flashcard item) async {
+    if (saveFailsWithNullError) {
+      return Result.failure(null);
+    }
     if (saveFailure != null) {
       return Result.failure(saveFailure);
     }
@@ -90,6 +106,9 @@ Flashcard _createFlashcard({
   String topicId = 'topic_1',
   String subjectId = 'sub_1',
   DateTime? nextReview,
+  String? srDataJson,
+  DateTime? updatedAt,
+  double mastery = 0.0,
 }) {
   final now = DateTime(2026, 7, 23);
   return Flashcard(
@@ -100,8 +119,10 @@ Flashcard _createFlashcard({
     front: 'What is $id?',
     back: 'Answer for $id',
     createdAt: now,
-    updatedAt: now,
+    updatedAt: updatedAt ?? now,
     nextReview: nextReview,
+    mastery: mastery,
+    srDataJson: srDataJson,
   );
 }
 
@@ -209,6 +230,56 @@ void main() {
         expect(updated.mastery, 0.85);
       });
 
+      test('keeps the legacy interval when srDataJson is null but nextReview is set',
+          () async {
+        final now = DateTime.now();
+        await repo.create(
+          _createFlashcard(
+            id: 'fc_legacy',
+            nextReview: now.add(const Duration(days: 10)),
+            updatedAt: now.subtract(const Duration(days: 1)),
+            mastery: 0.85,
+          ),
+        );
+
+        final result = await service.recordReview(
+          flashcardId: 'fc_legacy',
+          grade: 4,
+        );
+        expect(result.isSuccess, isTrue);
+
+        final updated = (await repo.get('fc_legacy')).data!;
+        expect(
+          updated.nextReview!.difference(now),
+          greaterThan(const Duration(days: 10)),
+          reason: 'SM-2 must grow the persisted 10-day interval, '
+              'not restart the card at the 1-day interval',
+        );
+        final reloaded = QuestionSRData.fromJson(
+          jsonDecode(updated.srDataJson!) as Map<String, dynamic>,
+        );
+        expect(reloaded.repetitions, greaterThan(3));
+        expect(reloaded.reviewLog, hasLength(2));
+      });
+
+      test('a genuinely new card still starts at the 1-day interval',
+          () async {
+        final now = DateTime.now();
+        await repo.create(_createFlashcard(id: 'fc_new'));
+
+        final result = await service.recordReview(
+          flashcardId: 'fc_new',
+          grade: 4,
+        );
+        expect(result.isSuccess, isTrue);
+
+        final updated = (await repo.get('fc_new')).data!;
+        expect(
+          updated.nextReview!.difference(now).inHours,
+          inInclusiveRange(23, 25),
+        );
+      });
+
       test('returns failure for non-existent flashcard', () async {
         final result = await service.recordReview(
           flashcardId: 'none',
@@ -272,6 +343,95 @@ void main() {
 
         final updated = (await repo.get('fc_1')).data!;
         expect(updated.mastery, 0.0);
+      });
+
+      test('preserves the existing review log and appends the new entry',
+          () async {
+        final seededAt = DateTime(2026, 7, 17);
+        final seedEntry = ReviewLogEntry(
+          questionId: 'fc_1',
+          timestamp: seededAt,
+          grade: 4,
+          easeFactor: 2.5,
+          interval: const Duration(days: 6),
+          nextReview: seededAt.add(const Duration(days: 6)),
+        );
+        final seedData = QuestionSRData(
+          repetitions: 1,
+          easeFactor: 2.5,
+          previousInterval: const Duration(days: 6),
+          lastReview: seededAt,
+          reviewLog: [seedEntry],
+        );
+        await repo.create(
+          _createFlashcard(
+            id: 'fc_1',
+            srDataJson: jsonEncode(seedData.toJson()),
+          ),
+        );
+
+        final result = await service.recordReview(
+          flashcardId: 'fc_1',
+          grade: 5,
+        );
+        expect(result.isSuccess, isTrue);
+
+        final updated = (await repo.get('fc_1')).data!;
+        final reloaded = QuestionSRData.fromJson(
+          jsonDecode(updated.srDataJson!) as Map<String, dynamic>,
+        );
+        expect(reloaded.reviewLog, hasLength(2));
+        expect(reloaded.reviewLog.first.grade, 4);
+        expect(reloaded.reviewLog.first.timestamp, seededAt);
+        expect(reloaded.reviewLog.last.grade, 5);
+      });
+
+      test('loads a legacy payload without a log as an empty log', () async {
+        await repo.create(
+          _createFlashcard(
+            id: 'fc_1',
+            srDataJson: '{"r":1,"ef":2.5,"pi":86400000,"lr":1750000000000}',
+          ),
+        );
+
+        final result = await service.recordReview(
+          flashcardId: 'fc_1',
+          grade: 4,
+        );
+        expect(result.isSuccess, isTrue);
+
+        final updated = (await repo.get('fc_1')).data!;
+        final reloaded = QuestionSRData.fromJson(
+          jsonDecode(updated.srDataJson!) as Map<String, dynamic>,
+        );
+        expect(reloaded.repetitions, greaterThanOrEqualTo(1));
+        expect(reloaded.reviewLog, hasLength(1));
+      });
+
+      test('surfaces the repository error when the read fails', () async {
+        repo.getFailure = 'flashcards box not open';
+
+        final result = await service.recordReview(
+          flashcardId: 'fc_1',
+          grade: 4,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('box not open'));
+      });
+
+      test('returns a failure instead of throwing on a null-error save failure',
+          () async {
+        await repo.create(_createFlashcard(id: 'fc_1'));
+        repo.saveFailsWithNullError = true;
+
+        final result = await service.recordReview(
+          flashcardId: 'fc_1',
+          grade: 4,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
       });
     });
 

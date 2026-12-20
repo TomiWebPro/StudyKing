@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -99,6 +102,39 @@ class FakeLlmService extends LlmService {
   }
 }
 
+/// Hand-written fake of [QuestionRepository] whose source-link save fails
+/// while variant creation succeeds, used to verify the source-link failure
+/// is surfaced instead of masked as success.
+class FailingSourceSaveRepository extends FakeQuestionRepository {
+  @override
+  Future<Result<void>> save(String key, Question item) async {
+    return Result.failure('Source save failed');
+  }
+}
+
+/// Hand-written fake of [QuestionRepository] whose reads fail with a
+/// [Result.failure] (e.g. Hive box error), used to verify a variant read
+/// failure is surfaced instead of masked as success-with-original (#2771).
+class FailingGetRepository extends FakeQuestionRepository {
+  @override
+  Future<Result<Question?>> get(String key) async {
+    return Result.failure('Variant read failed: $key');
+  }
+}
+
+/// Deterministic [Random] that always picks the last index, so retry
+/// selection from a cross-linked variant resolves to its last sibling.
+class _LastRandom implements Random {
+  @override
+  int nextInt(int max) => max - 1;
+
+  @override
+  double nextDouble() => 0.0;
+
+  @override
+  bool nextBool() => false;
+}
+
 /// Hand-written fake of [QuestionRepository] whose storage methods throw,
 /// used to exercise the service's caught-and-handled error paths.
 class ThrowingQuestionRepository extends QuestionRepository {
@@ -130,17 +166,86 @@ class ThrowingQuestionRepository extends QuestionRepository {
   }
 }
 
-Question buildSourceQuestion({String id = 'q1'}) {
+/// Hand-written fake of [LlmService] that holds the chat call open until
+/// [gate] completes, so two service calls can overlap deterministically.
+class GatedLlmService extends LlmService {
+  final Completer<void> gate = Completer<void>();
+  final String response;
+  int callCount = 0;
+
+  GatedLlmService({required this.response})
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'k',
+            model: 'm',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    callCount++;
+    await gate.future;
+    return Result.success(response);
+  }
+}
+
+/// Hand-written fake that simulates a second writer linking a variant to the
+/// source while a generation is in flight (after the pre-LLM snapshot but
+/// before the final source save), used to prove the source update merges
+/// instead of overwriting (#2892).
+class InterleavingQuestionRepository extends FakeQuestionRepository {
+  final String sourceId;
+  final String externalVariantId;
+  bool _interleaved = false;
+
+  InterleavingQuestionRepository({
+    required this.sourceId,
+    required this.externalVariantId,
+  });
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    final result = await super.create(question);
+    if (!_interleaved) {
+      _interleaved = true;
+      final current = store[sourceId];
+      if (current != null) {
+        store[sourceId] = current.copyWith(
+          variantGroupId: 'vq-external',
+          variantIds: [...current.variantIds, externalVariantId],
+        );
+      }
+    }
+    return result;
+  }
+}
+
+Question buildSourceQuestion({
+  String id = 'q1',
+  QuestionType type = QuestionType.singleChoice,
+  List<String> options = const ['4', '5', '6', '7'],
+}) {
   return Question(
     id: id,
     text: 'What is 2 + 3?',
-    type: QuestionType.singleChoice,
+    type: type,
     difficulty: 1,
     subjectId: 'math',
     topicId: 'arithmetic',
-    options: const ['4', '5', '6', '7'],
+    options: options,
     markscheme: Markscheme(
-      questionId: 'q1',
+      questionId: id,
       correctAnswer: '5',
       explanation: '2 + 3 = 5',
     ),
@@ -269,6 +374,613 @@ void main() {
         expect(v.markscheme, isNotNull);
       }
     });
+
+    test('persists acceptableAnswers from the LLM payload (#2093)', () async {
+      const json = '''
+[
+  {
+    "text": "What is 4 + 3?",
+    "options": [],
+    "correctAnswer": "7",
+    "acceptableAnswers": ["seven", " 7 ", ""],
+    "explanation": "4 + 3 = 7"
+  }
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(json)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(
+        buildSourceQuestion(type: QuestionType.typedAnswer, options: const []),
+        count: 1,
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Trimmed and non-empty; the blank entry is dropped.
+      expect(result.data!.single.markscheme!.acceptableAnswers,
+          ['seven', '7']);
+    });
+
+    test('keeps steps from the LLM payload for a stepByStep variant (#2093)',
+        () async {
+      const json = '''
+[
+  {
+    "text": "Solve 3x = 12",
+    "options": [],
+    "correctAnswer": "x = 4",
+    "steps": [
+      {"stepNumber": "1", "requiredAnswer": "3x = 12", "points": 1, "description": "Write the equation"},
+      {"stepNumber": "2", "requiredAnswer": "x = 4", "points": 2}
+    ],
+    "explanation": "Divide both sides by 3"
+  }
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(json)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(
+        buildSourceQuestion(type: QuestionType.stepByStep, options: const []),
+        count: 1,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final markscheme = result.data!.single.markscheme!;
+      expect(markscheme.steps, hasLength(2));
+      expect(markscheme.steps.first.requiredAnswer, '3x = 12');
+      expect(markscheme.steps.last.points, 2);
+    });
+
+    test(
+        'skips a stepByStep variant without steps instead of persisting an '
+        'ungradable question (#2093)', () async {
+      const json = '''
+[
+  {
+    "text": "Solve 2x = 8",
+    "options": [],
+    "correctAnswer": "x = 4",
+    "steps": [],
+    "explanation": "Divide both sides by 2"
+  }
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(json)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(
+        buildSourceQuestion(type: QuestionType.stepByStep, options: const []),
+        count: 1,
+      );
+
+      // Nothing persisted: an empty-steps stepByStep variant would accept any
+      // answer as correct (steps.every on an empty list is vacuously true).
+      expect(result.isFailure, isTrue);
+      expect(repo.created, isEmpty);
+    });
+
+    test('skips variants with empty or malformed fields, persists valid ones',
+        () async {
+      const mixedJson = '''
+[
+  {
+    "text": "What is 3 + 4?",
+    "options": ["6", "7", "8", "9"],
+    "correctAnswer": "7",
+    "explanation": "3 + 4 = 7"
+  },
+  {
+    "text": "Ungradable variant",
+    "options": ["1", "2"],
+    "correctAnswer": "",
+    "explanation": "empty answer"
+  },
+  {
+    "text": "Malformed options variant",
+    "options": "not-a-list",
+    "correctAnswer": "x"
+  },
+  {
+    "text": "Missing options variant",
+    "correctAnswer": "y"
+  }
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(mixedJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result =
+          await service.generateVariants(buildSourceQuestion(), count: 4);
+
+      expect(result.isSuccess, isTrue);
+      // Only the fully valid variant is persisted; the empty-answer,
+      // non-list-options, and options-less choice variants are skipped.
+      expect(result.data!.length, 1);
+      expect(repo.created.length, 1);
+      expect(result.data!.first.markscheme!.correctAnswer, '7');
+    });
+
+    test('returns failure when every variant is invalid', () async {
+      const allInvalidJson = '''
+[
+  {"text": "No answer", "options": ["1"], "correctAnswer": ""},
+  {"text": "Bad options", "options": 42, "correctAnswer": "x"}
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(allInvalidJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+
+      expect(result.isFailure, isTrue);
+      expect(repo.created, isEmpty);
+    });
+
+    group('choice correctAnswer matching (#871)', () {
+      test('remaps a case-different correctAnswer to the matching option',
+          () async {
+        const json = '''
+[
+  {
+    "text": "What is 3 + 4 in words?",
+    "options": ["Six", "Seven", "Eight"],
+    "correctAnswer": "seven",
+    "explanation": "3 + 4 = 7"
+  }
+]
+''';
+        final repo = FakeQuestionRepository();
+        final llm = FakeLlmService(
+          queuedResponses: [Result.success(json)],
+        );
+        final service = QuestionVariantService(
+          questionRepo: repo,
+          llmService: llm,
+          modelId: 'model-x',
+        );
+
+        final result =
+            await service.generateVariants(buildSourceQuestion(), count: 1);
+
+        expect(result.isSuccess, isTrue);
+        final variant = result.data!.single;
+        // Persisted correctAnswer is the canonical option text and matches
+        // exactly one option.
+        expect(variant.markscheme!.correctAnswer, 'Seven');
+        expect(
+          variant.options
+              .where((o) => o == variant.markscheme!.correctAnswer)
+              .length,
+          1,
+        );
+      });
+
+      test('remaps a whitespace/case-different correctAnswer to the option',
+          () async {
+        const json = '''
+[
+  {
+    "text": "What is 3 + 4?",
+    "options": ["6", "7", "8"],
+    "correctAnswer": "  7 ",
+    "explanation": "3 + 4 = 7"
+  }
+]
+''';
+        final repo = FakeQuestionRepository();
+        final llm = FakeLlmService(
+          queuedResponses: [Result.success(json)],
+        );
+        final service = QuestionVariantService(
+          questionRepo: repo,
+          llmService: llm,
+          modelId: 'model-x',
+        );
+
+        final result =
+            await service.generateVariants(buildSourceQuestion(), count: 1);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.single.markscheme!.correctAnswer, '7');
+        expect(result.data!.single.options,
+            contains(result.data!.single.markscheme!.correctAnswer));
+      });
+
+      test('skips a paraphrased correctAnswer that matches no option',
+          () async {
+        const json = '''
+[
+  {
+    "text": "What is 3 + 4?",
+    "options": ["6", "7", "8"],
+    "correctAnswer": "7",
+    "explanation": "matching variant"
+  },
+  {
+    "text": "What is 3 + 4 in words?",
+    "options": ["6", "7", "8"],
+    "correctAnswer": "seven",
+    "explanation": "paraphrase matches no option"
+  }
+]
+''';
+        final repo = FakeQuestionRepository();
+        final llm = FakeLlmService(
+          queuedResponses: [Result.success(json)],
+        );
+        final service = QuestionVariantService(
+          questionRepo: repo,
+          llmService: llm,
+          modelId: 'model-x',
+        );
+
+        final result =
+            await service.generateVariants(buildSourceQuestion(), count: 2);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.length, 1);
+        expect(repo.created.length, 1);
+        expect(result.data!.single.markscheme!.correctAnswer, '7');
+        expect(result.data!.single.options,
+            contains(result.data!.single.markscheme!.correctAnswer));
+      });
+
+      test('returns failure when every choice correctAnswer is unmatched',
+          () async {
+        const json = '''
+[
+  {
+    "text": "What is 4 + 5?",
+    "options": ["8", "9", "10"],
+    "correctAnswer": "nine",
+    "explanation": "word form matches no option"
+  }
+]
+''';
+        final repo = FakeQuestionRepository();
+        final llm = FakeLlmService(
+          queuedResponses: [Result.success(json)],
+        );
+        final service = QuestionVariantService(
+          questionRepo: repo,
+          llmService: llm,
+          modelId: 'model-x',
+        );
+
+        final result =
+            await service.generateVariants(buildSourceQuestion(), count: 1);
+
+        expect(result.isFailure, isTrue);
+        expect(repo.created, isEmpty);
+      });
+
+      test('multi-choice remaps each answer to its canonical option',
+          () async {
+        const json = '''
+[
+  {
+    "text": "Which letters are vowels?",
+    "options": ["Alpha", "Beta", "Gamma"],
+    "correctAnswer": "beta, ALPHA",
+    "explanation": "Alpha and Beta"
+  }
+]
+''';
+        final repo = FakeQuestionRepository();
+        final llm = FakeLlmService(
+          queuedResponses: [Result.success(json)],
+        );
+        final service = QuestionVariantService(
+          questionRepo: repo,
+          llmService: llm,
+          modelId: 'model-x',
+        );
+        final source =
+            buildSourceQuestion().copyWith(type: QuestionType.multiChoice);
+
+        final result = await service.generateVariants(source, count: 1);
+
+        expect(result.isSuccess, isTrue);
+        final variant = result.data!.single;
+        expect(variant.markscheme!.correctAnswer, 'Beta,Alpha');
+        for (final piece in variant.markscheme!.correctAnswer.split(',')) {
+          expect(
+            variant.options.where((o) => o == piece).length,
+            1,
+          );
+        }
+      });
+
+      test('multi-choice variant with an unmatched answer is skipped',
+          () async {
+        const json = '''
+[
+  {
+    "text": "Which letters are vowels?",
+    "options": ["Alpha", "Beta", "Gamma"],
+    "correctAnswer": "Alpha,Delta",
+    "explanation": "Delta is not an option"
+  }
+]
+''';
+        final repo = FakeQuestionRepository();
+        final llm = FakeLlmService(
+          queuedResponses: [Result.success(json)],
+        );
+        final service = QuestionVariantService(
+          questionRepo: repo,
+          llmService: llm,
+          modelId: 'model-x',
+        );
+        final source =
+            buildSourceQuestion().copyWith(type: QuestionType.multiChoice);
+
+        final result = await service.generateVariants(source, count: 1);
+
+        expect(result.isFailure, isTrue);
+        expect(repo.created, isEmpty);
+      });
+    });
+
+    test('surfaces source-link save failure instead of success', () async {
+      final repo = FailingSourceSaveRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Source save failed'));
+    });
+
+    test('updates the source link exactly once per generation', () async {
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+
+      expect(result.isSuccess, isTrue);
+      // The source itself is saved exactly once; sibling cross-link
+      // rewrites of earlier variants (#2767) save under their own ids.
+      expect(
+        repo.savedSourceIds.where((id) => id == 'q1').length,
+        1,
+      );
+    });
+
+    test(
+        'generated variants are cross-linked to later siblings (#2767)',
+        () async {
+      const threeVariantJson = '''
+[
+  {
+    "text": "What is 3 + 4?",
+    "options": ["6", "7", "8", "9"],
+    "correctAnswer": "7",
+    "explanation": "3 + 4 = 7"
+  },
+  {
+    "text": "What is 5 + 1?",
+    "options": ["5", "6", "7", "8"],
+    "correctAnswer": "6",
+    "explanation": "5 + 1 = 6"
+  },
+  {
+    "text": "What is 9 - 2?",
+    "options": ["6", "7", "8", "9"],
+    "correctAnswer": "7",
+    "explanation": "9 - 2 = 7"
+  }
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(threeVariantJson)],
+      );
+      final source = buildSourceQuestion();
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(source, count: 3);
+
+      expect(result.isSuccess, isTrue);
+      final variants = result.data!;
+      expect(variants, hasLength(3));
+      final ids = variants.map((v) => v.id).toList();
+      for (final v in variants) {
+        final others = ids.where((id) => id != v.id);
+        // Returned objects and persisted records both list every sibling.
+        expect(v.variantIds, containsAll(others));
+        expect(v.variantIds, contains(source.id));
+        expect(v.variantIds, isNot(contains(v.id)));
+        expect(repo.store[v.id]!.variantIds, containsAll(others));
+        expect(repo.store[v.id]!.variantIds, contains(source.id));
+      }
+      // A retry from variant 1 can select variant 3 (last sibling).
+      final retryService = QuestionVariantService(
+        questionRepo: repo,
+        llmService: FakeLlmService(),
+        modelId: 'model-x',
+        random: _LastRandom(),
+      );
+      final retry = await retryService.selectVariantForRetry(
+        repo.store[ids[0]]!,
+      );
+      expect(retry.isSuccess, isTrue);
+      expect(retry.data!.id, ids[2]);
+    });
+
+    test(
+        'concurrent generations for one source run exactly once (#2770, #2892)',
+        () async {
+      final repo = FakeQuestionRepository();
+      final llm = GatedLlmService(response: validVariantJson);
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+
+      // Both calls overlap while the single LLM call is held open.
+      final first = service.generateVariants(source, count: 2);
+      final second = service.generateVariants(source, count: 2);
+      llm.gate.complete();
+      final results = await Future.wait([first, second]);
+
+      // One LLM call, one variant family, both callers get the same result.
+      expect(llm.callCount, 1);
+      expect(results[0].isSuccess, isTrue);
+      expect(results[1].isSuccess, isTrue);
+      expect(identical(results[0], results[1]), isTrue);
+      expect(repo.created, hasLength(2));
+      final generatedIds = results[0].data!.map((v) => v.id).toSet();
+      final savedSource = repo.store['q1']!;
+      expect(savedSource.variantIds.toSet().length,
+          savedSource.variantIds.length);
+      expect(savedSource.variantIds, containsAll(generatedIds));
+    });
+
+    test('guard is released once a generation finishes', () async {
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [
+          Result.success(validVariantJson),
+          Result.success(validVariantJson),
+        ],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final first =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+      final second =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+
+      expect(first.isSuccess, isTrue);
+      expect(second.isSuccess, isTrue);
+      expect(llm.callCount, 2);
+    });
+
+    test(
+        'merges into a concurrently updated source instead of overwriting it '
+        '(#2892)', () async {
+      final repo = InterleavingQuestionRepository(
+        sourceId: 'q1',
+        externalVariantId: 'qv-external',
+      );
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+      await repo.create(source);
+
+      final result = await service.generateVariants(source, count: 2);
+
+      expect(result.isSuccess, isTrue);
+      final saved = repo.store['q1']!;
+      // The concurrent writer's ids and group id survive the final save.
+      expect(saved.variantGroupId, 'vq-external');
+      expect(saved.variantIds, contains('qv-external'));
+      expect(saved.variantIds, containsAll(result.data!.map((v) => v.id)));
+      expect(saved.variantIds.toSet().length, saved.variantIds.length);
+    });
+
+    test(
+        'keeps the whole variant family in one group after a concurrent '
+        'source update (#3417)', () async {
+      final repo = InterleavingQuestionRepository(
+        sourceId: 'q1',
+        externalVariantId: 'qv-external',
+      );
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion();
+      await repo.create(source);
+
+      final result = await service.generateVariants(source, count: 2);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotEmpty);
+      final savedSource = repo.store['q1']!;
+      expect(savedSource.variantGroupId, isNotEmpty);
+      for (final variant in result.data!) {
+        expect(
+          repo.store[variant.id]!.variantGroupId,
+          savedSource.variantGroupId,
+          reason: 'family member ${variant.id} must share the family group',
+        );
+      }
+    });
   });
 
   group('QuestionVariantService.selectVariantForRetry', () {
@@ -345,6 +1057,23 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.id, 'q1');
+    });
+
+    test(
+        'returns failure when the variant read fails, not the original (#2771)',
+        () async {
+      final service = QuestionVariantService(
+        questionRepo: FailingGetRepository(),
+        llmService: FakeLlmService(),
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion().copyWith(variantIds: ['v1']);
+
+      final result = await service.selectVariantForRetry(source);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Variant read failed'));
+      expect(result.data, isNull);
     });
   });
 

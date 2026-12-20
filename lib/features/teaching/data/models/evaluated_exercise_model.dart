@@ -25,11 +25,35 @@ class EvaluatedExercise {
   /// When the answer was evaluated, used as the attempt timestamp.
   final DateTime evaluatedAt;
 
+  /// Whether the evaluator actually graded this answer.
+  ///
+  /// When the evaluator fails or throws, the manager records a neutral
+  /// placeholder score (0.5) so pacing and UI keep working — but that
+  /// placeholder must never reach the mastery pipeline. Lesson end skips
+  /// question creation and SM-2/mastery write-through for exercises where
+  /// this is false, so an infrastructure failure is not persisted as the
+  /// student's wrong answer.
+  final bool evaluable;
+
+  /// Subject/syllabus id in scope when this answer was evaluated.
+  ///
+  /// Captured per answer so a mid-lesson syllabus switch cannot re-attribute
+  /// answers given before it (#3307). Null means the identity was not
+  /// captured; readers fall back to the session-level scope.
+  final String? subjectId;
+
+  /// Topic id (or switched syllabus id) in scope when this answer was
+  /// evaluated. See [subjectId].
+  final String? topicId;
+
   const EvaluatedExercise({
     required this.questionText,
     required this.studentAnswer,
     required this.result,
     required this.evaluatedAt,
+    this.evaluable = true,
+    this.subjectId,
+    this.topicId,
   });
 
   /// Whether this answer counts as correct for mastery/SM-2 purposes.
@@ -38,6 +62,6 @@ class EvaluatedExercise {
   /// answer correct at 0.7), so per-exercise attempts agree with the session's
   /// `questionsCorrect` total. Partial-credit answers below 0.7 are recorded as
   /// incorrect attempts and therefore scheduled for review — the student did
-  /// not master the concept.
+  /// not master the concept. Only meaningful when [evaluable] is true.
   bool get isCorrect => result.score >= 0.7;
 }
