@@ -1,6 +1,7 @@
 import '../../../helpers/model_grader.dart';
 import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -132,6 +133,27 @@ class _FakeLessonStudyRecorder extends LessonStudyRecorder {
         );
 
   final List<Map<String, dynamic>> recorded = [];
+  final List<Map<String, dynamic>> checkpoints = [];
+
+  @override
+  Future<Result<void>> checkpointStudy({
+    required String sessionId,
+    required String studentId,
+    required Lesson lesson,
+    required String? subjectId,
+    required Duration elapsed,
+    required List<LessonStudyOutcome> outcomes,
+  }) async {
+    checkpoints.add({
+      'sessionId': sessionId,
+      'studentId': studentId,
+      'lesson': lesson,
+      'subjectId': subjectId,
+      'elapsed': elapsed,
+      'outcomes': outcomes,
+    });
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> recordStudy({
@@ -140,6 +162,7 @@ class _FakeLessonStudyRecorder extends LessonStudyRecorder {
     required String? subjectId,
     required Duration elapsed,
     required List<LessonStudyOutcome> outcomes,
+    String? checkpointSessionId,
   }) async {
     recorded.add({
       'studentId': studentId,
@@ -147,6 +170,7 @@ class _FakeLessonStudyRecorder extends LessonStudyRecorder {
       'subjectId': subjectId,
       'elapsed': elapsed,
       'outcomes': outcomes,
+      'checkpointSessionId': checkpointSessionId,
     });
     return Result.success(null);
   }
@@ -250,6 +274,15 @@ LessonRecapModel _recap() => LessonRecapModel(
       participationMessages: 12,
       generatedAt: DateTime(2026, 1, 1),
     );
+
+/// Delivers a lifecycle change the same way the engine does, so the
+/// screen's [WidgetsBindingObserver] sees a real app pause.
+Future<void> _sendLifecycle(WidgetTester tester, AppLifecycleState state) async {
+  final data = const StringCodec().encodeMessage(state.toString());
+  await tester.binding.defaultBinaryMessenger
+      .handlePlatformMessage('flutter/lifecycle', data, (_) {});
+  await tester.pump();
+}
 
 void main() {
   group('LessonDetailScreen', () {
@@ -502,6 +535,82 @@ void main() {
       expect(outcomes, hasLength(1));
       expect(outcomes.single.blockId, 'e1');
       expect(outcomes.single.isCorrect, isTrue);
+    });
+
+    // #3569: a paused app can be killed without dispose(), so the running
+    // visit is checkpointed first and the final record replaces that row.
+    testWidgets('checkpoints the running visit on app pause', (tester) async {
+      final recorder = _FakeLessonStudyRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+          subjectId: 's1',
+        ),
+        lessons: [_createLesson()],
+        studyRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 3));
+
+      await _sendLifecycle(tester, AppLifecycleState.paused);
+
+      expect(recorder.checkpoints, hasLength(1));
+      final checkpoint = recorder.checkpoints.single;
+      expect(checkpoint['studentId'], 'test-student');
+      expect((checkpoint['lesson'] as Lesson).id, 'l1');
+      expect(checkpoint['subjectId'], 's1');
+      expect(checkpoint['elapsed'], const Duration(seconds: 3));
+      expect(checkpoint['outcomes'], isEmpty);
+
+      await _sendLifecycle(tester, AppLifecycleState.resumed);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('checkpoints after an answered block and finalizes the same '
+        'session row', (tester) async {
+      final recorder = _FakeLessonStudyRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [
+          _createLesson(blocks: [
+            LessonBlock(id: 'q1', subjectId: 's1', lessonId: 'l1',
+                type: LessonBlockType.quiz,
+                content: 'Capital of France?\n- Paris\n- Rome',
+                answerKey: 'Paris', order: 0),
+          ]),
+        ],
+        studyRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.text('Paris'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      expect(recorder.checkpoints, isNotEmpty);
+      final checkpoint = recorder.checkpoints.last;
+      final outcomes = checkpoint['outcomes'] as List<LessonStudyOutcome>;
+      expect(outcomes.single.blockId, 'q1');
+      expect(outcomes.single.isCorrect, isTrue);
+      final checkpointSessionId = checkpoint['sessionId'];
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+
+      expect(recorder.recorded, hasLength(1));
+      expect(
+        recorder.recorded.single['checkpointSessionId'],
+        checkpointSessionId,
+      );
     });
 
     testWidgets('shows empty blocks state with generating message and refresh button', (tester) async {

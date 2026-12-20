@@ -53,8 +53,79 @@ class LessonStudyRecorder {
         _planOrchestrator = planOrchestrator,
         _clock = clock ?? SystemClock();
 
+  /// Checkpoints an in-flight lesson visit as one `inProgress` [Session] row
+  /// under [sessionId], refreshed after every answered block and on app pause.
+  ///
+  /// The row is keyed by the visit's stable [sessionId], so repeated
+  /// checkpoints update it instead of adding rows, and [recordStudy] replaces
+  /// it with the completed session on leave. A killed process therefore keeps
+  /// the studied time and the answered/correct counts: today's study time
+  /// credits the running row, session history offers finalize/cancel, and the
+  /// stale-session sweep closes it after 24h. Mastery for checkpointed
+  /// outcomes is not replayed after a kill - it is only written when the visit
+  /// finishes ([recordStudy]) - which is the documented residual loss of this
+  /// mechanism.
+  ///
+  /// Returns a failure only when the checkpoint row cannot be persisted.
+  Future<Result<void>> checkpointStudy({
+    required String sessionId,
+    required String studentId,
+    required Lesson lesson,
+    required String? subjectId,
+    required Duration elapsed,
+    required List<LessonStudyOutcome> outcomes,
+  }) async {
+    if (studentId.trim().isEmpty) {
+      _logger.w('Cannot checkpoint lesson study without a student id');
+      return Result.failure('Missing student id for lesson study');
+    }
+    if (elapsed <= Duration.zero && outcomes.isEmpty) {
+      return Result.success(null);
+    }
+    final now = _clock.now();
+    final effectiveSubjectId =
+        subjectId != null && subjectId.isNotEmpty ? subjectId : lesson.subjectId;
+    final elapsedMs = elapsed.inMilliseconds < 0 ? 0 : elapsed.inMilliseconds;
+
+    final session = Session(
+      id: sessionId,
+      studentId: studentId,
+      subjectId: effectiveSubjectId,
+      topicId: lesson.topicId,
+      type: SessionType.tutoring,
+      startTime: now.subtract(elapsed),
+      // No endTime: the row is a running session, so the canonical study-time
+      // rules credit its elapsed time and the stale-session machinery can
+      // find it if the process dies.
+      actualDurationMs: elapsedMs,
+      questionsAnswered: outcomes.length,
+      correctAnswers: outcomes.where((o) => o.isCorrect == true).length,
+      completed: false,
+      status: SessionStatus.inProgress,
+      sourceId: lesson.id,
+      lessonIds: [lesson.id],
+      tags: const ['lesson_study'],
+    );
+
+    final saveResult = await _sessionRepository.save(session.id, session);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to checkpoint lesson study session for ${lesson.id}',
+        saveResult.error,
+      );
+      return Result.failure(
+        saveResult.error ?? 'Failed to checkpoint lesson study session',
+      );
+    }
+    return Result.success(null);
+  }
+
   /// Persists one completed lesson-study session plus the mastery and plan
   /// activity it produced.
+  ///
+  /// [checkpointSessionId] is the stable id of this visit's checkpoint row
+  /// ([checkpointStudy]): when given, the completed session replaces that row
+  /// instead of adding a second one for the same visit.
   ///
   /// Returns a failure only when the session itself cannot be persisted (the
   /// canonical record every other consumer reads). Mastery and plan-activity
@@ -66,6 +137,7 @@ class LessonStudyRecorder {
     required String? subjectId,
     required Duration elapsed,
     required List<LessonStudyOutcome> outcomes,
+    String? checkpointSessionId,
   }) async {
     if (studentId.trim().isEmpty) {
       _logger.w('Cannot record lesson study without a student id');
@@ -83,7 +155,7 @@ class LessonStudyRecorder {
     final correctCount = outcomes.where((o) => o.isCorrect == true).length;
 
     final session = Session(
-      id: const Uuid().v4(),
+      id: checkpointSessionId ?? const Uuid().v4(),
       studentId: studentId,
       subjectId: effectiveSubjectId,
       topicId: lesson.topicId,

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
+import 'package:uuid/uuid.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/providers/service_providers.dart'
@@ -36,13 +37,19 @@ class LessonDetailScreen extends ConsumerStatefulWidget {
       _LessonDetailScreenState();
 }
 
-class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
+class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen>
+    with WidgetsBindingObserver {
   static final Logger _logger = const Logger('LessonDetailScreen');
   Lesson? _lesson;
   LessonRecapModel? _recap;
   Duration _elapsed = Duration.zero;
   Timer? _timer;
   bool _loadError = false;
+
+  /// Stable id of this visit's session row: the lifecycle checkpoint and the
+  /// final record share it so a paused-then-killed visit is replaced, never
+  /// duplicated, when the student leaves (#3569).
+  final String _studySessionId = const Uuid().v4();
 
   /// Shared recorder captured up front: [dispose] cannot safely touch `ref`.
   LessonStudyRecorder? _studyRecorder;
@@ -54,9 +61,17 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _studyRecorder = ref.read(lessonStudyRecorderProvider);
     _studentId = ref.read(studentIdValueProvider);
     _loadLesson();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // A paused app can be killed without dispose(): checkpoint the visit
+    // first so its study time and answered blocks survive (#3569).
+    if (state == AppLifecycleState.paused) _checkpointLessonStudy();
   }
 
   /// Collects one answered block for the session record written on leave.
@@ -65,6 +80,38 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   void _onBlockAnswered(LessonBlock block, bool? isCorrect) {
     if (!_answeredBlockIds.add(block.id)) return;
     _outcomes.add(LessonStudyOutcome(blockId: block.id, isCorrect: isCorrect));
+    _checkpointLessonStudy();
+  }
+
+  /// Persists the in-flight visit as one running session row, keyed by
+  /// [_studySessionId]. Best-effort: a checkpoint failure is logged and the
+  /// final record still lands on leave.
+  void _checkpointLessonStudy() {
+    final lesson = _lesson;
+    final recorder = _studyRecorder;
+    if (lesson == null || recorder == null) return;
+    final argsSubjectId = widget.args.subjectId;
+    final subjectId =
+        argsSubjectId != null && argsSubjectId.isNotEmpty ? argsSubjectId : null;
+    unawaited(recorder
+        .checkpointStudy(
+          sessionId: _studySessionId,
+          studentId: _studentId,
+          lesson: lesson,
+          subjectId: subjectId,
+          elapsed: _elapsed,
+          outcomes: List<LessonStudyOutcome>.unmodifiable(_outcomes),
+        )
+        .then((result) {
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to checkpoint lesson study for ${lesson.id}',
+          result.error,
+        );
+      }
+    }).catchError((Object e) {
+      _logger.w('Failed to checkpoint lesson study for ${lesson.id}', e);
+    }));
   }
 
   /// Persists the studied lesson (minutes, answered/correct counts, mastery)
@@ -86,6 +133,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       subjectId: subjectId,
       elapsed: _elapsed,
       outcomes: List<LessonStudyOutcome>.unmodifiable(_outcomes),
+      checkpointSessionId: _studySessionId,
     );
     unawaited(recordFuture.then((result) {
       if (result.isFailure) {
@@ -237,6 +285,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _recordLessonStudy();
     super.dispose();

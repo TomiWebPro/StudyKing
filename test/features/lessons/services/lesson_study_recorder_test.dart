@@ -19,13 +19,15 @@ class _FixedClock implements Clock {
 }
 
 class _FakeSessionRepository extends SessionRepository {
-  final List<Session> saved = [];
+  /// Keyed like the Hive box it fakes, so a checkpoint row id can be seen to be
+  /// replaced by the final record instead of appended to it.
+  final Map<String, Session> saved = {};
   bool failSave = false;
 
   @override
   Future<Result<void>> save(String key, Session item) async {
     if (failSave) return Result.failure('hive write failed');
-    saved.add(item);
+    saved[key] = item;
     return Result.success(null);
   }
 }
@@ -136,7 +138,7 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(sessionRepo.saved, hasLength(1));
-      final session = sessionRepo.saved.single;
+      final session = sessionRepo.saved.values.single;
       expect(session.studentId, 'st1');
       expect(session.type, SessionType.tutoring);
       expect(session.completed, isTrue);
@@ -173,8 +175,8 @@ void main() {
       expect(masteryService.attempts[1]['questionId'], 'lesson_l1_b3');
       expect(masteryService.attempts[1]['isCorrect'], isFalse);
       // Ungraded answers still count as answered questions for the session.
-      expect(sessionRepo.saved.single.questionsAnswered, 3);
-      expect(sessionRepo.saved.single.correctAnswers, 1);
+      expect(sessionRepo.saved.values.single.questionsAnswered, 3);
+      expect(sessionRepo.saved.values.single.correctAnswers, 1);
       // Subject falls back to the lesson's own subject when none is passed.
       expect(masteryService.attempts[0]['subjectId'], 's1');
       // Elapsed time is split across the answered blocks.
@@ -257,6 +259,116 @@ void main() {
       expect(sessionRepo.saved, isEmpty);
       expect(masteryService.attempts, isEmpty);
       expect(planOrchestrator.activities, isEmpty);
+    });
+
+    test('checkpoint persists one running session row under the stable id',
+        () async {
+      final result = await recorder.checkpointStudy(
+        sessionId: 'visit-1',
+        studentId: 'st1',
+        lesson: _lesson(),
+        subjectId: 's1',
+        elapsed: const Duration(minutes: 3),
+        outcomes: const [
+          LessonStudyOutcome(blockId: 'b1', isCorrect: true),
+          LessonStudyOutcome(blockId: 'b2', isCorrect: false),
+        ],
+      );
+
+      expect(result.isSuccess, isTrue);
+      final session = sessionRepo.saved['visit-1'];
+      expect(session, isNotNull);
+      expect(session!.status, SessionStatus.inProgress);
+      expect(session.completed, isFalse);
+      expect(session.endTime, isNull);
+      expect(session.actualDurationMs, 180000);
+      expect(session.questionsAnswered, 2);
+      expect(session.correctAnswers, 1);
+      expect(session.lessonIds, ['l1']);
+      expect(session.tags, ['lesson_study']);
+      // A checkpoint writes neither mastery nor plan activity: those stay on
+      // the final record so they are never double-counted.
+      expect(masteryService.attempts, isEmpty);
+      expect(planOrchestrator.activities, isEmpty);
+    });
+
+    test('repeated checkpoints update the same row', () async {
+      await recorder.checkpointStudy(
+        sessionId: 'visit-1',
+        studentId: 'st1',
+        lesson: _lesson(),
+        subjectId: 's1',
+        elapsed: const Duration(minutes: 1),
+        outcomes: const [LessonStudyOutcome(blockId: 'b1', isCorrect: true)],
+      );
+      await recorder.checkpointStudy(
+        sessionId: 'visit-1',
+        studentId: 'st1',
+        lesson: _lesson(),
+        subjectId: 's1',
+        elapsed: const Duration(minutes: 2),
+        outcomes: const [
+          LessonStudyOutcome(blockId: 'b1', isCorrect: true),
+          LessonStudyOutcome(blockId: 'b2', isCorrect: true),
+        ],
+      );
+
+      expect(sessionRepo.saved, hasLength(1));
+      expect(sessionRepo.saved['visit-1']!.actualDurationMs, 120000);
+      expect(sessionRepo.saved['visit-1']!.questionsAnswered, 2);
+    });
+
+    test('final record replaces the checkpoint row instead of adding one',
+        () async {
+      await recorder.checkpointStudy(
+        sessionId: 'visit-1',
+        studentId: 'st1',
+        lesson: _lesson(),
+        subjectId: 's1',
+        elapsed: const Duration(minutes: 4),
+        outcomes: const [LessonStudyOutcome(blockId: 'b1', isCorrect: true)],
+      );
+      final result = await recorder.recordStudy(
+        studentId: 'st1',
+        lesson: _lesson(),
+        subjectId: 's1',
+        elapsed: const Duration(minutes: 5),
+        outcomes: const [LessonStudyOutcome(blockId: 'b1', isCorrect: true)],
+        checkpointSessionId: 'visit-1',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(sessionRepo.saved, hasLength(1));
+      final session = sessionRepo.saved['visit-1']!;
+      expect(session.completed, isTrue);
+      expect(session.status, SessionStatus.completed);
+      expect(session.actualDurationMs, 300000);
+    });
+
+    test('checkpoint returns the save failure and skips an empty visit',
+        () async {
+      sessionRepo.failSave = true;
+      final failed = await recorder.checkpointStudy(
+        sessionId: 'visit-1',
+        studentId: 'st1',
+        lesson: _lesson(),
+        subjectId: 's1',
+        elapsed: const Duration(minutes: 1),
+        outcomes: const [],
+      );
+      expect(failed.isFailure, isTrue);
+
+      sessionRepo.failSave = false;
+      final empty = await recorder.checkpointStudy(
+        sessionId: 'visit-1',
+        studentId: 'st1',
+        lesson: _lesson(),
+        subjectId: 's1',
+        elapsed: Duration.zero,
+        outcomes: const [],
+      );
+      expect(empty.isSuccess, isTrue);
+      expect(sessionRepo.saved, isEmpty);
     });
   });
 }
