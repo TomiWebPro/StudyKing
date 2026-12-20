@@ -323,6 +323,9 @@ void main() {
       const intentionallyDefaultFeatures = {
         'agent',
         'chart_reconstruction',
+        // Metering-only label for the settings connection probe (raw HTTP,
+        // never routed through the response cache) - #3382.
+        'connection_test',
         'general',
         'idle_executor',
         'lesson_prep',
