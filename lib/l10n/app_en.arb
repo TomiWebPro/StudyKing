@@ -1,4 +1,19 @@
 {
+  "lessonByCall": "Lesson by call",
+  "callConsent": "Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.",
+  "liveMute": "Mute",
+  "liveUnmute": "Unmute",
+  "liveMuted": "Muted · Call time is still billed.",
+  "liveVoice": "Live voice",
+  "liveUnavailable": "Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.",
+  "liveConsent": "Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.",
+  "liveConnecting": "Connecting microphone…",
+  "liveActive": "Microphone on · Speak whenever you’re ready.",
+  "liveFailed": "Live voice stopped. Check microphone permissions, connection and API limits.",
+  "liveDenied": "Check your API key and model access.",
+  "liveEnd": "End call",
+  "liveEnded": "Call ended",
+  "liveBusy": "Stop recording before starting live voice.",
   "lessonsLoadFailed": "Could not load lessons.",
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
@@ -491,6 +506,10 @@
   "yourAnswer": "Your Answer",
   "@yourAnswer": {
     "description": "Label for answer input field"
+  },
+  "binaryAnswerPlaceholder": "Drawing or image answer",
+  "@binaryAnswerPlaceholder": {
+    "description": "Shown instead of the raw payload when the answer was a drawing or image"
   },
   "yourAnswerCharacters": "Your Answer ({count} characters)",
   "@yourAnswerCharacters": {
@@ -2226,6 +2245,18 @@
   "@mastered": {
     "description": "Label for mastered count"
   },
+  "masteredOfTotal": "Mastered {mastered} / {total}",
+  "@masteredOfTotal": {
+    "description": "Mastered topics out of the total; both counts are preformatted for the locale",
+    "placeholders": {
+      "mastered": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
   "topics": "Topics",
   "@topics": {
     "description": "Label for topics count"
@@ -2371,6 +2402,15 @@
     "placeholders": {
       "error": {
         "type": "String"
+      }
+    }
+  },
+  "selectedFilesCount": "{count, plural, =1{1 file selected} other{{count} files selected}}",
+  "@selectedFilesCount": {
+    "description": "Number of files picked for upload",
+    "placeholders": {
+      "count": {
+        "type": "int"
       }
     }
   },
@@ -9112,6 +9152,18 @@
   "@fullScreenTooltip": {
     "description": "Tooltip for entering the fullscreen slide presentation"
   },
+  "slideAnswerCorrect": "Correct answer from the slide deck",
+  "@slideAnswerCorrect": {
+    "description": "Explanation stored for a correct quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerIncorrect": "Incorrect answer from the slide deck",
+  "@slideAnswerIncorrect": {
+    "description": "Explanation stored for an incorrect quiz/exercise answer submitted from the slides view"
+  },
+  "slideAnswerUngraded": "The slide answer could not be graded",
+  "@slideAnswerUngraded": {
+    "description": "Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded"
+  },
   "slideGridTooltip": "Slide grid",
   "@slideGridTooltip": {
     "description": "Tooltip for toggling the slide thumbnail grid"
@@ -9582,6 +9634,14 @@
       "failed": { "type": "int" }
     }
   },
+  "questionTextRequired": "Question text is required",
+  "@questionTextRequired": {
+    "description": "Validation message shown when a question is saved with an empty stem"
+  },
+  "optionCannotBeEmpty": "Option cannot be empty",
+  "@optionCannotBeEmpty": {
+    "description": "Validation message shown on a blank choice option when saving a question"
+  },
   "transcriptionUnavailable": "Transcription is not available. Configure a speech-recognition or AI model in Settings.",
   "@transcriptionUnavailable": {
     "description": "Error when no ASR or LLM service is configured for transcription"
@@ -9685,5 +9745,31 @@
   "browseFiles": "Browse files",
   "@browseFiles": {
     "description": "Action that opens the system file picker instead of a listed local backup"
-  }
+  },
+  "insertMathSymbol": "Insert {name}",
+  "@insertMathSymbol": {
+    "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mathSymbolPower": "power",
+  "mathSymbolSubscript": "subscript",
+  "mathSymbolSquareRoot": "square root",
+  "mathSymbolPi": "pi",
+  "mathSymbolTheta": "theta",
+  "mathSymbolAlpha": "alpha",
+  "mathSymbolBeta": "beta",
+  "mathSymbolInfinity": "infinity",
+  "mathSymbolSum": "sum",
+  "mathSymbolIntegral": "integral",
+  "mathSymbolFraction": "fraction",
+  "mathSymbolPlusMinus": "plus-minus",
+  "mathSymbolTimes": "times",
+  "mathSymbolRightArrow": "right arrow",
+  "mathSymbolGreaterOrEqual": "greater than or equal",
+  "mathSymbolLessOrEqual": "less than or equal",
+  "mathSymbolNotEqual": "not equal"
 }

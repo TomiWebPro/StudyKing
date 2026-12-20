@@ -448,6 +448,58 @@ void main() {
     });
 
     group('shareBackupFileAndCleanup (#921)', () {
+      Future<File> exportHistory(BackupDirectory outputDir) async {
+        late File newest;
+        for (var i = 0; i < DataBackupService.backupRetentionCount; i++) {
+          final exported = await service.exportAllData(
+            outputDir: outputDir,
+            boxData: {'attempts': [{'id': 'attempt-$i'}]},
+          );
+          expect(exported.isSuccess, isTrue, reason: exported.error);
+          newest = File(exported.data!);
+        }
+        return newest;
+      }
+
+      test('failed share preserves history until a successful retry (#3518)',
+          () async {
+        final file = await exportHistory(BackupDirectory.temporary);
+        final failed = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.failure('share unavailable'),
+        );
+        expect(failed.isFailure, isTrue);
+        expect(readBackupFile(file.path), contains('attempt-2'));
+        for (final i in [1, 2]) {
+          final older = path.join(tempDir.path, 'studyking_backup.$i.skbak');
+          expect(readBackupFile(older), contains('attempt-${2 - i}'));
+        }
+
+        final retry = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.success(ShareOutcome.shared),
+        );
+        expect(retry.isSuccess, isTrue);
+        expect(await tempDir.list().where((entry) =>
+            path.basename(entry.path).startsWith('studyking_backup')).toList(),
+            isEmpty);
+      });
+
+      test('sharing a persistent backup preserves the rotation (#3518)',
+          () async {
+        final file = await exportHistory(BackupDirectory.persistent);
+        final result = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.success(ShareOutcome.shared),
+        );
+        expect(result.isSuccess, isTrue);
+        expect(readBackupFile(file.path), contains('attempt-2'));
+        for (final i in [1, 2]) {
+          final older = path.join(file.parent.path, 'studyking_backup.$i.skbak');
+          expect(readBackupFile(older), contains('attempt-${2 - i}'));
+        }
+      });
+
       test('deletes the temp backup file after a successful share', () async {
         final exported = await service.exportAllData(boxData: {
           'attempts': [

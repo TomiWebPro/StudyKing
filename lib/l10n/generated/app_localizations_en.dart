@@ -9,6 +9,55 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get lessonByCall => 'Lesson by call';
+
+  @override
+  String get callConsent =>
+      'Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.';
+
+  @override
+  String get liveMute => 'Mute';
+
+  @override
+  String get liveUnmute => 'Unmute';
+
+  @override
+  String get liveMuted => 'Muted · Call time is still billed.';
+
+  @override
+  String get liveVoice => 'Live voice';
+
+  @override
+  String get liveUnavailable =>
+      'Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.';
+
+  @override
+  String get liveConsent =>
+      'Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.';
+
+  @override
+  String get liveConnecting => 'Connecting microphone…';
+
+  @override
+  String get liveActive => 'Microphone on · Speak whenever you’re ready.';
+
+  @override
+  String get liveFailed =>
+      'Live voice stopped. Check microphone permissions, connection and API limits.';
+
+  @override
+  String get liveDenied => 'Check your API key and model access.';
+
+  @override
+  String get liveEnd => 'End call';
+
+  @override
+  String get liveEnded => 'Call ended';
+
+  @override
+  String get liveBusy => 'Stop recording before starting live voice.';
+
+  @override
   String get lessonsLoadFailed => 'Could not load lessons.';
 
   @override
@@ -453,6 +502,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get yourAnswer => 'Your Answer';
+
+  @override
+  String get binaryAnswerPlaceholder => 'Drawing or image answer';
 
   @override
   String yourAnswerCharacters(int count) {
@@ -1775,6 +1827,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mastered => 'Mastered';
 
   @override
+  String masteredOfTotal(String mastered, String total) {
+    return 'Mastered $mastered / $total';
+  }
+
+  @override
   String get topics => 'Topics';
 
   @override
@@ -1883,6 +1940,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String uploadFailed(String error) {
     return 'Upload failed: $error';
+  }
+
+  @override
+  String selectedFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files selected',
+      one: '1 file selected',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -7006,6 +7074,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get fullScreenTooltip => 'Full screen';
 
   @override
+  String get slideAnswerCorrect => 'Correct answer from the slide deck';
+
+  @override
+  String get slideAnswerIncorrect => 'Incorrect answer from the slide deck';
+
+  @override
+  String get slideAnswerUngraded => 'The slide answer could not be graded';
+
+  @override
   String get slideGridTooltip => 'Slide grid';
 
   @override
@@ -7401,6 +7478,12 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get questionTextRequired => 'Question text is required';
+
+  @override
+  String get optionCannotBeEmpty => 'Option cannot be empty';
+
+  @override
   String get transcriptionUnavailable =>
       'Transcription is not available. Configure a speech-recognition or AI model in Settings.';
 
@@ -7490,4 +7573,60 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get browseFiles => 'Browse files';
+
+  @override
+  String insertMathSymbol(String name) {
+    return 'Insert $name';
+  }
+
+  @override
+  String get mathSymbolPower => 'power';
+
+  @override
+  String get mathSymbolSubscript => 'subscript';
+
+  @override
+  String get mathSymbolSquareRoot => 'square root';
+
+  @override
+  String get mathSymbolPi => 'pi';
+
+  @override
+  String get mathSymbolTheta => 'theta';
+
+  @override
+  String get mathSymbolAlpha => 'alpha';
+
+  @override
+  String get mathSymbolBeta => 'beta';
+
+  @override
+  String get mathSymbolInfinity => 'infinity';
+
+  @override
+  String get mathSymbolSum => 'sum';
+
+  @override
+  String get mathSymbolIntegral => 'integral';
+
+  @override
+  String get mathSymbolFraction => 'fraction';
+
+  @override
+  String get mathSymbolPlusMinus => 'plus-minus';
+
+  @override
+  String get mathSymbolTimes => 'times';
+
+  @override
+  String get mathSymbolRightArrow => 'right arrow';
+
+  @override
+  String get mathSymbolGreaterOrEqual => 'greater than or equal';
+
+  @override
+  String get mathSymbolLessOrEqual => 'less than or equal';
+
+  @override
+  String get mathSymbolNotEqual => 'not equal';
 }
