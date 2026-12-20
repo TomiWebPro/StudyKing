@@ -359,3 +359,40 @@ abstract class PrepTool extends AgentTool {
     return (tokens: tokens, input: input, output: output, cost: cost);
   }
 }
+
+/// Zone key carrying the [PrepReservation] the enclosing [IdleExecutor]
+/// already holds for the current prep invocation (#3442).
+const Symbol prepReservationKey = #studykingPrepReservation;
+
+/// Reserves [tokens] for [category] for one in-flight prep invocation,
+/// reusing an enclosing executor lease instead of reserving it twice (#3442).
+///
+/// The [IdleExecutor] reserves a task's estimate before running its closure
+/// and exposes that lease in the zone under [prepReservationKey]. A prep tool
+/// invoked inside that run must reuse the lease: taking a second reservation
+/// for the same category and estimate doubles `reservedFor(category)` against
+/// the one shared [PrepReservationLedger], so `remainingFor`/`canSpend`
+/// under-report headroom and a concurrent prep task that would fit is
+/// deferred as "budget exhausted".
+///
+/// When no enclosing lease matches - the tool was invoked directly from
+/// mentor chat (no executor zone), or the task's category differs - the
+/// tool's own reservation is the only one and is taken here as before.
+///
+/// Returns null when no lease covers the call and the budget denies it; the
+/// caller must then return its deferrable "budget exhausted" payload.
+PrepReservation? reservePrepBudget(
+  PrepBudgetService? budget,
+  PrepCategory category,
+  int tokens,
+) {
+  final enclosing = Zone.current[prepReservationKey] as PrepReservation?;
+  if (enclosing != null &&
+      !enclosing.isReleased &&
+      enclosing.taskTypeKey == category.taskTypeKey) {
+    // A non-owning view: the tool's finally-release must not end the
+    // executor's lease before the run does.
+    return enclosing.view();
+  }
+  return budget?.tryReserve(category, tokens);
+}

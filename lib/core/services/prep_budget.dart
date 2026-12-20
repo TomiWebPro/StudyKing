@@ -322,15 +322,35 @@ class PrepReservation {
   final PrepReservationLedger _ledger;
   final String _taskTypeKey;
   final int tokens;
+  final bool _owns;
   bool _released = false;
 
-  PrepReservation._(this._ledger, this._taskTypeKey, this.tokens);
+  PrepReservation._(this._ledger, this._taskTypeKey, this.tokens)
+      : _owns = true;
+
+  PrepReservation._view(PrepReservation owner)
+      : _ledger = owner._ledger,
+        _taskTypeKey = owner._taskTypeKey,
+        tokens = owner.tokens,
+        _owns = false;
+
+  /// The prep category (task-type key) this lease was reserved in. Lets a
+  /// caller re-entering the same invocation recognise an enclosing lease
+  /// instead of reserving the same estimate a second time (#3442).
+  String get taskTypeKey => _taskTypeKey;
 
   bool get isReleased => _released;
 
-  /// Returns the reserved tokens to the ledger. Idempotent.
+  /// A non-owning view of this lease for a nested consumer (#3442): same
+  /// category and tokens, but [release] is a no-op, so a prep tool running
+  /// inside an idle-executor task can adopt the executor's reservation
+  /// without ending it early. The owner releases the real lease.
+  PrepReservation view() => PrepReservation._view(this);
+
+  /// Returns the reserved tokens to the ledger. Idempotent, and a no-op on
+  /// a non-owning [view] - only the lease owner releases.
   void release() {
-    if (_released) return;
+    if (_released || !_owns) return;
     _released = true;
     _ledger._release(_taskTypeKey, tokens);
   }

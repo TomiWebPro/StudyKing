@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/services/prep_budget.dart';
 
 class _TestTool extends AgentTool {
   @override
@@ -239,6 +243,86 @@ void main() {
         expect(error!['success'], isFalse, reason: 'id="$id"');
         expect(error['error'], contains('empty'), reason: 'id="$id"');
       }
+    });
+  });
+
+  group('reservePrepBudget (#3442)', () {
+    PrepBudgetService budgetWithCap(int cap) => PrepBudgetService(
+          meter: LlmUsageMeter(),
+          budget: PrepBudget(
+            enabled: true,
+            caps: {
+              PrepCategory.pdfIngestion: cap,
+              PrepCategory.lessonPrep: cap,
+            },
+          ),
+        );
+
+    test('direct invocation reserves through the budget exactly once', () {
+      final budget = budgetWithCap(100000);
+
+      final lease =
+          reservePrepBudget(budget, PrepCategory.pdfIngestion, 5000);
+
+      expect(lease, isNotNull);
+      expect(budget.reservations.reservedFor('pdf_ingestion'), 5000);
+      lease!.release();
+      expect(budget.reservations.reservedFor('pdf_ingestion'), 0);
+    });
+
+    test('direct invocation returns null when the cap cannot fit it', () {
+      final budget = budgetWithCap(4000);
+
+      expect(reservePrepBudget(budget, PrepCategory.pdfIngestion, 5000), isNull);
+      expect(budget.reservations.reservedFor('pdf_ingestion'), 0);
+    });
+
+    test('reuses the enclosing executor lease instead of reserving twice',
+        () {
+      final budget = budgetWithCap(100000);
+      final enclosing = budget.tryReserve(PrepCategory.pdfIngestion, 5000)!;
+
+      PrepReservation? inner;
+      runZoned(
+        () => inner =
+            reservePrepBudget(budget, PrepCategory.pdfIngestion, 5000),
+        zoneValues: {prepReservationKey: enclosing},
+      );
+
+      expect(inner, isNotNull);
+      expect(
+        budget.reservations.reservedFor('pdf_ingestion'),
+        5000,
+        reason: 'the executor lease must be the only reservation',
+      );
+      // The nested view cannot end the owner's reservation early.
+      inner!.release();
+      expect(
+        budget.reservations.reservedFor('pdf_ingestion'),
+        5000,
+        reason: 'only the owner releases the lease',
+      );
+      enclosing.release();
+      expect(budget.reservations.reservedFor('pdf_ingestion'), 0);
+    });
+
+    test('a lease for another category does not cover this invocation', () {
+      final budget = budgetWithCap(100000);
+      final other = budget.tryReserve(PrepCategory.lessonPrep, 5000)!;
+
+      PrepReservation? inner;
+      runZoned(
+        () => inner =
+            reservePrepBudget(budget, PrepCategory.pdfIngestion, 3000),
+        zoneValues: {prepReservationKey: other},
+      );
+
+      expect(inner, isNotNull);
+      expect(budget.reservations.reservedFor('pdf_ingestion'), 3000);
+      expect(budget.reservations.reservedFor('lesson_prep'), 5000);
+      inner!.release();
+      other.release();
+      expect(budget.reservations.reservedByTaskType, isEmpty);
     });
   });
 }

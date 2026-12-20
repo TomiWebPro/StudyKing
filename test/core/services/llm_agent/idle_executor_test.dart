@@ -6,11 +6,13 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 
 void main() {
   group('IdleExecutor', () {
@@ -3251,6 +3253,115 @@ void main() {
       executor.dispose();
     });
   });
+
+  group('IdleExecutor single-owner prep reservation (#3442)', () {
+    test('prep tool through the executor reserves its estimate once and releases it', () async {
+      final meter = LlmUsageMeter();
+      final budget = PrepBudgetService(
+        meter: meter,
+        budget: const PrepBudget(
+          enabled: true,
+          caps: {PrepCategory.pdfIngestion: 100000},
+        ),
+      );
+      final executor = IdleExecutor(prepBudgetService: budget);
+
+      int? reservedDuringRun;
+      await executor.enqueuePrepTool(
+        'pdf ingestion through executor',
+        () async {
+          // This is what the prep tools do: adopt the enclosing lease.
+          final lease = reservePrepBudget(
+            budget,
+            PrepCategory.pdfIngestion,
+            10000,
+          );
+          expect(lease, isNotNull);
+          reservedDuringRun = budget.reservations
+              .reservedFor(PrepCategory.pdfIngestion.taskTypeKey);
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 8000,
+        estimatedOutputTokens: 2000,
+      );
+      // Let the executor's finally-release settle.
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        reservedDuringRun,
+        10000,
+        reason: 'executor and tool must not reserve the same estimate twice',
+      );
+      expect(
+        budget.reservations.reservedFor('pdf_ingestion'),
+        0,
+        reason: 'the lease must be released when the run completes',
+      );
+
+      executor.dispose();
+    });
+
+    test('a prep run with a metered child grows the category total once (#3442)', () async {
+      final meter = LlmUsageMeter();
+      final budget = PrepBudgetService(
+        meter: meter,
+        budget: const PrepBudget(
+          enabled: true,
+          caps: {PrepCategory.pdfIngestion: 100000},
+        ),
+      );
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        prepBudgetService: budget,
+        usageMeter: meter,
+      );
+      final tool = _MeteringPrepTool(manager);
+
+      await executor.enqueuePrepTool(
+        'metered prep through executor',
+        () async {
+          final result = await tool.run(() async {
+            final childId = manager.createTask(
+              feature: 'pdf_ingestion',
+              modelId: 'test_model',
+              taskType: 'pdf_ingestion',
+            );
+            manager.startTask(childId);
+            meter.recordUsage(
+              id: childId,
+              feature: 'pdf_ingestion',
+              modelId: 'test_model',
+              inputTokens: 60,
+              outputTokens: 40,
+              taskType: 'pdf_ingestion',
+            );
+            manager.completeTask(childId, tokensUsed: 100);
+          });
+          expect(result.isSuccess, isTrue);
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 60,
+        estimatedOutputTokens: 40,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        meter.getTotalTokensPerTaskType()['pdf_ingestion'],
+        100,
+        reason: 'the aggregated parent must not be booked as fresh meter '
+            'usage on top of its metered children',
+      );
+
+      executor.dispose();
+    });
+  });
 }
 
 /// Hand-written, mutable fake [SystemMonitorService] for deterministic testing
@@ -3324,4 +3435,47 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
   @override
   PrepReservation? tryReserve(PrepCategory category, int tokens) =>
       canSpendValue ? super.tryReserve(category, tokens) : null;
+}
+
+/// Minimal [PrepTool] exercising the real [PrepTool.runPrepTask] settlement
+/// path inside an IdleExecutor run (meter bridge test for #3442).
+class _MeteringPrepTool extends PrepTool {
+  _MeteringPrepTool(this.taskManager);
+
+  final LlmTaskManager taskManager;
+
+  Future<Result<void>> run(Future<void> Function() body) => runPrepTask(
+        taskManager: taskManager,
+        feature: 'pdf_ingestion',
+        modelId: 'test_model',
+        body: () async {
+          await body();
+          return Result.success(null);
+        },
+      );
+
+  @override
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) =>
+      const TokenEstimate(input: 60, output: 40);
+
+  @override
+  PrepCpuClass get cpuClass => PrepCpuClass.heavy;
+
+  @override
+  PrepCategory get prepCategory => PrepCategory.pdfIngestion;
+
+  @override
+  String get name => 'metering_prep';
+
+  @override
+  String get description => 'Metering preparation';
+
+  @override
+  Map<String, dynamic> get parameters => const {};
+
+  @override
+  Future<void> execute(Map<String, dynamic> args) async {}
 }
