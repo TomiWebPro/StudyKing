@@ -1001,4 +1001,22 @@ void main() {
       });
     });
   });
+
+  group('localized truncation notice (#408)', () {
+    test('uses the injected notice instead of the English default', () async {
+      const notice =
+          'Historial de conversación recortado. Los mensajes anteriores ya no son visibles para la IA.';
+      final memory = ConversationMemory(maxTurns: 2, truncationNotice: notice);
+
+      for (var i = 0; i < 5; i++) {
+        await memory.addUserMessage('m$i');
+      }
+
+      expect(memory.messages.where((m) => m.content == notice), hasLength(1));
+      expect(
+        memory.messages.where((m) => m.content.contains('Conversation history trimmed')),
+        isEmpty,
+      );
+    });
+  });
 }

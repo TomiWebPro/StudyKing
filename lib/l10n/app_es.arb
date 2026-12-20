@@ -9507,5 +9507,14 @@
   "resetLocalDataConfirmWord": "BORRAR",
   "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
   "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
-  "restoreBackup": "Restaurar copia"
+  "restoreBackup": "Restaurar copia",
+  "pleaseProvideAnswer": "Proporcione una respuesta",
+  "agentErrorProcessingRequest": "Se produjo un error al procesar su solicitud.",
+  "agentToolNotAvailable": "Intenté usar la herramienta \"{toolName}\", pero no está disponible.",
+  "agentActionsCompleted": "Completé las acciones necesarias. ¿Hay algo más en lo que pueda ayudarle?",
+  "agentErrorDuringProcessing": "Se produjo un error durante el procesamiento.",
+  "agentEmptyReply": "No recibí una respuesta. Inténtelo de nuevo.",
+  "agentPrepDeferred": "Prepararé esto mientras usted está ausente y lo tendré listo antes de su próxima lección.",
+  "agentMalformedReply": "No pude completar su solicitud porque mi respuesta no era válida. Inténtelo de nuevo.",
+  "conversationHistoryTrimmed": "Historial de conversación recortado. Los mensajes anteriores ya no son visibles para la IA."
 }

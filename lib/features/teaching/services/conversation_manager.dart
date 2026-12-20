@@ -287,6 +287,8 @@ class ConversationManager {
           maxTurns: 30,
           sessionId: sessionId,
           repository: persistenceRepo,
+          truncationNotice:
+              lookupAppLocalizations(Locale(localeName)).conversationHistoryTrimmed,
           summarizer: (messages) => _summarizeMessages(messages, llmService, modelId),
         ) {
     // Wire the LLM service's token-usage callback so this session's

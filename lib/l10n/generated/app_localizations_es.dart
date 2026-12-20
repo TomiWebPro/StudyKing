@@ -7534,4 +7534,39 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restaurar copia';
+
+  @override
+  String get pleaseProvideAnswer => 'Proporcione una respuesta';
+
+  @override
+  String get agentErrorProcessingRequest =>
+      'Se produjo un error al procesar su solicitud.';
+
+  @override
+  String agentToolNotAvailable(String toolName) {
+    return 'Intenté usar la herramienta \"$toolName\", pero no está disponible.';
+  }
+
+  @override
+  String get agentActionsCompleted =>
+      'Completé las acciones necesarias. ¿Hay algo más en lo que pueda ayudarle?';
+
+  @override
+  String get agentErrorDuringProcessing =>
+      'Se produjo un error durante el procesamiento.';
+
+  @override
+  String get agentEmptyReply => 'No recibí una respuesta. Inténtelo de nuevo.';
+
+  @override
+  String get agentPrepDeferred =>
+      'Prepararé esto mientras usted está ausente y lo tendré listo antes de su próxima lección.';
+
+  @override
+  String get agentMalformedReply =>
+      'No pude completar su solicitud porque mi respuesta no era válida. Inténtelo de nuevo.';
+
+  @override
+  String get conversationHistoryTrimmed =>
+      'Historial de conversación recortado. Los mensajes anteriores ya no son visibles para la IA.';
 }

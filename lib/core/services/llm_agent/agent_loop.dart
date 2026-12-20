@@ -11,6 +11,7 @@ import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_agent/tool_call_stream_parser.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class AgentLoop {
   static final Logger _logger = const Logger('AgentLoop');
@@ -34,17 +35,23 @@ class AgentLoop {
   /// synchronous execution for backward compatibility.
   final IdleExecutor? _idleExecutor;
 
+  /// Localized user-facing fallbacks (#408). Null keeps the English defaults
+  /// for tests and early startup before the app publishes its locale.
+  final AppLocalizations? _l10n;
+
   AgentLoop({
     required LlmService llmService,
     required String modelId,
     required ToolRegistry toolRegistry,
     LlmTaskManager? taskManager,
     IdleExecutor? idleExecutor,
+    AppLocalizations? l10n,
   })  : _llmService = llmService,
         _modelId = modelId,
         _toolRegistry = toolRegistry,
         _taskManager = taskManager,
-        _idleExecutor = idleExecutor;
+        _idleExecutor = idleExecutor,
+        _l10n = l10n;
 
   /// Read-only access to the tool registry, exposed for tests that need
   /// to assert on the set of registered tools (e.g. dry-run scenario audits).
@@ -107,7 +114,8 @@ class AgentLoop {
         if (result.isFailure) {
           _taskManager?.failTask(taskId, result.error!);
           return AgentResponse(
-            content: 'I encountered an error processing your request.',
+            content: _l10n?.agentErrorProcessingRequest ??
+                'I encountered an error processing your request.',
             toolCalls: toolCalls,
             error: result.error,
           );
@@ -154,7 +162,8 @@ class AgentLoop {
         emptyReplyPendingRetry = false;
         final tool = _toolRegistry.get(parsed.toolName);
         if (tool == null) {
-          finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
+          finalContent = _l10n?.agentToolNotAvailable(parsed.toolName) ??
+              'I tried to use a tool "${parsed.toolName}" but it is not available.';
           break;
         }
 
@@ -236,7 +245,8 @@ class AgentLoop {
       }
 
       if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+        finalContent = _l10n?.agentActionsCompleted ??
+            'I completed the required actions. Is there anything else you need help with?';
       }
 
       // Aggregate tokens from LLM-service per-call tasks created during this
@@ -264,7 +274,8 @@ class AgentLoop {
       _logger.w('Agent loop error', e);
       _taskManager?.failTask(taskId, e.toString());
       return AgentResponse(
-        content: 'An error occurred during processing.',
+        content: _l10n?.agentErrorDuringProcessing ??
+            'An error occurred during processing.',
         toolCalls: toolCalls,
         error: e.toString(),
       );
@@ -459,7 +470,8 @@ class AgentLoop {
         emptyReplyPendingRetry = false;
         final tool = _toolRegistry.get(parsed.toolName);
         if (tool == null) {
-          finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
+          finalContent = _l10n?.agentToolNotAvailable(parsed.toolName) ??
+              'I tried to use a tool "${parsed.toolName}" but it is not available.';
           yield finalContent;
           break;
         }
@@ -548,7 +560,8 @@ class AgentLoop {
       }
 
       if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+        finalContent = _l10n?.agentActionsCompleted ??
+            'I completed the required actions. Is there anything else you need help with?';
         yield finalContent;
       }
 
@@ -600,13 +613,14 @@ class AgentLoop {
   /// User-visible fallback when the model returns only empty/whitespace
   /// replies even after one retry (#1036). The turn is failed, not
   /// completed, and this non-empty text is what callers surface/persist.
-  static const String _emptyReplyFallback =
-      "I didn't receive a response. Please try again.";
+  String get _emptyReplyFallback =>
+      _l10n?.agentEmptyReply ?? "I didn't receive a response. Please try again.";
   static const String _emptyReplyError = 'Empty LLM reply';
 
   /// Message yielded to the student when a [PrepTool] is deferred to the
   /// [IdleExecutor] for off-period execution (Vision Next-Term §4.1–§4.2).
-  static const String _prepDeferredMessage =
+  String get _prepDeferredMessage =>
+      _l10n?.agentPrepDeferred ??
       "I'll prepare this while you're away and have it ready before your next lesson.";
 
   /// Reason recorded when a reply has an unclosed fence containing
@@ -617,7 +631,8 @@ class AgentLoop {
       'refusing to execute or surface it (#2212)';
 
   /// Safe, marker-free message shown in [run] when the reply was malformed.
-  static const String _malformedReplyMessage =
+  String get _malformedReplyMessage =>
+      _l10n?.agentMalformedReply ??
       'I could not complete your request because my reply was malformed. '
       'Please try again.';
 

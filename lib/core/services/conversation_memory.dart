@@ -18,6 +18,10 @@ class ConversationMemory {
   final String? sessionId;
   final ConversationRepository? _repository;
   final ConversationSummarizer? _summarizer;
+
+  /// Student-visible notice inserted once when old messages are dropped
+  /// without a summary (#408). Localized by the owner; English by default.
+  final String _truncationNotice;
   bool _truncationNotified = false;
   int _idCounter = 0;
 
@@ -30,9 +34,14 @@ class ConversationMemory {
     this.sessionId,
     ConversationRepository? repository,
     ConversationSummarizer? summarizer,
+    String? truncationNotice,
   })  : messages = [],
         _repository = repository,
-        _summarizer = summarizer;
+        _summarizer = summarizer,
+        _truncationNotice = truncationNotice ?? _defaultTruncationNotice;
+
+  static const String _defaultTruncationNotice =
+      'Conversation history trimmed. Older messages are no longer visible to the AI.';
 
   Future<void> _trimRepository() async {
     final repo = _repository;
@@ -228,7 +237,7 @@ class ConversationMemory {
           sessionId: sessionId ?? '',
           role: MessageRole.system,
           type: MessageType.system,
-          content: 'Conversation history trimmed. Older messages are no longer visible to the AI.',
+          content: _truncationNotice,
           timestamp: DateTime.now(),
         );
         messages.add(truncMsg);

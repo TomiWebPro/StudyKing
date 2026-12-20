@@ -51,6 +51,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     if (_memory != null) return _memory!;
     _memory = ConversationMemory(
       sessionId: 'quickguide',
+      truncationNotice: AppLocalizations.of(context)?.conversationHistoryTrimmed,
       // Resolve the service at summarization time, not when the memory is
       // first created: llmServiceProvider rebuilds when the API key, base
       // URL, provider or model changes, and the chat stream already picks

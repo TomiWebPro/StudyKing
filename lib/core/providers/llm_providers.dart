@@ -233,6 +233,11 @@ final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
       modelId: evaluationModelId,
     ),
     transcriptionService: WhisperTranscriptionService(asrEngine: asrEngine),
-    messages: ValidationMessagesForEvaluator.english,
+    // Localized grading feedback (#408); English until the app publishes the
+    // active locale's AppLocalizations.
+    messages: switch (ref.watch(l10nProvider)) {
+      final l10n? => ValidationMessagesForEvaluator.fromLocalizations(l10n),
+      null => ValidationMessagesForEvaluator.english,
+    },
   );
 });

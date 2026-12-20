@@ -10,6 +10,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart' show LlmUsageMeter
 import 'package:studyking/core/services/prep_budget.dart' show PrepBudgetService;
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class LlmAgent {
   final AgentLoop _loop;
@@ -161,6 +162,7 @@ class AgentFactory {
     LlmUsageMeter? usageMeter,
     PrepBudgetService? prepBudgetService,
     IdleExecutor? idleExecutor,
+    AppLocalizations? l10n,
   }) {
     final toolRegistry = ToolRegistry();
     if (tools != null) {
@@ -202,6 +204,7 @@ class AgentFactory {
       toolRegistry: toolRegistry,
       taskManager: taskManager,
       idleExecutor: executor,
+      l10n: l10n,
     );
 
     return LlmAgent(
