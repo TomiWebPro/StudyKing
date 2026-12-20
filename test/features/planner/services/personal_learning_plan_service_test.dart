@@ -1164,6 +1164,10 @@ void main() {
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
           topicRepository: mockTopicRepo,
+          // Generation propagates a failed plan save (#517): keep the
+          // Hive-backed PlanRepository out of these tests too, exactly like
+          // the main group's setUp.
+          planRepository: _FakePlanRepository(),
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
           syllabusResolver: resolver,
