@@ -902,28 +902,17 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
               ),
               title: Row(
                 children: [
-                  Text(
-                    l10n.sessionNumber(_allSessions.length - position),
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: AppWeight.title,
+                  Flexible(
+                    child: Text(
+                      l10n.sessionNumber(_allSessions.length - position),
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.title,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Icon(icon, size: 14, color: color),
-                  if (isStale) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.errorContainer,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(l10n.staleSessionLabel,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onErrorContainer,
-                          )),
-                    ),
-                  ],
                 ],
               ),
               subtitle: Column(
@@ -952,50 +941,78 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                ],
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
                   if (isStale)
-                    TextButton.icon(
-                      onPressed: () => _dismissStaleSession(session),
-                      icon: const Icon(Icons.close, size: 16),
-                      label: Text(l10n.dismissSession),
-                    )
-                  else ...[
-                    Text(
-                      formatDurationFromContext(context, session.actualDuration),
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: AppWeight.emphasis,
-                        color: theme.colorScheme.primary,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.errorContainer,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(l10n.staleSessionLabel,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onErrorContainer,
+                                )),
+                          ),
+                          TextButton.icon(
+                            onPressed: () => _dismissStaleSession(session),
+                            icon: const Icon(Icons.close, size: 16),
+                            label: Text(l10n.dismissSession),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    if (_isRunningLive(session))
-                      // The timer is still running: deleting the row would
-                      // be resurrected by its completion write (#2657), so
-                      // no destructive action is offered while it is live.
-                      Semantics(
-                        label: l10n.inProgress,
-                        child: Icon(
-                          Icons.timer_outlined,
-                          color: theme.colorScheme.primary,
-                        ),
-                      )
-                    else
-                      Semantics(
-                        label: l10n.deleteSession,
-                        button: true,
-                        child: IconButton(
-                          icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
-                          tooltip: l10n.deleteSession,
-                          onPressed: () => _deleteSession(session),
-                        ),
-                      ),
-                  ],
                 ],
               ),
+              // The stale chip and its dismiss action live in the subtitle:
+              // keeping the wide labelled button in the trailing slot left
+              // the title row ~70px and overflowed it at phone widths
+              // (#3398). Non-stale rows keep the duration/delete trailing.
+              trailing: isStale
+                  ? null
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            formatDurationFromContext(context, session.actualDuration),
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: AppWeight.emphasis,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        if (_isRunningLive(session))
+                          // The timer is still running: deleting the row would
+                          // be resurrected by its completion write (#2657), so
+                          // no destructive action is offered while it is live.
+                          Semantics(
+                            label: l10n.inProgress,
+                            child: Icon(
+                              Icons.timer_outlined,
+                              color: theme.colorScheme.primary,
+                            ),
+                          )
+                        else
+                          Semantics(
+                            label: l10n.deleteSession,
+                            button: true,
+                            child: IconButton(
+                              icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
+                              tooltip: l10n.deleteSession,
+                              onPressed: () => _deleteSession(session),
+                            ),
+                          ),
+                      ],
+                    ),
               isThreeLine: true,
             ),
           ),

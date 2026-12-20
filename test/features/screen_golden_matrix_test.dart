@@ -742,10 +742,6 @@ final List<ScreenGoldenEntry> screenGoldenEntries = [
   ),
   ScreenGoldenEntry(
     name: 'session_history_screen',
-    // Pre-existing layout limit: the history card rows overflow at 375px
-    // even at 1.0x, and more at 1.5x. The golden captures the overflow
-    // stripes; the layout fix is a separate UI issue.
-    tolerateLayoutOverflow: true,
     build: (locale, theme, scale) => _themed(
       theme,
       ProviderScope(
