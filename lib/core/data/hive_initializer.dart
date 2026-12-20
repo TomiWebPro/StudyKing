@@ -588,43 +588,152 @@ class HiveInitializer {
   static Future<void> initialize() =>
       _starting ??= _initialize().whenComplete(() => _starting = null);
 
+  /// Opens every box in [opens] independently so one unopenable box cannot
+  /// abort the remaining opens, then runs [migrate] with the set of boxes
+  /// that failed (so it can run only the migrations whose boxes are
+  /// healthy). Throws a combined [StateError] afterwards if any open or
+  /// the migration itself failed.
+  @visibleForTesting
+  static Future<void> openIsolatedlyAndMigrate(
+    Map<String, Future<dynamic> Function()> opens, {
+    required Future<void> Function(Set<String> failedBoxes) migrate,
+  }) async {
+    final failed = <String>{};
+    Object? keyVaultError;
+    StackTrace? keyVaultStack;
+    await Future.wait(opens.entries.map((entry) async {
+      try {
+        await entry.value();
+      } catch (error, stack) {
+        failed.add(entry.key);
+        _logger.w('Failed to open box "${entry.key}"', error, stack);
+        if (error is HiveKeyUnavailableException) {
+          keyVaultError = error;
+          keyVaultStack = stack;
+        }
+      }
+    }));
+    var migrationFailed = false;
+    Object? migrationError;
+    StackTrace? migrationStack;
+    try {
+      await migrate(failed);
+    } catch (error, stack) {
+      migrationFailed = true;
+      migrationError = error;
+      migrationStack = stack;
+      _logger.w('Database migration failed', error, stack);
+    }
+    if (keyVaultError != null) {
+      // The storage key itself is unusable: keep the user-facing key-vault
+      // error (the startup error screen offers retry for it, #1698/#787)
+      // instead of burying it in the aggregated StateError.
+      Error.throwWithStackTrace(
+        keyVaultError!,
+        keyVaultStack ?? StackTrace.current,
+      );
+    }
+    if (migrationError is UnsupportedDatabaseVersionException) {
+      // A downgrade explains itself on the startup error screen (#2417):
+      // keep the typed exception instead of burying its user-facing
+      // message in the aggregated StateError.
+      Error.throwWithStackTrace(
+        migrationError,
+        migrationStack ?? StackTrace.current,
+      );
+    }
+    if (failed.isNotEmpty || migrationFailed) {
+      throw StateError(
+        'Hive initialization incomplete: failed boxes '
+        '[${failed.join(', ')}]'
+        '${migrationFailed ? '; migrations failed' : ''}',
+      );
+    }
+  }
+
   static Future<void> _initialize() async {
     registerAdapters();
-    final opens = <Future<Box<dynamic>>>[];
-    visitBoxes(<T>(String name) => opens.add(box<T>(name)));
-    await Future.wait(opens);
-    if (kIsWeb) await Hive.box<Map>(HiveBoxNames.llmResponseCache).clear();
-    await DatabaseMigration.runMigrations();
-    final recaps = Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps);
-    final versions = Hive.box<int>(HiveBoxNames.dbVersion);
-    if (versions.get('recaps45') != 1) {
-      try {
-        if (recaps.isNotEmpty) {
-          // Rewrite record by record: one unreadable recap must neither
-          // abort startup nor be retried on every launch (#564).
-          for (final key in recaps.keys.toList()) {
-            try {
-              final recap = recaps.get(key);
-              if (recap != null) await recaps.put(key, recap);
-            } catch (e) {
-              _logger.w(
-                'Skipping unreadable lesson recap "$key" during rewrite',
-                e,
-              );
-            }
-          }
-          await recaps.compact();
-        }
-      } catch (e) {
-        _logger.w(
-          'Lesson recap rewrite failed; marking it done to avoid a retry loop',
-          e,
-        );
-      } finally {
-        await versions.put('recaps45', 1);
-      }
-    }
+    final opens = <String, Future<dynamic> Function()>{};
+    visitBoxes(<T>(String name) {
+      opens[name] = () => box<T>(name);
+    });
+    await openIsolatedlyAndMigrate(opens, migrate: migrateOpenedBoxes);
     _logger.i('Hive initialized successfully with migrations');
+  }
+
+  /// Runs the post-open migrations for the boxes that opened healthy.
+  ///
+  /// Split out of [_initialize] so tests can drive the real gating (a failed
+  /// session box skips [DatabaseMigration], a failed lesson-recap box skips
+  /// the `recaps45` marker) without faking Hive box opens.
+  @visibleForTesting
+  static Future<void> migrateOpenedBoxes(Set<String> failed) async {
+    bool healthy(String name) =>
+        !failed.contains(name) && Hive.isBoxOpen(name);
+    if (kIsWeb && healthy(HiveBoxNames.llmResponseCache)) {
+      await Hive.box<Map>(HiveBoxNames.llmResponseCache).clear();
+    }
+    final sessionBoxes = [
+      HiveBoxNames.dbVersion,
+      HiveBoxNames.sessions,
+      HiveBoxNames.focusSessions,
+      HiveBoxNames.sessionsTyped,
+    ];
+    Object? migrationError;
+    StackTrace? migrationStack;
+    if (sessionBoxes.every(healthy)) {
+      try {
+        await DatabaseMigration.runMigrations();
+      } catch (error, stack) {
+        migrationError = error;
+        migrationStack = stack;
+      }
+    } else {
+      _logger.w(
+        'Skipping database migrations; unavailable box(es): '
+        '${sessionBoxes.where((name) => !healthy(name)).join(', ')}',
+      );
+    }
+    if (healthy(HiveBoxNames.lessonRecaps) &&
+        healthy(HiveBoxNames.dbVersion)) {
+      final recaps = Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps);
+      final versions = Hive.box<int>(HiveBoxNames.dbVersion);
+      if (versions.get('recaps45') != 1) {
+        try {
+          if (recaps.isNotEmpty) {
+            // Rewrite record by record: one unreadable recap must neither
+            // abort startup nor be retried on every launch (#564).
+            for (final key in recaps.keys.toList()) {
+              try {
+                final recap = recaps.get(key);
+                if (recap != null) await recaps.put(key, recap);
+              } catch (e) {
+                _logger.w(
+                  'Skipping unreadable lesson recap "$key" during rewrite',
+                  e,
+                );
+              }
+            }
+            await recaps.compact();
+          }
+        } catch (e) {
+          _logger.w(
+            'Lesson recap rewrite failed; marking it done to avoid a retry loop',
+            e,
+          );
+        } finally {
+          await versions.put('recaps45', 1);
+        }
+      }
+    } else {
+      _logger.w(
+        'Skipping recaps45 rewrite; unavailable box(es): '
+        '${[HiveBoxNames.lessonRecaps, HiveBoxNames.dbVersion].where((name) => !healthy(name)).join(', ')}',
+      );
+    }
+    if (migrationError != null) {
+      Error.throwWithStackTrace(migrationError, migrationStack!);
+    }
   }
 
   /// Repositories borrow shared handles. Close only after all users have

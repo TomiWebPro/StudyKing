@@ -996,6 +996,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se restauró nada: todos los registros seleccionados se omitieron.';
 
   @override
+  String importRestoredWithMigrationError(String error) {
+    return 'Datos restaurados, pero no se pudieron migrar las sesiones anteriores: $error. Puede que necesite reiniciar.';
+  }
+
+  @override
   String clearStudyDataFailed(String error) {
     return 'No se pudieron borrar los datos de estudio: $error';
   }
