@@ -623,16 +623,20 @@ class ExportSection extends ConsumerWidget {
         return;
       }
       final data = result.data!;
-      final jsonString = formatInstrumentation(data, l10n);
+      // The attached file must be machine-readable JSON: the human-readable
+      // report goes into the share text as display copy (#596).
+      final jsonPayload = jsonEncode(data);
+      final readableReport = formatInstrumentation(data, l10n);
       if (!context.mounted) return;
       await _shareExport(
         context,
         l10n,
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(jsonString)), name: 'studyking_instrumentation_${DateTime.now().millisecondsSinceEpoch}.json', mimeType: 'application/json'),
+            XFile.fromData(Uint8List.fromList(utf8.encode(jsonPayload)), name: 'studyking_instrumentation_${DateTime.now().millisecondsSinceEpoch}.json', mimeType: 'application/json'),
           ],
-          text: l10n.shareInstrumentationData,
+          text: readableReport,
+          subject: l10n.shareInstrumentationData,
         ),
       );
     } catch (e) {

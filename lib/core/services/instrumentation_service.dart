@@ -264,33 +264,40 @@ class InstrumentationService {
     }
   }
 
-  Future<Result<void>> exportInstrumentationData(String studentId) async {
+  /// Builds the instrumentation export payload.
+  ///
+  /// Truthful by contract (#596): the caller receives the data that was
+  /// built, and a section that cannot be read is a failure - never a
+  /// log-only success with an empty section.
+  Future<Result<Map<String, dynamic>>> exportInstrumentationData(String studentId) async {
     try {
       final improvementsResult = getImprovementHistory(studentId);
       if (improvementsResult.isFailure) {
-        _logger.w('exportInstrumentationData: improvement history failed for $studentId');
+        _logger.w('exportInstrumentationData: improvement history failed for $studentId: ${improvementsResult.error}');
+        return Result.failure(improvementsResult.error);
       }
-      final improvements = improvementsResult.data ?? [];
+      final improvements = improvementsResult.data!;
 
-      List<Map<String, dynamic>> adherenceData = [];
-      if (_adherenceRepository != null) {
-        final modelsResult = await _adherenceRepository.getByStudent(studentId);
-        if (modelsResult.isFailure) {
-          _logger.w('exportInstrumentationData failed to load adherence for $studentId: ${modelsResult.error}');
-        }
-        final adherenceModels = modelsResult.data ?? [];
-        adherenceData = adherenceModels.map((m) => m.toJson()).toList();
+      if (_adherenceRepository == null) {
+        _logger.w('exportInstrumentationData: adherence repository not available for $studentId');
+        return Result.failure('AdherenceRepository not available');
       }
+      final modelsResult = await _adherenceRepository.getByStudent(studentId);
+      if (modelsResult.isFailure) {
+        _logger.w('exportInstrumentationData failed to load adherence for $studentId: ${modelsResult.error}');
+        return Result.failure(modelsResult.error);
+      }
+      final adherenceData = modelsResult.data!.map((m) => m.toJson()).toList();
 
-      final data = {
+      final data = <String, dynamic>{
         'studentId': studentId,
         'exportedAt': DateTime.now().toUtc().toIso8601String(),
         'adherenceMetrics': adherenceData,
         'improvementMetrics': improvements.map((m) => m.toJson()).toList(),
       };
 
-      _logger.d('Instrumentation data exported: ${data.keys.length} categories');
-      return Result.success(null);
+      _logger.d('Instrumentation data prepared: ${data.keys.length} categories');
+      return Result.success(data);
     } catch (e) {
       _logger.w('exportInstrumentationData failed for $studentId', e);
       return Result.failure(e.toString());

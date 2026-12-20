@@ -40,15 +40,18 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 }
 
 class _FakeInstrumentation extends InstrumentationService {
-  _FakeInstrumentation() : super(repository: null);
+  _FakeInstrumentation({this.dashboardResult}) : super(repository: null);
+
+  final Result<Map<String, dynamic>>? dashboardResult;
 
   @override
   Future<Result<Map<String, dynamic>>> getInstrumentationDashboard(
           String studentId) async =>
+      dashboardResult ??
       Result.success({
         'generatedAt': DateTime.now().toIso8601String(),
-        'planAdherence': {},
-        'masteryImprovement': {},
+        'planAdherence': {'averageAdherence': 0.5},
+        'masteryImprovement': {'levelUpsThisWeek': 1},
       });
 }
 
@@ -83,13 +86,13 @@ class _FakeExportService extends ProgressExportService {
       Result.success(_comprehensiveCsv);
 }
 
-Widget _buildTestApp(Widget child) {
+Widget _buildTestApp(Widget child, {InstrumentationService? instrumentation}) {
   return ProviderScope(
     overrides: [
       dashboardStudyProgressTrackerProvider
           .overrideWithValue(_FakeProgressTracker()),
       dashboardInstrumentationServiceProvider
-          .overrideWithValue(_FakeInstrumentation()),
+          .overrideWithValue(instrumentation ?? _FakeInstrumentation()),
       dashboardExportServiceProvider.overrideWithValue(_FakeExportService()),
     ],
     child: MaterialApp(
@@ -115,12 +118,14 @@ void main() {
     sharePlatform.calls.clear();
   });
 
-  Future<void> pumpSection(WidgetTester tester) async {
+  Future<void> pumpSection(WidgetTester tester,
+      {InstrumentationService? instrumentation}) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      _buildTestApp(const ExportSection(studentId: 'test-student')),
+      _buildTestApp(const ExportSection(studentId: 'test-student'),
+          instrumentation: instrumentation),
     );
     await tester.pumpAndSettle();
   }
@@ -159,6 +164,50 @@ void main() {
       expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
       expect(bytes.skip(3).take(3).toList(), isNot(equals([0xEF, 0xBB, 0xBF])));
       expect(utf8.decode(bytes.sublist(3)), _progressCsv);
+    });
+  });
+
+  group('ExportSection instrumentation share (#596)', () {
+    testWidgets('shares real JSON and keeps the readable report as text',
+        (tester) async {
+      await pumpSection(tester);
+
+      final bytes = await tapAndCapture(tester, 'Progress Analytics');
+
+      final params = sharePlatform.calls.single;
+      final file = params.files!.single;
+      expect(file.mimeType, 'application/json');
+      final decoded =
+          jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      expect(decoded['planAdherence'], isA<Map>());
+      expect(decoded['masteryImprovement'], isA<Map>());
+      expect(decoded['generatedAt'], isA<String>());
+      // The share text is the human-readable report, not raw JSON.
+      expect(params.text, contains('averageAdherence: 0.5'));
+      expect(params.text, isNot(contains('{')));
+      expect(params.subject, 'StudyKing Instrumentation Data');
+    });
+
+    testWidgets('a failed fetch shares nothing and shows the failure snackbar',
+        (tester) async {
+      await pumpSection(
+        tester,
+        instrumentation: _FakeInstrumentation(
+          dashboardResult: Result.failure('dashboard unavailable'),
+        ),
+      );
+
+      await tester.tap(find.text('Progress Analytics'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+      await tester.pumpAndSettle();
+
+      expect(sharePlatform.calls, isEmpty);
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      expect(
+        find.text(l10n.exportFailed(l10n.somethingWentWrong)),
+        findsOneWidget,
+      );
     });
   });
 }

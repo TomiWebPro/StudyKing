@@ -146,6 +146,14 @@ class FakeFailingPlanAdherenceRepository extends PlanAdherenceRepository {
       Result.failure('adherence store unavailable');
 }
 
+/// Improvement tracker whose in-memory history read throws, so
+/// `getImprovementHistory` has to turn it into a failure.
+class _ThrowingImprovementsTracker extends MasteryImprovementTracker {
+  @override
+  List<MasteryImprovementMetric> getImprovements(String studentId) =>
+      throw StateError('improvement history unavailable');
+}
+
 MasteryImprovementMetric _levelUpMetric({
   required String studentId,
   required DateTime date,
@@ -386,7 +394,7 @@ void main() {
     });
 
     group('exportInstrumentationData', () {
-      test('exports data successfully', () async {
+      test('returns the built payload with both sections', () async {
         final recordResult = await service.recordPlanAdherence(
           studentId: 'student1',
           plannedQuestions: 10,
@@ -397,11 +405,30 @@ void main() {
         expect(recordResult.isSuccess, isTrue);
         final exportResult = await service.exportInstrumentationData('student1');
         expect(exportResult.isSuccess, isTrue);
+        final payload = exportResult.data!;
+        expect(payload['studentId'], 'student1');
+        expect(payload['exportedAt'], isA<String>());
+        expect(payload['adherenceMetrics'], isA<List>());
+        expect(payload['adherenceMetrics'], hasLength(1));
+        expect(payload['improvementMetrics'], isA<List>());
       });
 
-      test('exports empty data', () async {
+      test('returns an empty payload when nothing was recorded', () async {
         final result = await service.exportInstrumentationData('student1');
         expect(result.isSuccess, isTrue);
+        expect(result.data!['adherenceMetrics'], isEmpty);
+        expect(result.data!['improvementMetrics'], isEmpty);
+      });
+
+      test('fails when the adherence repository is not available', () async {
+        final noRepoService = InstrumentationService(
+          repository: FakeMasteryGraphRepository(),
+          adherenceRepository: null,
+        );
+        await noRepoService.init();
+        final result = await noRepoService.exportInstrumentationData('student1');
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'AdherenceRepository not available');
       });
     });
   });
@@ -889,13 +916,35 @@ void main() {
       );
     });
 
-    test('exportInstrumentationData logs when adherence load fails but still succeeds', () async {
+    test('exportInstrumentationData propagates adherence load failure', () async {
       _installLogCapture();
       addTearDown(_uninstallLogCapture);
 
       final result = await service.exportInstrumentationData('student1');
 
-      expect(result.isSuccess, isTrue);
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'adherence store unavailable');
+      expect(
+        _capturedLogs.any((l) => l.contains('[W]') && l.contains('exportInstrumentationData')),
+        isTrue,
+      );
+    });
+
+    test('exportInstrumentationData propagates improvement history failure', () async {
+      _installLogCapture();
+      addTearDown(_uninstallLogCapture);
+
+      final throwingService = InstrumentationService(
+        repository: FakeMasteryGraphRepository(),
+        adherenceRepository: FakeFailingPlanAdherenceRepository(),
+        improvementTracker: _ThrowingImprovementsTracker(),
+      );
+      await throwingService.init();
+
+      final result = await throwingService.exportInstrumentationData('student1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('improvement history unavailable'));
       expect(
         _capturedLogs.any((l) => l.contains('[W]') && l.contains('exportInstrumentationData')),
         isTrue,
