@@ -4389,6 +4389,10 @@
   "@planChangedSinceProposal": {
     "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
   },
+  "rescheduleChangedSinceProposal": "La lección cambió desde que se propuso esta reprogramación, así que no se movió. Pida a su mentor que proponga la reprogramación de nuevo.",
+  "@rescheduleChangedSinceProposal": {
+    "description": "Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal"
+  },
   "actionNeeded": "Acción necesaria",
   "@actionNeeded": {
     "description": "Fallback action title"

@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -5721,6 +5718,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
   String get planChangedSinceProposal;
+
+  /// Rejection shown when accepting a reschedule whose lesson was moved, completed or cancelled after the proposal
+  ///
+  /// In en, this message translates to:
+  /// **'The lesson changed since this reschedule was proposed, so it was not moved. Ask your mentor to propose the reschedule again.'**
+  String get rescheduleChangedSinceProposal;
 
   /// Fallback action title
   ///
