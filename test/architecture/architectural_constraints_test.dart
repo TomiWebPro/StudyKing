@@ -912,7 +912,17 @@ Future<void> f() async {
       // (weakResult/atRiskResult.data after both isFailure returns). They
       // are false positives of the text rule (which cannot see the guard -
       // a limit documented above), not masked failures.
-      const libBaseline = 53;
+      //
+      // Raised to the measured post-merge count (55) on the merge with
+      // master d23a9904 for two more guarded sites master added since
+      // 3f7cb341, both directly after an `isFailure` return:
+      // engagement_scheduler.dart `Result.success((dueResult.data ??
+      // []).length)` (dueResult.isFailure returns at :1547-1549) and
+      // mentor_context_builder.dart `Result.success(result.data ?? const
+      // <MasteryState>[])` (captured.isFailure/result == null return at
+      // :620-622 and result.isFailure at :623-629). llm_answer_evaluator.dart
+      // meanwhile dropped from 4 to 2 sites.
+      const libBaseline = 55;
 
       test('no new Result.success(... .data) masked failures', () {
         final violations = <String>[];
