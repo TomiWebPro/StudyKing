@@ -1,5 +1,4 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../l10n/generated/app_localizations.dart';
@@ -20,6 +19,7 @@ import '../../../core/utils/time_utils.dart';
 import '../services/planner_service.dart';
 import 'plan_providers.dart' show planProgressProvider, planRevisionProvider;
 import 'adherence_providers.dart' show adherenceSummaryProvider, todayAdherenceProvider;
+import 'plan_completion.dart';
 import 'syllabus_providers.dart' show syllabusProgressProvider, syllabusProgressForCardsProvider;
 export 'plan_providers.dart' show PlanProgressData, DailyProgress, planProgressProvider, planRevisionProvider;
 export 'syllabus_providers.dart' show SyllabusProgressData, SyllabusProgressScope, RoadmapListData, syllabusProgressProvider, syllabusProgressForCardsProvider, roadmapListProvider;
@@ -84,6 +84,11 @@ class PlannerState {
   final List<Session> missedLessons;
   final bool missedLessonsFailed;
   final AdherenceDeviation? adherenceDeviation;
+
+  /// Calendar days (midnight, local) of the active plan whose adherence
+  /// status is met. Derived from adherence records - the single source of
+  /// completion - and never persisted on the plan days themselves (#566).
+  final Set<DateTime> completedDays;
   final int activeTab;
   final Set<String> acceptingActionIds;
 
@@ -99,6 +104,7 @@ class PlannerState {
     this.missedLessons = const [],
     this.missedLessonsFailed = false,
     this.adherenceDeviation,
+    this.completedDays = const {},
     this.activeTab = 0,
     this.acceptingActionIds = const {},
   });
@@ -119,6 +125,7 @@ class PlannerState {
     List<Session>? missedLessons,
     bool? missedLessonsFailed,
     AdherenceDeviation? adherenceDeviation,
+    Set<DateTime>? completedDays,
     int? activeTab,
     Set<String>? acceptingActionIds,
   }) {
@@ -136,6 +143,7 @@ class PlannerState {
       missedLessons: missedLessons ?? this.missedLessons,
       missedLessonsFailed: missedLessonsFailed ?? this.missedLessonsFailed,
       adherenceDeviation: adherenceDeviation ?? this.adherenceDeviation,
+      completedDays: completedDays ?? this.completedDays,
       activeTab: activeTab ?? this.activeTab,
       acceptingActionIds: acceptingActionIds ?? this.acceptingActionIds,
     );
@@ -146,6 +154,7 @@ class PlannerState {
   PlannerState _replace({
     Object? plan = _unset,
     Object? adherenceDeviation = _unset,
+    Object? completedDays = _unset,
     Object? error = _unset,
     Object? successMessage = _unset,
   }) {
@@ -165,6 +174,9 @@ class PlannerState {
       adherenceDeviation: identical(adherenceDeviation, _unset)
           ? this.adherenceDeviation
           : adherenceDeviation as AdherenceDeviation?,
+      completedDays: identical(completedDays, _unset)
+          ? this.completedDays
+          : completedDays as Set<DateTime>,
       activeTab: activeTab,
       acceptingActionIds: acceptingActionIds,
     );
@@ -174,7 +186,8 @@ class PlannerState {
 
   PlannerState clearMessages() => _replace(error: null, successMessage: null);
 
-  PlannerState clearPlan() => _replace(plan: null);
+  PlannerState clearPlan() =>
+      _replace(plan: null, completedDays: const <DateTime>{});
 
   PlannerState clearDeviation() => _replace(adherenceDeviation: null);
 }
@@ -326,23 +339,25 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         return;
       }
       final recordsResult = await _service.getAdherenceRecords();
+      if (recordsResult.isFailure) {
+        _logger.w('Failed to load adherence records', recordsResult.error);
+      }
       final records = recordsResult.data ?? [];
-      // A day can hold several adherence records (one per session).
-      // Decide completion from that day's mean score through the
-      // canonical aggregation, not from whichever record happens to
-      // come first (#522).
-      final scoresByDay =
-          PlanAdherenceRepository.meanAdherenceByDay(records);
-      final annotatedPlans = plan.dailyPlans.map((day) {
-        final isCompleted = PlanAdherenceRepository.isDayCompleted(
-            scoresByDay[day.date.dateOnly]);
-        return day.copyWith(isCompleted: isCompleted);
-      }).toList();
-      // Re-read state after the last await so a concurrent update is not
-      // clobbered by a snapshot taken before it.
+      // Completion is derived once here from the adherence records (the
+      // single source) into one day lookup; the plan days themselves stay
+      // exactly as stored (#566). Re-read state after the last await (via
+      // _stateAfterSuccessfulLoad) so a concurrent update is not clobbered
+      // by a snapshot taken before it.
       state = _stateAfterSuccessfulLoad(
         otherLoadError: 'failedToLoadRoadmaps',
-      ).copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));
+      ).copyWith(
+        plan: plan,
+        completedDays: completedPlanDays(
+          records: records,
+          planDays: plan.dailyPlans,
+          clock: _ref?.read(clockProvider),
+        ),
+      );
     } catch (e) {
       _logger.w('Failed to load existing plan', e);
       state = state.copyWith(error: 'failedToLoadPlan');
@@ -958,20 +973,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         if (day.date.dateOnly.isBefore(today) && !day.isRestDay)
           day.date.dateOnly,
     };
-    // loadExistingPlan derives isCompleted from a >= 0.5 adherence score, so
-    // the flag only adds information for a day with NO adherence record
-    // (a completion carried by _mergeDailyPlanState): such a day was marked
-    // done and has no measured shortfall. Days with a record keep their real
-    // shortfall even when marked completed (#2132).
-    final completedWithoutRecord = <DateTime>{
-      for (final day in plan.dailyPlans)
-        if (day.isCompleted &&
-            !day.isRestDay &&
-            !inputs.actualByDay.containsKey(day.date.dateOnly))
-          day.date.dateOnly,
-    };
+    // Completion is derived from these records (#566), so a completed day
+    // always has a record and keeps its real measured shortfall; there is
+    // no stored flag to exclude days with (#2132).
     return MissedMinutesCalculator.sum(
-      pastDays.difference(completedWithoutRecord),
+      pastDays,
       inputs: inputs,
       planTargetByDay: {
         for (final day in plan.dailyPlans)
@@ -1060,7 +1066,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     final today = DateTime.now().dateOnly;
     var missed = 0;
     for (final day in plan.dailyPlans) {
-      if (day.isRestDay || day.isCompleted) continue;
+      if (day.isRestDay || state.completedDays.contains(day.date.dateOnly)) continue;
       if (!day.date.dateOnly.isBefore(today)) continue;
       if (day.targetMinutes > 0) missed += day.targetMinutes;
     }

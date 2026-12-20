@@ -1030,8 +1030,8 @@ void main() {
     });
 
     test(
-      'compressing an old plan anchors at today and keeps rest days, '
-      'question ids and completed flags',
+      'compressing an old plan anchors at today and keeps rest days '
+      'and question ids',
       () async {
         final today = DateTime(2026, 6, 10, 9);
         final clockedService = createPlannerService(
@@ -1067,7 +1067,6 @@ void main() {
                 targetQuestions: 10,
                 targetMinutes: 120,
                 isRestDay: i == 5,
-                isCompleted: i == 6,
               ),
           ],
           summary: PlanSummary(
@@ -1115,8 +1114,8 @@ void main() {
         expect(reviewIds, containsAll(['r6', 'r7', 'r8', 'r9']));
         expect(stretchIds, containsAll(['s6', 's7', 's8', 's9']));
 
-        // The completed flag of a source day is preserved on its new day.
-        expect(compressed.firstWhere((d) => !d.isRestDay).isCompleted, isTrue);
+        // Completion is not carried through compression: it is derived
+        // from adherence records on load, never stored on the day (#566).
       },
     );
 
