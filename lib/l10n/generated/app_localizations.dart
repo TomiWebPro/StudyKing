@@ -1634,6 +1634,12 @@ abstract class AppLocalizations {
   /// **'Nothing was restored: every selected record was skipped.'**
   String get importNothingRestored;
 
+  /// Shown when the restore wrote data but the follow-up legacy session migration failed
+  ///
+  /// In en, this message translates to:
+  /// **'Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.'**
+  String importRestoredWithMigrationError(String error);
+
   /// Shown when clearing study data failed, with the boxes that could not be recovered
   ///
   /// In en, this message translates to:

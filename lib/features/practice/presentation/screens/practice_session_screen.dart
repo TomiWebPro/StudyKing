@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
+import 'package:studyking/core/widgets/source_filter_chip.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1812,12 +1813,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                           runSpacing: 2,
                           children: selectedSourceIds.map((sid) {
                             final name = _sourceName(sid) ?? sid;
-                            return Chip(
-                              label: Text(name, style: Theme.of(context).textTheme.labelMedium),
-                              deleteIcon: const Icon(Icons.close, size: AppIconSize.small),
+                            return SourceFilterChip(
+                              label: name,
+                              labelStyle: Theme.of(context).textTheme.labelMedium,
+                              deleteIconSize: AppIconSize.small,
                               onDeleted: () => setInnerState(() => selectedSourceIds.remove(sid)),
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: VisualDensity.compact,
                             );
                           }).toList(),
                         ),
