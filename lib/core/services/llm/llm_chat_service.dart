@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -18,7 +19,23 @@ import '../../../features/settings/data/models/settings_model.dart' show UsageRe
 import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
 
-enum LlmProvider { openRouter, ollama, openAI, custom }
+enum LlmProvider {
+  openRouter,
+  ollama,
+  openAI,
+  custom;
+
+  /// Parses a stored provider name, or null when it is unknown.
+  ///
+  /// Callers must fail closed on null instead of guessing a default: the
+  /// stored name is the only record of the student's choice (#977).
+  static LlmProvider? tryParse(String? name) {
+    for (final provider in values) {
+      if (provider.name == name) return provider;
+    }
+    return null;
+  }
+}
 
 /// Why a [LlmConfiguration] cannot be used for an LLM call.
 ///
@@ -373,6 +390,14 @@ class LlmService {
   /// (injectable so tests never touch real DNS, like `OcrExtractor`).
   final PublicHostResolver? _hostResolver;
 
+  /// Idle gap bound for the remote-image body read.
+  final Duration _imageBodyChunkTimeout;
+
+  /// Total wall-clock deadline for the remote-image body read: the
+  /// per-chunk timeout restarts on every chunk, so a slow-drip server
+  /// needs this deadline to be bounded (#3478).
+  final Duration _imageBodyDeadline;
+
   /// Mutable, post-construction hook for consumers (e.g. ConversationManager)
   /// to receive actual API-returned input + output token counts on every LLM
   /// call — including streaming turns where the provider returns usage data in
@@ -464,12 +489,16 @@ class LlmService {
     PublicHostResolver? hostResolver,
     int rateLimitCapacity = _defaultBucketCapacity,
     Duration rateLimitRefill = _defaultBucketRefill,
+    Duration imageBodyChunkTimeout = Timeouts.apiCall,
+    Duration imageBodyDeadline = Timeouts.fiveMinutes,
   }) : _httpClient = httpClient ?? http.Client(),
        _taskManager = taskManager,
        _usageMeter = usageMeter,
        _cache = cache,
        _retryConfig = retryConfig ?? const LlmRetryConfig(),
        _hostResolver = hostResolver,
+       _imageBodyChunkTimeout = imageBodyChunkTimeout,
+       _imageBodyDeadline = imageBodyDeadline,
        // Validate eagerly (#1950): impossible bucket sizing must fail at
        // construction, not on the first throttled call.
        _bucketCapacity = TokenBucket._validateCapacity(rateLimitCapacity),
@@ -1754,7 +1783,11 @@ class LlmService {
           );
         }
         final bytes = BytesBuilder(copy: false);
-        await for (final chunk in response.stream) {
+        await for (final chunk in boundedBodyStream(
+          response.stream,
+          chunkTimeout: _imageBodyChunkTimeout,
+          deadline: _imageBodyDeadline,
+        )) {
           if (bytes.length + chunk.length > _maxImageBytes) {
             return const _ImageRejected(
               _ImagePayloadError.tooLarge,
