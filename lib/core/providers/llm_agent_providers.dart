@@ -32,6 +32,7 @@ import 'package:studyking/features/mentor/services/tools/refresh_mastery_tool.da
 import 'package:studyking/features/mentor/services/tools/schedule_lesson_tool.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_rest_day_tool.dart';
 import 'package:studyking/features/mentor/services/tools/wellbeing_adjust_schedule_tool.dart';
+import 'package:studyking/features/mentor/services/tools/remember_student_fact_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_syllabus_focus_tool.dart';
 import 'package:studyking/features/mentor/services/tools/search_questions_tool.dart';
 import 'package:studyking/features/mentor/services/tools/get_student_stats_tool.dart';
@@ -398,6 +399,15 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             ? Result.success(null)
             : Result.failure('Failed to persist wellbeing reminder');
       },
+    ),
+    // Issue #2436: the write side of long-term memory. The mentor agent
+    // records durable student facts (preferences, habits, self-reported
+    // fatigue) here; MentorContextBuilder reads them back on the next turn
+    // (the wellbeing line) and LongTermMemory.buildMemoryContext renders the
+    // merged profile.
+    RememberStudentFactTool(
+      memory: ref.watch(longTermMemoryProvider),
+      studentIdService: studentIdService,
     ),
     SearchQuestionsTool(questionRepo: questionRepo),
     GetStudentStatsTool(
