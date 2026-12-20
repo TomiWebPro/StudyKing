@@ -33,6 +33,8 @@ class SettingsRepository {
     if (profile != null) _profileBox = profile;
   }
 
+  /// Defensive: call sites still null-check the returned box, but this helper
+  /// only returns success with an open, non-null box.
   Result<Box<dynamic>> _requireSettingsBox() {
     final box = _settingsBox;
     if (box == null || !box.isOpen) {

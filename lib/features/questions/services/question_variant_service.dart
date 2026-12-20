@@ -112,6 +112,7 @@ class QuestionVariantService {
         );
         return Result.failure(llmResult.error ?? 'LLM variant generation failed');
       }
+      // Defensive: Result.success always carries a non-null payload today.
       final llmData = llmResult.data;
       if (llmData == null) {
         _logger.w(

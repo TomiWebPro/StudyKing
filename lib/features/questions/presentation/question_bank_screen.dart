@@ -306,6 +306,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
   String _typeFilterLabel(AppLocalizations l10n) {
     if (_typeFilter.isEmpty) return l10n.allTypes;
+    // Defensive: _typeFilter is only ever set from QuestionType.index or
+    // cleared, so a malformed value is unreachable from the UI today.
     final parsed = int.tryParse(_typeFilter);
     if (parsed == null ||
         parsed < 0 ||

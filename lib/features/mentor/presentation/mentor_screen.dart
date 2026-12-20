@@ -783,6 +783,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
+      // Defensive: the only caller (_handlePostChatIntents) opens this dialog
+      // only for a non-null goal, and MentorPlanningIntentResolver trims a
+      // blank goal to null, so neither branch is reachable today. Kept so a
+      // future caller can never crash on `plan.goal!`.
       final goal = plan.goal;
       if (goal == null || goal.trim().isEmpty) {
         _logger.w('Roadmap creation skipped: plan goal is missing');

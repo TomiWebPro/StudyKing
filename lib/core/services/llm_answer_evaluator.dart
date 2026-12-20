@@ -160,6 +160,7 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
         _logger.w('Grading LLM call failed', chatResult.error);
         return Result.failure(chatResult.error ?? 'Grading LLM call failed');
       }
+      // Defensive: Result.success always carries a non-null payload today.
       final chatData = chatResult.data;
       if (chatData == null) {
         _logger.w('Grading LLM returned null payload');
@@ -259,6 +260,7 @@ LlmEvaluation? parseGradingResponse(String content) {
   if (start < 0 || end <= start) return null;
   try {
     final decoded = jsonDecode(content.substring(start, end + 1));
+    // Defensive: a JSON object always decodes to a Map.
     if (decoded is! Map) return null;
     final map = Map<String, dynamic>.from(decoded);
     final isCorrect = _parseBoolField(map['isCorrect']);
@@ -407,6 +409,7 @@ class LlmAnswerEvaluator {
       _logger.w('Graph drawing LLM evaluation failed; flagging manual review', llmResult.error);
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
+    // Defensive: Result.success always carries a non-null payload today.
     final graphData = llmResult.data;
     if (graphData == null) {
       _logger.w('Graph drawing LLM returned null payload; flagging manual review');
@@ -458,6 +461,7 @@ class LlmAnswerEvaluator {
       _logger.w('File upload LLM evaluation failed; flagging manual review', llmResult.error);
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
+    // Defensive: Result.success always carries a non-null payload today.
     final fileDataResult = llmResult.data;
     if (fileDataResult == null) {
       _logger.w('File upload LLM returned null payload; flagging manual review');
