@@ -149,6 +149,12 @@ void main() {
       test('returns failure when no topics exist for subject', () async {
         final result = await resolver.resolveSyllabus(subjectId: 'empty_subject');
         expect(result.isFailure, true);
+        // Without an AppLocalizations the failure must still carry an
+        // explanatory English message instead of a null error.
+        expect(result.error, isNotNull);
+        expect(result.error, isNotEmpty);
+        expect(result.error, contains('empty_subject'));
+        expect(result.error, isNot('null'));
       });
 
       test('returns topics in dependency-ordered output', () async {
@@ -662,6 +668,7 @@ void main() {
         topicRepo.throwOnGetBySubject = true;
         final result = await resolver.resolveSyllabus(subjectId: 'sub_physics');
         expect(result.isFailure, true);
+        expect(result.error, isNotNull);
       });
 
       test('rethrows SyllabusException', () async {
@@ -836,6 +843,7 @@ void main() {
         );
         final result = await res.resolveSyllabus(subjectId: 'nonexistent');
         expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
       });
     });
   });

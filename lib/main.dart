@@ -1147,6 +1147,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       if (liveStudentId.isNotEmpty) {
         scheduler.updateMentorService(schedulerMentor);
       }
+      // Arm the periodic proactive-trigger evaluation (streak/revision/
+      // pre-lesson) so nudges fire while the app runs without opening chat.
+      // Idempotent: an existing timer is replaced, and a disposed scheduler
+      // is a no-op.
+      await scheduler.startProactiveTriggerChecks();
       if (!_providersInited) {
         _providersInited = true;
         ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
@@ -1154,20 +1159,23 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
         final providerName = settings.llmProviderName;
         if (providerName.isNotEmpty) {
-          ref.read(llmProviderProvider.notifier).state = LlmProvider.values
-              .firstWhere(
-                (p) => p.name == providerName,
-                orElse: () => LlmProvider.openRouter,
-              );
+          final provider = LlmProvider.tryParse(providerName);
+          if (provider == null) {
+            _mainLogger.w('Unknown stored LLM provider: $providerName');
+          } else {
+            ref.read(llmProviderProvider.notifier).state = provider;
+          }
         }
         final backupProviderName = settings.backupLlmProviderName;
         if (backupProviderName.isNotEmpty) {
-          ref.read(backupLlmProviderProvider.notifier).state = LlmProvider
-              .values
-              .firstWhere(
-                (p) => p.name == backupProviderName,
-                orElse: () => LlmProvider.openRouter,
-              );
+          final backupProvider = LlmProvider.tryParse(backupProviderName);
+          if (backupProvider == null) {
+            _mainLogger.w(
+              'Unknown stored backup LLM provider: $backupProviderName',
+            );
+          } else {
+            ref.read(backupLlmProviderProvider.notifier).state = backupProvider;
+          }
         }
         ref.read(jevApiKeyProvider.notifier).state = _effectiveJevApiKey;
         final effectiveBackupApiKey = _effectiveBackupApiKey;

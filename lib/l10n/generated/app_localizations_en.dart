@@ -988,6 +988,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Nothing was restored: every selected record was skipped.';
 
   @override
+  String importRestoredWithMigrationError(String error) {
+    return 'Data restored, but legacy sessions could not be migrated: $error. A restart may be needed.';
+  }
+
+  @override
   String clearStudyDataFailed(String error) {
     return 'Could not clear study data: $error';
   }
@@ -3117,6 +3122,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get resume => 'Resume';
+
+  @override
+  String get resumeSessionTitle => 'Resume session?';
+
+  @override
+  String resumeSessionBody(int answered, int total) {
+    return 'You have an unfinished session with $answered of $total questions answered. Resume where you left off?';
+  }
 
   @override
   String get pause => 'Pause';

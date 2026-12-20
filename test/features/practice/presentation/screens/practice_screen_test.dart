@@ -339,6 +339,18 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
   }
 }
 
+class _ActivityTracker extends _FakeStudyProgressTracker {
+  _ActivityTracker({required this.accuracy, required this.weeklyActivity});
+
+  final int accuracy;
+  final int weeklyActivity;
+
+  @override
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    return Result.success({'accuracy': accuracy, 'weeklyActivity': weeklyActivity});
+  }
+}
+
 class _RetryTracker extends _FakeStudyProgressTracker {
   _RetryTracker(this.throwsOnLoad);
 
@@ -1154,6 +1166,97 @@ void main() {
 
         expect(find.textContaining('Questions Today'), findsWidgets);
         expect(find.textContaining('Due for Review'), findsWidgets);
+      });
+    });
+
+    group('KPI value scale', () {
+      Future<void> pumpScreen(
+        WidgetTester tester, {
+        required Size size,
+        double textScale = 1.0,
+        Locale locale = const Locale('en'),
+      }) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = textScale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final box = _FakeSubjectBox()..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          tracker: _ActivityTracker(accuracy: 80, weeklyActivity: 25),
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      Finder cardFor(String label) =>
+          find.ancestor(of: find.text(label), matching: find.byType(MetricCard));
+      Finder valueTextFor(String label) =>
+          find.descendant(of: cardFor(label), matching: find.byType(Text)).first;
+      Finder valueBoxFor(String label) =>
+          find.ancestor(of: valueTextFor(label), matching: find.byType(FittedBox)).first;
+
+      void expectSharedValueHeight(
+        WidgetTester tester,
+        List<String> labels, {
+        required int perRow,
+      }) {
+        final heights = [
+          for (final label in labels) tester.getSize(valueBoxFor(label)).height,
+        ];
+        for (final height in heights.skip(1)) {
+          expect(height, closeTo(heights.first, 1.0), reason: '$labels: $heights');
+        }
+        for (var start = 0; start < labels.length; start += perRow) {
+          final row = labels.skip(start).take(perRow).toList();
+          for (final label in row.skip(1)) {
+            expect(
+              tester.getTopLeft(find.text(label)).dy,
+              closeTo(tester.getTopLeft(find.text(row.first)).dy, 1.0),
+              reason: 'caption baseline of $label vs ${row.first}',
+            );
+          }
+        }
+      }
+
+      testWidgets('375px at 2.0x gives every activity KPI value one height', (tester) async {
+        await pumpScreen(tester, size: const Size(375, 800), textScale: 2.0);
+        expectSharedValueHeight(
+          tester,
+          ['Accuracy', 'This Week', 'Current Streak'],
+          perRow: 2,
+        );
+      });
+
+      testWidgets('375px at 2.0x shares the value height in es too', (tester) async {
+        await pumpScreen(
+          tester,
+          size: const Size(375, 800),
+          textScale: 2.0,
+          locale: const Locale('es'),
+        );
+        expectSharedValueHeight(
+          tester,
+          ['Precisión', 'Esta semana', 'Racha actual'],
+          perRow: 2,
+        );
+      });
+
+      testWidgets('1200px keeps every activity KPI value at full scale', (tester) async {
+        await pumpScreen(tester, size: const Size(1200, 800));
+        for (final label in ['Accuracy', 'This Week', 'Current Streak']) {
+          expect(
+            tester.getSize(valueBoxFor(label)).height,
+            closeTo(tester.getSize(valueTextFor(label)).height, 0.1),
+            reason: '$label is scaled down at 1200px',
+          );
+        }
+        expectSharedValueHeight(
+          tester,
+          ['Accuracy', 'This Week', 'Current Streak'],
+          perRow: 3,
+        );
       });
     });
 

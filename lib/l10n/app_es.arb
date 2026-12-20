@@ -1160,6 +1160,15 @@
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
   },
+  "importRestoredWithMigrationError": "Datos restaurados, pero no se pudieron migrar las sesiones anteriores: {error}. Puede que necesite reiniciar.",
+  "@importRestoredWithMigrationError": {
+    "description": "Shown when the restore wrote data but the follow-up legacy session migration failed",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "clearStudyDataFailed": "No se pudieron borrar los datos de estudio: {error}",
   "@clearStudyDataFailed": {
     "description": "Shown when clearing study data failed, with the boxes that could not be recovered",
@@ -3998,6 +4007,8 @@
   "@resume": {
     "description": "Button label to resume a paused timer"
   },
+  "resumeSessionTitle": "¿Reanudar la sesión?",
+  "resumeSessionBody": "Tiene una sesión sin terminar con {answered} de {total} preguntas respondidas. ¿Desea continuar donde la dejó?",
   "sessionCompleted": "Sesión completada: {minutes}m",
   "@sessionCompleted": {
     "description": "Label showing completed session duration in minutes",

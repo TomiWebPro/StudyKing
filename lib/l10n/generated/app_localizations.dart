@@ -1634,6 +1634,12 @@ abstract class AppLocalizations {
   /// **'Nothing was restored: every selected record was skipped.'**
   String get importNothingRestored;
 
+  /// Shown when the restore wrote data but the follow-up legacy session migration failed
+  ///
+  /// In en, this message translates to:
+  /// **'Data restored, but legacy sessions could not be migrated: {error}. A restart may be needed.'**
+  String importRestoredWithMigrationError(String error);
+
   /// Shown when clearing study data failed, with the boxes that could not be recovered
   ///
   /// In en, this message translates to:
@@ -5193,6 +5199,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Resume'**
   String get resume;
+
+  /// Title of the dialog offering to resume an interrupted practice or exam session
+  ///
+  /// In en, this message translates to:
+  /// **'Resume session?'**
+  String get resumeSessionTitle;
+
+  /// Body of the dialog offering to resume an interrupted session
+  ///
+  /// In en, this message translates to:
+  /// **'You have an unfinished session with {answered} of {total} questions answered. Resume where you left off?'**
+  String resumeSessionBody(int answered, int total);
 
   /// Button label to pause a running timer
   ///

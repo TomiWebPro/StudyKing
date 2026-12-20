@@ -14,6 +14,7 @@ class StatTile extends StatelessWidget {
     this.startAligned = false,
     this.valueColor,
     this.minLabelHeight = 0,
+    this.valueScale,
   });
 
   final IconData icon;
@@ -28,6 +29,10 @@ class StatTile extends StatelessWidget {
   final bool startAligned;
   final Color? valueColor;
   final double minLabelHeight;
+
+  /// Shared scale for the value text so sibling tiles keep one effective KPI
+  /// size. Null keeps the per-value [FittedBox] behaviour.
+  final double? valueScale;
 
   /// Keep the three figures aligned when they fit. In narrow layouts give
   /// each label a full row so scaled words never collide with their neighbors.
@@ -75,9 +80,13 @@ class StatTile extends StatelessWidget {
   TextSpan _valueSpan(BuildContext context) {
     final theme = Theme.of(context);
     final unitText = unit;
+    final valueStyle = AppTheme.kpiStyle(context, color: valueColor);
+    final scale = valueScale;
     return TextSpan(
       text: value,
-      style: AppTheme.kpiStyle(context, color: valueColor),
+      style: scale == null
+          ? valueStyle
+          : valueStyle?.apply(fontSizeFactor: scale),
       children: [
         if (unitText != null)
           TextSpan(
