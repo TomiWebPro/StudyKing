@@ -43,6 +43,14 @@ class _SubjectSelectionScreenState
   bool _isLoading = false;
   String _selectedColor = ColorUtils.defaultColorHex;
 
+  /// Id of the subject row already written by a previous Save attempt.
+  ///
+  /// The subject is persisted before the seed topics are created; when a
+  /// later step fails the form stays open for a retry (#3713). Reusing the
+  /// id keeps that retry an update of the same row instead of a second
+  /// subject.
+  String? _persistedSubjectId;
+
   @override
   void initState() {
     super.initState();
@@ -88,7 +96,7 @@ class _SubjectSelectionScreenState
       final subject = Subject(
         id: widget.isEditing
             ? widget.editingSubject!.id
-            : IdGenerator.generate('subject'),
+            : (_persistedSubjectId ?? IdGenerator.generate('subject')),
         name: _nameController.text.trim(),
         code: _codeController.text.trim().isEmpty
             ? null
@@ -112,6 +120,9 @@ class _SubjectSelectionScreenState
       if (createResult.isFailure) {
         _showSaveError('Failed to save subject', createResult.error);
         return;
+      }
+      if (!widget.isEditing) {
+        _persistedSubjectId = subject.id;
       }
 
       // #2352: drop the cached subject list and its session counts. The

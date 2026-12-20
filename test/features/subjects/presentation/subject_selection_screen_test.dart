@@ -181,6 +181,20 @@ class _FakeTopicRepository extends TopicRepository {
   }
 }
 
+/// Topic repository whose atomic seed write fails once, then recovers:
+/// reproduces the partial save where the subject row exists but seeding
+/// failed and the form stays open for a retry (#3713).
+class _FailOnceTopicRepository extends _FakeTopicRepository {
+  int seedAttempts = 0;
+
+  @override
+  Future<Result<void>> putAllAtomically(List<Topic> topics) async {
+    seedAttempts++;
+    if (seedAttempts == 1) return Result.failure('Topics box is locked');
+    return super.putAllAtomically(topics);
+  }
+}
+
 Widget _buildTestApp(
   SubjectRepository repo, {
   TestNavigatorObserver? navigatorObserver,
@@ -904,6 +918,52 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         await tester.pump();
         expect(find.text('Subject Detail Mock'), findsOneWidget);
+      });
+
+      testWidgets('retrying Save after a seed failure keeps one subject',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        final repo = _RecordingSubjectRepository(box);
+        final failingTopics = _FailOnceTopicRepository();
+
+        await tester.pumpWidget(_buildTestApp(repo, extraOverrides: [
+          topicRepositoryProvider.overrideWithValue(failingTopics),
+        ]));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextFormField).first, 'IB Chemistry');
+        await tester.pump();
+
+        Future<void> pumpUntil(Finder finder) async {
+          for (var i = 0; i < 300; i++) {
+            if (finder.evaluate().isNotEmpty) return;
+            await tester.pump(const Duration(milliseconds: 10));
+            await tester.runAsync(
+                () => Future<void>.delayed(const Duration(milliseconds: 10)));
+          }
+        }
+
+        // First Save: the subject row is persisted, then seeding fails, so
+        // the form stays open with the error and Save enabled again.
+        await tester.tap(find.text('Save'));
+        await tester.pump();
+        await pumpUntil(
+            find.text('Error saving subject: Something went wrong'));
+        expect(find.text('Error saving subject: Something went wrong'),
+            findsOneWidget);
+        expect(box._storage, hasLength(1));
+        final persistedId = box._storage.keys.single;
+
+        // Second Save: retries on the same row instead of creating a
+        // second subject.
+        await tester.tap(find.text('Save'));
+        await tester.pump();
+        await pumpUntil(find.text('Topics Created'));
+        expect(find.text('Topics Created'), findsOneWidget);
+        expect(failingTopics.seedAttempts, 2);
+        expect(box._storage, hasLength(1));
+        expect(box._storage.keys.single, persistedId);
+        expect(box._storage[persistedId]!.topicIds, isNotEmpty);
       });
     });
   });
