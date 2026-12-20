@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
+import 'package:studyking/core/widgets/source_filter_chip.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -867,12 +868,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                           runSpacing: 2,
                           children: selectedSourceIds.map((sid) {
                             final name = _sourceName(sid) ?? sid;
-                            return Chip(
-                              label: Text(name, style: const TextStyle(fontSize: 12)),
-                              deleteIcon: const Icon(Icons.close, size: 16),
+                            return SourceFilterChip(
+                              label: name,
+                              labelStyle: const TextStyle(fontSize: 12),
+                              deleteIconSize: 16,
                               onDeleted: () => setInnerState(() => selectedSourceIds.remove(sid)),
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: VisualDensity.compact,
                             );
                           }).toList(),
                         ),
@@ -1470,12 +1470,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                             runSpacing: 2,
                             children: selectedSourceIds.map((sid) {
                               final name = _sourceName(sid) ?? sid;
-                              return Chip(
-                                label: Text(name, style: const TextStyle(fontSize: 12)),
-                                deleteIcon: const Icon(Icons.close, size: 16),
+                              return SourceFilterChip(
+                                label: name,
+                                labelStyle: const TextStyle(fontSize: 12),
+                                deleteIconSize: 16,
                                 onDeleted: () => setInnerState(() => selectedSourceIds.remove(sid)),
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                visualDensity: VisualDensity.compact,
                               );
                             }).toList(),
                           ),
