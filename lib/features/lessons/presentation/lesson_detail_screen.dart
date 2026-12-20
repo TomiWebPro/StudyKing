@@ -436,7 +436,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
             if (needsReview) _buildReviewBanner(context, l10n),
             Expanded(
               child: ListView.builder(
-                padding: ResponsiveUtils.listPadding(context),
+                padding: ResponsiveUtils.centeredPadding(
+                  context,
+                  ResponsiveUtils.listPadding(context),
+                  ResponsiveUtils.flowMaxWidth,
+                ),
                 itemCount: lesson.blocks.length + (_recap != null ? 1 : 0),
                 itemBuilder: (context, i) {
                   if (i < lesson.blocks.length) {

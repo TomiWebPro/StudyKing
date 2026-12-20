@@ -18,6 +18,7 @@ import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/lessons/services/lesson_study_recorder.dart';
 import 'package:studyking/features/lessons/presentation/lesson_detail_screen.dart';
+import 'package:studyking/features/lessons/presentation/widgets/lesson_block_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
@@ -1369,6 +1370,53 @@ void main() {
       expect(find.byType(FilledButton), findsAtLeastNWidgets(1));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
+    });
+  });
+
+  group('desktop reading column (#3671)', () {
+    Future<void> pumpAt(WidgetTester tester, Size size) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [_createLesson()],
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('caps the block column at flowMaxWidth and centers it at 1200',
+        (tester) async {
+      await pumpAt(tester, const Size(1200, 800));
+
+      final card = find.byType(LessonBlockCard);
+      expect(card, findsOneWidget);
+      expect(tester.getSize(card).width, 1024);
+      expect(tester.getTopLeft(card).dx, 88);
+      expect(tester.getTopRight(card).dx, 1200 - 88);
+    });
+
+    testWidgets('keeps the phone layout unchanged at 375', (tester) async {
+      await pumpAt(tester, const Size(375, 800));
+
+      final card = find.byType(LessonBlockCard);
+      expect(card, findsOneWidget);
+      expect(tester.getSize(card).width, 375 - 24);
+      expect(tester.getTopLeft(card).dx, 12);
+    });
+
+    testWidgets('adds no cap below the flow width + gutters at 1023',
+        (tester) async {
+      await pumpAt(tester, const Size(1023, 800));
+
+      final card = find.byType(LessonBlockCard);
+      expect(card, findsOneWidget);
+      expect(tester.getSize(card).width, 1023 - 48);
+      expect(tester.getTopLeft(card).dx, 24);
     });
   });
 }
