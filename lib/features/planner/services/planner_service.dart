@@ -988,6 +988,15 @@ class PlannerService {
     required DateTime scheduledTime,
     int durationMinutes = defaultSessionDurationMinutes,
   }) async {
+    if (topicId.isEmpty || subjectId.isEmpty) {
+      _logger.w(
+        'Refusing to schedule lesson with empty ids: '
+        'topicId="$topicId" subjectId="$subjectId"',
+      );
+      return Result.failure(
+        'topicId and subjectId are required to schedule a lesson',
+      );
+    }
     // Set once the primary session save lands (#1861): from that point the
     // booking has happened, so no later secondary failure (lesson-state
     // write, reminder arming, prep enqueue) may report the booking as
@@ -1468,11 +1477,42 @@ class PlannerService {
     required String sessionId,
     required DateTime newStartTime,
     int durationMinutes = defaultSessionDurationMinutes,
+    DateTime? expectedStartTime,
   }) async {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure || result.data == null) return Result.success(false);
+      // Stale-original guard (#363): the confirmation may be accepted long
+      // after it was proposed. Refuse to move a session that was completed,
+      // cancelled or already moved elsewhere, so the student never loses
+      // the lesson they actually had. `expectedStartTime` is the start the
+      // proposal was based on; absent only for legacy actions.
+      final session = result.data!;
+      if (session.completed ||
+          session.status == SessionStatus.completed ||
+          session.status == SessionStatus.cancelled) {
+        _logger.w(
+          'rescheduleLesson refused for $sessionId: session is already '
+          '${session.status.name}',
+        );
+        return Result.failure(
+          'Session $sessionId is already ${session.status.name}; '
+          'it can no longer be rescheduled',
+        );
+      }
+      if (expectedStartTime != null &&
+          !session.startTime.isAtSameMomentAs(expectedStartTime)) {
+        _logger.w(
+          'rescheduleLesson refused for $sessionId: session moved from '
+          '${expectedStartTime.toIso8601String()} to '
+          '${session.startTime.toIso8601String()} after the proposal',
+        );
+        return Result.failure(
+          'Session $sessionId changed since this reschedule was proposed; '
+          'nothing was moved',
+        );
+      }
       // Daily-cap gate (#814): the moved lesson must not push the target
       // day past the cap (its own current minutes are excluded).
       final capMinutes = _resolveDailyCapMinutes();
@@ -1828,13 +1868,30 @@ class PlannerService {
       }
       final executed = executedResult.data ?? false;
       if (executed) {
-        final completedResult = await pendingActionRepo.markCompleted(actionId);
+        final completedResult =
+            await pendingActionRepo.markCompleted(actionId);
         if (completedResult.isFailure) {
+          // The side effects already happened, so the claim must never be
+          // handed back (a retry would execute the action twice). Move it
+          // to the terminal `executed-unconfirmed` state instead and
+          // surface the error for manual resolution.
+          final unconfirmedResult =
+              await pendingActionRepo.markExecutedUnconfirmed(actionId);
+          if (unconfirmedResult.isFailure) {
+            _logger.w(
+              'Pending action $actionId was executed but neither marked completed '
+              'nor executed-unconfirmed; it stays executing: ${unconfirmedResult.error}',
+            );
+          }
           _logger.w(
             'Pending action $actionId was executed but failed to mark completed '
             '(left non-pending so it cannot be executed again): ${completedResult.error}',
           );
-          return Result.failure(completedResult.error);
+          return Result.failure(
+            'Pending action $actionId was executed but its completion could not '
+            'be saved; it is left non-pending for manual review: '
+            '${completedResult.error}',
+          );
         }
       } else {
         // Executor ran but reported no booking; restore pending so a

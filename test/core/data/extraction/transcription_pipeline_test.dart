@@ -1436,6 +1436,57 @@ void main() {
       pipeline.dispose();
     });
 
+    test('aborts a slow-drip audio download at the wall-clock deadline',
+        () async {
+      var asrCalls = 0;
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async {
+          asrCalls++;
+          return const TranscriptionResult(
+            text: 'should not happen',
+            extractionMethod: 'whisper_api',
+          );
+        },
+      );
+
+      // One byte every millisecond: each gap is far below the per-chunk
+      // timeout, so only the wall-clock deadline can stop the read.
+      final mockClient = _CappedStreamClient(
+        contentLength: null,
+        chunkSize: 1,
+        chunkCount: 10000,
+        contentType: 'audio/mpeg',
+        statusCode: 200,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: mockClient,
+        ),
+        asrEngine: asrEngine,
+        httpClient: mockClient,
+        downloadTimeout: const Duration(seconds: 1),
+        downloadDeadline: const Duration(milliseconds: 50),
+      );
+
+      final stopwatch = Stopwatch()..start();
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/slow-drip.mp3',
+      );
+      stopwatch.stop();
+
+      expect(asrCalls, 0);
+      expect(result.isError, isTrue);
+      expect(result.failure?.code, TranscriptionErrorCode.downloadTimeout);
+      // Cut off long before the whole 10000-chunk body was consumed.
+      expect(mockClient.consumedBytes, lessThan(10000));
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      pipeline.dispose();
+    });
+
     test('streams a small audio URL to a temp file for ASR', () async {
       final asrEngine = _FakeAsrEngine(
         available: true,
