@@ -574,7 +574,7 @@ class DocumentExtractor {
             final extension = _extensionOf(filePath);
             try {
               final (text, figures) = _extractFromZip(bytes, extension);
-              if (text.isNotEmpty || figures.isNotEmpty) {
+              if (text.isNotEmpty) {
                 final chunks = _chunkContent(text);
                 return ExtractionResult(
                   text: stripImagePlaceholders(text),
@@ -582,6 +582,24 @@ class DocumentExtractor {
                   pageCount: chunks.isNotEmpty ? chunks.length : null,
                   chunks: chunks,
                   figures: figures,
+                );
+              }
+              if (figures.isNotEmpty) {
+                // Figures alone are not a successful text extraction (#3712):
+                // reporting success with empty text made ContentPipeline fall
+                // back to the `file://` URI as the material for classification
+                // and chunking. Keep the figures on the failed result instead.
+                _logger.w(
+                  'No text extracted from $extension archive '
+                  '(${figures.length} figures only); treating as failure',
+                );
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: '${extension}_figures_only',
+                  figures: figures,
+                  errorMessage: 'No readable text could be extracted from this '
+                      '$extension file: it contains images or figures only. '
+                      'Use a text-based version or paste the text directly.',
                 );
               }
             } catch (e) {

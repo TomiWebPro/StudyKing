@@ -45,7 +45,7 @@ void main() {
       expect(find.byIcon(Icons.play_arrow), findsAtLeast(1));
     });
 
-    testWidgets('shows Practice Mode outlined button', (tester) async {
+    testWidgets('shows Spaced Repetition outlined button', (tester) async {
       await tester.pumpWidget(
         _buildTestApp(
           SubjectPracticeTab(
@@ -58,6 +58,7 @@ void main() {
 
       expect(find.byType(OutlinedButton), findsOneWidget);
       expect(find.byIcon(Icons.repeat), findsOneWidget);
+      expect(find.text('Spaced Repetition'), findsOneWidget);
     });
 
     testWidgets('has semantics labels on buttons', (tester) async {
