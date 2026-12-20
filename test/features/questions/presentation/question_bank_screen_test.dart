@@ -2231,6 +2231,8 @@ void main() {
       await tapSave(tester);
 
       expect(stored.single.options, ['Alpha', 'Beta', 'Gamma', 'Delta']);
+      // The dialog stores the first correct option in correctAnswer with the
+      // rest as alternatives (#2442); MultiAnswerCodec decodes both halves.
       expect(stored.single.markscheme?.correctAnswer, 'Beta');
       expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
     });

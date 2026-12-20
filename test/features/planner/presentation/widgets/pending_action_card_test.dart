@@ -220,13 +220,17 @@ void main() {
       ));
 
       final acceptButton = tester.widget<IconButton>(
-          find.widgetWithIcon(IconButton, Icons.check_circle));
+        find.ancestor(
+          of: find.byTooltip('Accept'),
+          matching: find.byType(IconButton),
+        ),
+      );
       final dismissButton = tester.widget<IconButton>(
           find.widgetWithIcon(IconButton, Icons.cancel_outlined));
       expect(acceptButton.onPressed, isNull);
       expect(dismissButton.onPressed, isNull);
 
-      await tester.tap(find.byIcon(Icons.check_circle));
+      await tester.tap(find.byTooltip('Accept'), warnIfMissed: false);
       await tester.pump();
       expect(accepted, isFalse);
       expect(dismissed, isFalse);
@@ -247,6 +251,56 @@ void main() {
 
       expect(find.byTooltip('Accept'), findsOneWidget);
       expect(find.byTooltip('Dismiss'), findsOneWidget);
+    });
+
+    testWidgets('disables accept button while accepting', (tester) async {
+      var accepted = 0;
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a10',
+            studentId: 's1',
+            actionType: 'schedule',
+          ),
+          isAccepting: true,
+          onAccept: () => accepted++,
+          onDismiss: () {},
+        ),
+      ));
+
+      final acceptButton = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Accept'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(acceptButton.onPressed, isNull);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.tap(find.byTooltip('Accept'), warnIfMissed: false);
+      expect(accepted, 0);
+    });
+
+    testWidgets('accept button is enabled when not accepting', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a11',
+            studentId: 's1',
+            actionType: 'schedule',
+          ),
+          onAccept: () {},
+          onDismiss: () {},
+        ),
+      ));
+
+      final acceptButton = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Accept'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(acceptButton.onPressed, isNotNull);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
     });
   });
 }

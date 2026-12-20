@@ -23,9 +23,12 @@ import 'package:studyking/features/questions/presentation/widgets/canvas_drawing
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
+import 'package:studyking/features/practice/data/models/session_draft.dart';
+import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/clock.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
+import '../shared_test_helpers.dart' show FakeSessionDraftRepository;
 
 class _FakeClock implements Clock {
   final DateTime fixed;
@@ -42,8 +45,11 @@ class _FakeStudentIdService extends StudentIdService {
 class _FakeSessionRepository extends SessionRepository {
   _FakeSessionRepository() : super(clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)));
 
+  final List<Session> saved = [];
+
   @override
   Future<Result<void>> save(String key, Session item) async {
+    saved.add(item);
     return Result.success(null);
   }
 
@@ -324,9 +330,13 @@ class _DeterministicExamSessionService extends ExamSessionService {
     bool autoSubmitted = false,
   }) async {
     // Avoid Hive I/O in tests: create result in-memory and save session only.
+    // The session is built from the service's own (possibly capped) start
+    // time and injected clock so a resumed draft's duration stays testable.
+    final endTime = now;
+    final startTime = examStartTime.isAfter(endTime)
+        ? endTime.subtract(const Duration(minutes: 1))
+        : examStartTime;
     cancelExam();
-    final endTime = DateTime.now();
-    final startTime = endTime.subtract(const Duration(minutes: 1));
     final result = ExamResult(
       config: config,
       questionResults: questionResults,
@@ -430,9 +440,9 @@ class _StartCapturingExamSessionService extends _DeterministicExamSessionService
   });
 
   @override
-  void startExam(ExamConfig config) {
+  void startExam(ExamConfig config, {DateTime? startedAt}) {
     capturedStartConfig = config;
-    super.startExam(config);
+    super.startExam(config, startedAt: startedAt);
   }
 }
 
@@ -476,9 +486,11 @@ Widget _buildTestApp({
   NavigatorObserver? observer,
   QuestionRepository? questionRepository,
   MasteryRecorder? masteryRecorder,
+  SessionDraftRepository? draftRepo,
+  _FakeSessionRepository? sessionRepository,
 }) {
   final fakeQuestionRepo = questionRepository ?? _FakeQuestionRepository(questions);
-  final fakeSessionRepo = _FakeSessionRepository();
+  final fakeSessionRepo = sessionRepository ?? _FakeSessionRepository();
   final fixedClock = _FakeClock(DateTime(2024, 6, 15, 12, 0));
 
   final examService = _DeterministicExamSessionService(
@@ -495,6 +507,8 @@ Widget _buildTestApp({
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
       masteryRecorderProvider.overrideWith((ref) => masteryRecorder ?? _FakeMasteryRecorder()),
       studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
+      sessionDraftRepositoryProvider
+          .overrideWithValue(draftRepo ?? FakeSessionDraftRepository()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -686,6 +700,155 @@ void main() {
       await _startExam(tester);
 
       expect(find.text('Submit Answer'), findsOneWidget);
+    });
+
+    testWidgets('offers to resume an interrupted exam and restores its position',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      final startedAt = DateTime(2024, 6, 15, 11, 50);
+      draftRepo.drafts.add(SessionDraft(
+        id: 'exam_${startedAt.millisecondsSinceEpoch}',
+        studentId: 'test-student-id',
+        subjectId: 'sub1',
+        kind: SessionDraftKind.exam,
+        startedAt: startedAt,
+        updatedAt: DateTime(2024, 6, 15, 11, 55),
+        currentIndex: 1,
+        questionIds: const ['q1', 'q2', 'q3'],
+        answers: const [
+          SessionDraftAnswer(
+            questionId: 'q1',
+            isCorrect: true,
+            userAnswer: 'Answer q1',
+            timeSpentMs: 1000,
+          ),
+        ],
+        examConfig: const {'durationMinutes': 30, 'questionCount': 3},
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        questions: [
+          _typedQuestion(id: 'q1'),
+          _typedQuestion(id: 'q2'),
+          _typedQuestion(id: 'q3'),
+        ],
+        draftRepo: draftRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Resume session?'), findsOneWidget);
+      await tester.tap(find.text('Resume'));
+      await tester.pump();
+      // Let the dialog finish its exit animation; pumpAndSettle would never
+      // settle once the exam countdown timer is running.
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // Continuing at the second question, not from zero.
+      expect(find.bySemanticsLabel('Exam progress: 2 of 3'), findsOneWidget);
+      expect(find.text('Submit Answer'), findsOneWidget);
+    });
+
+    testWidgets(
+        'an expired exam draft opens its report instead of a live exam (#3707)',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      final sessionRepo = _FakeSessionRepository();
+      // Two days before the fake clock (2024-06-15 12:00): far beyond the
+      // 30-minute exam duration.
+      final startedAt = DateTime(2024, 6, 13, 11, 50);
+      draftRepo.drafts.add(SessionDraft(
+        id: 'exam_${startedAt.millisecondsSinceEpoch}',
+        studentId: 'test-student-id',
+        subjectId: 'sub1',
+        kind: SessionDraftKind.exam,
+        startedAt: startedAt,
+        updatedAt: startedAt.add(const Duration(minutes: 5)),
+        currentIndex: 1,
+        questionIds: const ['q1', 'q2', 'q3'],
+        answers: const [
+          SessionDraftAnswer(
+            questionId: 'q1',
+            isCorrect: true,
+            userAnswer: 'Answer q1',
+            timeSpentMs: 1000,
+          ),
+        ],
+        examConfig: const {'durationMinutes': 30, 'questionCount': 3},
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        questions: [
+          _typedQuestion(id: 'q1'),
+          _typedQuestion(id: 'q2'),
+          _typedQuestion(id: 'q3'),
+        ],
+        draftRepo: draftRepo,
+        sessionRepository: sessionRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // The stale draft is not offered as a live resume.
+      expect(find.text('Exam draft expired'), findsOneWidget);
+      expect(find.text('Resume session?'), findsNothing);
+
+      await tester.tap(find.text('View results'));
+      await tester.pumpAndSettle();
+
+      // The report is shown and the live exam never is.
+      expect(find.text('Session Results'), findsWidgets);
+      expect(find.text('Submit Answer'), findsNothing);
+      expect(draftRepo.drafts, isEmpty);
+      // The saved session is bounded by the exam duration, not the
+      // two days of downtime.
+      expect(sessionRepo.saved, hasLength(1));
+      expect(
+        sessionRepo.saved.single.actualDurationMs,
+        const Duration(minutes: 30).inMilliseconds,
+      );
+    });
+
+    testWidgets('discarding an expired exam draft saves no session',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      final sessionRepo = _FakeSessionRepository();
+      final startedAt = DateTime(2024, 6, 13, 11, 50);
+      draftRepo.drafts.add(SessionDraft(
+        id: 'exam_${startedAt.millisecondsSinceEpoch}',
+        studentId: 'test-student-id',
+        subjectId: 'sub1',
+        kind: SessionDraftKind.exam,
+        startedAt: startedAt,
+        updatedAt: startedAt.add(const Duration(minutes: 5)),
+        currentIndex: 0,
+        questionIds: const ['q1', 'q2'],
+        answers: const [
+          SessionDraftAnswer(
+            questionId: 'q1',
+            isCorrect: false,
+            userAnswer: 'wrong',
+            timeSpentMs: 500,
+          ),
+        ],
+        examConfig: const {'durationMinutes': 30, 'questionCount': 2},
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        questions: [
+          _typedQuestion(id: 'q1'),
+          _typedQuestion(id: 'q2'),
+        ],
+        draftRepo: draftRepo,
+        sessionRepository: sessionRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Exam draft expired'), findsOneWidget);
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+
+      expect(draftRepo.drafts, isEmpty);
+      expect(sessionRepo.saved, isEmpty);
+      expect(find.text('Exam draft expired'), findsNothing);
     });
 
     testWidgets('shows timer display during exam', (tester) async {
