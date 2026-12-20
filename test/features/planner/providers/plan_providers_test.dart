@@ -191,7 +191,7 @@ void main() {
       expect(state.valueOrNull, isNull);
     });
 
-    test('empty but successful metrics still render planned values with 0 actuals',
+    test('successful metrics with no actuals still render planned values',
         () async {
       PersonalLearningPlan planForToday() => PersonalLearningPlan(
             studentId: 'test-student',
@@ -220,7 +220,10 @@ void main() {
           );
 
       final service = _FakePlannerService()..setPlan(planForToday());
-      service.setMetrics({});
+      // The real service always returns both keys on success; "no actuals"
+      // means zero values, not a map missing the contract keys (which the
+      // provider deliberately rejects).
+      service.setMetrics({'actualMinutesToday': 0, 'actualQuestionsToday': 0});
       final container = ProviderContainer(
         overrides: [
           plannerServiceProvider.overrideWithValue(service),
@@ -231,9 +234,9 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      // Empty-but-successful metrics carry no actuals: planned values
-      // survive and actuals are 0. A *failed* metrics read is different
-      // and must surface as AsyncError (see the #1342 test below).
+      // Successful metrics with no actuals: planned values survive and
+      // actuals are 0. A *failed* metrics read is different and must
+      // surface as AsyncError (see the #1342 test below).
       final progress = await container.read(planProgressProvider.future);
       expect(progress.plannedMinutesToday, 60);
       expect(progress.plannedQuestionsToday, 15);
