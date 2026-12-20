@@ -19,6 +19,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -133,6 +134,11 @@ class FakeSourceRepository extends SourceRepository {
 
 void main() {
   setUpAll(() async {
+    // The mentor tools format dates for the student with intl DateFormat
+    // (schedule_rest_day_tool applied message). Production always has the
+    // localization delegates, which initialize intl date symbols; these
+    // integration tests build the tools directly, so initialize 'en' here.
+    await initializeDateFormatting('en');
     await initializeHiveForIntegrationTests();
   });
 
@@ -1014,7 +1020,7 @@ void main() {
       final fakeLlm = FakeAgentLlmService([
         'TOOL_CALL: get_weak_topics\nARGUMENTS: {}',
         'TOOL_CALL: schedule_lesson\n'
-        'ARGUMENTS: {"topicId": "frac-1", "topicTitle": "Basic Fractions", "subjectId": "math", "scheduledTime": "2026-03-01T10:00:00Z", "durationMinutes": 30}',
+        'ARGUMENTS: {"topicId": "frac-1", "topicTitle": "Basic Fractions", "subjectId": "math", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 30}',
         'I found 2 weak topics. I scheduled a lesson on Basic Fractions to review them.',
       ]);
 
@@ -1047,7 +1053,7 @@ void main() {
         plannerService: PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'frac-1': 'math'}),
           fixedStudentId: 'adaptive-student',
         ),
         localeName: 'en',
@@ -1547,7 +1553,7 @@ void main() {
         'TOOL_CALL: get_syllabus_structure\nARGUMENTS: {}',
         'TOOL_CALL: modify_plan\nARGUMENTS: {"action": "adjust_pacing", "subjectId": "chem", "daysValue": 30}',
         'TOOL_CALL: schedule_lesson\n'
-        'ARGUMENTS: {"topicId": "phys-quanta", "topicTitle": "Quanta", "subjectId": "physics", "scheduledTime": "2026-03-05T14:00:00Z", "durationMinutes": 45}',
+        'ARGUMENTS: {"topicId": "phys-quanta", "topicTitle": "Quanta", "subjectId": "physics", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 45}',
         'You are studying 3 syllabi: Physics, Chemistry, and Math. '
         'I adjusted Chemistry pacing to 30 days and scheduled your Quanta lesson.',
       ]);
@@ -1583,7 +1589,7 @@ void main() {
         plannerService: PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'phys-quanta': 'physics'}),
           fixedStudentId: 'multi-student',
         ),
         localeName: 'en',
@@ -1781,7 +1787,7 @@ void main() {
         'TOOL_CALL: create_practice_session\n'
         'ARGUMENTS: {"mode": "weak_areas", "subjectId": "math", "questionCount": 5}',
         'TOOL_CALL: schedule_lesson\n'
-        'ARGUMENTS: {"topicId": "frac-1", "topicTitle": "Fractions", "subjectId": "math", "scheduledTime": "2026-04-01T10:00:00Z", "durationMinutes": 30}',
+        'ARGUMENTS: {"topicId": "frac-1", "topicTitle": "Fractions", "subjectId": "math", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 30}',
         'I found 2 weak topics. I created a practice session and scheduled a lesson on Fractions.',
       ]);
 
@@ -1806,7 +1812,7 @@ void main() {
         plannerService: PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'frac-1': 'math'}),
           fixedStudentId: 'mistake-student',
         ),
         localeName: 'en',
@@ -2244,8 +2250,9 @@ void main() {
       // including explain_differently and suggest_practice (teaching-mode
       // explanation-variation tools from e2e-teaching-missing-explanation-variation-tool.md)
       // and add_subject_to_plan (Vision §3.1 / longterm-user Step 2).
-      // reconstruct_chart (Vision Next-Term §24) is also registered.
-      expect(registeredToolNames, hasLength(27));
+      // reconstruct_chart (Vision Next-Term §24) is also registered, and
+      // remember_student_fact (issue #2436) is the long-term memory writer.
+      expect(registeredToolNames, hasLength(28));
       // Verify no duplicate registration by checking the set size.
       expect(registeredToolNames.length, registeredToolNames.toSet().length);
     });

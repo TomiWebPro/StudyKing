@@ -152,6 +152,63 @@ void main() {
     });
   });
 
+  group('BadgeIdCodec', () {
+    test('encodes and decodes a plain id', () {
+      final id = BadgeIdCodec.encode('first_attempt', 'student-1');
+      expect(id, 'first_attempt_student-1');
+      final decoded = BadgeIdCodec.decode(id, 'student-1');
+      expect(decoded, isNotNull);
+      expect(decoded!.definitionId, 'first_attempt');
+      expect(decoded.studentId, 'student-1');
+    });
+
+    test('round-trips definition ids that contain the separator', () {
+      const definitionId = 'streak_7_days';
+      const studentId = 'student_1';
+      final id = BadgeIdCodec.encode(definitionId, studentId);
+      expect(id, 'streak_7_days_student_1');
+      expect(BadgeIdCodec.decode(id, studentId)?.definitionId, definitionId);
+    });
+
+    test('decode returns null when the id belongs to another student', () {
+      expect(BadgeIdCodec.decode('first_attempt_other', 'student-1'), isNull);
+      expect(BadgeIdCodec.decode('_student-1', 'student-1'), isNull);
+    });
+
+    test('belongsTo matches only the exact student suffix', () {
+      expect(BadgeIdCodec.belongsTo('x_student-1', 'student-1'), isTrue);
+      expect(BadgeIdCodec.belongsTo('x_student-1', '1'), isFalse);
+      expect(BadgeIdCodec.belongsTo('x_student-1', 'student-2'), isFalse);
+    });
+
+    test('remaps the student part and leaves foreign ids unchanged', () {
+      expect(
+        BadgeIdCodec.remapStudent(
+          'streak_7_days_old',
+          previousId: 'old',
+          currentId: 'new',
+        ),
+        'streak_7_days_new',
+      );
+      expect(
+        BadgeIdCodec.remapStudent(
+          'streak_7_days_old',
+          previousId: 'someone-else',
+          currentId: 'new',
+        ),
+        'streak_7_days_old',
+      );
+      expect(
+        BadgeIdCodec.remapStudent(
+          'streak_7_days_old',
+          previousId: 'old',
+          currentId: 'old',
+        ),
+        'streak_7_days_old',
+      );
+    });
+  });
+
   group('BadgeDefinition', () {
     test('creates with all fields', () {
       final def = const BadgeDefinition(
@@ -466,10 +523,22 @@ void main() {
     test('each definition has unique checkKey values', () {
       for (final def in BadgeDefinitions.all) {
         expect(def.checkKey, anyOf(
-          'totalAttempts', 'accuracy', 'dailyActivity',
+          'totalAttempts', 'accuracy', 'accuracyExact', 'dailyActivity',
           'totalStudyTimeHours', 'weeklyActivity',
         ));
       }
+    });
+
+    test('accuracy_gold requires the unrounded 90% (#1264)', () {
+      final gold = BadgeDefinitions.getById('accuracy_gold')!;
+
+      // 89.5% rounds to 90 for display but must not unlock the badge.
+      expect(
+        gold.isSatisfiedBy({'accuracy': 90, 'accuracyExact': 89.5}),
+        isFalse,
+      );
+      expect(gold.isSatisfiedBy({'accuracyExact': 90.0}), isTrue);
+      expect(gold.isSatisfiedBy({'accuracyExact': 95.2}), isTrue);
     });
   });
 

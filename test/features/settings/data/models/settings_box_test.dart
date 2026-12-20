@@ -114,6 +114,40 @@ void main() {
     });
   });
 
+  group('SettingsBox json field classification', () {
+    test('classifies every field toJson emits, without duplicates', () {
+      final emitted = SettingsBox().toJson().keys.toSet();
+      final classified = SettingsBox.jsonFields.map((f) => f.key).toList();
+
+      expect(classified.toSet(), emitted);
+      expect(classified.length, classified.toSet().length);
+    });
+
+    test('credential-bound fields are the ones paired with stored keys', () {
+      expect(
+        SettingsBox.credentialBoundJsonFields,
+        {
+          'apiBaseUrl',
+          'selectedModel',
+          'llmProviderName',
+          'backupLlmProviderName',
+          'backupBaseUrl',
+          'backupModel',
+        },
+      );
+      // Every credential-bound field is a real JSON field.
+      final emitted = SettingsBox().toJson().keys.toSet();
+      expect(emitted.containsAll(SettingsBox.credentialBoundJsonFields), isTrue);
+    });
+
+    test('identity fields are always emitted and identify a settings payload',
+        () {
+      expect(SettingsBox.identityJsonFields, isNotEmpty);
+      final emitted = SettingsBox().toJson().keys.toSet();
+      expect(emitted.containsAll(SettingsBox.identityJsonFields), isTrue);
+    });
+  });
+
   group('SettingsBox constructor fields', () {
     test('sets studyRemindersEnabled from constructor', () {
       final settings = SettingsBox(studyRemindersEnabled: false);

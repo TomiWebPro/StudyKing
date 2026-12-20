@@ -1,3 +1,4 @@
+import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
@@ -25,6 +26,23 @@ class BadgeService {
 
   void updateLocalization(AppLocalizations l10n) {
     _l10n = l10n;
+  }
+
+  /// Derives a stable, int32-bounded OS notification ID for a badge.
+  ///
+  /// Uses the same deterministic DJB2 string hash as
+  /// `NotificationService.lessonReadyNotificationId` (not Dart's
+  /// runtime-salted [String.hashCode], and never an epoch-millisecond
+  /// timestamp, which exceeds the plugin's int32 range and is rejected by
+  /// `validateId`). The hash is masked into the badge band (see
+  /// [NotificationIds.badgeBase]) so every badge id stays in
+  /// `[0, 0x7FFFFFFF]` and distinct badges get distinct ids.
+  static int badgeNotificationId(String badgeId) {
+    var hash = 5381;
+    for (final c in badgeId.codeUnits) {
+      hash = ((hash << 5) + hash + c) & NotificationIds.badgeHashMask;
+    }
+    return NotificationIds.badgeBase + hash;
   }
 
   Future<Result<List<BadgeModel>>> getBadges(String studentId) async {
@@ -61,11 +79,11 @@ class BadgeService {
       final newlyUnlocked = <BadgeModel>[];
 
       for (final definition in BadgeDefinitions.all) {
-        if (existing.containsKey('${definition.id}_$studentId')) continue;
+        if (existing.containsKey(BadgeIdCodec.encode(definition.id, studentId))) continue;
 
         if (definition.isSatisfiedBy(stats)) {
           final badge = BadgeModel(
-            id: '${definition.id}_$studentId',
+            id: BadgeIdCodec.encode(definition.id, studentId),
             studentId: studentId,
             name: definition.name,
             description: definition.description,
@@ -98,7 +116,7 @@ class BadgeService {
               : definition.description;
 
           final notifResult = await _notificationService.showBadgeUnlocked(
-            id: DateTime.now().millisecondsSinceEpoch,
+            id: badgeNotificationId(badge.id),
             badgeName: unlockedName,
             badgeDescription: unlockedDescription,
           );
@@ -173,7 +191,7 @@ class BadgeService {
       }
       final existing = existingResult.data!;
       return Result.success(BadgeDefinitions.all
-          .where((d) => !existing.containsKey('${d.id}_$studentId'))
+          .where((d) => !existing.containsKey(BadgeIdCodec.encode(d.id, studentId)))
           .toList());
     } catch (e) {
       _logger.w('getLockedBadges failed', e);

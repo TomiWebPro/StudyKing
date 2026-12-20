@@ -63,6 +63,57 @@ class BadgeModel extends HiveObject {
   );
 }
 
+/// Codec for the composite badge id `<definitionId>_<studentId>`.
+///
+/// A badge id is identity: [BadgeService] builds it, the badge repository
+/// dedupes on it and backup/restore remaps it when a backup crosses student
+/// accounts. Encoding, decoding and remapping live here so no consumer
+/// re-derives the format with string surgery (#2877 string-encoded-identity).
+///
+/// Definition and student ids may themselves contain [separator]; callers
+/// always know the student id, so it is matched as the authoritative suffix.
+class BadgeIdCodec {
+  const BadgeIdCodec._();
+
+  static const separator = '_';
+
+  /// The id of the badge for [definitionId] awarded to [studentId].
+  static String encode(String definitionId, String studentId) =>
+      '$definitionId$separator$studentId';
+
+  /// Splits [id] into its definition and student parts, using [studentId] as
+  /// the authoritative suffix. Returns null when [id] does not belong to
+  /// [studentId] or carries no definition part.
+  static ({String definitionId, String studentId})? decode(
+    String id,
+    String studentId,
+  ) {
+    final suffix = '$separator$studentId';
+    if (!id.endsWith(suffix) || id.length <= suffix.length) return null;
+    return (
+      definitionId: id.substring(0, id.length - suffix.length),
+      studentId: studentId,
+    );
+  }
+
+  /// Whether [id] is a badge id belonging to [studentId].
+  static bool belongsTo(String id, String studentId) =>
+      id.endsWith('$separator$studentId');
+
+  /// Rewrites the student part of [id] from [previousId] to [currentId].
+  /// Ids that do not belong to [previousId] are returned unchanged.
+  static String remapStudent(
+    String id, {
+    required String previousId,
+    required String currentId,
+  }) {
+    if (previousId.isEmpty || previousId == currentId) return id;
+    final suffix = '$separator$previousId';
+    if (!id.endsWith(suffix)) return id;
+    return '${id.substring(0, id.length - suffix.length)}$separator$currentId';
+  }
+}
+
 class BadgeDefinitions {
   static const List<BadgeDefinition> all = [
     BadgeDefinition(
@@ -85,7 +136,9 @@ class BadgeDefinitions {
       id: 'accuracy_gold',
       iconName: 'workspace_premium',
       category: 'performance',
-      checkKey: 'accuracy',
+      // `accuracyExact` is the unrounded percentage; the rounded `accuracy`
+      // turned a true 89.5% into 90 and unlocked the badge early (#1264).
+      checkKey: 'accuracyExact',
       checkOperator: CheckOperator.greaterOrEqual,
       checkValue: 90,
     ),

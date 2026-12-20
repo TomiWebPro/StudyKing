@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -13,7 +14,6 @@ import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -636,15 +636,21 @@ void main() {
 
   group('ReadinessScorer - _ensureDataLoaded with services', () {
     test('loads data from mastery service when no maps provided', () async {
+      // The state is read days after it was written: the persisted
+      // reviewUrgency (0.1, the value written right after an attempt) must not
+      // decide the ranking, read-time urgency derived from lastAttempt must
+      // (#1351). A freshly attempted topic is deliberately NOT the most
+      // urgent one under the accepted read-time behavior.
+      final now = DateTime.now();
       final masteryService = _FakeMasteryGraphServiceForScorer(Result.success([
         MasteryState(
           studentId: 's1',
           topicId: 't1',
           accuracy: 0.9,
-          lastAttempt: DateTime.now(),
-          lastUpdated: DateTime.now(),
+          lastAttempt: now.subtract(const Duration(days: 10)),
+          lastUpdated: now.subtract(const Duration(days: 10)),
           readinessScore: 0.2,
-          reviewUrgency: 0.9,
+          reviewUrgency: 0.1,
         ),
       ]));
       final studentIdService = _FakeStudentIdServiceForScorer();
@@ -659,15 +665,18 @@ void main() {
         _createQ(id: 'q2', topicId: 't2'),
       ];
 
-      final result = await scorer.scoreQuestions(questions);
+      final result = (await scorer.scoreQuestions(questions)).data!;
       expect(result, hasLength(2));
+      // The service snapshot was loaded into the scorer: q1 carries the t1
+      // mastery state even though no map was injected.
       expect(result.first.question.id, 'q1');
-      // q1 has topic t1 with low readinessScore (0.2) and high urgency (0.9)
-      // => higher readiness-inverse contribution => total score > q2
+      expect(result.first.topicMastery, isNotNull);
+      // q1 has topic t1 with low readinessScore (0.2) and high read-time
+      // urgency (10 days since the attempt) => total score > q2
       expect(result.first.score, greaterThan(result.last.score));
     });
 
-    test('handles mastery service init failure gracefully', () async {
+    test('reports mastery service init failure', () async {
       final masteryService = _FakeMasteryGraphServiceForScorer(
         Result.failure('init error'),
         failOnInit: true,
@@ -681,11 +690,11 @@ void main() {
 
       final questions = [_createQ(id: 'q1')];
       final result = await scorer.scoreQuestions(questions);
-      expect(result, hasLength(1));
-      expect(result.first.score, greaterThan(0));
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Init failed');
     });
 
-    test('handles masteryservice getWeakTopics failure gracefully', () async {
+    test('reports a failed topic mastery read', () async {
       final masteryService = _FakeMasteryGraphServiceForScorer(
         Result.failure('topic failure'),
         failOnGetAllTopic: true,
@@ -699,7 +708,8 @@ void main() {
 
       final questions = [_createQ(id: 'q1')];
       final result = await scorer.scoreQuestions(questions);
-      expect(result, hasLength(1));
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'topic failure');
     });
 
     test('preloaded maps skip service loading', () async {
@@ -713,7 +723,8 @@ void main() {
       );
 
       final questions = [_createQ(id: 'q1')];
-      await scorer.scoreQuestions(questions);
+      final result = await scorer.scoreQuestions(questions);
+      expect(result.isSuccess, isTrue);
       expect(masteryService.initCalled, isFalse);
     });
   });
@@ -741,7 +752,6 @@ void main() {
         masteryGraphService: _FakeMasteryGraphSvc3(),
         srEngine: SpacedRepetitionEngine(),
         attemptRepo: _FakeAttemptRepo3(),
-        questionMasteryRepo: _FakeQMasteryRepo3(),
         questionRepo: qRepo,
       );
 
@@ -781,7 +791,6 @@ void main() {
         masteryGraphService: _FakeMasteryGraphSvc3(),
         srEngine: SpacedRepetitionEngine(),
         attemptRepo: _FakeAttemptRepo3(),
-        questionMasteryRepo: _FakeQMasteryRepo3(),
         questionRepo: qRepo,
       );
 
@@ -817,7 +826,6 @@ void main() {
         masteryGraphService: _FakeMasteryGraphSvc3(),
         srEngine: SpacedRepetitionEngine(),
         attemptRepo: _FakeAttemptRepo3(),
-        questionMasteryRepo: _FakeQMasteryRepo3(),
         questionRepo: qRepo,
       );
 
@@ -1013,6 +1021,8 @@ class _FakeMasteryGraphSvc3 extends MasteryGraphService {
     required int timeSpentMs,
     String? subjectId,
     String? subtopicId,
+    DateTime? sm2NextReview,
+    DateTime? now,
   }) async {
     return Result.success(null);
   }
@@ -1024,33 +1034,6 @@ class _FakeAttemptRepo3 extends AttemptRepository {
 
   @override
   Future<Result<void>> create(StudentAttempt attempt) async {
-    return Result.success(null);
-  }
-}
-
-class _FakeQMasteryRepo3 extends QuestionMasteryStateRepository {
-  bool shouldFail = false;
-
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<QuestionMasteryState>> getQuestionMasteryState(
-    String studentId,
-    String questionId,
-  ) async {
-    if (shouldFail) return Result.failure('QM state failure');
-    return Result.success(QuestionMasteryState(
-      studentId: studentId,
-      questionId: questionId,
-      lastAttempt: DateTime.now(),
-    ));
-  }
-
-  @override
-  Future<Result<void>> updateQuestionMasteryState(
-    QuestionMasteryState state,
-  ) async {
     return Result.success(null);
   }
 }

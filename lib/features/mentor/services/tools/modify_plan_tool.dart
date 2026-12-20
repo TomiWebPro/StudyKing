@@ -33,6 +33,9 @@ class ModifyPlanTool extends AgentTool {
     'change_targets',
   };
 
+  static const int minExtendDays = 1;
+  static const int maxExtendDays = 365;
+
   final PlannerService _plannerService;
   final String _localeName;
   final ConfirmationGate _gate;
@@ -51,6 +54,9 @@ class ModifyPlanTool extends AgentTool {
   @override
   String get description =>
       'Modify an existing study plan: adjust daily pace, extend or shorten duration, redistribute missed workload, or change daily targets. '
+      'Call this only when the student explicitly asks to change their plan. '
+      'Do NOT call it for mere mentions of the plan, questions about it, '
+      'negations, or hypotheticals. '
       'IMPORTANT: the first call only creates a proposal and returns '
       'requiresConfirmation=true plus a confirmationToken; it does NOT change '
       'anything. Present the proposed change to the student and ask them to '
@@ -81,7 +87,9 @@ class ModifyPlanTool extends AgentTool {
           },
           'extendDays': {
             'type': 'integer',
-            'description': 'For extend: number of days to add',
+            'description': 'For extend: number of days to add (1-365)',
+            'minimum': minExtendDays,
+            'maximum': maxExtendDays,
           },
           'missedMinutes': {
             'type': 'integer',
@@ -284,11 +292,36 @@ class ModifyPlanTool extends AgentTool {
       return null;
     }
 
+    Map<String, dynamic>? requireRange(
+      String key,
+      int min,
+      int max,
+    ) {
+      final value = AgentTool.intArg(args, key);
+      if (value == null || value <= 0) {
+        return {
+          'success': false,
+          'message': l10n.toolModifyPlanMissingParam(key),
+        };
+      }
+      if (value < min || value > max) {
+        final message =
+            '$key must be between $min and $max (got $value).';
+        _logger.w('modify_plan rejected $message');
+        return {
+          'success': false,
+          'message': message,
+          'error': message,
+        };
+      }
+      return null;
+    }
+
     switch (action) {
       case 'adjust_pace':
         return requirePositive('newTargetMinutesPerDay');
       case 'extend':
-        return requirePositive('extendDays');
+        return requireRange('extendDays', minExtendDays, maxExtendDays);
       case 'redistribute':
         return requirePositive('missedMinutes');
       case 'change_targets':
@@ -413,8 +446,32 @@ class ModifyPlanTool extends AgentTool {
         'message': l10n.toolModifyPlanMissingParam('extendDays'),
       };
     }
+    if (extendDays < minExtendDays || extendDays > maxExtendDays) {
+      final message =
+          'extendDays must be between $minExtendDays and $maxExtendDays '
+          '(got $extendDays).';
+      _logger.w('modify_plan rejected $message');
+      return {
+        'success': false,
+        'message': message,
+        'error': message,
+      };
+    }
 
     final planResult = await _plannerService.loadExistingPlan();
+    // A failed load is NOT "no plan" (failure-as-empty): report the read
+    // failure instead of steering the caller into creating a fresh plan.
+    if (planResult.isFailure) {
+      _logger.w(
+        'modify_plan extend could not load the active plan: '
+        '${planResult.error}',
+      );
+      return {
+        'success': false,
+        'message': l10n.toolModifyPlanError,
+        'error': planResult.error ?? l10n.toolModifyPlanError,
+      };
+    }
     final plan = planResult.data;
     if (plan == null) {
       return {
@@ -562,6 +619,55 @@ class ModifyPlanTool extends AgentTool {
             'Daily minute target was not persisted: active plan '
             '"${plan.planId}" still targets '
             '${plan.targetMinutesPerDay.round()} minutes per day.';
+        _logger.w(message);
+        return {
+          'success': false,
+          'message': message,
+          'error': message,
+          'planId': plan.planId,
+        };
+      }
+    }
+
+    if (newDailyQuestions != null && newDailyQuestions > 0) {
+      // Persist the question target for real (#1864): a questions-only
+      // request previously performed no write at all yet reported success,
+      // and adjustPace above only rescales questions proportionally to the
+      // minutes change. Applied after the minutes path so the requested
+      // value wins exactly, then verified by reloading the stored plan —
+      // success is reported only when the stored plan matches.
+      final result =
+          await _plannerService.updateTargetQuestionsPerDay(newDailyQuestions);
+      if (!result.isSuccess) {
+        _logger.w(
+          'modify_plan change_targets updateTargetQuestionsPerDay failed: '
+          '${result.error}',
+        );
+        return {
+          'success': false,
+          'message': l10n.toolModifyPlanError,
+          'error': result.error ?? l10n.toolModifyPlanError,
+          'planId': plan.planId,
+        };
+      }
+      final afterResult = await _plannerService.loadExistingPlan();
+      final after = afterResult.data;
+      if (afterResult.isFailure || after == null) {
+        return {
+          'success': false,
+          'message': afterResult.isFailure
+              ? l10n.toolModifyPlanError
+              : l10n.toolModifyPlanNoPlan,
+          'error': afterResult.error ?? l10n.toolModifyPlanNoPlan,
+          'planId': plan.planId,
+        };
+      }
+      plan = after;
+      if (plan.targetQuestionsPerDay != newDailyQuestions) {
+        final message =
+            'Daily question target was not persisted: active plan '
+            '"${plan.planId}" still targets '
+            '${plan.targetQuestionsPerDay} questions per day.';
         _logger.w(message);
         return {
           'success': false,

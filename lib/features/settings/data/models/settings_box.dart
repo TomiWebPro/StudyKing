@@ -5,6 +5,24 @@ import '../../../../core/constants/app_api_config.dart';
 
 part 'settings_box.g.dart';
 
+/// Typed classification of one JSON field of [SettingsBox].
+///
+/// [credentialBound] fields belong to a secret kept outside the box (an API
+/// key in secure storage): a backup must never re-pair them with another
+/// configuration. [identity] fields mark a payload as settings data when a
+/// legacy backup carries no record-type tag.
+class SettingsJsonField {
+  final String key;
+  final bool credentialBound;
+  final bool identity;
+
+  const SettingsJsonField(
+    this.key, {
+    this.credentialBound = false,
+    this.identity = false,
+  });
+}
+
 @HiveType(typeId: 4)
 class SettingsBox {
   static const double defaultFontSize = 16.0;
@@ -157,6 +175,60 @@ class SettingsBox {
   }
 
   OcrMode get ocrModeEnum => OcrMode.fromString(ocrMode);
+
+  /// One JSON field emitted by [toJson], with the cross-cutting roles it
+  /// plays. The registry lives here, next to the fields it describes, so
+  /// consumers (backup/restore, legacy-payload detection) never mirror the
+  /// settings shape themselves (#2877, hand-enumerated-mirror-list).
+  static const List<SettingsJsonField> jsonFields = [
+    SettingsJsonField('apiBaseUrl', credentialBound: true, identity: true),
+    SettingsJsonField('selectedModel', credentialBound: true),
+    SettingsJsonField('themeMode', identity: true),
+    SettingsJsonField('fontSize', identity: true),
+    SettingsJsonField('totalSessionCount'),
+    SettingsJsonField('totalStudyTimeMs'),
+    SettingsJsonField('totalQuestions'),
+    SettingsJsonField('studyRemindersEnabled'),
+    SettingsJsonField('requestTimeoutSeconds'),
+    SettingsJsonField('sessionDurationMinutes'),
+    SettingsJsonField('highContrastEnabled'),
+    SettingsJsonField('largeTouchTargets'),
+    SettingsJsonField('reduceMotion'),
+    SettingsJsonField('boldText'),
+    SettingsJsonField('revisionRemindersEnabled'),
+    SettingsJsonField('lessonNotificationsEnabled'),
+    SettingsJsonField('overworkAlertsEnabled'),
+    SettingsJsonField('planAdjustmentNotificationsEnabled'),
+    SettingsJsonField('breakDurationSeconds'),
+    SettingsJsonField('dailyReminderHour'),
+    SettingsJsonField('dailyReminderMinute'),
+    SettingsJsonField('firstFocusVisit'),
+    SettingsJsonField('dailyReminderEnabled'),
+    SettingsJsonField('llmProviderName', credentialBound: true),
+    SettingsJsonField('lastConnectionTestMs'),
+    SettingsJsonField('lastLlmError'),
+    SettingsJsonField('backupLlmProviderName', credentialBound: true),
+    SettingsJsonField('backupBaseUrl', credentialBound: true),
+    SettingsJsonField('backupModel', credentialBound: true),
+    SettingsJsonField('weeklyDigestEnabled'),
+    SettingsJsonField('ocrMode'),
+  ];
+
+  /// Fields bound to a secret stored outside this box (the API keys live in
+  /// secure storage). A restore keeps the local values of these fields so a
+  /// stored key is never re-paired with a backup's endpoint/provider/model
+  /// (#828).
+  static final Set<String> credentialBoundJsonFields = {
+    for (final field in jsonFields)
+      if (field.credentialBound) field.key,
+  };
+
+  /// Fields always emitted by [toJson] and stable enough to recognise an
+  /// untagged legacy settings payload in a backup.
+  static final Set<String> identityJsonFields = {
+    for (final field in jsonFields)
+      if (field.identity) field.key,
+  };
 
   Map<String, dynamic> toJson() {
     return {

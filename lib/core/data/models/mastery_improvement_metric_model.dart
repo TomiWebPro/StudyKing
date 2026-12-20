@@ -30,7 +30,7 @@ class MasteryImprovementMetric {
   bool get leveledUp => currentLevel.index > previousLevel.index;
 
   Map<String, dynamic> toJson() => {
-    'date': date.toIso8601String(),
+    'date': date.toUtc().toIso8601String(),
     'studentId': studentId,
     'topicId': topicId,
     'previousAccuracy': previousAccuracy,
@@ -43,4 +43,43 @@ class MasteryImprovementMetric {
     'leveledUp': leveledUp,
     'metadata': metadata,
   };
+
+  /// Rebuilds a metric from its [toJson] map (used by backup restore).
+  /// Unknown keys (e.g. the computed `leveledUp` flag and backup envelope
+  /// markers) are ignored; missing or malformed values fall back to
+  /// neutral defaults instead of throwing.
+  factory MasteryImprovementMetric.fromJson(Map<String, dynamic> json) {
+    double asDouble(Object? value) => value is num ? value.toDouble() : 0.0;
+
+    MasteryLevel asLevel(Object? value) {
+      final index = value is num ? value.toInt() : 0;
+      return MasteryLevel.values[index.clamp(
+        0,
+        MasteryLevel.values.length - 1,
+      )];
+    }
+
+    String asString(Object? value) => value is String ? value : '';
+
+    final rawDate = json['date'];
+    final date = rawDate is DateTime
+        ? rawDate
+        : (rawDate is String ? DateTime.tryParse(rawDate) : null) ??
+              DateTime.fromMillisecondsSinceEpoch(0);
+    return MasteryImprovementMetric(
+      date: date,
+      studentId: asString(json['studentId']),
+      topicId: asString(json['topicId']),
+      previousAccuracy: asDouble(json['previousAccuracy']),
+      currentAccuracy: asDouble(json['currentAccuracy']),
+      accuracyDelta: asDouble(json['accuracyDelta']),
+      previousMasteryLevel: asDouble(json['previousMasteryLevel']),
+      currentMasteryLevel: asDouble(json['currentMasteryLevel']),
+      previousLevel: asLevel(json['previousLevel']),
+      currentLevel: asLevel(json['currentLevel']),
+      metadata: json['metadata'] is Map
+          ? Map<String, dynamic>.from(json['metadata'] as Map)
+          : null,
+    );
+  }
 }

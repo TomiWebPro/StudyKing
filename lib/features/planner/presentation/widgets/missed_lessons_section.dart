@@ -1,3 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +16,32 @@ class MissedLessonsSection extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
     final missedLessons = state.missedLessons;
+
+    if (state.missedLessonsFailed) {
+      // #525: a failed read is not "all caught up" -- surface the error
+      // and let the student retry.
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Icon(Icons.error_outline,
+                size: AppIconSize.inline,
+                color: Theme.of(context).colorScheme.error),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(l10n.somethingWentWrong,
+                  style: Theme.of(context).textTheme.bodyMedium),
+            ),
+            TextButton(
+              onPressed: () {
+                unawaited(ref.read(plannerProvider.notifier).loadMissedLessons());
+              },
+              child: Text(l10n.retry),
+            ),
+          ],
+        ),
+      );
+    }
 
     if (missedLessons.isEmpty) {
       return Padding(
@@ -45,6 +74,7 @@ class MissedLessonsSection extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           ...missedLessons.take(3).map((lesson) {
+            final date = DateFormat.MMMd(l10n.localeName).format(lesson.startTime);
             final time = DateFormat.jm(l10n.localeName).format(lesson.startTime);
             final title = lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? '';
             return Card(
@@ -58,7 +88,13 @@ class MissedLessonsSection extends ConsumerWidget {
                       decoration: TextDecoration.lineThrough,
                     )),
                 subtitle: Text(
-                  '${l10n.missedLessonLabel}, $time',
+                  // Reuse the shared lesson time pattern so the label and the
+                  // date/time ordering stay localized.
+                  l10n.lessonTimeStatus(
+                    l10n.missedLessonLabel,
+                    l10n.lessonDateTime(date, time),
+                    '',
+                  ),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
