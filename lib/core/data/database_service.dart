@@ -37,8 +37,7 @@ class DatabaseService {
     try {
       // Result-returning repositories report failures as values, so
       // check each one; discarding them (or the old capture-only flow)
-      // reported success for a box that never opened. The void-init
-      // repositories signal failure by throwing, caught below.
+      // reported success for a box that never opened.
       final topicResult = await topicRepository.init();
       if (topicResult.isFailure) {
         _logger.w('TopicRepository.init failed', topicResult.error);
@@ -57,8 +56,16 @@ class DatabaseService {
         return Result.failure(sessionResult.error);
       }
       await subjectRepository.init();
-      await conversationRepository.init();
-      await tutorSessionRepository.init();
+      final conversationResult = await conversationRepository.init();
+      if (conversationResult.isFailure) {
+        _logger.w('ConversationRepository.init failed', conversationResult.error);
+        return Result.failure(conversationResult.error);
+      }
+      final tutorSessionResult = await tutorSessionRepository.init();
+      if (tutorSessionResult.isFailure) {
+        _logger.w('TutorSessionRepository.init failed', tutorSessionResult.error);
+        return Result.failure(tutorSessionResult.error);
+      }
       _logger.i('All repositories initialized successfully');
       return Result.success(null);
     } catch (e, st) {

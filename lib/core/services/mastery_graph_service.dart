@@ -34,12 +34,13 @@ class MasteryGraphService {
         _calculationService = calculationService ?? MasteryCalculationService();
 
   Future<Result<void>> init() async {
-    return Result.capture(() async {
-      await masteryStateRepo.init();
-      await questionMasteryRepo.init();
-      await topicDependencyRepo.init();
-      await questionEvaluationRepo.init();
-    }, context: 'MasteryGraphService.init');
+    final mastery = await masteryStateRepo.init();
+    if (mastery.isFailure) return mastery;
+    final questions = await questionMasteryRepo.init();
+    if (questions.isFailure) return questions;
+    final dependencies = await topicDependencyRepo.init();
+    if (dependencies.isFailure) return dependencies;
+    return questionEvaluationRepo.init();
   }
 
   Future<Result<void>> recordTopicAttempt({

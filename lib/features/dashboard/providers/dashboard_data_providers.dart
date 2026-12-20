@@ -29,18 +29,24 @@ import 'package:studyking/core/providers/service_providers.dart' show learningMe
 final _dashboardLogger = const Logger('DashboardDataProviders');
 
 final dashboardInitProvider = FutureProvider<void>((ref) async {
-  final initSteps = [
+  // Normalized to Future<Object?> so Result-returning steps are checked
+  // uniformly; InstrumentationService.init still returns void.
+  final initSteps = <Future<Object?> Function()>[
     () => ref.watch(masteryGraphServiceProvider).init(),
-    () => ref.watch(dashboardInstrumentationServiceProvider).init(),
+    () async {
+      await ref.watch(dashboardInstrumentationServiceProvider).init();
+      return null;
+    },
     () => ref.watch(topicRepositoryProvider).init(),
     () => ref.watch(engagementAdherenceRepoProvider).init(),
     () => ref.watch(engagementNudgeRepoProvider).init(),
   ];
   for (final step in initSteps) {
     try {
-      await step().then<void>((_) {}, onError: (e, st) {
-        _dashboardLogger.w('Dashboard init step failed; continuing', e, st);
-      });
+      final value = await step();
+      if (value is Result && value.isFailure) {
+        _dashboardLogger.w('Dashboard init step failed; continuing', value.error);
+      }
     } catch (e, st) {
       _dashboardLogger.w('Dashboard init step failed; continuing', e, st);
     }

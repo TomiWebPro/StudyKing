@@ -437,7 +437,17 @@ class EngagementScheduler {
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
       }
-      await _nudgeRepository.init();
+      final nudgeInitResult = await _nudgeRepository.init();
+      if (nudgeInitResult.isFailure) {
+        _logger.w(
+          'EngagementNudgeRepository init failed: ${nudgeInitResult.error}',
+        );
+        final failure = Result<void>.failure(
+          nudgeInitResult.error ?? 'EngagementNudgeRepository init failed',
+        );
+        _initResult = failure;
+        return failure;
+      }
       // Bound the nudge box: without a caller, deleteOld never ran and the
       // box grew with every batch forever (#475).
       if (_nudgeRepository.isOpen) {

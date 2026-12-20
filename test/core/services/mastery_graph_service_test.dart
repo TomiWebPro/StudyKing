@@ -180,6 +180,11 @@ class FakeQuestionEvaluationRepo extends QuestionEvaluationRepository {
   }
 }
 
+class _FailingInitQuestionEvaluationRepo extends FakeQuestionEvaluationRepo {
+  @override
+  Future<Result<void>> init() async => Result.failure('evaluation box failed');
+}
+
 void main() {
   group('MasteryGraphService', () {
     late MasteryGraphService service;
@@ -200,7 +205,21 @@ void main() {
 
     group('init', () {
       test('initializes successfully', () async {
-        await service.init();
+        final result = await service.init();
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('returns the failure of a dependency init', () async {
+        final s = MasteryGraphService(
+          masteryStateRepo: mockMasteryStateRepo,
+          questionMasteryRepo: mockQuestionMasteryRepo,
+          questionEvaluationRepo: _FailingInitQuestionEvaluationRepo(),
+        );
+
+        final result = await s.init();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'evaluation box failed');
       });
     });
 

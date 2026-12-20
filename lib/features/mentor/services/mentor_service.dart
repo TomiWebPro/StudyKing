@@ -170,29 +170,38 @@ class MentorService {
   void clearPendingReschedule() => _pendingRescheduleSessionId = null;
 
   Future<Result<void>> initialize() async {
-    final result = await Result.capture(() async {
-      await _memory.loadFromRepository();
-      await _nudgeRepo.init();
-      final ltmInitResult = await _longTermMemory?.init();
-      if (ltmInitResult != null && ltmInitResult.isFailure) {
-        _logger.w(
-          'LongTermMemory.init failed during MentorService.initialize',
-          ltmInitResult.error,
-        );
-      }
-      // The agent's own memory store backs the wellbeing/profile reads in
-      // MentorContextBuilder, so it must be open before the first chat turn
-      // (issue #2436: initMemory had no production caller).
-      try {
-        await _agent?.initMemory();
-      } catch (e) {
-        _logger.w('LlmAgent.initMemory failed during MentorService.initialize', e);
-      }
-    }, context: 'MentorService.initialize');
-    if (result.isFailure) {
-      _logger.w('MentorService.initialize failed: ${result.error}');
+    final memoryResult = await Result.capture(
+      () => _memory.loadFromRepository(),
+      context: 'MentorService.initialize memory',
+    );
+    if (memoryResult.isFailure) {
+      _logger.w('MentorService.initialize failed: ${memoryResult.error}');
+      return memoryResult;
     }
-    return result;
+    final nudgeInitResult = await _nudgeRepo.init();
+    if (nudgeInitResult.isFailure) {
+      _logger.w(
+        'EngagementNudgeRepository init failed during MentorService.initialize',
+        nudgeInitResult.error,
+      );
+      return nudgeInitResult;
+    }
+    final ltmInitResult = await _longTermMemory?.init();
+    if (ltmInitResult != null && ltmInitResult.isFailure) {
+      _logger.w(
+        'LongTermMemory.init failed during MentorService.initialize',
+        ltmInitResult.error,
+      );
+    }
+    // The agent's own memory store backs the wellbeing/profile reads in
+    // MentorContextBuilder, so it must be open before the first chat turn
+    // (issue #2436: initMemory had no production caller).
+    try {
+      await _agent?.initMemory();
+    } catch (e) {
+      _logger.w('LlmAgent.initMemory failed during MentorService.initialize', e);
+    }
+    return Result.success(null);
   }
 
   Future<Result<bool>> hasMeaningfulData() async {

@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
@@ -728,6 +731,35 @@ void main() {
         final result = await repo.getSessionStats('stu1');
         expect(result.isFailure, true);
       });
+    });
+  });
+
+  group('TutorSessionRepository (init with real Hive)', () {
+    late String hivePath;
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('tutor_session_init_');
+      hivePath = dir.path;
+      Hive.init(hivePath);
+    });
+
+    tearDown(() async {
+      await Hive.close();
+      await Directory(hivePath).delete(recursive: true);
+    });
+
+    test('init opens the box and returns success', () async {
+      final repo = TutorSessionRepository();
+      final result = await repo.init();
+      expect(result.isSuccess, isTrue);
+    });
+
+    test('init returns failure instead of throwing on a box type mismatch',
+        () async {
+      await Hive.openBox(HiveBoxNames.tutorSessions);
+      final repo = TutorSessionRepository();
+      final result = await repo.init();
+      expect(result.isFailure, isTrue);
     });
   });
 }

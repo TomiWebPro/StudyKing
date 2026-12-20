@@ -610,6 +610,12 @@ class _FailingLessonReminderNotificationService extends NotificationService {
 
 /// Nudge repository stub whose writes always fail, used to verify the
 /// scheduler does not notify about nudges it could not persist.
+class _FailingInitNudgeRepo extends EngagementNudgeRepository {
+  @override
+  Future<Result<void>> init() async =>
+      Result.failure('simulated nudge box open failure');
+}
+
 class _FailingNudgeRepository extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> createAttempts = [];
 
@@ -962,6 +968,30 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error, contains('simulated adherence box open failure'));
         // A failed init must not leave the scheduler claiming to be ready.
+        expect(s.isInitialized, isFalse);
+        s.dispose();
+      });
+
+      test('a failed nudge box open is reported as an init failure', () async {
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: _FailingInitNudgeRepo(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await s.init();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('simulated nudge box open failure'));
         expect(s.isInitialized, isFalse);
         s.dispose();
       });

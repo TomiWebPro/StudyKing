@@ -270,6 +270,17 @@ void main() {
       await Hive.deleteBoxFromDisk('lesson_recaps');
     });
 
+    test('init returns failure instead of throwing on a box type mismatch',
+        () async {
+      await repo.box.close();
+      final wrongBox = await Hive.openBox('lesson_recaps');
+      final result = await repo.init();
+      expect(result.isFailure, isTrue);
+      await wrongBox.close();
+      // Restore a correctly typed box so the shared tearDown can close it.
+      expect((await repo.init()).isSuccess, isTrue);
+    });
+
     test('saveRecap persists and getBySession retrieves it', () async {
       final recap = makeRecap(id: 'h1', sessionId: 'sess-H', lessonId: 'LH');
       final save = await repo.saveRecap(recap);
