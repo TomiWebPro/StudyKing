@@ -1,19 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../core/providers/idle_executor_providers.dart'
-    show idleExecutorProvider;
-import '../../../core/providers/llm_providers.dart' show llmUsageMeterProvider;
-import '../../ingestion/providers/ingestion_providers.dart'
-    show bulkIngestionServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show boxMemoryOwnersProvider;
 import '../services/data_backup_service.dart';
 
 final dataBackupServiceProvider = Provider<DataBackupService>((ref) {
   return DataBackupService(
     // Lazy: only a clear/restore needs these owners, and most call sites
-    // (settings read, widget tests) never mutate boxes (#3773).
-    boxOwners: () => [
-      ref.read(llmUsageMeterProvider),
-      ref.read(idleExecutorProvider),
-      ref.read(bulkIngestionServiceProvider),
-    ],
+    // (settings read, widget tests) never mutate boxes (#3773). The owners
+    // themselves are wired in app_providers.dart, which may reference
+    // feature providers; a feature provider must not import another feature.
+    boxOwners: () => ref.read(boxMemoryOwnersProvider),
   );
 });
