@@ -4,7 +4,8 @@ import '../../l10n/generated/app_localizations.dart';
 String defaultModelForProvider(LlmProvider provider) {
   switch (provider) {
     case LlmProvider.openRouter:
-      return 'gemini-2.0-flash';
+      // OpenRouter only serves namespaced `author/model` ids (#581).
+      return 'google/gemini-3.8-flash';
     case LlmProvider.ollama:
       return 'llama3';
     case LlmProvider.openAI:

@@ -353,7 +353,7 @@ void main() {
 
   group('defaultModelForProvider', () {
     test('returns correct defaults per provider', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('gemini-2.0-flash'));
+      expect(defaultModelForProvider(LlmProvider.openRouter), equals('google/gemini-3.8-flash'));
       expect(defaultModelForProvider(LlmProvider.ollama), equals('llama3'));
       expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
     });

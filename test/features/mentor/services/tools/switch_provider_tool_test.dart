@@ -196,13 +196,13 @@ void main() {
       });
 
       expect(result['success'], isTrue);
-      expect(result['model'], 'gemini-2.0-flash');
+      expect(result['model'], 'google/gemini-3.8-flash');
       expect(receivedCalls, hasLength(1));
-      expect(receivedCalls.first['model'], 'gemini-2.0-flash');
+      expect(receivedCalls.first['model'], 'google/gemini-3.8-flash');
       expect(receivedCalls.first['model'], result['model'],
           reason: 'reported model and applied model must agree');
       expect(result['message'],
-          contains('Switched to openRouter with model gemini-2.0-flash'));
+          contains('Switched to openRouter with model google/gemini-3.8-flash'));
     });
 
     test('missing provider argument returns failure', () async {
