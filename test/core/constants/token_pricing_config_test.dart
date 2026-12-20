@@ -67,66 +67,72 @@ void main() {
     });
   });
 
-  group('ModelCostResolver', () {
-    tearDown(ModelCostResolver.clearRates);
+  group('model price registration', () {
+    tearDown(TokenPricingConfig.clearModelPricing);
 
-    test('unknown models fall back to the documented default', () {
-      expect(ModelCostResolver.hasRate('ghost-model'), isFalse);
+    test('built-in model pricing resolves through the single table', () {
       expect(
-        ModelCostResolver.costFor('ghost-model', 1000000, 500000),
-        closeTo(7.20, 1e-9),
+        TokenPricingConfig.pricingFor(
+          TokenPricingConfig.jevModel,
+          DateTime.utc(2026),
+        ),
+        isNotNull,
       );
     });
 
-    test('registered models use their own per-million rates', () {
-      ModelCostResolver.registerRate(
+    test('unknown models have no entry', () {
+      expect(TokenPricingConfig.pricingFor('ghost-model', DateTime.utc(2026)),
+          isNull);
+    });
+
+    test('registered model pricing is returned by pricingFor', () {
+      TokenPricingConfig.registerModelPricing(
         'pricey-model',
-        inputPerMillion: 30.0,
-        outputPerMillion: 60.0,
+        (_) => const TokenPricingConfig(
+          inputCostPerToken: 0.00003,
+          outputCostPerToken: 0.00006,
+        ),
       );
 
-      expect(ModelCostResolver.hasRate('pricey-model'), isTrue);
-      expect(
-        ModelCostResolver.costFor('pricey-model', 1000000, 500000),
-        closeTo(60.0, 1e-9),
-      );
+      final pricing =
+          TokenPricingConfig.pricingFor('pricey-model', DateTime.utc(2026));
+      expect(pricing, isNotNull);
+      expect(pricing!.calculateTotalCost(1000000, 500000, 0),
+          closeTo(60.0, 1e-9));
     });
 
-    test('equal tokens on different models produce different costs', () {
-      ModelCostResolver.registerRate(
-        'cheap-model',
-        inputPerMillion: 0.5,
-        outputPerMillion: 0.5,
-      );
-      ModelCostResolver.registerRate(
-        'pricey-model',
-        inputPerMillion: 30.0,
-        outputPerMillion: 60.0,
-      );
-
-      final cheap = ModelCostResolver.costFor('cheap-model', 2000, 2000);
-      final pricey = ModelCostResolver.costFor('pricey-model', 2000, 2000);
-
-      expect(cheap, closeTo(0.002, 1e-12));
-      expect(pricey, closeTo(0.18, 1e-12));
-      expect(pricey, greaterThan(cheap));
-    });
-
-    test('re-registering a rate overwrites the previous one', () {
-      ModelCostResolver.registerRate(
+    test('re-registering a model overwrites the previous pricing', () {
+      TokenPricingConfig.registerModelPricing(
         'flip-model',
-        inputPerMillion: 1.0,
-        outputPerMillion: 1.0,
+        (_) => const TokenPricingConfig(inputCostPerToken: 0.001),
       );
-      ModelCostResolver.registerRate(
+      TokenPricingConfig.registerModelPricing(
         'flip-model',
-        inputPerMillion: 10.0,
-        outputPerMillion: 10.0,
+        (_) => const TokenPricingConfig(inputCostPerToken: 0.002),
       );
 
       expect(
-        ModelCostResolver.costFor('flip-model', 1000000, 0),
-        closeTo(10.0, 1e-9),
+        TokenPricingConfig.pricingFor('flip-model', DateTime.utc(2026))!
+            .inputCostPerToken,
+        0.002,
+      );
+    });
+
+    test('clearModelPricing drops registered models but keeps built-ins', () {
+      TokenPricingConfig.registerModelPricing(
+        'temp-model',
+        (_) => const TokenPricingConfig(),
+      );
+      TokenPricingConfig.clearModelPricing();
+
+      expect(TokenPricingConfig.pricingFor('temp-model', DateTime.utc(2026)),
+          isNull);
+      expect(
+        TokenPricingConfig.pricingFor(
+          TokenPricingConfig.jevModel,
+          DateTime.utc(2026),
+        ),
+        isNotNull,
       );
     });
   });

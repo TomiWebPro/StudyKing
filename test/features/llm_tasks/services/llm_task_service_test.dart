@@ -134,7 +134,7 @@ void main() {
         manager.onRetry = (task) => retried = task;
         expect(service.canRetry, isTrue);
 
-        expect(service.retryTask(taskId), '');
+        expect(service.retryTask(taskId), taskId);
         expect(retried?.id, taskId);
 
         // No dead queued record is created: the handler owns re-running.

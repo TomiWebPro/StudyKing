@@ -429,7 +429,7 @@ void main() {
       manager.onRetry = (task) => retried = task;
 
       expect(manager.canRetry, isTrue);
-      expect(manager.retryTask(taskId), '');
+      expect(manager.retryTask(taskId), taskId);
       expect(retried, isNotNull);
       expect(retried!.taskType, 'mentor');
       expect(retried!.feature, 'mentor');
@@ -708,7 +708,7 @@ void main() {
       LlmTask? retried;
       manager.onRetry = (task) => retried = task;
 
-      expect(manager.retryTask(taskId), '');
+      expect(manager.retryTask(taskId), taskId);
       expect(retried, isNotNull);
       expect(retried!.sessionId, equals('sess_newton_001'));
       expect(retried!.feature, 'teaching');
@@ -1136,7 +1136,7 @@ void main() {
       expect(reloaded.activeTasks, isEmpty);
       final task = reloaded.tasks.firstWhere((t) => t.id == taskId);
       expect(task.status, LlmTaskStatus.failed);
-      expect(task.error, 'interrupted by restart');
+      expect(task.error, 'Interrupted by app restart');
       expect(task.endTime, isNotNull);
     });
 
@@ -1155,14 +1155,16 @@ void main() {
       expect(reread.tasks.firstWhere((t) => t.id == taskId).status, LlmTaskStatus.failed);
     });
 
-    test('persisted queued tasks stay queued after init', () async {
+    test('persisted queued tasks are failed on init (#1678)', () async {
       final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       await manager.persistenceComplete;
 
       final reloaded = LlmTaskManager();
       await reloaded.init();
 
-      expect(reloaded.tasks.firstWhere((t) => t.id == taskId).status, LlmTaskStatus.queued);
+      final task = reloaded.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, 'Interrupted by app restart');
     });
 
     test('retryTask refuses non-failed tasks without creating work', () {
@@ -1181,15 +1183,19 @@ void main() {
       expect(manager.tasks, hasLength(4));
     });
 
-    test('retryTask on a failed task still requeues a copy', () {
+    test('retryTask on a failed task hands it to the handler without queuing a copy',
+        () {
       final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       manager.failTask(taskId, 'boom');
 
+      LlmTask? retried;
+      manager.onRetry = (task) => retried = task;
       final retryId = manager.retryTask(taskId);
 
-      expect(retryId, isNotEmpty);
-      expect(manager.tasks, hasLength(2));
-      expect(manager.tasks.firstWhere((t) => t.id == retryId).status, LlmTaskStatus.queued);
+      expect(retryId, taskId);
+      expect(retried?.id, taskId);
+      expect(manager.tasks, hasLength(1),
+          reason: 'the manager is a ledger; the handler owns re-queueing');
     });
   });
 }

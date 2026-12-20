@@ -96,52 +96,6 @@ void main() {
     });
   });
 
-  group('LLMSettingsModel.formatUsageSummary', () {
-    test('uses default en locale', () {
-      final model = LLMSettingsModel();
-      model.addUsageRecord(UsageRecord(
-        id: 'summary-test',
-        timestamp: DateTime.now(),
-        provider: 'openrouter',
-        modelId: 'm1',
-        inputTokens: 1000,
-        outputTokens: 500,
-        totalCost: 0.05,
-      ));
-
-      final summary = model.formatUsageSummary('en');
-      expect(summary, contains('Usage'));
-      expect(summary, contains('1500 tokens'));
-      expect(summary, contains('avg'));
-      expect(summary, contains('per 1k tokens'));
-      expect(summary, contains('USD'));
-    });
-
-    test('accepts explicit en locale', () {
-      final model = LLMSettingsModel();
-      model.addUsageRecord(UsageRecord(
-        id: 'locale-test',
-        timestamp: DateTime.now(),
-        provider: 'openrouter',
-        modelId: 'm1',
-        inputTokens: 100,
-        outputTokens: 50,
-        totalCost: 0.01,
-      ));
-
-      final summary = model.formatUsageSummary('en');
-      expect(summary, contains('Usage'));
-      expect(summary, contains('150 tokens'));
-    });
-
-    test('handles empty history', () {
-      final model = LLMSettingsModel();
-      final summary = model.formatUsageSummary('en');
-      expect(summary, contains('Usage'));
-      expect(summary, contains('0 tokens'));
-    });
-  });
-
   group('UsageRecord.cachedTokensCost', () {
     test('defaults to null when not provided', () {
       final r = UsageRecord(

@@ -192,213 +192,64 @@ void main() {
   });
 
   group('LLMSettingsModel', () {
-    test('initial state has empty history and no pricing', () {
+    tearDown(TokenPricingConfig.clearModelPricing);
+
+    const testPricing = ModelPrice(
+      modelId: 'test-model',
+      inputPrice: 1.0,
+      outputPrice: 2.0,
+      cacheReadPrice: 0.1,
+      contextWindow: 4096,
+    );
+
+    test('initial state has no pricing and no last cost', () {
       final model = LLMSettingsModel();
-      expect(model.usageHistory, isEmpty);
-      expect(model.modelPricing, isEmpty);
       expect(model.lastCost, isNull);
-      expect(model.getTotalTokens(), 0);
-      expect(model.getTotalCost(), 0.0);
-      expect(model.avgCostPer1000Tokens, 0.0);
-      expect(model.projectedMonthlyCost, 0.0);
+      expect(TokenPricingConfig.pricingFor('test-model', DateTime.utc(2026)),
+          isNull);
     });
 
-    group('usage history', () {
-      UsageRecord record(String id, {int inTk = 100, int outTk = 50, double cost = 0.01}) {
-        return UsageRecord(
-          id: id, timestamp: DateTime.now(),
-          provider: 'openrouter', modelId: 'm',
-          inputTokens: inTk, outputTokens: outTk, totalCost: cost,
-        );
-      }
+    test('setModelPricing registers pricing in the single table and updates lastCost',
+        () {
+      final model = LLMSettingsModel();
+      expect(model.lastCost, isNull);
+      model.setModelPricing('test-model', testPricing);
 
-      test('addUsageRecord inserts at beginning', () {
-        final model = LLMSettingsModel();
-        final record1 = record('first');
-        final record2 = record('second');
-
-        model.addUsageRecord(record1);
-        model.addUsageRecord(record2);
-
-        expect(model.usageHistory.length, 2);
-        expect(model.usageHistory.first.id, 'second');
-        expect(model.usageHistory.last.id, 'first');
-      });
-
-      test('addUsageRecord notifies listeners', () {
-        final model = LLMSettingsModel();
-        var notifyCount = 0;
-        model.addListener(() => notifyCount++);
-
-        model.addUsageRecord(record('r1'));
-        expect(notifyCount, 1);
-
-        model.addUsageRecord(record('r2'));
-        expect(notifyCount, 2);
-      });
-
-      test('usageHistory returns unmodifiable list', () {
-        final model = LLMSettingsModel();
-        model.addUsageRecord(record('test'));
-        final history = model.usageHistory;
-        expect(() => history.clear(), throwsUnsupportedError);
-      });
-
-      test('getTotalTokens sums all records', () {
-        final model = LLMSettingsModel();
-        for (var i = 0; i < 5; i++) {
-          model.addUsageRecord(record('test-$i', inTk: 100, outTk: 50));
-        }
-        expect(model.getTotalTokens(), 750);
-      });
-
-      test('getTotalTokens returns 0 when history is empty', () {
-        final model = LLMSettingsModel();
-        expect(model.getTotalTokens(), 0);
-      });
-
-      test('getTotalCost sums all records', () {
-        final model = LLMSettingsModel();
-        for (var i = 0; i < 3; i++) {
-          model.addUsageRecord(record('test-$i', cost: 0.01));
-        }
-        expect(model.getTotalCost(), closeTo(0.03, 1e-10));
-      });
-
-      test('getTotalCost returns 0 when history is empty', () {
-        final model = LLMSettingsModel();
-        expect(model.getTotalCost(), 0.0);
-      });
+      final pricing =
+          TokenPricingConfig.pricingFor('test-model', DateTime.utc(2026));
+      expect(pricing, isNotNull);
+      expect(pricing!.inputCostPerToken, closeTo(1.0 / 1000000, 1e-12));
+      expect(pricing.outputCostPerToken, closeTo(2.0 / 1000000, 1e-12));
+      expect(pricing.cachedInputCostPerToken, closeTo(0.1 / 1000000, 1e-12));
+      expect(model.lastCost, '1.0/2.0');
+      expect(model.lastCost, isNot(contains('Instance of')));
     });
 
-    group('pricing', () {
-      const testPricing = ModelPrice(
+    test('setModelPricing notifies listeners', () {
+      final model = LLMSettingsModel();
+      var notifyCount = 0;
+      model.addListener(() => notifyCount++);
+
+      model.setModelPricing('test-model', testPricing);
+      expect(notifyCount, 1);
+    });
+
+    test('setModelPricing overwrites existing pricing', () {
+      final model = LLMSettingsModel();
+      const updatedPricing = ModelPrice(
         modelId: 'test-model',
-        inputPrice: 1.0,
-        outputPrice: 2.0,
-        cacheReadPrice: 0.1,
-        contextWindow: 4096,
+        inputPrice: 2.0,
+        outputPrice: 3.0,
+        cacheReadPrice: 0.2,
+        contextWindow: 8192,
       );
+      model.setModelPricing('test-model', testPricing);
+      model.setModelPricing('test-model', updatedPricing);
 
-      test('setModelPricing stores pricing and updates lastCost', () {
-        final model = LLMSettingsModel();
-        expect(model.lastCost, isNull);
-        model.setModelPricing('test-model', testPricing);
-        expect(model.modelPricing['test-model'], testPricing);
-        expect(model.lastCost, '1.0/2.0');
-        expect(model.lastCost, isNot(contains('Instance of')));
-      });
-
-      test('setModelPricing notifies listeners', () {
-        final model = LLMSettingsModel();
-        var notifyCount = 0;
-        model.addListener(() => notifyCount++);
-
-        model.setModelPricing('test-model', testPricing);
-        expect(notifyCount, 1);
-      });
-
-      test('modelPricing returns unmodifiable map', () {
-        final model = LLMSettingsModel();
-        model.setModelPricing('test-model', testPricing);
-        final pricingMap = model.modelPricing;
-        expect(() => pricingMap['new'] = testPricing, throwsUnsupportedError);
-      });
-
-      test('setModelPricing overwrites existing pricing', () {
-        final model = LLMSettingsModel();
-        const updatedPricing = ModelPrice(
-          modelId: 'test-model',
-          inputPrice: 2.0,
-          outputPrice: 3.0,
-          cacheReadPrice: 0.2,
-          contextWindow: 8192,
-        );
-        model.setModelPricing('test-model', testPricing);
-        model.setModelPricing('test-model', updatedPricing);
-        expect(model.modelPricing.length, 1);
-        expect(model.modelPricing['test-model'], updatedPricing);
-      });
-
-      test('setModelPricing registers the rate for usage cost resolution', () {
-        final model = LLMSettingsModel();
-        model.setModelPricing('wired-model', testPricing);
-
-        expect(ModelCostResolver.hasRate('wired-model'), isTrue);
-        expect(ModelCostResolver.costFor('wired-model', 1000000, 0), closeTo(testPricing.inputPrice, 1e-9));
-        ModelCostResolver.clearRates();
-      });
-    });
-
-    group('aggregation calculations', () {
-      UsageRecord record(String id, {int inTk = 100, int outTk = 50, double cost = 0.01}) {
-        return UsageRecord(
-          id: id, timestamp: DateTime.now(),
-          provider: 'openrouter', modelId: 'm',
-          inputTokens: inTk, outputTokens: outTk, totalCost: cost,
-        );
-      }
-
-      test('avgCostPer1000Tokens calculates correctly', () {
-        final model = LLMSettingsModel();
-        model.addUsageRecord(record('test', inTk: 1000000, outTk: 500000, cost: 0.015));
-        expect(model.avgCostPer1000Tokens, closeTo(0.00001, 1e-10));
-      });
-
-      test('avgCostPer1000Tokens returns 0 when total tokens is 0', () {
-        final model = LLMSettingsModel();
-        expect(model.avgCostPer1000Tokens, 0.0);
-      });
-
-      test('projectedMonthlyCost with single record', () {
-        final model = LLMSettingsModel();
-        model.addUsageRecord(record('test', cost: 0.03));
-        expect(model.projectedMonthlyCost, closeTo(0.9, 1e-10));
-      });
-
-      test('projectedMonthlyCost with multiple records', () {
-        final model = LLMSettingsModel();
-        model.addUsageRecord(record('r1', cost: 0.01));
-        model.addUsageRecord(record('r2', cost: 0.03));
-        expect(model.projectedMonthlyCost, closeTo(0.6, 1e-10));
-      });
-
-      test('projectedMonthlyCost returns 0 when history is empty', () {
-        final model = LLMSettingsModel();
-        expect(model.projectedMonthlyCost, 0.0);
-      });
-
-      test('formatUsageSummary returns correct string', () {
-        final model = LLMSettingsModel();
-        model.addUsageRecord(record('test', inTk: 1000, outTk: 500, cost: 0.05));
-
-        final summary = model.formatUsageSummary('en');
-        expect(summary, contains('Usage'));
-        expect(summary, contains('1500 tokens'));
-        expect(summary, contains('avg'));
-        expect(summary, contains('per 1k tokens'));
-      });
-    });
-
-    group('listener notification', () {
-      test('multiple operations notify each time', () {
-        final model = LLMSettingsModel();
-        final notifications = <String>[];
-        model.addListener(() => notifications.add('notify'));
-
-        model.addUsageRecord(UsageRecord(
-          id: 'r', timestamp: DateTime.now(),
-          provider: 'p', modelId: 'm',
-          inputTokens: 100, outputTokens: 50, totalCost: 0.01,
-        ));
-        model.setModelPricing('m', const ModelPrice(
-          modelId: 'm', inputPrice: 0.5, outputPrice: 1.0,
-          cacheReadPrice: 0.1, contextWindow: 8192,
-        ));
-
-        expect(notifications.length, 2);
-      });
+      final pricing =
+          TokenPricingConfig.pricingFor('test-model', DateTime.utc(2026));
+      expect(pricing!.inputCostPerToken, closeTo(2.0 / 1000000, 1e-12));
+      expect(model.lastCost, '2.0/3.0');
     });
   });
-
 }
