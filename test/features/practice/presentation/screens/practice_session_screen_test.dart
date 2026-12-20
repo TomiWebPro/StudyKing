@@ -1202,6 +1202,75 @@ void main() {
       });
     });
 
+    group('redo after mistake review', () {
+      testWidgets(
+          'a redo saves a new session row and keeps the completed one intact (#3706)',
+          (tester) async {
+        final q1 = question(id: 'q1', text: 'Wrong one', type: QuestionType.typedAnswer, markschemeText: 'a');
+        final q2 = question(id: 'q2', text: 'Right one', type: QuestionType.typedAnswer, markschemeText: 'b');
+        final sessionRepo = FakeSessionRepository();
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([q1, q2]),
+          sessionRepo: sessionRepo,
+          planOrchestrator: global_fakes.FakePlanAdherenceOrchestrator(),
+          mistakeReviewService: _OneMistakeReviewService(
+            MistakeEntry(question: q1, correctAnswer: 'a'),
+          ),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        Future<void> answer(String text) async {
+          await tester.enterText(find.byType(TextField).first, text);
+          await tester.pump();
+          await tester.ensureVisible(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> next() async {
+          await tester.ensureVisible(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+        }
+
+        // FakeReadinessScorer reverses the order: q2 (correct) is shown
+        // first, q1 (wrong) second.
+        await answer('b');
+        await next();
+        await answer('wrong');
+        await next();
+
+        // The first completion persisted the session; the mistake sheet
+        // offers a redo.
+        expect(find.text(_l10n.reviewMistakes), findsOneWidget);
+        final original = sessionRepo.sessions.single;
+        expect(original.questionsAnswered, 2);
+
+        await tester.tap(find.text(_l10n.redoIncorrectQuestions));
+        await tester.pumpAndSettle();
+
+        // The redo re-tests the missed question, now answered correctly,
+        // and completes once more.
+        expect(find.text('Wrong one'), findsOneWidget);
+        await answer('a');
+        await next();
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pumpAndSettle();
+
+        // The redo must not reuse the completed session's id: both
+        // sessions stay recorded and the original row is unchanged.
+        expect(sessionRepo.sessions.length, 2);
+        expect(sessionRepo.sessions.map((s) => s.id).toSet().length, 2);
+        final kept = sessionRepo.sessions.firstWhere((s) => s.id == original.id);
+        expect(kept.questionsAnswered, 2);
+        expect(kept.actualDurationMs, original.actualDurationMs);
+      });
+    });
+
     group('restart session', () {
       testWidgets('restart button resets state and shows questions again', (tester) async {
         final questions = [
