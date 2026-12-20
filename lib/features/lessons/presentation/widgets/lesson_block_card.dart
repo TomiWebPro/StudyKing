@@ -168,17 +168,17 @@ class _LessonBlockCardState extends State<LessonBlockCard>
   }
 
   String _slideTypeLabel(SlideType? slideType) {
+    final l10n = AppLocalizations.of(context);
+    // The card only renders under MaterialApp with the app's localization
+    // delegates, so this never falls through in practice; the guard keeps
+    // the label free of hardcoded English without adding a forced unwrap
+    // (#514).
+    if (l10n == null) return '';
     return switch (slideType) {
-      SlideType.title => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.concept => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.definition => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.formula => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.example => AppLocalizations.of(context)?.blockTypeExample ?? 'Example',
-      SlideType.summary => AppLocalizations.of(context)?.blockTypeSummary ?? 'Summary',
-      SlideType.quiz => AppLocalizations.of(context)?.blockTypeQuiz ?? 'Quiz',
-      SlideType.reference => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.tableOfContents => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      null => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
+      SlideType.example => l10n.blockTypeExample,
+      SlideType.summary => l10n.blockTypeSummary,
+      SlideType.quiz => l10n.blockTypeQuiz,
+      _ => l10n.blockTypeSlide,
     };
   }
 
