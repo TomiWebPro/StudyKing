@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -242,6 +244,63 @@ void main() {
       await tester.pump();
 
       expect(find.text('Slide B'), findsOneWidget);
+    });
+
+    testWidgets('thumbnail can be focused and activated with the keyboard',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        SlidesPresentationWidget(
+          blocks: [
+            slideBlock(content: 'Slide A'),
+            slideBlock(content: 'Slide B'),
+          ],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.grid_view));
+      await tester.pumpAndSettle();
+
+      // Tab reaches the grid's back button first, then each thumbnail in order.
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(GridView), findsNothing);
+      expect(find.text('Slide B'), findsOneWidget);
+    });
+
+    testWidgets('thumbnail exposes button semantics with a slide label',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(buildApp(
+        SlidesPresentationWidget(
+          blocks: [
+            slideBlock(content: 'Slide A'),
+            slideBlock(content: 'Slide B'),
+          ],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.grid_view));
+      await tester.pumpAndSettle();
+
+      final first = tester.getSemantics(find.bySemanticsLabel('Slide 1'));
+      expect(first.getSemanticsData().flagsCollection.isButton, isTrue);
+      expect(first.getSemanticsData().flagsCollection.isSelected,
+          equals(Tristate.isTrue));
+
+      final second = tester.getSemantics(find.bySemanticsLabel('Slide 2'));
+      expect(second.getSemanticsData().flagsCollection.isButton, isTrue);
+      expect(second.getSemanticsData().flagsCollection.isSelected,
+          equals(Tristate.isFalse));
+
+      handle.dispose();
     });
 
     testWidgets('back button from grid returns to presentation', (tester) async {
