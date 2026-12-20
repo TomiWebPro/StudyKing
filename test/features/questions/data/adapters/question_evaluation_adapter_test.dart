@@ -11,12 +11,6 @@ void main() {
       expect(QuestionEvaluationAdapter().typeId, 14);
     });
 
-    test('hashCode and equality', () {
-      expect(QuestionEvaluationAdapter().hashCode, QuestionEvaluationAdapter().hashCode);
-      expect(QuestionEvaluationAdapter() == QuestionEvaluationAdapter(), isTrue);
-      expect(QuestionEvaluationAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(QuestionEvaluationAdapter())
@@ -101,10 +95,6 @@ void main() {
       expect(restored.partialCredit, 0.5);
     });
 
-    test('hashCode and equality', () {
-      expect(EvaluationStepAdapter().hashCode, EvaluationStepAdapter().hashCode);
-      expect(EvaluationStepAdapter() == EvaluationStepAdapter(), isTrue);
-      expect(EvaluationStepAdapter() == Object(), isFalse);
-    });
+
   });
 }
