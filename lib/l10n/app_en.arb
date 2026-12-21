@@ -9378,6 +9378,15 @@
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
   },
+  "prepBudgetTotalShare": "Total allocated: {percent}% of the preparation budget",
+  "@prepBudgetTotalShare": {
+    "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
   "prepQueuedSectionTitle": "Queued preparation",
   "@prepQueuedSectionTitle": {
     "description": "Section title listing off-period prep jobs that are waiting to run"
@@ -9761,6 +9770,18 @@
   "restoreBackup": "Restore backup",
   "@restoreBackup": {
     "description": "Action label that opens the backup import"
+  },
+  "reorderTopic": "Reorder topic",
+  "@reorderTopic": {
+    "description": "Screen-reader label for the drag handle that reorders topics"
+  },
+  "moveTopicUp": "Move up",
+  "@moveTopicUp": {
+    "description": "Menu action that moves a topic one position up"
+  },
+  "moveTopicDown": "Move down",
+  "@moveTopicDown": {
+    "description": "Menu action that moves a topic one position down"
   },
   "insertMathSymbol": "Insert {name}",
   "@insertMathSymbol": {

@@ -7259,6 +7259,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Preparation budget is off — prep tasks are paused';
 
   @override
+  String prepBudgetTotalShare(int percent) {
+    return 'Total allocated: $percent% of the preparation budget';
+  }
+
+  @override
   String get prepQueuedSectionTitle => 'Queued preparation';
 
   @override
@@ -7588,6 +7593,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restore backup';
+
+  @override
+  String get reorderTopic => 'Reorder topic';
+
+  @override
+  String get moveTopicUp => 'Move up';
+
+  @override
+  String get moveTopicDown => 'Move down';
 
   @override
   String insertMathSymbol(String name) {

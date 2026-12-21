@@ -352,18 +352,14 @@ class SessionRepository extends Repository<Session> {
   /// error/unknown state instead of telling the student their streak
   /// is zero.
   Future<Result<int>> getConsecutiveStudyDays() async {
-    final allResult = await getAll();
-    if (allResult.isFailure) {
-      return Result.failure(allResult.error ?? 'Session read failed');
-    }
-    // Canonical streak semantics (#351): today-or-yesterday anchor
-    // and real-study qualifying days live in study_streak.dart;
-    // cancelled / zero-duration sessions do not qualify.
-    return Result.success(
-      currentStreakLength(
-        qualifyingStudyDays(allResult.data!),
-        _clock.now(),
-      ),
+    // Canonical streak semantics (#351/#979): today-or-yesterday
+    // anchor and real-study qualifying days live in study_streak.dart,
+    // and a failed session read propagates as Result.failure via
+    // currentStreakLengthFromSessionsResult — never a successful 0.
+    // Cancelled / zero-duration sessions do not qualify.
+    return currentStreakLengthFromSessionsResult(
+      await getAll(),
+      _clock.now(),
     );
   }
 }

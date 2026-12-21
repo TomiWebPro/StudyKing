@@ -215,6 +215,8 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 class FakeTopicRepository extends TopicRepository {
   final Map<String, Topic> _topics = {};
   int getCallCount = 0;
+  bool failOnGetBySubject = false;
+  String getBySubjectError = 'Failed to load topics';
 
   void addTopic(Topic topic) {
     _topics[topic.id] = topic;
@@ -241,8 +243,12 @@ class FakeTopicRepository extends TopicRepository {
   Future<Result<List<Topic>>> getAll() async => Result.success(_topics.values.toList());
 
   @override
-  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
-      Result.success(_topics.values.where((t) => t.subjectId == subjectId).toList());
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    if (failOnGetBySubject) {
+      return Result.failure(getBySubjectError);
+    }
+    return Result.success(_topics.values.where((t) => t.subjectId == subjectId).toList());
+  }
 
   @override
   Future<Result<List<Topic>>> getByParent(String parentId) async =>
@@ -1170,6 +1176,45 @@ void main() {
         expect(mockRepo.getMasteryStateCallCount, lessThanOrEqualTo(4));
       });
 
+      test('linear 3-topic chain: dependent topics are deferred, not dropped, and all appear (#1239)', () async {
+        mockRepo.injectedMasteryStates = [
+          for (final id in const ['lin1', 'lin2', 'lin3'])
+            MasteryState.initial(studentId: 'student1', topicId: id),
+        ];
+        mockRepo.injectedDependencies = [
+          TopicDependency(topicId: 'lin1', prerequisites: [], downstreamTopics: ['lin2']),
+          TopicDependency(topicId: 'lin2', prerequisites: ['lin1'], downstreamTopics: ['lin3']),
+          TopicDependency(topicId: 'lin3', prerequisites: ['lin2']),
+        ];
+        for (final id in const ['lin1', 'lin2', 'lin3']) {
+          mockTopicRepo.addTopic(Topic(
+            id: id,
+            subjectId: 'subj_lin',
+            title: 'Topic $id',
+            description: '',
+            syllabusText: '',
+          ));
+        }
+
+        final result = await service.generatePlan('student1');
+
+        expect(result.isSuccess, isTrue);
+        final scheduledIds = result.data!.dailyPlans
+            .expand((d) => d.priorityTopics)
+            .map((t) => t.topicId)
+            .toList();
+        expect(scheduledIds, containsAll(['lin1', 'lin2', 'lin3']));
+        expect(scheduledIds.toSet(), hasLength(3));
+
+        int dayOf(String topicId) => result.data!.dailyPlans
+            .firstWhere((d) => d.priorityTopics.any((t) => t.topicId == topicId))
+            .dayNumber;
+        // Prerequisites scheduled on earlier generated days unblock
+        // dependents on later days, in chain order.
+        expect(dayOf('lin1'), lessThan(dayOf('lin2')));
+        expect(dayOf('lin2'), lessThan(dayOf('lin3')));
+      });
+
       test('a course-filtered plan never schedules another subject\'s mastery topics', () async {
         // Issue #519: with mastery only in Physics and a Chemistry course
         // filter, the empty filtered list used to keep the Physics mastery,
@@ -1342,6 +1387,43 @@ void main() {
         expect(result.data!.recommendations, isNotEmpty);
       });
 
+      test('linear 3-topic syllabus generates a plan containing all 3 topics (#1239)', () async {
+        mockRepo.injectedMasteryStates = [];
+        mockRepo.injectedDependencies = [
+          TopicDependency(topicId: 'lin1', prerequisites: [], downstreamTopics: ['lin2']),
+          TopicDependency(topicId: 'lin2', prerequisites: ['lin1'], downstreamTopics: ['lin3']),
+          TopicDependency(topicId: 'lin3', prerequisites: ['lin2']),
+        ];
+        for (final id in const ['lin1', 'lin2', 'lin3']) {
+          mockTopicRepo.addTopic(Topic(
+            id: id,
+            subjectId: 'subj_lin',
+            title: 'Topic $id',
+            description: '',
+            syllabusText: '',
+          ));
+        }
+
+        final result = await service.generatePlanFromSyllabus(
+          studentId: 'student1',
+          syllabusGoals: [
+            const SyllabusGoal(
+              subjectId: 'subj_lin',
+              subjectTitle: 'Linear',
+              targetDays: 3,
+              targetHoursPerDay: 1,
+            ),
+          ],
+        );
+
+        expect(result.isSuccess, isTrue);
+        final scheduledIds = result.data!.dailyPlans
+            .expand((d) => d.priorityTopics)
+            .map((t) => t.topicId)
+            .toSet();
+        expect(scheduledIds, containsAll(['lin1', 'lin2', 'lin3']));
+      });
+
       test('never schedules mastery topics from unselected subjects', () async {
         // Student selected Math only, but has mastery records in Physics too.
         // Physics topics must not leak into the daily plans: the subject tabs
@@ -1386,6 +1468,69 @@ void main() {
             .toSet();
         expect(scheduledTopicIds, contains('math-t1'));
         expect(scheduledTopicIds, isNot(contains('phys-t1')));
+      });
+
+      test('returns failure, not a zero-workload success plan, when syllabus topic read fails (#1240)', () async {
+        final emptyRepo = _EmptyMasteryGraphRepository();
+        final failingTopicRepo = FakeTopicRepository()
+          ..failOnGetBySubject = true
+          ..getBySubjectError = 'topic read failed: box closed';
+        final planRepo = _FakePlanRepository();
+        final failingService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(emptyRepo),
+          repository: emptyRepo,
+          topicRepository: failingTopicRepo,
+          planRepository: planRepo,
+          config: PlanGenerationConfig(planDurationDays: 3),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await failingService.generatePlanFromSyllabus(
+          studentId: 'student1',
+          syllabusGoals: [
+            const SyllabusGoal(
+              subjectId: 'sub_physics',
+              subjectTitle: 'IB Physics',
+              targetDays: 7,
+              targetHoursPerDay: 2,
+            ),
+          ],
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('topic read failed'));
+        expect(result.data, isNull);
+        expect(planRepo.storedPlan, isNull);
+      });
+
+      test('returns failure when syllabus topics cannot be loaded and no recommendations exist (#1240)', () async {
+        final emptyRepo = _EmptyMasteryGraphRepository();
+        final planRepo = _FakePlanRepository();
+        final emptyTopicService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(emptyRepo),
+          repository: emptyRepo,
+          topicRepository: FakeTopicRepository(),
+          planRepository: planRepo,
+          config: PlanGenerationConfig(planDurationDays: 3),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await emptyTopicService.generatePlanFromSyllabus(
+          studentId: 'student1',
+          syllabusGoals: [
+            const SyllabusGoal(
+              subjectId: 'sub_missing',
+              subjectTitle: 'Missing',
+              targetDays: 7,
+              targetHoursPerDay: 2,
+            ),
+          ],
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('no topics'));
+        expect(result.data, isNull);
+        expect(planRepo.storedPlan, isNull);
       });
     });
 
