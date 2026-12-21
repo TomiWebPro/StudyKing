@@ -743,8 +743,11 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     int remaining,
   ) {
     final cap = budget.caps[category] ?? 0;
-    final spentRatio = cap > 0 ? (spent / cap).clamp(0.0, 1.0) : 0.0;
-    final color = spent >= cap
+    // Tokens reserved by running jobs are already gone from [remaining], so
+    // the bar counts them too (#3850).
+    final used = spent > cap - remaining ? spent : cap - remaining;
+    final spentRatio = cap > 0 ? (used / cap).clamp(0.0, 1.0) : 0.0;
+    final color = cap > 0 && used >= cap
         ? Theme.of(context).colorScheme.error
         : Theme.of(context).colorScheme.primary;
 
