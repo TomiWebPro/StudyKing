@@ -39,6 +39,7 @@ class _FakeTopicDependencyBox implements Box<TopicDependency> {
 
   @override
   Future<void> delete(dynamic key) async {
+    _checkThrow();
     _storage.remove(key.toString());
   }
 
@@ -156,6 +157,38 @@ void main() {
       });
     });
 
+    group('delete', () {
+      test('removes only the target dependency record', () async {
+        await repository.updateTopicDependency(
+            TopicDependency(topicId: 't1', prerequisites: ['t0']));
+        await repository.updateTopicDependency(
+            TopicDependency(topicId: 't2', prerequisites: ['t1']));
+
+        final result = await repository.delete('t1');
+
+        expect(result.isSuccess, isTrue);
+        expect(box.containsKey('t1'), isFalse);
+        expect(box.containsKey('t2'), isTrue);
+        final all = await repository.getAllDependencies();
+        expect(all.data?.map((d) => d.topicId), ['t2']);
+      });
+
+      test('deleting a missing record succeeds', () async {
+        final result = await repository.delete('missing');
+        expect(result.isSuccess, isTrue);
+        expect(box.length, 0);
+      });
+
+      test('returns failure on box error', () async {
+        await repository.updateTopicDependency(
+            TopicDependency(topicId: 't1'));
+        box.throwOnNextCall();
+        final result = await repository.delete('t1');
+        expect(result.isFailure, isTrue);
+        expect(box.containsKey('t1'), isTrue);
+      });
+    });
+
     group('getAllDependencies', () {
       test('returns all dependencies', () async {
         await repository.updateTopicDependency(TopicDependency(topicId: 't1'));
@@ -223,6 +256,11 @@ void main() {
       final result = await repository.getAllDependencies();
       expect(result.isSuccess, isTrue);
       expect(result.data, hasLength(2));
+
+      final deleteResult = await repository.delete('t1');
+      expect(deleteResult.isSuccess, isTrue);
+      final afterDelete = await repository.getAllDependencies();
+      expect(afterDelete.data?.map((d) => d.topicId), ['t2']);
     });
   });
 }

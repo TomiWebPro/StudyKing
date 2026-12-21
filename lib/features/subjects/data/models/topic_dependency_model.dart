@@ -50,6 +50,10 @@ class TopicDependency extends HiveObject {
   });
 
   bool isReady(List<String> completedTopicIds, double? readinessScore) {
+    // Optional topics ("can be skipped") are always ready: honour the
+    // persisted [isRequired] flag so turning the Required switch off
+    // actually bypasses the prerequisite/readiness gate.
+    if (!isRequired) return true;
     if (prerequisites.isEmpty) return true;
     final allPrereqsMet = prerequisites.every((p) => completedTopicIds.contains(p));
     if (!allPrereqsMet) return false;
@@ -91,14 +95,23 @@ class TopicDependency extends HiveObject {
     'sortOrder': sortOrder,
   };
 
+  static String _requireTopicId(Map<String, dynamic> json) {
+    final topicId = json['topicId'];
+    if (topicId is String) return topicId;
+    throw FormatException('TopicDependency missing topicId', json);
+  }
+
+  static Map<String, double> _weightsFromJson(Map<dynamic, dynamic> raw) =>
+      raw.map((k, v) => MapEntry(k.toString(), (v as num).toDouble()));
+
   factory TopicDependency.fromJson(Map<String, dynamic> json) => TopicDependency(
-    topicId: json['topicId'],
+    topicId: _requireTopicId(json),
     prerequisites: List<String>.from(json['prerequisites'] ?? []),
     downstreamTopics: List<String>.from(json['downstreamTopics'] ?? []),
     syllabusWeight: (json['syllabusWeight'] ?? 1.0).toDouble(),
-    dependencyWeights: json['dependencyWeights'] != null
-        ? Map<String, double>.from(json['dependencyWeights'])
-        : {},
+    dependencyWeights: json['dependencyWeights'] == null
+        ? {}
+        : _weightsFromJson(json['dependencyWeights'] as Map<dynamic, dynamic>),
     estimatedQuestions: json['estimatedQuestions'] ?? 10,
     estimatedMinutes: json['estimatedMinutes'] ?? 30,
     masteryThreshold: (json['masteryThreshold'] ?? 0.8).toDouble(),
@@ -130,6 +143,7 @@ class TopicDependency extends HiveObject {
     double? masteryThreshold,
     bool? isRequired,
     String? parentTopicId,
+    bool clearParentTopicId = false,
     int? sortOrder,
   }) {
     return TopicDependency(
@@ -142,7 +156,8 @@ class TopicDependency extends HiveObject {
       estimatedMinutes: estimatedMinutes ?? this.estimatedMinutes,
       masteryThreshold: masteryThreshold ?? this.masteryThreshold,
       isRequired: isRequired ?? this.isRequired,
-      parentTopicId: parentTopicId ?? this.parentTopicId,
+      parentTopicId:
+          clearParentTopicId ? null : parentTopicId ?? this.parentTopicId,
       sortOrder: sortOrder ?? this.sortOrder,
     );
   }
