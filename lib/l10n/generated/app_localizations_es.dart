@@ -3027,6 +3027,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Mostrar u ocultar los controles de las diapositivas';
 
   @override
+  String get noQuestionsMatchFilters =>
+      'Ninguna pregunta coincide con los filtros';
+
+  @override
   String get milestoneStatusOverdue => 'Atrasado';
 
   @override

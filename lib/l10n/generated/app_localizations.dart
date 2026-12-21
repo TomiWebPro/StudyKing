@@ -4976,6 +4976,12 @@ abstract class AppLocalizations {
   /// **'Show or hide slide controls'**
   String get toggleSlideControls;
 
+  /// No description provided for @noQuestionsMatchFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'No questions match your filters'**
+  String get noQuestionsMatchFilters;
+
   /// No description provided for @milestoneStatusOverdue.
   ///
   /// In en, this message translates to:
