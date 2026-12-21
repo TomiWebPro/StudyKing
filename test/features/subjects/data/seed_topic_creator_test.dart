@@ -1,31 +1,52 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/atomic_box_batch.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/seed_topic_creator.dart';
 
-/// Hand-written fake that mirrors [TopicRepository.create]'s
-/// Hive put-by-key semantics: records whose IDs collide
-/// overwrite each other, so lost records are detectable
-/// through the stored count. Like the real [Repository.put],
-/// write failures are returned as [Result.failure] instead
-/// of thrown.
+/// Hand-written fake that mirrors the Hive-backed topics box: records
+/// saved by key overwrite each other (so duplicates are detectable
+/// through the stored count), and [failWriteAt] makes the next batch
+/// write throw after persisting that many records - the mid-batch Hive
+/// write error the atomic batch must roll back.
 class _FakeTopicRepository extends TopicRepository {
   final Map<String, Topic> storage = {};
-  final bool failOnCreate;
-  final bool failOnSubtopics;
+  int? failWriteAt;
 
-  _FakeTopicRepository({this.failOnCreate = false, this.failOnSubtopics = false})
-      : super();
+  _FakeTopicRepository({this.failWriteAt});
 
   @override
-  Future<Result<void>> create(Topic topic) async {
-    if (failOnCreate || (failOnSubtopics && topic.parentId != null)) {
-      return Result.failure('Hive write failed');
+  AtomicBoxTarget get atomicTarget => _FakeTopicBoxTarget(this);
+}
+
+class _FakeTopicBoxTarget implements AtomicBoxTarget {
+  _FakeTopicBoxTarget(this.repo);
+
+  final _FakeTopicRepository repo;
+
+  @override
+  Map<dynamic, dynamic> readAll() => Map<dynamic, dynamic>.from(repo.storage);
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) async {
+    var written = 0;
+    for (final entry in records.entries) {
+      if (repo.failWriteAt == written) {
+        // Fail only once: the rollback write that follows must succeed.
+        repo.failWriteAt = null;
+        throw StateError('injected Hive write failure');
+      }
+      repo.storage[entry.key as String] = entry.value as Topic;
+      written++;
     }
-    storage[topic.id] = topic;
-    return Result.success(null);
+  }
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) async {
+    for (final key in keys) {
+      repo.storage.remove(key);
+    }
   }
 }
 
@@ -76,7 +97,7 @@ void main() {
       expect(roots.map((t) => t.title), chemistry.topics.map((t) => t.title));
     });
 
-    test('creates grandchildren and links each parent to its direct children',
+    test('creates grandchildren and persists the parent chain at every level',
         () async {
       final repo = _FakeTopicRepository();
       const entry = CurriculumSeedEntry(
@@ -112,26 +133,41 @@ void main() {
       expect(child.parentId, root.id);
       expect(grandchild.parentId, child.id);
 
-      // Each parent links only its direct child; the grandchild is
-      // reachable through the child instead of being flattened.
-      expect(root.childTopicIds, [child.id]);
-      expect(child.childTopicIds, [grandchild.id]);
+      // The hierarchy has one persisted source of truth: seeding never
+      // writes the childTopicIds mirror (architect direction
+      // denormalized-topic-hierarchy). Children are read back by parentId.
+      expect(root.childTopicIds, isEmpty);
+      expect(child.childTopicIds, isEmpty);
       expect(grandchild.childTopicIds, isEmpty);
+      expect(
+        repo.storage.values
+            .where((t) => t.parentId == root.id)
+            .map((t) => t.id),
+        [child.id],
+      );
+      expect(
+        repo.storage.values
+            .where((t) => t.parentId == child.id)
+            .map((t) => t.id),
+        [grandchild.id],
+      );
 
-      // Depth-first creation order from the root.
+      // Deterministic path ids, depth-first creation order from the root.
       expect(ids, [root.id, child.id, grandchild.id]);
+      expect(root.id, 'topic_subject-nested_0');
+      expect(child.id, 'topic_subject-nested_0_0');
+      expect(grandchild.id, 'topic_subject-nested_0_0_0');
     });
 
-    test('gives concurrently seeded subjects unique IDs (same-millisecond creation)', () async {
+    test('gives concurrently seeded subjects unique IDs', () async {
       final repo = _FakeTopicRepository();
       final entry = findSeedEntry('IB Physics')!;
 
       // Seed several subjects concurrently, the way two
-      // subjects seeded back-to-back on a fast device
-      // create their topics within the same millisecond.
-      // Clock-based IDs would collide across invocations
-      // (each starts its per-call counter at 0) and,
-      // because create saves by ID, overwrite each other.
+      // subjects seeded back-to-back on a fast device run.
+      // IDs embed the subject id, so records of different
+      // subjects never overwrite each other even when the
+      // clock does not move between the calls.
       const subjects = 10;
       final results = await Future.wait(
         List.generate(
@@ -165,8 +201,28 @@ void main() {
       }
     });
 
-    test('propagates failure and collects no IDs when a topic write fails', () async {
-      final repo = _FakeTopicRepository(failOnCreate: true);
+    test('seeding the same subject twice creates no duplicates', () async {
+      final repo = _FakeTopicRepository();
+      final chemistry = findSeedEntry('IB Chemistry')!;
+
+      final first = await createSeedTopics(repo, 'subject-chemistry', chemistry);
+      final boxAfterFirst = {
+        for (final entry in repo.storage.entries) entry.key: entry.value.toJson(),
+      };
+      final second = await createSeedTopics(repo, 'subject-chemistry', chemistry);
+
+      expect(first.isSuccess, isTrue);
+      expect(second.isSuccess, isTrue);
+      // Same deterministic IDs, so the second run is a pure overwrite.
+      expect(second.data, first.data);
+      expect(
+        {for (final entry in repo.storage.entries) entry.key: entry.value.toJson()},
+        boxAfterFirst,
+      );
+    });
+
+    test('propagates failure and persists nothing when the first topic write fails', () async {
+      final repo = _FakeTopicRepository(failWriteAt: 0);
       final chemistry = findSeedEntry('IB Chemistry')!;
 
       final result = await createSeedTopics(repo, 'subject-chemistry', chemistry);
@@ -177,24 +233,43 @@ void main() {
       expect(repo.storage, isEmpty);
     });
 
-    test('propagates failure and collects no subtopic IDs when a subtopic write fails', () async {
-      final repo = _FakeTopicRepository(failOnSubtopics: true);
+    test('rolls back every topic when a subtopic write fails mid-batch', () async {
+      // Fail on the second record: the root topic was already written
+      // when the subtopic write throws.
+      final repo = _FakeTopicRepository(failWriteAt: 1);
       final chemistry = findSeedEntry('IB Chemistry')!;
 
       final result = await createSeedTopics(repo, 'subject-chemistry', chemistry);
 
-      // The first failed subtopic write aborts seeding and the
-      // failure is propagated; no subtopic ID is collected, so
-      // the subject cannot reference unpersisted topics.
       expect(result.isFailure, isTrue);
       expect(result.data, isNull);
+      // The batch rolled the partial write back: no orphan root topic.
+      expect(repo.storage, isEmpty);
+    });
 
-      // Seeding stopped at the first subtopic: only root
-      // topics created up to that point are persisted, and
-      // far fewer than the full seed was written.
-      expect(repo.storage.values.every((t) => t.parentId == null), isTrue);
-      expect(repo.storage.length, greaterThan(0));
-      expect(repo.storage.length, lessThan(recordCount(chemistry)));
+    test('a failed re-seed restores the topics of the first successful run', () async {
+      final repo = _FakeTopicRepository();
+      final chemistry = findSeedEntry('IB Chemistry')!;
+      final first = await createSeedTopics(repo, 'subject-chemistry', chemistry);
+      expect(first.isSuccess, isTrue);
+      // Sentinel titles prove the rollback restores content, not just keys:
+      // the re-seed would overwrite them with the seed titles.
+      for (final id in repo.storage.keys.toList()) {
+        repo.storage[id] = repo.storage[id]!.copyWith(title: 'sentinel $id');
+      }
+      final before = {
+        for (final entry in repo.storage.entries) entry.key: entry.value.toJson(),
+      };
+
+      // Re-seed (overwrite) and fail after two records were written.
+      repo.failWriteAt = 2;
+      final retry = await createSeedTopics(repo, 'subject-chemistry', chemistry);
+
+      expect(retry.isFailure, isTrue);
+      expect(
+        {for (final entry in repo.storage.entries) entry.key: entry.value.toJson()},
+        before,
+      );
     });
   });
 }
