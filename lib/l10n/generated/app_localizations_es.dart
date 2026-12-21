@@ -7272,6 +7272,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'La extracción de temas del programa falló; no se creó ningún tema.';
 
   @override
+  String get pipelineErrorTopicProposalFailed =>
+      'No se pudo sugerir un tema para este material. Añade un tema a la asignatura y vuelve a procesarlo.';
+
+  @override
   String get cancelling => 'Cancelando...';
 
   @override

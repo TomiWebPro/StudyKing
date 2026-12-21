@@ -9289,6 +9289,7 @@
     "description": "Content pipeline error: the student cancelled the run"
   },
   "pipelineErrorSyllabusTopicExtractionFailed": "Topic extraction from the syllabus failed; no topics were created.",
+  "pipelineErrorTopicProposalFailed": "No topic could be suggested for this material. Add a topic to the subject and process it again.",
   "@pipelineErrorSyllabusTopicExtractionFailed": {
     "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
   },

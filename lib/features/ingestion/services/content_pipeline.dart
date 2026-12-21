@@ -95,6 +95,9 @@ class ContentPipeline {
   final String _feature;
   static final Logger _logger = const Logger('ContentPipeline');
 
+  /// How much of the material a topic proposal reads.
+  static const int _topicProposalChars = 4000;
+
   AppLocalizations get _l10n => lookupAppLocalizations(Locale(_localeName));
 
   ContentPipeline({
@@ -831,6 +834,42 @@ class ContentPipeline {
             return Result.failure(syllabusSave.error);
           }
           _logger.d('Stage 2 alternative: ${extractedTopicIds.length} topics extracted from syllabus');
+        }
+      } else if (subjectId.isNotEmpty && updated.topicId.isEmpty) {
+        // Nothing to classify against: without a topic the questions, lessons
+        // and decks would stay unlinked for good (#3946).
+        onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
+        updated = _updateStatus(updated, ProcessingStatus.classifying);
+        final proposal = await _extractTopicsFromSyllabus(
+          textToClassify.length > _topicProposalChars
+              ? textToClassify.substring(0, _topicProposalChars)
+              : textToClassify,
+          subjectId,
+          classificationModelId,
+          proposeMainTopic: true,
+        );
+        if (runToken.isCancelled) return await _cancelledRunResult(updated);
+        if (proposal.isFailure || proposal.data!.isEmpty) {
+          _logger.w(
+            'No topic could be proposed for source ${updated.id}',
+            proposal.error,
+          );
+          final recorded = await _recordStageProblem(
+            updated,
+            'topicProposalFailed',
+            proposal.error ?? true,
+            _l10n.pipelineErrorTopicProposalFailed,
+          );
+          if (recorded.isFailure) {
+            return Result.failure(recorded.error);
+          }
+          updated = recorded.data!;
+        } else {
+          updated = updated.copyWith(topicId: proposal.data!.first);
+          final proposalSave = await _saveSource(updated);
+          if (proposalSave.isFailure) {
+            return Result.failure(proposalSave.error);
+          }
         }
       }
 
@@ -1889,12 +1928,17 @@ class ContentPipeline {
   Future<Result<List<String>>> _extractTopicsFromSyllabus(
     String content,
     String subjectId,
-    String classificationModelId,
-  ) async {
+    String classificationModelId, {
+    bool proposeMainTopic = false,
+  }) async {
     try {
-      final prompt = 'Extract a list of topic names from the following syllabus content. '
-          'Reply with a JSON array of strings only, e.g. ["Algebra", "Geometry"]. '
-          'No prose, no markdown, no numbering and no trailing commas.'
+      final task = proposeMainTopic
+          ? 'Name the single main topic of the following study material. '
+              'Reply with a JSON array holding that one short name, '
+              'e.g. ["Algebra"]. '
+          : 'Extract a list of topic names from the following syllabus content. '
+              'Reply with a JSON array of strings only, e.g. ["Algebra", "Geometry"]. ';
+      final prompt = '${task}No prose, no markdown, no numbering and no trailing commas.'
           '\n\nContent:\n$content';
 
       final result = await _llmService.chat(
@@ -1952,6 +1996,8 @@ class ContentPipeline {
       for (final name in topicNames) {
         if (seenNames.add(name.normalized)) uniqueNames.add(name);
       }
+
+      if (proposeMainTopic) uniqueNames.length = 1;
 
       final createdIds = <String>[];
       // First persistence error, surfaced when no listed topic survived

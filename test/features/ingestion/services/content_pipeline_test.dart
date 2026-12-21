@@ -963,6 +963,44 @@ ContentPipeline buildPipeline({
 }
 
 void main() {
+  test('a subject without topics gets one proposed from the upload (#3946)',
+      () async {
+    final topics = StoringTopicRepository();
+    final llm = FakeLlmService('["Osmosis", "Extra topic"]');
+    final pipeline = buildPipeline(
+      docExtractor: FakeDocumentExtractor(ExtractionResult(
+        text: 'Water moves across a membrane.',
+        extractionMethod: 'file_read',
+      )),
+      chunked: FakeChunkedContentProcessor(
+        ClassificationResult(topicId: '', confidence: 0),
+      ),
+      sourceRepo: FakeSourceRepository(),
+      topicRepo: topics,
+      webScraper: FakeWebScraper(Result.success(
+        ScrapedPage(content: '', metadata: const PageMetadata()),
+      )),
+      subjectRepository: RecordingSubjectRepository(),
+      llmService: llm,
+    );
+
+    final result = await pipeline.processFullPipeline(
+      title: 'T',
+      content: 'some content',
+      type: SourceType.pdf,
+      studentId: 's1',
+      subjectId: 'bio',
+      classificationModelId: 'm',
+      summarizationModelId: 'm',
+      generationModelId: 'm',
+      generateQuestions: false,
+    );
+
+    final created = topics.stored;
+    expect(created.map((t) => t.title), ['Osmosis']);
+    expect(result.data!.topicId, created.single.id);
+  });
+
   test('generated material is told about the source figures (#3987)', () async {
     final flashcards = FakeFlashcardGenerator(Result.success([]));
     final pipeline = buildPipeline(
@@ -3430,8 +3468,10 @@ void main() {
       );
 
       expect(result.isSuccess, isTrue);
-      expect(topicRepo.stored, isEmpty);
-      expect(subjectRepo.links, isEmpty);
+      // The subject has no topics, so one main topic is proposed (#3946),
+      // not the list a syllabus would yield.
+      expect(topicRepo.stored, hasLength(1));
+      expect(subjectRepo.links, hasLength(1));
     });
   });
 

@@ -11669,6 +11669,12 @@ abstract class AppLocalizations {
   /// **'Topic extraction from the syllabus failed; no topics were created.'**
   String get pipelineErrorSyllabusTopicExtractionFailed;
 
+  /// No description provided for @pipelineErrorTopicProposalFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'No topic could be suggested for this material. Add a topic to the subject and process it again.'**
+  String get pipelineErrorTopicProposalFailed;
+
   /// Button label while a cancelled upload waits for its run to end
   ///
   /// In en, this message translates to:
