@@ -168,6 +168,19 @@ void main() {
       expect(pendingRepo.actions, hasLength(2));
     });
 
+    test('proposals made in quick succession never share an id', () async {
+      final tool = buildTool();
+      final scheduledTime = DateTime.now().add(const Duration(hours: 2));
+
+      for (var hour = 0; hour < 20; hour++) {
+        await tool.execute(
+          request(scheduledTime: scheduledTime.add(Duration(hours: hour))),
+        );
+      }
+
+      expect(pendingRepo.actions, hasLength(20));
+    });
+
     test('a different duration is queued as a separate action', () async {
       final tool = buildTool();
       final scheduledTime = DateTime.now().add(const Duration(hours: 2));
