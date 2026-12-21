@@ -217,7 +217,8 @@ class AgentLoop {
             );
             finalContent = _prepDeferredMessage;
             toolCalls.last.result = _prepDeferredMessage;
-            break;
+            // The reply's other calls still run (#3985).
+            continue;
           }
 
           dynamic toolResult;
@@ -523,6 +524,7 @@ class AgentLoop {
 
         emptyReplyPendingRetry = false;
         var turnComplete = false;
+        var deferred = false;
         for (final parsed in parsedCalls) {
           final tool = _toolRegistry.get(parsed.toolName);
           if (tool == null) {
@@ -560,10 +562,13 @@ class AgentLoop {
               toolArgs,
               parsed.toolName,
             );
-            finalContent += confirmation;
-            yield confirmation;
-            turnComplete = true;
-            break;
+            if (!deferred) {
+              finalContent += confirmation;
+              yield confirmation;
+            }
+            deferred = true;
+            // The reply's other calls still run (#3985).
+            continue;
           }
 
           dynamic toolResult;
@@ -596,7 +601,7 @@ class AgentLoop {
           })});
           messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
         }
-        if (turnComplete) break;
+        if (turnComplete || deferred) break;
       }
 
       if (!endedWithIncompleteMarker &&
@@ -727,6 +732,7 @@ class AgentLoop {
   static final RegExp _toolCallBareLinePattern = RegExp(
     r'^[ \t]{0,3}TOOL_CALL:',
     multiLine: true,
+    caseSensitive: false,
   );
 
   /// Start offset of the currently open triple-backtick fence in [text], or
