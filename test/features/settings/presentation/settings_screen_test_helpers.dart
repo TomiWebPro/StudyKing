@@ -129,7 +129,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
         _overrideActiveTasks = activeTasks ?? [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   List<LlmTask> get tasks => _overrideTasks;
@@ -182,7 +182,7 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
         _perTaskTypeCost = perTaskTypeCost;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   List<LlmUsageRecord> getRecords({String? feature, int? limit, String? sessionId}) => [];
