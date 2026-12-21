@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/weak_areas_card.dart';
@@ -69,13 +70,14 @@ Question _question({
 MasteryState _state({
   required String topicId,
   double accuracy = 0.0,
+  int totalAttempts = 5,
 }) {
   return MasteryState(
     studentId: 's1',
     topicId: topicId,
     accuracy: accuracy,
-    totalAttempts: 5,
-    correctAttempts: 2,
+    totalAttempts: totalAttempts,
+    correctAttempts: totalAttempts > 0 ? 2 : 0,
     masteryLevel: MasteryLevel.novice,
     lastAttempt: DateTime(2024, 1, 1),
     lastUpdated: DateTime(2024, 1, 1),
@@ -87,6 +89,7 @@ String _resolveName(String id) {
     case 't1': return 'Algebra';
     case 't2': return 'Geometry';
     case 't3': return 'Calculus';
+    case 't4': return 'Statistics';
     default: return id;
   }
 }
@@ -108,12 +111,13 @@ void main() {
       expect(find.text('No weak areas found. Keep up the great work!'), findsOneWidget);
     });
 
-    testWidgets('renders weak areas with accuracy < 0.6', (tester) async {
+    testWidgets('renders weak areas below the canonical 0.7 threshold',
+        (tester) async {
       await tester.pumpWidget(_buildTestApp(
         WeakAreasCard(
           allMastery: [
             _state(topicId: 't1', accuracy: 0.4),
-            _state(topicId: 't2', accuracy: 0.5),
+            _state(topicId: 't2', accuracy: 0.65),
             _state(topicId: 't3', accuracy: 0.9),
           ],
           resolveTopicName: _resolveName,
@@ -124,6 +128,68 @@ void main() {
       expect(find.text('Algebra'), findsOneWidget);
       expect(find.text('Geometry'), findsOneWidget);
       expect(find.text('Calculus'), findsNothing);
+    });
+
+    testWidgets('shows a 65% topic as weak', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.65),
+          ],
+          resolveTopicName: _resolveName,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(find.byType(Divider), findsOneWidget);
+    });
+
+    testWidgets('hides a never-attempted topic with accuracy 0.0',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.0, totalAttempts: 0),
+            _state(topicId: 't2', accuracy: 0.5),
+          ],
+          resolveTopicName: _resolveName,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Algebra'), findsNothing);
+      expect(find.text('Geometry'), findsOneWidget);
+    });
+
+    testWidgets('card weak set matches MasteryStateRepository.isWeakTopic',
+        (tester) async {
+      final states = [
+        _state(topicId: 't1', accuracy: 0.0, totalAttempts: 0),
+        _state(topicId: 't2', accuracy: 0.69),
+        _state(topicId: 't3', accuracy: 0.7),
+        _state(topicId: 't4', accuracy: 0.65),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: states,
+          resolveTopicName: _resolveName,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final expected = states
+          .where(MasteryStateRepository.isWeakTopic)
+          .map((s) => _resolveName(s.topicId))
+          .toSet();
+      expect(expected, {'Geometry', 'Statistics'});
+      for (final name in ['Algebra', 'Geometry', 'Calculus', 'Statistics']) {
+        expect(
+          find.text(name),
+          expected.contains(name) ? findsOneWidget : findsNothing,
+          reason: '$name weak=${expected.contains(name)}',
+        );
+      }
     });
 
     testWidgets('limits to 5 weak areas', (tester) async {
@@ -241,11 +307,11 @@ void main() {
       expect(find.text('No weak areas found. Keep up the great work!'), findsOneWidget);
     });
 
-    testWidgets('boundary: accuracy exactly 0.6 is not a weak area', (tester) async {
+    testWidgets('boundary: accuracy exactly 0.7 is not a weak area', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         WeakAreasCard(
           allMastery: [
-            _state(topicId: 't1', accuracy: 0.6),
+            _state(topicId: 't1', accuracy: 0.7),
           ],
           resolveTopicName: _resolveName,
         ),

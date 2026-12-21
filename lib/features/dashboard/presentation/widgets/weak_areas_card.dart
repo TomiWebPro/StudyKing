@@ -9,6 +9,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/routes/app_router.dart';
@@ -35,7 +36,11 @@ class WeakAreasCard extends ConsumerWidget {
     final filteredMastery = syllabusTopicIds == null
         ? allMastery
         : allMastery.where((s) => syllabusTopicIds!.contains(s.topicId)).toList();
-    final weakStates = filteredMastery.where((s) => s.accuracy < 0.6).toList();
+    // Reuse the canonical mastery rule (#3882) instead of re-deriving a
+    // weaker threshold: the card must show the same topics the mentor,
+    // snapshot and practice targeting treat as weak.
+    final weakStates =
+        filteredMastery.where(MasteryStateRepository.isWeakTopic).toList();
     if (weakStates.isEmpty) {
       return Padding(
         padding: ResponsiveUtils.cardPadding(context),

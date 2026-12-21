@@ -2332,7 +2332,7 @@
       }
     }
   },
-  "weakAreasAccuracy": "Weak Areas (Accuracy < 60%)",
+  "weakAreasAccuracy": "Weak Areas (Accuracy < 70%)",
   "@weakAreasAccuracy": {
     "description": "Section title for weak areas with accuracy threshold"
   },

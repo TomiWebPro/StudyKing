@@ -1910,7 +1910,7 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get weakAreasAccuracy => 'Áreas por mejorar (precisión < 60 %)';
+  String get weakAreasAccuracy => 'Áreas por mejorar (precisión < 70 %)';
 
   @override
   String get uploadContent => 'Subir contenido';

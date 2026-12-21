@@ -2315,7 +2315,7 @@
       }
     }
   },
-  "weakAreasAccuracy": "Áreas por mejorar (precisión < 60 %)",
+  "weakAreasAccuracy": "Áreas por mejorar (precisión < 70 %)",
   "@weakAreasAccuracy": {
     "description": "Section title for weak areas with accuracy threshold"
   },

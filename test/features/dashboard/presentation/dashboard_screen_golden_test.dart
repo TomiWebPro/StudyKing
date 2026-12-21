@@ -31,6 +31,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -179,7 +180,9 @@ class FakeMasteryGraphService extends MasteryGraphService {
     String studentId, {
     String? subjectId,
   }) async {
-    return Result.success(allMastery.where((m) => m.accuracy < 0.6).toList());
+    return Result.success(
+      allMastery.where(MasteryStateRepository.isWeakTopic).toList(),
+    );
   }
 }
 
