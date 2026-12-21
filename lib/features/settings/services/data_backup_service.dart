@@ -69,6 +69,7 @@ import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
 import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
+import '../../../core/services/prep_budget.dart' show PrepCategory;
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/secret_redaction.dart';
@@ -366,7 +367,8 @@ class DataBackupService {
             (HiveBoxNames.learningPreferences, String student, _, _) => student,
             (HiveBoxNames.studentAvailability, String student, _, _) =>
               student,
-            (HiveBoxNames.settings, _, _, _) => storedKey ?? 'settings',
+            (HiveBoxNames.settings, _, _, _) =>
+              storedKey ?? _legacySettingsKey(record),
             _ =>
               storedKey ??
                   _legacyRestoreKey(entry.key, record) ??
@@ -403,6 +405,12 @@ class DataBackupService {
             continue;
           }
           if (records.containsKey(key)) {
+            // An old backup's second unidentifiable settings record is
+            // counted as skipped rather than failing everything (#563).
+            if (storedKey == null && entry.key == HiveBoxNames.settings) {
+              skippedRecords++;
+              continue;
+            }
             return Result.failure('Duplicate backup key in ${entry.key}');
           }
           Object? value;
@@ -492,6 +500,20 @@ class DataBackupService {
       HiveBoxNames.masteryImprovementMetrics => _legacyMetricKey(record),
       _ => null,
     };
+  }
+
+  /// Which entry of the settings box a record without a stored key came
+  /// from, judged by its fields (#563).
+  static String _legacySettingsKey(Map<String, dynamic> record) {
+    final budgetKeys = {
+      for (final category in PrepCategory.values) category.taskTypeKey,
+    };
+    if (record.isNotEmpty && record.keys.every(budgetKeys.contains)) {
+      return 'prepBudgetCaps';
+    }
+    final id = record['id'];
+    if (id is String && id.isNotEmpty && record.containsKey('name')) return id;
+    return 'settings';
   }
 
   /// Deterministic key for a pre-`_backupKey` mastery metric row.

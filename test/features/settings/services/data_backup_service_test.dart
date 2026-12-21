@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/prep_budget.dart';
 import 'dart:io';
 import 'dart:convert';
 
@@ -1549,6 +1550,24 @@ void main() {
           expect(plans.get('plan-1')?.planId, 'plan-1');
           expect(evaluations.get('q-1')?.correctAnswer, 'Paris');
           expect(dependencies.get('t-1')?.topicId, 't-1');
+        });
+
+        test('old settings records keep distinct keys (#563)', () async {
+          final settings = await Hive.openBox<dynamic>(HiveBoxNames.settings);
+          final budgetKey = PrepCategory.values.first.taskTypeKey;
+
+          final result = await service.applyRestore({
+            HiveBoxNames.settings: [
+              {'themeMode': 1},
+              {budgetKey: 100},
+              {'id': 'profile-1', 'name': 'Ann'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 3);
+          expect(settings.keys,
+              containsAll(['settings', 'prepBudgetCaps', 'profile-1']));
         });
 
         test('merge restores legacy records once, then skips them', () async {
