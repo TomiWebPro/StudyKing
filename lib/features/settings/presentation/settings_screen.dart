@@ -1933,7 +1933,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             content: Text(
               '${l10n.importPreview(1, 1)}\n\n'
               '${l10n.studentIdMismatchTitle}\n'
-              '${l10n.studentIdMismatchBody(currentStudentId, backupStudentId!)}\n\n'
+              '${l10n.studentIdMismatchBody(currentStudentId, backupStudentId)}\n\n'
               '${l10n.studentIdMismatchAction}',
             ),
             actions: [
