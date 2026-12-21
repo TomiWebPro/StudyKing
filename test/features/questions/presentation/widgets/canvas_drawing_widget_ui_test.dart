@@ -1146,5 +1146,108 @@ void main() {
       });
     });
 
+    group('typed answer keyboard path (#3922)', () {
+      final typedField = find.byKey(const Key('canvas-typed-answer'));
+
+      ElevatedButton submitButton(WidgetTester tester) =>
+          tester.widget<ElevatedButton>(find.byType(ElevatedButton));
+
+      testWidgets('typed field is only offered in handwriting/text modes', (tester) async {
+        await tester.pumpWidget(buildWidget());
+        await tester.pump();
+        expect(typedField, findsNothing);
+
+        await tester.pumpWidget(buildWidget(inputMode: CanvasInputMode.handwriteText));
+        await tester.pump();
+        expect(typedField, findsOneWidget);
+
+        await tester.pumpWidget(buildWidget(inputMode: CanvasInputMode.handwriteMath));
+        await tester.pump();
+        expect(typedField, findsOneWidget);
+      });
+
+      testWidgets('typing enables submit without any strokes', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: (_) {},
+        ));
+        await tester.pump();
+
+        expect(submitButton(tester).onPressed, isNull);
+
+        await tester.showKeyboard(typedField);
+        await tester.enterText(typedField, 'x = 2');
+        await tester.pump();
+
+        expect(submitButton(tester).onPressed, isNotNull);
+      });
+
+      testWidgets('keyboard-only answer is delivered on the keyboard action', (tester) async {
+        String? recognized;
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: (text) => recognized = text,
+        ));
+        await tester.pump();
+
+        await tester.showKeyboard(typedField);
+        await tester.enterText(typedField, 'the mitochondria');
+        await tester.pump();
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump();
+
+        expect(recognized, 'the mitochondria');
+      });
+
+      testWidgets('submitting typed text does not require a drawing capture', (tester) async {
+        String? recognized;
+        var captureCalls = 0;
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteMath,
+          onTextRecognized: (text) => recognized = text,
+          captureOverride: () async {
+            captureCalls++;
+            return Uint8List(0);
+          },
+        ));
+        await tester.pump();
+
+        await tester.enterText(typedField, '\\frac{1}{2}');
+        await tester.pump();
+        await tester.tap(find.byType(ElevatedButton));
+        await tester.pump();
+
+        expect(recognized, '\\frac{1}{2}');
+        expect(captureCalls, 0);
+      });
+
+      testWidgets('clear resets the typed answer and disables submit', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: (_) {},
+        ));
+        await tester.pump();
+
+        await tester.enterText(typedField, 'draft');
+        await tester.pump();
+        expect(submitButton(tester).onPressed, isNotNull);
+
+        await tester.tap(find.byIcon(Icons.delete_outline));
+        await tester.pump();
+
+        expect(find.text('draft'), findsNothing);
+        expect(submitButton(tester).onPressed, isNull);
+      });
+
+      testWidgets('meets tap-target and labeling accessibility guidelines', (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(buildWidget(showInputModeSelector: true));
+        await tester.pump();
+
+        expect(tester, meetsGuideline(androidTapTargetGuideline));
+        expect(tester, meetsGuideline(labeledTapTargetGuideline));
+        handle.dispose();
+      });
+    });
   });
 }
