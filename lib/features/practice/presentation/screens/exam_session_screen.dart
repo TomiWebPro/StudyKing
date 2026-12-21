@@ -846,7 +846,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         .toList();
     if (mistakes.isEmpty) {
       if (_pool.isEmpty) {
-        _loadQuestions();
+        unawaited(_loadQuestions());
       } else {
         _startExam();
       }
