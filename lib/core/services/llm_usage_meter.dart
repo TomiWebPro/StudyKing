@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -198,14 +199,11 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       return;
     }
     try {
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // records or leaves stale ones behind for the next init().
-      await box.clear();
-      for (final record in _records) {
-        await box.put(record.id, record.toJson());
-      }
+      // Snapshot: a record added while a write is pending must not change the
+      // list being iterated.
+      await rewriteBox(box, {
+        for (final record in List.of(_records)) record.id: record.toJson(),
+      });
     } catch (e) {
       _logger.w('Failed to persist usage records to box', e);
     }

@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show VoidCallback;
@@ -495,14 +496,9 @@ class IdleExecutor with InitGate {
       // partially written box. The chained follow-up save still persists
       // the newer state afterwards.
       final snapshot = List<IdleTask>.of(_queue);
-      // The clear must fully complete before the puts start. Firing both
-      // unawaited lets Hive's async keystore updates interleave, which
-      // nondeterministically drops just-written tasks or leaves stale ones
-      // behind for the next init() (mirrors LlmTaskManager._saveToBox).
-      await box.clear();
-      for (final task in snapshot) {
-        await box.put(task.id, task.toPersistJson());
-      }
+      await rewriteBox(box, {
+        for (final task in snapshot) task.id: task.toPersistJson(),
+      });
     } catch (e) {
       _logger.w('Failed to persist idle tasks to box', e);
     }
