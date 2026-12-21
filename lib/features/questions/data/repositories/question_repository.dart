@@ -7,6 +7,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/serialized_write_queue.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 class QuestionRepository extends Repository<Question>
     implements QuestionLookup {
@@ -32,6 +33,42 @@ class QuestionRepository extends Repository<Question>
     } catch (e) {
       _logger.w('Error creating question', e);
       return Result.failure(e.toString());
+    }
+  }
+
+  /// Normalized texts with a create in progress anywhere in this isolate.
+  ///
+  /// Shared across instances on purpose: overlapping imports may hold
+  /// different repositories, and the reservation must be visible to all of
+  /// them before the first await.
+  static final Set<String> _pendingTextCreates = <String>{};
+
+  /// Creates [question] only when no stored question has the same normalized
+  /// text.
+  ///
+  /// Returns `Result.success(true)` when the question was created and
+  /// `Result.success(false)` when an equivalent question already exists or is
+  /// being created concurrently. The normalized text is reserved before the
+  /// first await, so two overlapping imports cannot both pass the check and
+  /// persist the same pasted question twice.
+  Future<Result<bool>> createIfTextUnique(Question question) async {
+    final text = question.text.normalized;
+    if (_pendingTextCreates.contains(text)) return Result.success(false);
+    _pendingTextCreates.add(text);
+    try {
+      if (!isOpen) {
+        return Result.failure('Question_box_not_open');
+      }
+      final exists = box.values.any((q) => q.text.normalized == text);
+      if (exists) return Result.success(false);
+      final saveResult = await save(question.id, question);
+      if (saveResult.isFailure) return Result.failure(saveResult.error);
+      return Result.success(true);
+    } catch (e) {
+      _logger.w('Error creating text-unique question', e);
+      return Result.failure(e.toString());
+    } finally {
+      _pendingTextCreates.remove(text);
     }
   }
 
