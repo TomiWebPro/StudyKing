@@ -531,16 +531,17 @@ class TranscriptionPipeline {
     _logger.w(
       'Pipeline: no transcript for URL (ASR ${hasAsr ? 'failed' : 'not configured'})',
     );
+    // Carry a typed failure so the presentation boundary can explain the
+    // empty result instead of it reading as a silent success; the data layer
+    // never builds user-facing prose (see TranscriptionFailure).
     return TranscriptionResult(
       text: '',
       extractionMethod: 'pipeline_no_handler',
-      errorMessage: hasAsr
-          ? 'No transcript could be obtained from this URL: the download or '
-              'ASR transcription failed. Download the file and import it '
-              'instead.'
-          : 'No transcript could be obtained from this URL. A text model '
-              'cannot transcribe audio or video from a link; configure an ASR '
-              'engine or download the file and import it.',
+      failure: hasAsr
+          ? const TranscriptionFailure(TranscriptionErrorCode.downloadFailed)
+          : const TranscriptionFailure(
+              TranscriptionErrorCode.asrNotConfigured,
+            ),
     );
   }
 
