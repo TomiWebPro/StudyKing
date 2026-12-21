@@ -868,6 +868,70 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data, 0);
     });
+
+    test('a rest day bridges the low run without being counted (#3372)',
+        () async {
+      // Clock is 2026-10-26: low on 26, 25, 23, 22 with rest on 24.
+      for (final dayNumber in [26, 25, 23, 22]) {
+        await repository.create(createTestAdherence(
+          id: 'bridge-$dayNumber', studentId: 's1',
+          date: DateTime(2026, 10, dayNumber, 10, 0),
+          adherenceScore: 0.2));
+      }
+      final without =
+          await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(without.isSuccess, isTrue);
+      expect(without.data, 2, reason: '24 is a missing day without rest data');
+
+      final withRest = await repository.getConsecutiveLowAdherenceDays(
+        's1',
+        restDays: {DateTime(2026, 10, 24)},
+      );
+      expect(withRest.isSuccess, isTrue);
+      expect(withRest.data, 4,
+          reason: 'the rest day is neutral: 26, 25, rest, 23, 22');
+    });
+
+    test('a record on a rest day neither extends nor breaks the run',
+        () async {
+      await repository.create(createTestAdherence(
+        id: 'after-rest', studentId: 's1', date: DateTime(2026, 10, 26, 10, 0),
+        adherenceScore: 0.2));
+      await repository.create(createTestAdherence(
+        id: 'on-rest', studentId: 's1', date: DateTime(2026, 10, 25, 10, 0),
+        adherenceScore: 0.9));
+      await repository.create(createTestAdherence(
+        id: 'before-rest', studentId: 's1',
+        date: DateTime(2026, 10, 24, 10, 0), adherenceScore: 0.2));
+
+      final without =
+          await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(without.data, 1, reason: 'the high rest-day record breaks it');
+
+      final withRest = await repository.getConsecutiveLowAdherenceDays(
+        's1',
+        restDays: {DateTime(2026, 10, 25)},
+      );
+      expect(withRest.data, 2,
+          reason: 'the rest-day record is ignored, not counted');
+    });
+
+    test('a non-rest gap still breaks the run with rest days supplied',
+        () async {
+      // Clock is 2026-10-26: low on 26, rest on 25, low on 23, gap on 24.
+      for (final dayNumber in [26, 23]) {
+        await repository.create(createTestAdherence(
+          id: 'gap-$dayNumber', studentId: 's1',
+          date: DateTime(2026, 10, dayNumber, 10, 0),
+          adherenceScore: 0.2));
+      }
+      final result = await repository.getConsecutiveLowAdherenceDays(
+        's1',
+        restDays: {DateTime(2026, 10, 25)},
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+    });
   });
 
   group('PlanAdherenceRepository.getConsecutiveLowAdherenceDays across spring-forward', () {

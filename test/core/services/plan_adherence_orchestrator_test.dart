@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -39,11 +40,15 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   }
 
   @override
-  Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async {
+  Future<Result<List<PlanAdherenceModel>>> getByStudent(
+    String studentId,
+  ) async {
     if (failOnGetByStudent) {
       return Result.failure('adherence read failed');
     }
-    return Result.success(_storage.where((m) => m.studentId == studentId).toList());
+    return Result.success(
+      _storage.where((m) => m.studentId == studentId).toList(),
+    );
   }
 
   @override
@@ -65,37 +70,47 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
       for (final day in dayTotals.keys) dayTotals[day]! / dayCounts[day]!,
     ];
     return Result.success(
-        dayScores.fold<double>(0.0, (s, v) => s + v) / dayScores.length);
+      dayScores.fold<double>(0.0, (s, v) => s + v) / dayScores.length,
+    );
   }
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold}) async {
+  Future<Result<int>> getConsecutiveLowAdherenceDays(
+    String studentId, {
+    double threshold = lowAdherenceThreshold,
+    Set<DateTime> restDays = const {},
+  }) async {
     if (failOnLowDays) return Result.failure('low days read failed');
     final metrics = _storage.where((m) => m.studentId == studentId).toList();
     if (metrics.isEmpty) return Result.success(0);
+    final rest = restDays.map((d) => d.dateOnly).toSet();
     // Mirror of the real implementation: one mean score per calendar
-    // day, then the canonical #351 today-or-yesterday walk with every
-    // recorded day evaluated.
+    // day (rest-day records dropped), then the canonical #351
+    // today-or-yesterday walk with every recorded day evaluated and
+    // rest days neutral (#3372).
     final dayTotals = <DateTime, double>{};
     final dayCounts = <DateTime, int>{};
     for (final metric in metrics) {
       final day = metric.date.dateOnly;
+      if (rest.contains(day)) continue;
       dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
       dayCounts[day] = (dayCounts[day] ?? 0) + 1;
     }
     final dayScores = <DateTime, double>{
-      for (final day in dayTotals.keys)
-        day: dayTotals[day]! / dayCounts[day]!,
+      for (final day in dayTotals.keys) day: dayTotals[day]! / dayCounts[day]!,
     };
     final lowDays = dayScores.entries
         .where((e) => e.value < threshold)
         .map((e) => e.key)
         .toSet();
-    return Result.success(currentStreakLength(
-      lowDays,
-      DateTime.now(),
-      evaluatedDays: dayScores.keys.toSet(),
-    ));
+    return Result.success(
+      currentStreakLength(
+        lowDays,
+        DateTime.now(),
+        evaluatedDays: dayScores.keys.toSet(),
+        restDays: rest,
+      ),
+    );
   }
 
   @override
@@ -103,7 +118,9 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
     if (failOnGetWeekly) {
       return Result.failure('weekly adherence read failed');
     }
-    return Result.success(_storage.where((m) => m.studentId == studentId).toList());
+    return Result.success(
+      _storage.where((m) => m.studentId == studentId).toList(),
+    );
   }
 
   @override
@@ -144,7 +161,7 @@ class _FakePlanService extends PersonalLearningPlanService {
   final _FakePlanAdherenceRepository adherenceRepo;
 
   _FakePlanService({required this.adherenceRepo})
-      : super(adherenceRepository: adherenceRepo);
+    : super(adherenceRepository: adherenceRepo);
 
   @override
   Future<Result<void>> recordDailyAdherence({
@@ -199,18 +216,22 @@ void main() {
       });
 
       test('returns no deviation when adherence is high', () async {
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_1',
-          studentId: 'student-1',
-          date: DateTime.now(),
-          adherenceScore: 0.9,
-        ));
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_2',
-          studentId: 'student-1',
-          date: DateTime.now().subtract(const Duration(days: 1)),
-          adherenceScore: 0.8,
-        ));
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'adh_1',
+            studentId: 'student-1',
+            date: DateTime.now(),
+            adherenceScore: 0.9,
+          ),
+        );
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'adh_2',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(const Duration(days: 1)),
+            adherenceScore: 0.8,
+          ),
+        );
 
         final result = await adapter.checkAdherence('student-1');
 
@@ -219,32 +240,39 @@ void main() {
         expect(result.data!.requiresRegeneration, false);
       });
 
-      test('returns regeneration suggestion after 3+ low adherence days', () async {
-        for (var i = 0; i < 3; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_low_$i',
-            studentId: 'student-1',
-            date: DateTime.now().subtract(Duration(days: i)),
-            adherenceScore: 0.3,
-          ));
-        }
+      test(
+        'returns regeneration suggestion after 3+ low adherence days',
+        () async {
+          for (var i = 0; i < 3; i++) {
+            await adherenceRepo.create(
+              PlanAdherenceModel(
+                id: 'adh_low_$i',
+                studentId: 'student-1',
+                date: DateTime.now().subtract(Duration(days: i)),
+                adherenceScore: 0.3,
+              ),
+            );
+          }
 
-        final result = await adapter.checkAdherence('student-1');
+          final result = await adapter.checkAdherence('student-1');
 
-        expect(result.isSuccess, true);
-        expect(result.data!.consecutiveLowDays, 3);
-        expect(result.data!.requiresRegeneration, true);
-        expect(result.data!.requiresEscalation, false);
-      });
+          expect(result.isSuccess, true);
+          expect(result.data!.consecutiveLowDays, 3);
+          expect(result.data!.requiresRegeneration, true);
+          expect(result.data!.requiresEscalation, false);
+        },
+      );
 
       test('returns escalation after 7+ low adherence days', () async {
         for (var i = 0; i < 7; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_vlow_$i',
-            studentId: 'student-1',
-            date: DateTime.now().subtract(Duration(days: i)),
-            adherenceScore: 0.2,
-          ));
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_vlow_$i',
+              studentId: 'student-1',
+              date: DateTime.now().subtract(Duration(days: i)),
+              adherenceScore: 0.2,
+            ),
+          );
         }
 
         final result = await adapter.checkAdherence('student-1');
@@ -255,37 +283,44 @@ void main() {
         expect(result.data!.requiresEscalation, true);
       });
 
-      test('missedMinutes is the actual shortfall for partial adherence '
-          '(55/60 over 3 low days = 15, not the 60-min daily target)', () async {
-        for (var i = 0; i < 3; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_partial_$i',
-            studentId: 'student-1',
-            date: DateTime.now().subtract(Duration(days: i)),
-            plannedMinutes: 60,
-            actualMinutes: 55,
-            adherenceScore: 0.3,
-          ));
-        }
+      test(
+        'missedMinutes is the actual shortfall for partial adherence '
+        '(55/60 over 3 low days = 15, not the 60-min daily target)',
+        () async {
+          for (var i = 0; i < 3; i++) {
+            await adherenceRepo.create(
+              PlanAdherenceModel(
+                id: 'adh_partial_$i',
+                studentId: 'student-1',
+                date: DateTime.now().subtract(Duration(days: i)),
+                plannedMinutes: 60,
+                actualMinutes: 55,
+                adherenceScore: 0.3,
+              ),
+            );
+          }
 
-        final result = await adapter.checkAdherence('student-1');
+          final result = await adapter.checkAdherence('student-1');
 
-        expect(result.isSuccess, true);
-        expect(result.data!.consecutiveLowDays, 3);
-        expect(result.data!.missedMinutes, 15);
-      });
+          expect(result.isSuccess, true);
+          expect(result.data!.consecutiveLowDays, 3);
+          expect(result.data!.missedMinutes, 15);
+        },
+      );
 
       test('missedMinutes sums every zero-adherence day (0/60 over 3 days '
           '= 180)', () async {
         for (var i = 0; i < 3; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_zero_$i',
-            studentId: 'student-1',
-            date: DateTime.now().subtract(Duration(days: i)),
-            plannedMinutes: 60,
-            actualMinutes: 0,
-            adherenceScore: 0.0,
-          ));
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_zero_$i',
+              studentId: 'student-1',
+              date: DateTime.now().subtract(Duration(days: i)),
+              plannedMinutes: 60,
+              actualMinutes: 0,
+              adherenceScore: 0.0,
+            ),
+          );
         }
 
         final result = await adapter.checkAdherence('student-1');
@@ -297,14 +332,16 @@ void main() {
       test('missedMinutes sums a low streak ending yesterday '
           '(#351 canonical anchor, no record today)', () async {
         for (var i = 1; i <= 2; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_yday_$i',
-            studentId: 'student-1',
-            date: DateTime.now().subtract(Duration(days: i)),
-            plannedMinutes: 60,
-            actualMinutes: 50,
-            adherenceScore: 0.3,
-          ));
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_yday_$i',
+              studentId: 'student-1',
+              date: DateTime.now().subtract(Duration(days: i)),
+              plannedMinutes: 60,
+              actualMinutes: 50,
+              adherenceScore: 0.3,
+            ),
+          );
         }
 
         final result = await adapter.checkAdherence('student-1');
@@ -315,21 +352,21 @@ void main() {
 
       test('missedMinutes uses each affected day\'s own target, including '
           'rest days at zero', () async {
-        // (planned, actual) per day going back: 60/55, 0/0 (rest), 30/10.
-        // A rest day breaks the calendar streak in the real repository, so
-        // model it as a planned-0 low *score* day with no shortfall; the
-        // fake streak counter counts low rows, and missed must include
-        // only 5 + 0 + 20.
+        // (planned, actual) per day going back: 60/55, 0/0, 30/10.
+        // The 0/0 day is still a low day for the walk but contributes no
+        // shortfall; missed must include only 5 + 0 + 20.
         const days = [(60, 55), (0, 0), (30, 10)];
         for (var i = 0; i < days.length; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_varied_$i',
-            studentId: 'student-1',
-            date: DateTime.now().subtract(Duration(days: i)),
-            plannedMinutes: days[i].$1,
-            actualMinutes: days[i].$2,
-            adherenceScore: 0.3,
-          ));
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_varied_$i',
+              studentId: 'student-1',
+              date: DateTime.now().subtract(Duration(days: i)),
+              plannedMinutes: days[i].$1,
+              actualMinutes: days[i].$2,
+              adherenceScore: 0.3,
+            ),
+          );
         }
 
         final result = await adapter.checkAdherence('student-1');
@@ -337,6 +374,62 @@ void main() {
         expect(result.isSuccess, true);
         expect(result.data!.missedMinutes, 25);
       });
+
+      test(
+        'a rest day bridges the low run and its missed minutes (#3372)',
+        () async {
+          final now = DateTime.now();
+          planRepo.storedPlan = PersonalLearningPlan(
+            studentId: 'student-1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now.subtract(const Duration(days: 1)),
+                dayNumber: 2,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 0,
+                targetMinutes: 0,
+                isRestDay: true,
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 0,
+              totalMinutes: 0,
+              newTopics: 0,
+              reviewTopics: 0,
+              estimatedCoverage: 0.0,
+              focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          // Low today and two days ago; the rest day in between has no
+          // record, so without rest data the run stops at one day.
+          for (final offset in [0, 2]) {
+            await adherenceRepo.create(
+              PlanAdherenceModel(
+                id: 'adh_rest_bridge_$offset',
+                studentId: 'student-1',
+                date: now.subtract(Duration(days: offset)),
+                plannedMinutes: 60,
+                actualMinutes: 50,
+                adherenceScore: 0.3,
+              ),
+            );
+          }
+
+          final result = await adapter.checkAdherence('student-1');
+
+          expect(result.isSuccess, true);
+          expect(result.data!.consecutiveLowDays, 2);
+          expect(
+            result.data!.missedMinutes,
+            20,
+            reason: 'both low days are summed across the rest day',
+          );
+        },
+      );
 
       test('missedMinutes falls back to per-day plan targets when records '
           'carry no planned minutes', () async {
@@ -357,20 +450,26 @@ void main() {
               ),
           ],
           summary: PlanSummary(
-            totalQuestions: 30, totalMinutes: 180, newTopics: 1,
-            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+            totalQuestions: 30,
+            totalMinutes: 180,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 0.1,
+            focusAreas: [],
           ),
           recommendations: [],
         );
         for (var i = 0; i < 3; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_plan_$i',
-            studentId: 'student-1',
-            date: now.subtract(Duration(days: i)),
-            plannedMinutes: 0,
-            actualMinutes: 55,
-            adherenceScore: 0.3,
-          ));
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_plan_$i',
+              studentId: 'student-1',
+              date: now.subtract(Duration(days: i)),
+              plannedMinutes: 0,
+              actualMinutes: 55,
+              adherenceScore: 0.3,
+            ),
+          );
         }
 
         final result = await adapter.checkAdherence('student-1');
@@ -411,14 +510,16 @@ void main() {
           '(#979 failure-as-empty)', () async {
         final now = DateTime.now();
         for (var i = 0; i < 3; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_rec_$i',
-            studentId: 'student-1',
-            date: DateTime(now.year, now.month, now.day - i, 12),
-            plannedMinutes: 60,
-            actualMinutes: 55,
-            adherenceScore: 0.3,
-          ));
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_rec_$i',
+              studentId: 'student-1',
+              date: DateTime(now.year, now.month, now.day - i, 12),
+              plannedMinutes: 60,
+              actualMinutes: 55,
+              adherenceScore: 0.3,
+            ),
+          );
         }
         adherenceRepo.failOnGetByStudent = true;
 
@@ -432,14 +533,16 @@ void main() {
           'fails (#964 spirit)', () async {
         final now = DateTime.now();
         for (var i = 0; i < 3; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_aux_$i',
-            studentId: 'student-1',
-            date: DateTime(now.year, now.month, now.day - i, 12),
-            plannedMinutes: 60,
-            actualMinutes: 55,
-            adherenceScore: 0.3,
-          ));
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_aux_$i',
+              studentId: 'student-1',
+              date: DateTime(now.year, now.month, now.day - i, 12),
+              plannedMinutes: 60,
+              actualMinutes: 55,
+              adherenceScore: 0.3,
+            ),
+          );
         }
         planRepo.failOnLoadPlan = true;
 
@@ -453,14 +556,16 @@ void main() {
           '(#979 failure-as-empty)', () async {
         final now = DateTime.now();
         for (var i = 0; i < 3; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_throw_$i',
-            studentId: 'student-1',
-            date: DateTime(now.year, now.month, now.day - i, 12),
-            plannedMinutes: 60,
-            actualMinutes: 55,
-            adherenceScore: 0.3,
-          ));
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_throw_$i',
+              studentId: 'student-1',
+              date: DateTime(now.year, now.month, now.day - i, 12),
+              plannedMinutes: 60,
+              actualMinutes: 55,
+              adherenceScore: 0.3,
+            ),
+          );
         }
         planRepo.throwOnLoadPlan = true;
 
@@ -472,12 +577,14 @@ void main() {
 
       test('succeeds when unused plan repository cannot open (#964)', () async {
         planRepo.failOnInit = true;
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_964',
-          studentId: 'student-1',
-          date: DateTime.now(),
-          adherenceScore: 0.9,
-        ));
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'adh_964',
+            studentId: 'student-1',
+            date: DateTime.now(),
+            adherenceScore: 0.9,
+          ),
+        );
 
         final result = await adapter.checkAdherence('student-1');
 
@@ -495,18 +602,22 @@ void main() {
       });
 
       test('breaks consecutive count on high adherence day', () async {
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_high',
-          studentId: 'student-1',
-          date: DateTime.now(),
-          adherenceScore: 0.9,
-        ));
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_low',
-          studentId: 'student-1',
-          date: DateTime.now().subtract(const Duration(days: 1)),
-          adherenceScore: 0.3,
-        ));
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'adh_high',
+            studentId: 'student-1',
+            date: DateTime.now(),
+            adherenceScore: 0.9,
+          ),
+        );
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'adh_low',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(const Duration(days: 1)),
+            adherenceScore: 0.3,
+          ),
+        );
 
         final result = await adapter.checkAdherence('student-1');
 
@@ -514,113 +625,140 @@ void main() {
         expect(result.data!.requiresRegeneration, false);
       });
 
-      test('returns localized Spanish regenerate message when es l10n is supplied', () async {
-        final esL10n = lookupAppLocalizations(const Locale('es'));
-        final localizedAdapter = PlanAdherenceOrchestrator(
-          adherenceRepository: adherenceRepo,
-          planRepository: planRepo,
-          planService: _FakePlanService(adherenceRepo: adherenceRepo),
-          l10n: esL10n,
-        );
-        for (var i = 0; i < 3; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_es_low_$i',
-            studentId: 'student-1',
-            date: DateTime.now().subtract(Duration(days: i)),
-            adherenceScore: 0.3,
-          ));
-        }
+      test(
+        'returns localized Spanish regenerate message when es l10n is supplied',
+        () async {
+          final esL10n = lookupAppLocalizations(const Locale('es'));
+          final localizedAdapter = PlanAdherenceOrchestrator(
+            adherenceRepository: adherenceRepo,
+            planRepository: planRepo,
+            planService: _FakePlanService(adherenceRepo: adherenceRepo),
+            l10n: esL10n,
+          );
+          for (var i = 0; i < 3; i++) {
+            await adherenceRepo.create(
+              PlanAdherenceModel(
+                id: 'adh_es_low_$i',
+                studentId: 'student-1',
+                date: DateTime.now().subtract(Duration(days: i)),
+                adherenceScore: 0.3,
+              ),
+            );
+          }
 
-        final result = await localizedAdapter.checkAdherence('student-1');
+          final result = await localizedAdapter.checkAdherence('student-1');
 
-        expect(result.isSuccess, true);
-        expect(result.data!.message, esL10n.adherenceLowDaysRegenerate(3));
-        expect(result.data!.message, contains('días consecutivos'));
-      });
+          expect(result.isSuccess, true);
+          expect(result.data!.message, esL10n.adherenceLowDaysRegenerate(3));
+          expect(result.data!.message, contains('días consecutivos'));
+        },
+      );
 
-      test('returns localized Spanish escalation message when es l10n is supplied', () async {
-        final esL10n = lookupAppLocalizations(const Locale('es'));
-        final localizedAdapter = PlanAdherenceOrchestrator(
-          adherenceRepository: adherenceRepo,
-          planRepository: planRepo,
-          planService: _FakePlanService(adherenceRepo: adherenceRepo),
-          l10n: esL10n,
-        );
-        for (var i = 0; i < 7; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_es_vlow_$i',
-            studentId: 'student-1',
-            date: DateTime.now().subtract(Duration(days: i)),
-            adherenceScore: 0.2,
-          ));
-        }
+      test(
+        'returns localized Spanish escalation message when es l10n is supplied',
+        () async {
+          final esL10n = lookupAppLocalizations(const Locale('es'));
+          final localizedAdapter = PlanAdherenceOrchestrator(
+            adherenceRepository: adherenceRepo,
+            planRepository: planRepo,
+            planService: _FakePlanService(adherenceRepo: adherenceRepo),
+            l10n: esL10n,
+          );
+          for (var i = 0; i < 7; i++) {
+            await adherenceRepo.create(
+              PlanAdherenceModel(
+                id: 'adh_es_vlow_$i',
+                studentId: 'student-1',
+                date: DateTime.now().subtract(Duration(days: i)),
+                adherenceScore: 0.2,
+              ),
+            );
+          }
 
-        final result = await localizedAdapter.checkAdherence('student-1');
+          final result = await localizedAdapter.checkAdherence('student-1');
 
-        expect(result.isSuccess, true);
-        expect(result.data!.message, esL10n.adherenceLowDaysAdjust(7));
-        expect(result.data!.message, contains('días consecutivos'));
-      });
+          expect(result.isSuccess, true);
+          expect(result.data!.message, esL10n.adherenceLowDaysAdjust(7));
+          expect(result.data!.message, contains('días consecutivos'));
+        },
+      );
 
-      test('updateLocalization switches subsequent messages to the new locale', () async {
-        for (var i = 0; i < 3; i++) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: 'adh_switch_$i',
-            studentId: 'student-1',
-            date: DateTime.now().subtract(Duration(days: i)),
-            adherenceScore: 0.3,
-          ));
-        }
+      test(
+        'updateLocalization switches subsequent messages to the new locale',
+        () async {
+          for (var i = 0; i < 3; i++) {
+            await adherenceRepo.create(
+              PlanAdherenceModel(
+                id: 'adh_switch_$i',
+                studentId: 'student-1',
+                date: DateTime.now().subtract(Duration(days: i)),
+                adherenceScore: 0.3,
+              ),
+            );
+          }
 
-        final before = await adapter.checkAdherence('student-1');
-        expect(before.data!.message, contains('consecutive days of low adherence'));
+          final before = await adapter.checkAdherence('student-1');
+          expect(
+            before.data!.message,
+            contains('consecutive days of low adherence'),
+          );
 
-        adapter.updateLocalization(lookupAppLocalizations(const Locale('es')));
+          adapter.updateLocalization(
+            lookupAppLocalizations(const Locale('es')),
+          );
 
-        final after = await adapter.checkAdherence('student-1');
-        expect(after.data!.message,
-            lookupAppLocalizations(const Locale('es')).adherenceLowDaysRegenerate(3));
-        expect(after.data!.message, contains('días consecutivos'));
-      });
+          final after = await adapter.checkAdherence('student-1');
+          expect(
+            after.data!.message,
+            lookupAppLocalizations(const Locale('es'))
+                .adherenceLowDaysRegenerate(3),
+          );
+          expect(after.data!.message, contains('días consecutivos'));
+        },
+      );
 
-      test('returns AbsenceDeviation when last activity was 10 days ago',
-          () async {
-        final box = await Hive.openBox(HiveBoxNames.studentId);
-        addTearDown(() => box.delete('lastActivityAt'));
-        await box.put(
-          'lastActivityAt',
-          DateTime.now().subtract(const Duration(days: 10)).toIso8601String(),
-        );
-        // High adherence records exist, but the absence branch must not read
-        // them: its adherence value is unknown, never a measured 0% (#3774).
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_high',
-          studentId: 'student-1',
-          date: DateTime.now().subtract(const Duration(days: 11)),
-          adherenceScore: 0.9,
-        ));
+      test(
+        'returns AbsenceDeviation when last activity was 10 days ago',
+        () async {
+          final box = await Hive.openBox(HiveBoxNames.studentId);
+          addTearDown(() => box.delete('lastActivityAt'));
+          await box.put(
+            'lastActivityAt',
+            DateTime.now().subtract(const Duration(days: 10)).toIso8601String(),
+          );
+          // High adherence records exist, but the absence branch must not read
+          // them: its adherence value is unknown, never a measured 0% (#3774).
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_high',
+              studentId: 'student-1',
+              date: DateTime.now().subtract(const Duration(days: 11)),
+              adherenceScore: 0.9,
+            ),
+          );
 
-        final studentIdService = StudentIdService();
-        final absenceAdapter = PlanAdherenceOrchestrator(
-          adherenceRepository: adherenceRepo,
-          planRepository: planRepo,
-          planService: _FakePlanService(adherenceRepo: adherenceRepo),
-          studentIdService: studentIdService,
-        );
+          final studentIdService = StudentIdService();
+          final absenceAdapter = PlanAdherenceOrchestrator(
+            adherenceRepository: adherenceRepo,
+            planRepository: planRepo,
+            planService: _FakePlanService(adherenceRepo: adherenceRepo),
+            studentIdService: studentIdService,
+          );
 
-        final result = await absenceAdapter.checkAdherence('student-1');
+          final result = await absenceAdapter.checkAdherence('student-1');
 
-        expect(result.isSuccess, true);
-        expect(result.data, isA<AbsenceDeviation>());
-        final absence = result.data! as AbsenceDeviation;
-        expect(absence.daysSinceLastActivity, 10);
-        expect(absence.averageAdherence, isNull);
-        expect(adherenceRepo.averageAdherenceCallCount, 0);
-        expect(absence.consecutiveLowDays, 0);
-        expect(absence.requiresRegeneration, true);
-        expect(absence.requiresEscalation, true);
-        expect(absence.message, contains('10 days'));
-      });
+          expect(result.isSuccess, true);
+          expect(result.data, isA<AbsenceDeviation>());
+          final absence = result.data! as AbsenceDeviation;
+          expect(absence.daysSinceLastActivity, 10);
+          expect(absence.averageAdherence, isNull);
+          expect(adherenceRepo.averageAdherenceCallCount, 0);
+          expect(absence.consecutiveLowDays, 0);
+          expect(absence.requiresRegeneration, true);
+          expect(absence.requiresEscalation, true);
+          expect(absence.message, contains('10 days'));
+        },
+      );
 
       test('does not report absence when last activity is today', () async {
         final box = await Hive.openBox(HiveBoxNames.studentId);
@@ -646,10 +784,7 @@ void main() {
 
     group('recordActivity', () {
       test('records activity with minutes only (focus/tutor style)', () async {
-        await adapter.recordActivity(
-          studentId: 'student-1',
-          actualMinutes: 25,
-        );
+        await adapter.recordActivity(studentId: 'student-1', actualMinutes: 25);
 
         final all = await adherenceRepo.getByStudent('student-1');
         expect(all.data, hasLength(1));
@@ -671,52 +806,60 @@ void main() {
       });
 
       test('records zero questions by default', () async {
-        await adapter.recordActivity(
-          studentId: 'student-1',
-          actualMinutes: 30,
-        );
+        await adapter.recordActivity(studentId: 'student-1', actualMinutes: 30);
 
         final all = await adherenceRepo.getByStudent('student-1');
         expect(all.data!.first.actualQuestions, 0);
       });
 
-      test('propagates failure when plan service recordDailyAdherence fails', () async {
-        final failingAdapter = PlanAdherenceOrchestrator(
-          adherenceRepository: adherenceRepo,
-          planRepository: planRepo,
-          planService: _FailingPlanService(),
-        );
+      test(
+        'propagates failure when plan service recordDailyAdherence fails',
+        () async {
+          final failingAdapter = PlanAdherenceOrchestrator(
+            adherenceRepository: adherenceRepo,
+            planRepository: planRepo,
+            planService: _FailingPlanService(),
+          );
 
-        final result = await failingAdapter.recordActivity(
-          studentId: 'student-1',
-          actualMinutes: 25,
-        );
+          final result = await failingAdapter.recordActivity(
+            studentId: 'student-1',
+            actualMinutes: 25,
+          );
 
-        expect(result.isFailure, true);
-        expect(result.error, 'adherence write failed');
-      });
+          expect(result.isFailure, true);
+          expect(result.error, 'adherence write failed');
+        },
+      );
 
-      test('does not persist adherence row when recordDailyAdherence fails', () async {
-        final failingAdapter = PlanAdherenceOrchestrator(
-          adherenceRepository: adherenceRepo,
-          planRepository: planRepo,
-          planService: _FailingPlanService(),
-        );
-        await failingAdapter.recordActivity(
-          studentId: 'student-1',
-          actualMinutes: 25,
-        );
+      test(
+        'does not persist adherence row when recordDailyAdherence fails',
+        () async {
+          final failingAdapter = PlanAdherenceOrchestrator(
+            adherenceRepository: adherenceRepo,
+            planRepository: planRepo,
+            planService: _FailingPlanService(),
+          );
+          await failingAdapter.recordActivity(
+            studentId: 'student-1',
+            actualMinutes: 25,
+          );
 
-        final all = await adherenceRepo.getByStudent('student-1');
-        expect(all.data, isEmpty);
-      });
+          final all = await adherenceRepo.getByStudent('student-1');
+          expect(all.data, isEmpty);
+        },
+      );
     });
 
     group('suggestRegeneration', () {
-      test('returns failure when no mastery data exists for plan generation', () async {
-        final result = await adapter.suggestRegeneration(studentId: 'student-1');
-        expect(result.isFailure, true);
-      });
+      test(
+        'returns failure when no mastery data exists for plan generation',
+        () async {
+          final result = await adapter.suggestRegeneration(
+            studentId: 'student-1',
+          );
+          expect(result.isFailure, true);
+        },
+      );
 
       test('returns failure even when existing plan exists due to empty mastery data', () async {
         planRepo.storedPlan = PersonalLearningPlan(
@@ -724,8 +867,12 @@ void main() {
           generatedAt: DateTime.now(),
           dailyPlans: [],
           summary: PlanSummary(
-            totalQuestions: 50, totalMinutes: 300, newTopics: 5,
-            reviewTopics: 3, estimatedCoverage: 0.5, focusAreas: [],
+            totalQuestions: 50,
+            totalMinutes: 300,
+            newTopics: 5,
+            reviewTopics: 3,
+            estimatedCoverage: 0.5,
+            focusAreas: [],
           ),
           recommendations: [],
           planDurationDays: 7,
@@ -758,88 +905,105 @@ void main() {
         expect(recordingService.generateCallCount, 0);
       });
 
-      test('average adherence read failure keeps plan targets unchanged (#521)',
-          () async {
-        adherenceRepo.failOnGetAverage = true;
+      test(
+        'average adherence read failure keeps plan targets unchanged (#521)',
+        () async {
+          adherenceRepo.failOnGetAverage = true;
+          planRepo.storedPlan = PersonalLearningPlan(
+            studentId: 'student-1',
+            generatedAt: DateTime.now(),
+            dailyPlans: const [],
+            summary: PlanSummary(
+              totalQuestions: 50,
+              totalMinutes: 300,
+              newTopics: 5,
+              reviewTopics: 3,
+              estimatedCoverage: 0.5,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+            planDurationDays: 7,
+            targetMinutesPerDay: 60.0,
+            targetQuestionsPerDay: 15,
+          );
+          final recordingService = _RecordingPlanService();
+          final adapterWithFailingAverage = PlanAdherenceOrchestrator(
+            adherenceRepository: adherenceRepo,
+            planRepository: planRepo,
+            planService: recordingService,
+          );
+
+          final result = await adapterWithFailingAverage.suggestRegeneration(
+            studentId: 'student-1',
+          );
+
+          // Unknown adherence is not zero adherence: no adjustment (1.0)
+          // instead of the 0.7 low-adherence floor, so targets do not shrink.
+          expect(result.isSuccess, true);
+          expect(recordingService.generateCallCount, 1);
+          expect(recordingService.minutesAtGenerate, 60.0);
+          expect(recordingService.questionsAtGenerate, 15);
+        },
+      );
+
+      test(
+        'restores service config after successful generation (#1054)',
+        () async {
+          planRepo.storedPlan = PersonalLearningPlan(
+            studentId: 'student-1',
+            generatedAt: DateTime.now(),
+            dailyPlans: const [],
+            summary: PlanSummary(
+              totalQuestions: 50,
+              totalMinutes: 300,
+              newTopics: 5,
+              reviewTopics: 3,
+              estimatedCoverage: 0.5,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+            planDurationDays: 7,
+            targetMinutesPerDay: 60.0,
+            targetQuestionsPerDay: 15,
+          );
+          final recordingService = _RecordingPlanService();
+          final previousConfig = recordingService.config;
+          final recordingAdapter = PlanAdherenceOrchestrator(
+            adherenceRepository: adherenceRepo,
+            planRepository: planRepo,
+            planService: recordingService,
+          );
+
+          final result = await recordingAdapter.suggestRegeneration(
+            studentId: 'student-1',
+            adjustmentFactor: 0.5,
+          );
+
+          expect(result.isSuccess, true);
+          // Adjusted config (60 * 0.5) was used during generation...
+          expect(recordingService.minutesAtGenerate, 30.0);
+          // ...but the service config is restored afterwards.
+          expect(identical(recordingService.config, previousConfig), isTrue);
+          expect(
+            recordingService.config.targetMinutesPerDay,
+            previousConfig.targetMinutesPerDay,
+          );
+          expect(planRepo.initCallCount, greaterThan(0));
+        },
+      );
+
+      test('restores service config after failed generation (#1054)', () async {
         planRepo.storedPlan = PersonalLearningPlan(
           studentId: 'student-1',
           generatedAt: DateTime.now(),
           dailyPlans: const [],
           summary: PlanSummary(
-            totalQuestions: 50, totalMinutes: 300, newTopics: 5,
-            reviewTopics: 3, estimatedCoverage: 0.5, focusAreas: const [],
-          ),
-          recommendations: const [],
-          planDurationDays: 7,
-          targetMinutesPerDay: 60.0,
-          targetQuestionsPerDay: 15,
-        );
-        final recordingService = _RecordingPlanService();
-        final adapterWithFailingAverage = PlanAdherenceOrchestrator(
-          adherenceRepository: adherenceRepo,
-          planRepository: planRepo,
-          planService: recordingService,
-        );
-
-        final result = await adapterWithFailingAverage.suggestRegeneration(
-          studentId: 'student-1',
-        );
-
-        // Unknown adherence is not zero adherence: no adjustment (1.0)
-        // instead of the 0.7 low-adherence floor, so targets do not shrink.
-        expect(result.isSuccess, true);
-        expect(recordingService.generateCallCount, 1);
-        expect(recordingService.minutesAtGenerate, 60.0);
-        expect(recordingService.questionsAtGenerate, 15);
-      });
-
-      test('restores service config after successful generation (#1054)',
-          () async {
-        planRepo.storedPlan = PersonalLearningPlan(
-          studentId: 'student-1',
-          generatedAt: DateTime.now(),
-          dailyPlans: const [],
-          summary: PlanSummary(
-            totalQuestions: 50, totalMinutes: 300, newTopics: 5,
-            reviewTopics: 3, estimatedCoverage: 0.5, focusAreas: const [],
-          ),
-          recommendations: const [],
-          planDurationDays: 7,
-          targetMinutesPerDay: 60.0,
-          targetQuestionsPerDay: 15,
-        );
-        final recordingService = _RecordingPlanService();
-        final previousConfig = recordingService.config;
-        final recordingAdapter = PlanAdherenceOrchestrator(
-          adherenceRepository: adherenceRepo,
-          planRepository: planRepo,
-          planService: recordingService,
-        );
-
-        final result = await recordingAdapter.suggestRegeneration(
-          studentId: 'student-1',
-          adjustmentFactor: 0.5,
-        );
-
-        expect(result.isSuccess, true);
-        // Adjusted config (60 * 0.5) was used during generation...
-        expect(recordingService.minutesAtGenerate, 30.0);
-        // ...but the service config is restored afterwards.
-        expect(identical(recordingService.config, previousConfig), isTrue);
-        expect(recordingService.config.targetMinutesPerDay,
-            previousConfig.targetMinutesPerDay);
-        expect(planRepo.initCallCount, greaterThan(0));
-      });
-
-      test('restores service config after failed generation (#1054)',
-          () async {
-        planRepo.storedPlan = PersonalLearningPlan(
-          studentId: 'student-1',
-          generatedAt: DateTime.now(),
-          dailyPlans: const [],
-          summary: PlanSummary(
-            totalQuestions: 50, totalMinutes: 300, newTopics: 5,
-            reviewTopics: 3, estimatedCoverage: 0.5, focusAreas: const [],
+            totalQuestions: 50,
+            totalMinutes: 300,
+            newTopics: 5,
+            reviewTopics: 3,
+            estimatedCoverage: 0.5,
+            focusAreas: const [],
           ),
           recommendations: const [],
           planDurationDays: 7,
@@ -876,88 +1040,116 @@ void main() {
       });
 
       test('returns accurate report from stored data', () async {
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_r1',
-          studentId: 'student-1',
-          date: DateTime.now(),
-          adherenceScore: 0.8,
-        ));
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_r2',
-          studentId: 'student-1',
-          date: DateTime.now().subtract(const Duration(days: 1)),
-          adherenceScore: 0.3,
-        ));
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'adh_r1',
+            studentId: 'student-1',
+            date: DateTime.now(),
+            adherenceScore: 0.8,
+          ),
+        );
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'adh_r2',
+            studentId: 'student-1',
+            date: DateTime.now().subtract(const Duration(days: 1)),
+            adherenceScore: 0.3,
+          ),
+        );
 
         final result = await adapter.getAdherenceReport('student-1');
 
         expect(result.isSuccess, true);
         expect(result.data!['totalDays'], 2);
         expect(result.data!['lowAdherenceDays'], 1);
-        expect((result.data!['averageAdherence'] as double), closeTo(0.55, 0.01));
+        expect(
+          (result.data!['averageAdherence'] as double),
+          closeTo(0.55, 0.01),
+        );
       });
 
-      test('counts several sessions on one calendar day once (#1338)',
-          () async {
-        final today = DateTime.now();
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_s1',
-          studentId: 'student-1',
-          date: today,
-          adherenceScore: 0.2,
-        ));
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_s2',
-          studentId: 'student-1',
-          date: today,
-          adherenceScore: 0.4,
-        ));
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_s3',
-          studentId: 'student-1',
-          date: DateTime.now().subtract(const Duration(days: 1)),
-          adherenceScore: 0.8,
-        ));
+      test(
+        'counts several sessions on one calendar day once (#1338)',
+        () async {
+          final today = DateTime.now();
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_s1',
+              studentId: 'student-1',
+              date: today,
+              adherenceScore: 0.2,
+            ),
+          );
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_s2',
+              studentId: 'student-1',
+              date: today,
+              adherenceScore: 0.4,
+            ),
+          );
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'adh_s3',
+              studentId: 'student-1',
+              date: DateTime.now().subtract(const Duration(days: 1)),
+              adherenceScore: 0.8,
+            ),
+          );
 
-        final result = await adapter.getAdherenceReport('student-1');
+          final result = await adapter.getAdherenceReport('student-1');
 
-        expect(result.isSuccess, true);
-        // Two records today (mean 0.3) and one yesterday (0.8): two days.
-        expect(result.data!['totalDays'], 2);
-        expect(result.data!['lowAdherenceDays'], 1,
-            reason: 'the two low sessions today are one low day');
-        expect((result.data!['averageAdherence'] as double),
-            closeTo((0.3 + 0.8) / 2, 0.001));
-      });
+          expect(result.isSuccess, true);
+          // Two records today (mean 0.3) and one yesterday (0.8): two days.
+          expect(result.data!['totalDays'], 2);
+          expect(
+            result.data!['lowAdherenceDays'],
+            1,
+            reason: 'the two low sessions today are one low day',
+          );
+          expect(
+            (result.data!['averageAdherence'] as double),
+            closeTo((0.3 + 0.8) / 2, 0.001),
+          );
+        },
+      );
 
-      test('agrees with getConsecutiveLowAdherenceDays on the same fixture',
-          () async {
-        final today = DateTime.now();
-        for (final (id, dayOffset, score) in [
-          ('a1', 0, 0.1),
-          ('a2', 0, 0.3),
-          ('b1', 1, 0.2),
-          ('b2', 1, 0.4),
-        ]) {
-          await adherenceRepo.create(PlanAdherenceModel(
-            id: id,
-            studentId: 'student-1',
-            date: today.subtract(Duration(days: dayOffset)),
-            adherenceScore: score,
-          ));
-        }
+      test(
+        'agrees with getConsecutiveLowAdherenceDays on the same fixture',
+        () async {
+          final today = DateTime.now();
+          for (final (id, dayOffset, score) in [
+            ('a1', 0, 0.1),
+            ('a2', 0, 0.3),
+            ('b1', 1, 0.2),
+            ('b2', 1, 0.4),
+          ]) {
+            await adherenceRepo.create(
+              PlanAdherenceModel(
+                id: id,
+                studentId: 'student-1',
+                date: today.subtract(Duration(days: dayOffset)),
+                adherenceScore: score,
+              ),
+            );
+          }
 
-        final report = await adapter.getAdherenceReport('student-1');
-        final streak =
-            await adherenceRepo.getConsecutiveLowAdherenceDays('student-1');
+          final report = await adapter.getAdherenceReport('student-1');
+          final streak = await adherenceRepo.getConsecutiveLowAdherenceDays(
+            'student-1',
+          );
 
-        expect(report.isSuccess, true);
-        expect(streak.isSuccess, true);
-        expect(report.data!['totalDays'], 2);
-        expect(report.data!['lowAdherenceDays'], 2);
-        expect(streak.data, 2,
-            reason: 'both days are low, and each day counts once');
-      });
+          expect(report.isSuccess, true);
+          expect(streak.isSuccess, true);
+          expect(report.data!['totalDays'], 2);
+          expect(report.data!['lowAdherenceDays'], 2);
+          expect(
+            streak.data,
+            2,
+            reason: 'both days are low, and each day counts once',
+          );
+        },
+      );
 
       test('returns failure when the adherence read fails (#1338)', () async {
         adherenceRepo.failOnGetByStudent = true;
@@ -969,12 +1161,14 @@ void main() {
       });
 
       test('returns failure when the weekly read fails (#1338)', () async {
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'adh_w1',
-          studentId: 'student-1',
-          date: DateTime.now(),
-          adherenceScore: 0.8,
-        ));
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'adh_w1',
+            studentId: 'student-1',
+            date: DateTime.now(),
+            adherenceScore: 0.8,
+          ),
+        );
         adherenceRepo.failOnGetWeekly = true;
 
         final result = await adapter.getAdherenceReport('student-1');
@@ -997,8 +1191,12 @@ void main() {
           generatedAt: DateTime.now(),
           dailyPlans: [],
           summary: PlanSummary(
-            totalQuestions: 0, totalMinutes: 0, newTopics: 0,
-            reviewTopics: 0, estimatedCoverage: 0.0, focusAreas: [],
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
           ),
           recommendations: [],
         );
@@ -1008,90 +1206,111 @@ void main() {
         expect(result.data, isNull);
       });
 
-      test('returns null when planned minutes and questions are both zero', () async {
-        planRepo.storedPlan = PersonalLearningPlan(
-          studentId: 'student-1',
-          generatedAt: DateTime.now(),
-          dailyPlans: [
-            DailyPlan(
-              date: DateTime.now(),
-              dayNumber: 1,
-              priorityTopics: [],
-              reviewQuestionIds: [],
-              stretchGoalQuestionIds: [],
-              targetQuestions: 0,
-              targetMinutes: 0,
+      test(
+        'returns null when planned minutes and questions are both zero',
+        () async {
+          planRepo.storedPlan = PersonalLearningPlan(
+            studentId: 'student-1',
+            generatedAt: DateTime.now(),
+            dailyPlans: [
+              DailyPlan(
+                date: DateTime.now(),
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 0,
+                targetMinutes: 0,
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 0,
+              totalMinutes: 0,
+              newTopics: 0,
+              reviewTopics: 0,
+              estimatedCoverage: 0.0,
+              focusAreas: [],
             ),
-          ],
-          summary: PlanSummary(
-            totalQuestions: 0, totalMinutes: 0, newTopics: 0,
-            reviewTopics: 0, estimatedCoverage: 0.0, focusAreas: [],
-          ),
-          recommendations: [],
-        );
+            recommendations: [],
+          );
 
-        final result = await adapter.getDailyAdherenceFeedback('student-1');
-        expect(result.isSuccess, isTrue);
-        expect(result.data, isNull);
-      });
+          final result = await adapter.getDailyAdherenceFeedback('student-1');
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isNull);
+        },
+      );
 
-      test('minutes-only target day with no activity classifies as low', () async {
-        final now = DateTime.now();
-        planRepo.storedPlan = PersonalLearningPlan(
-          studentId: 'student-1',
-          generatedAt: now,
-          dailyPlans: [
-            DailyPlan(
-              date: now,
-              dayNumber: 1,
-              priorityTopics: [],
-              reviewQuestionIds: [],
-              stretchGoalQuestionIds: [],
-              targetQuestions: 0,
-              targetMinutes: 45,
+      test(
+        'minutes-only target day with no activity classifies as low',
+        () async {
+          final now = DateTime.now();
+          planRepo.storedPlan = PersonalLearningPlan(
+            studentId: 'student-1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now,
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 0,
+                targetMinutes: 45,
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 0,
+              totalMinutes: 45,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.1,
+              focusAreas: [],
             ),
-          ],
-          summary: PlanSummary(
-            totalQuestions: 0, totalMinutes: 45, newTopics: 1,
-            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
-          ),
-          recommendations: [],
-        );
+            recommendations: [],
+          );
 
-        final result = await adapter.getDailyAdherenceFeedback('student-1');
-        expect(result.isSuccess, isTrue);
-        expect(result.data, isNotNull);
-        expect(result.data, contains('redistributing'));
-      });
+          final result = await adapter.getDailyAdherenceFeedback('student-1');
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isNotNull);
+          expect(result.data, contains('redistributing'));
+        },
+      );
 
-      test('questions-only target day with no activity classifies as low', () async {
-        final now = DateTime.now();
-        planRepo.storedPlan = PersonalLearningPlan(
-          studentId: 'student-1',
-          generatedAt: now,
-          dailyPlans: [
-            DailyPlan(
-              date: now,
-              dayNumber: 1,
-              priorityTopics: [],
-              reviewQuestionIds: [],
-              stretchGoalQuestionIds: [],
-              targetQuestions: 10,
-              targetMinutes: 0,
+      test(
+        'questions-only target day with no activity classifies as low',
+        () async {
+          final now = DateTime.now();
+          planRepo.storedPlan = PersonalLearningPlan(
+            studentId: 'student-1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now,
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 10,
+                targetMinutes: 0,
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 10,
+              totalMinutes: 0,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.1,
+              focusAreas: [],
             ),
-          ],
-          summary: PlanSummary(
-            totalQuestions: 10, totalMinutes: 0, newTopics: 1,
-            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
-          ),
-          recommendations: [],
-        );
+            recommendations: [],
+          );
 
-        final result = await adapter.getDailyAdherenceFeedback('student-1');
-        expect(result.isSuccess, isTrue);
-        expect(result.data, isNotNull);
-        expect(result.data, contains('redistributing'));
-      });
+          final result = await adapter.getDailyAdherenceFeedback('student-1');
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isNotNull);
+          expect(result.data, contains('redistributing'));
+        },
+      );
 
       test('minutes-only target renormalizes the ratio instead of assuming full questions credit', () async {
         final now = DateTime.now();
@@ -1110,19 +1329,29 @@ void main() {
             ),
           ],
           summary: PlanSummary(
-            totalQuestions: 0, totalMinutes: 45, newTopics: 1,
-            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+            totalQuestions: 0,
+            totalMinutes: 45,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 0.1,
+            focusAreas: [],
           ),
           recommendations: [],
         );
         // 30/45 = 0.667 -> partial; the old 60/40 blend scored 0.8 and
         // returned null because the unplanned questions dimension counted 1.0.
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'fb_minutes_only', studentId: 'student-1', date: now.dateOnly,
-          plannedMinutes: 45, actualMinutes: 30,
-          plannedQuestions: 0, actualQuestions: 0,
-          adherenceScore: 0.667,
-        ));
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'fb_minutes_only',
+            studentId: 'student-1',
+            date: now.dateOnly,
+            plannedMinutes: 45,
+            actualMinutes: 30,
+            plannedQuestions: 0,
+            actualQuestions: 0,
+            adherenceScore: 0.667,
+          ),
+        );
 
         final result = await adapter.getDailyAdherenceFeedback('student-1');
         expect(result.isSuccess, isTrue);
@@ -1147,18 +1376,28 @@ void main() {
             ),
           ],
           summary: PlanSummary(
-            totalQuestions: 10, totalMinutes: 60, newTopics: 1,
-            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+            totalQuestions: 10,
+            totalMinutes: 60,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 0.1,
+            focusAreas: [],
           ),
           recommendations: [],
         );
         // actual = 10 min -> raio = 10/60 = 0.167 < 0.3
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'fb_low', studentId: 'student-1', date: now.dateOnly,
-          plannedMinutes: 60, actualMinutes: 10,
-          plannedQuestions: 10, actualQuestions: 2,
-          adherenceScore: 0.17,
-        ));
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'fb_low',
+            studentId: 'student-1',
+            date: now.dateOnly,
+            plannedMinutes: 60,
+            actualMinutes: 10,
+            plannedQuestions: 10,
+            actualQuestions: 2,
+            adherenceScore: 0.17,
+          ),
+        );
 
         final result = await adapter.getDailyAdherenceFeedback('student-1');
         expect(result.isSuccess, isTrue);
@@ -1167,48 +1406,63 @@ void main() {
         expect(result.data, contains('redistributing'));
       });
 
-      test('returns localized Spanish feedback when es l10n is supplied', () async {
-        final esL10n = lookupAppLocalizations(const Locale('es'));
-        final localizedAdapter = PlanAdherenceOrchestrator(
-          adherenceRepository: adherenceRepo,
-          planRepository: planRepo,
-          planService: _FakePlanService(adherenceRepo: adherenceRepo),
-          l10n: esL10n,
-        );
-        final now = DateTime.now();
-        planRepo.storedPlan = PersonalLearningPlan(
-          studentId: 'student-1',
-          generatedAt: now,
-          dailyPlans: [
-            DailyPlan(
-              date: now,
-              dayNumber: 1,
-              priorityTopics: [],
-              reviewQuestionIds: [],
-              stretchGoalQuestionIds: [],
-              targetQuestions: 10,
-              targetMinutes: 60,
+      test(
+        'returns localized Spanish feedback when es l10n is supplied',
+        () async {
+          final esL10n = lookupAppLocalizations(const Locale('es'));
+          final localizedAdapter = PlanAdherenceOrchestrator(
+            adherenceRepository: adherenceRepo,
+            planRepository: planRepo,
+            planService: _FakePlanService(adherenceRepo: adherenceRepo),
+            l10n: esL10n,
+          );
+          final now = DateTime.now();
+          planRepo.storedPlan = PersonalLearningPlan(
+            studentId: 'student-1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now,
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 10,
+                targetMinutes: 60,
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 10,
+              totalMinutes: 60,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.1,
+              focusAreas: [],
             ),
-          ],
-          summary: PlanSummary(
-            totalQuestions: 10, totalMinutes: 60, newTopics: 1,
-            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
-          ),
-          recommendations: [],
-        );
-        // actual = 10 min -> ratio = 10/60 = 0.167 < 0.3
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'fb_es_low', studentId: 'student-1', date: now.dateOnly,
-          plannedMinutes: 60, actualMinutes: 10,
-          plannedQuestions: 10, actualQuestions: 2,
-          adherenceScore: 0.17,
-        ));
+            recommendations: [],
+          );
+          // actual = 10 min -> ratio = 10/60 = 0.167 < 0.3
+          await adherenceRepo.create(
+            PlanAdherenceModel(
+              id: 'fb_es_low',
+              studentId: 'student-1',
+              date: now.dateOnly,
+              plannedMinutes: 60,
+              actualMinutes: 10,
+              plannedQuestions: 10,
+              actualQuestions: 2,
+              adherenceScore: 0.17,
+            ),
+          );
 
-        final result = await localizedAdapter.getDailyAdherenceFeedback('student-1');
+          final result = await localizedAdapter.getDailyAdherenceFeedback(
+            'student-1',
+          );
 
-        expect(result.isSuccess, isTrue);
-        expect(result.data, esL10n.adherenceLowToday(10, 60));
-      });
+          expect(result.isSuccess, isTrue);
+          expect(result.data, esL10n.adherenceLowToday(10, 60));
+        },
+      );
 
       test('returns partial adherence feedback when ratio < 0.7', () async {
         final now = DateTime.now();
@@ -1227,18 +1481,28 @@ void main() {
             ),
           ],
           summary: PlanSummary(
-            totalQuestions: 10, totalMinutes: 60, newTopics: 1,
-            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+            totalQuestions: 10,
+            totalMinutes: 60,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 0.1,
+            focusAreas: [],
           ),
           recommendations: [],
         );
         // actual = 30 min -> ratio = 30/60 = 0.5 < 0.7
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'fb_part', studentId: 'student-1', date: now.dateOnly,
-          plannedMinutes: 60, actualMinutes: 30,
-          plannedQuestions: 10, actualQuestions: 5,
-          adherenceScore: 0.5,
-        ));
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'fb_part',
+            studentId: 'student-1',
+            date: now.dateOnly,
+            plannedMinutes: 60,
+            actualMinutes: 30,
+            plannedQuestions: 10,
+            actualQuestions: 5,
+            adherenceScore: 0.5,
+          ),
+        );
 
         final result = await adapter.getDailyAdherenceFeedback('student-1');
         expect(result.isSuccess, isTrue);
@@ -1264,18 +1528,28 @@ void main() {
             ),
           ],
           summary: PlanSummary(
-            totalQuestions: 10, totalMinutes: 60, newTopics: 1,
-            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+            totalQuestions: 10,
+            totalMinutes: 60,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 0.1,
+            focusAreas: [],
           ),
           recommendations: [],
         );
         // actual = 90 min -> ratio = 90/60 = 1.5 > 1.2
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'fb_exc', studentId: 'student-1', date: now.dateOnly,
-          plannedMinutes: 60, actualMinutes: 90,
-          plannedQuestions: 10, actualQuestions: 15,
-          adherenceScore: 1.5,
-        ));
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'fb_exc',
+            studentId: 'student-1',
+            date: now.dateOnly,
+            plannedMinutes: 60,
+            actualMinutes: 90,
+            plannedQuestions: 10,
+            actualQuestions: 15,
+            adherenceScore: 1.5,
+          ),
+        );
 
         final result = await adapter.getDailyAdherenceFeedback('student-1');
         expect(result.isSuccess, isTrue);
@@ -1301,18 +1575,28 @@ void main() {
             ),
           ],
           summary: PlanSummary(
-            totalQuestions: 10, totalMinutes: 60, newTopics: 1,
-            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+            totalQuestions: 10,
+            totalMinutes: 60,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 0.1,
+            focusAreas: [],
           ),
           recommendations: [],
         );
         // actual = 45 min -> ratio = 45/60 = 0.75 which is between 0.7 and 1.2
-        await adherenceRepo.create(PlanAdherenceModel(
-          id: 'fb_norm', studentId: 'student-1', date: now.dateOnly,
-          plannedMinutes: 60, actualMinutes: 45,
-          plannedQuestions: 10, actualQuestions: 8,
-          adherenceScore: 0.75,
-        ));
+        await adherenceRepo.create(
+          PlanAdherenceModel(
+            id: 'fb_norm',
+            studentId: 'student-1',
+            date: now.dateOnly,
+            plannedMinutes: 60,
+            actualMinutes: 45,
+            plannedQuestions: 10,
+            actualQuestions: 8,
+            adherenceScore: 0.75,
+          ),
+        );
 
         final result = await adapter.getDailyAdherenceFeedback('student-1');
         expect(result.isSuccess, isTrue);
@@ -1326,15 +1610,61 @@ void main() {
           planRepository: failingPlanRepo,
           planService: _FakePlanService(adherenceRepo: adherenceRepo),
         );
-        final result = await failingAdapter.getDailyAdherenceFeedback('student-1');
+        final result = await failingAdapter.getDailyAdherenceFeedback(
+          'student-1',
+        );
         expect(result.isFailure, isTrue);
       });
 
-      test('propagates failure when adherenceRepository getByStudent fails', () async {
-        final failingAdherenceRepo = _FailingAdherenceRepository();
-        final now = DateTime.now();
-        final planRepoWithPlan = _FakePlanRepository()
-          ..storedPlan = PersonalLearningPlan(
+      test(
+        'propagates failure when adherenceRepository getByStudent fails',
+        () async {
+          final failingAdherenceRepo = _FailingAdherenceRepository();
+          final now = DateTime.now();
+          final planRepoWithPlan = _FakePlanRepository()
+            ..storedPlan = PersonalLearningPlan(
+              studentId: 'student-1',
+              generatedAt: now,
+              dailyPlans: [
+                DailyPlan(
+                  date: now,
+                  dayNumber: 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 10,
+                  targetMinutes: 60,
+                ),
+              ],
+              summary: PlanSummary(
+                totalQuestions: 10,
+                totalMinutes: 60,
+                newTopics: 1,
+                reviewTopics: 0,
+                estimatedCoverage: 0.1,
+                focusAreas: [],
+              ),
+              recommendations: [],
+            );
+          final failingAdapter = PlanAdherenceOrchestrator(
+            adherenceRepository: failingAdherenceRepo,
+            planRepository: planRepoWithPlan,
+            planService: _FakePlanService(
+              adherenceRepo: _FakePlanAdherenceRepository(),
+            ),
+          );
+          final result = await failingAdapter.getDailyAdherenceFeedback(
+            'student-1',
+          );
+          expect(result.isFailure, isTrue);
+        },
+      );
+
+      test(
+        'succeeds with null when plan exists but no adherence data',
+        () async {
+          final now = DateTime.now();
+          planRepo.storedPlan = PersonalLearningPlan(
             studentId: 'student-1',
             generatedAt: now,
             dailyPlans: [
@@ -1349,45 +1679,19 @@ void main() {
               ),
             ],
             summary: PlanSummary(
-              totalQuestions: 10, totalMinutes: 60, newTopics: 1,
-              reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+              totalQuestions: 10,
+              totalMinutes: 60,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.1,
+              focusAreas: [],
             ),
             recommendations: [],
           );
-        final failingAdapter = PlanAdherenceOrchestrator(
-          adherenceRepository: failingAdherenceRepo,
-          planRepository: planRepoWithPlan,
-          planService: _FakePlanService(adherenceRepo: _FakePlanAdherenceRepository()),
-        );
-        final result = await failingAdapter.getDailyAdherenceFeedback('student-1');
-        expect(result.isFailure, isTrue);
-      });
-
-      test('succeeds with null when plan exists but no adherence data', () async {
-        final now = DateTime.now();
-        planRepo.storedPlan = PersonalLearningPlan(
-          studentId: 'student-1',
-          generatedAt: now,
-          dailyPlans: [
-            DailyPlan(
-              date: now,
-              dayNumber: 1,
-              priorityTopics: [],
-              reviewQuestionIds: [],
-              stretchGoalQuestionIds: [],
-              targetQuestions: 10,
-              targetMinutes: 60,
-            ),
-          ],
-          summary: PlanSummary(
-            totalQuestions: 10, totalMinutes: 60, newTopics: 1,
-            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
-          ),
-          recommendations: [],
-        );
-        final result = await adapter.getDailyAdherenceFeedback('student-1');
-        expect(result.isSuccess, isTrue);
-      });
+          final result = await adapter.getDailyAdherenceFeedback('student-1');
+          expect(result.isSuccess, isTrue);
+        },
+      );
     });
   });
 }
@@ -1407,14 +1711,16 @@ class _FailingAdherenceRepository extends PlanAdherenceRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async {
+  Future<Result<List<PlanAdherenceModel>>> getByStudent(
+    String studentId,
+  ) async {
     return Result.failure('adherence fetch failed');
   }
 }
 
 class _RecordingPlanService extends PersonalLearningPlanService {
   _RecordingPlanService()
-      : super(adherenceRepository: _FakePlanAdherenceRepository());
+    : super(adherenceRepository: _FakePlanAdherenceRepository());
 
   int generateCallCount = 0;
   double? minutesAtGenerate;
@@ -1430,25 +1736,28 @@ class _RecordingPlanService extends PersonalLearningPlanService {
     minutesAtGenerate = config.targetMinutesPerDay;
     questionsAtGenerate = config.targetQuestionsPerDay;
     if (failGenerate) return Result.failure('generation failed');
-    return Result.success(PersonalLearningPlan(
-      studentId: studentId,
-      generatedAt: DateTime.now(),
-      dailyPlans: const [],
-      summary: PlanSummary(
-        totalQuestions: 0,
-        totalMinutes: 0,
-        newTopics: 0,
-        reviewTopics: 0,
-        estimatedCoverage: 0.0,
-        focusAreas: const [],
+    return Result.success(
+      PersonalLearningPlan(
+        studentId: studentId,
+        generatedAt: DateTime.now(),
+        dailyPlans: const [],
+        summary: PlanSummary(
+          totalQuestions: 0,
+          totalMinutes: 0,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0.0,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
       ),
-      recommendations: const [],
-    ));
+    );
   }
 }
 
 class _FailingPlanService extends PersonalLearningPlanService {
-  _FailingPlanService() : super(adherenceRepository: _FakePlanAdherenceRepository());
+  _FailingPlanService()
+    : super(adherenceRepository: _FakePlanAdherenceRepository());
 
   @override
   Future<Result<void>> recordDailyAdherence({

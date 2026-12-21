@@ -1473,6 +1473,7 @@ class _FakeSchedulerAdherenceRepo extends PlanAdherenceRepository {
   Future<Result<int>> getConsecutiveLowAdherenceDays(
     String studentId, {
     double threshold = 0.5,
+    Set<DateTime> restDays = const {},
   }) async {
     return Result.success(0);
   }

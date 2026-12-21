@@ -1,14 +1,20 @@
 import '../errors/result.dart';
-import '../utils/secret_redaction.dart';
 import '../utils/logger.dart';
+import '../utils/secret_redaction.dart';
 import '../utils/study_utils.dart';
+
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+
 import '../utils/study_streak.dart';
 import '../utils/time_utils.dart';
+
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+
 import '../../l10n/generated/app_localizations.dart';
+
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
+
 import 'mastery_graph_service.dart';
 import 'student_id_service.dart';
 
@@ -73,11 +79,11 @@ class PlanAdherenceOrchestrator {
     MasteryGraphService? masteryService,
     AppLocalizations? l10n,
     StudentIdService? studentIdService,
-  })  : _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
-        _planRepository = planRepository ?? PlanRepository(),
-        _planService = planService ?? PersonalLearningPlanService(l10n: l10n),
-        _studentIdService = studentIdService,
-        _l10n = l10n;
+  }) : _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
+       _planRepository = planRepository ?? PlanRepository(),
+       _planService = planService ?? PersonalLearningPlanService(l10n: l10n),
+       _studentIdService = studentIdService,
+       _l10n = l10n;
 
   /// Updates the [AppLocalizations] used for adherence deviation and daily
   /// feedback messages. Called when the app locale changes (see
@@ -98,14 +104,33 @@ class PlanAdherenceOrchestrator {
       if (daysSinceLastActivity >= 3) {
         final absenceDeviation = AbsenceDeviation(
           daysSinceLastActivity: daysSinceLastActivity,
-          message: _l10n?.absenceDetectedBody(daysSinceLastActivity)
-              ?? 'You haven\'t used StudyKing in $daysSinceLastActivity days. '
-                 'How would you like to proceed?',
+          message:
+              _l10n?.absenceDetectedBody(daysSinceLastActivity) ??
+              'You haven\'t used StudyKing in $daysSinceLastActivity days. '
+                  'How would you like to proceed?',
         );
         return Result.success(absenceDeviation);
       }
 
-      final lowDaysResult = await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
+      // Rest days are neutral for the adherence walks (#520/#3372).
+      // The plan is the only source that knows them; a failed read is
+      // non-fatal (#964): keep going with no rest days instead of
+      // flattening the streak to zero.
+      final planResult = await _planRepository.loadPlan(studentId);
+      final plan = planResult.data;
+      if (planResult.isFailure) {
+        _logger.w(
+          'checkAdherence could not load the plan for ${redactIdentifier(studentId)}',
+          planResult.error,
+        );
+      }
+      final restDays = <DateTime>{
+        for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
+          if (day.isRestDay) day.date.dateOnly,
+      };
+
+      final lowDaysResult = await _adherenceRepository
+          .getConsecutiveLowAdherenceDays(studentId, restDays: restDays);
       if (lowDaysResult.isFailure) {
         _logger.w(
           'checkAdherence failed to read consecutive low-adherence days '
@@ -117,7 +142,9 @@ class PlanAdherenceOrchestrator {
               'Failed to read consecutive low-adherence days',
         );
       }
-      final avgAdherenceResult = await _adherenceRepository.getAverageAdherence(studentId);
+      final avgAdherenceResult = await _adherenceRepository.getAverageAdherence(
+        studentId,
+      );
       if (avgAdherenceResult.isFailure) {
         _logger.w(
           'checkAdherence failed to read average adherence for '
@@ -130,8 +157,12 @@ class PlanAdherenceOrchestrator {
       }
       final lowDays = lowDaysResult.data ?? 0;
       final avgAdherence = avgAdherenceResult.data ?? 0.0;
-      final missedMinutesResult =
-          await _computeMissedMinutes(studentId, lowDays);
+      final missedMinutesResult = await _computeMissedMinutes(
+        studentId,
+        lowDays,
+        plan: plan,
+        restDays: restDays,
+      );
       if (missedMinutesResult.isFailure) {
         _logger.w(
           'checkAdherence failed to compute missed minutes for '
@@ -152,9 +183,10 @@ class PlanAdherenceOrchestrator {
           missedMinutes: missedMinutes,
           requiresRegeneration: true,
           requiresEscalation: true,
-          message: _l10n?.adherenceLowDaysAdjust(lowDays)
-              ?? 'You have had $lowDays consecutive days of low adherence. '
-                 'Consider adjusting your study plan or discussing with your mentor.',
+          message:
+              _l10n?.adherenceLowDaysAdjust(lowDays) ??
+              'You have had $lowDays consecutive days of low adherence. '
+                  'Consider adjusting your study plan or discussing with your mentor.',
         );
       } else if (lowDays >= 3) {
         result = AdherenceDeviation(
@@ -163,9 +195,10 @@ class PlanAdherenceOrchestrator {
           missedMinutes: missedMinutes,
           requiresRegeneration: true,
           requiresEscalation: false,
-          message: _l10n?.adherenceLowDaysRegenerate(lowDays)
-              ?? 'You have had $lowDays consecutive days of low adherence. '
-                 'Would you like to regenerate your plan with adjusted targets?',
+          message:
+              _l10n?.adherenceLowDaysRegenerate(lowDays) ??
+              'You have had $lowDays consecutive days of low adherence. '
+                  'Would you like to regenerate your plan with adjusted targets?',
         );
       } else {
         result = AdherenceDeviation(
@@ -194,7 +227,11 @@ class PlanAdherenceOrchestrator {
   /// fall back to `plan.targetMinutesPerDay * (1 - dayScore)`; the global
   /// daily target alone is never used as the missed amount.
   Future<Result<int>> _computeMissedMinutes(
-      String studentId, int lowDays) async {
+    String studentId,
+    int lowDays, {
+    PersonalLearningPlan? plan,
+    Set<DateTime> restDays = const {},
+  }) async {
     if (lowDays <= 0) return Result.success(0);
     try {
       final recordsResult = await _adherenceRepository.getByStudent(studentId);
@@ -211,19 +248,6 @@ class PlanAdherenceOrchestrator {
       final records = recordsResult.data ?? [];
       if (records.isEmpty) return Result.success(0);
 
-      final planResult = await _planRepository.loadPlan(studentId);
-      if (planResult.isFailure) {
-        // The plan is an auxiliary target source here: recorded
-        // planned minutes still drive the shortfall. Log and
-        // continue with no plan instead of masking a streak-data
-        // read failure (records above propagate).
-        _logger.w(
-          '_computeMissedMinutes failed to load plan for '
-          '${redactIdentifier(studentId)}; using recorded targets only',
-          planResult.error,
-        );
-      }
-      final plan = planResult.data;
       final planTargetByDay = <DateTime, int>{
         for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
           day.date.dateOnly: day.targetMinutes,
@@ -244,7 +268,8 @@ class PlanAdherenceOrchestrator {
           plannedByDay[day] = record.plannedMinutes;
         }
         actualByDay[day] = (actualByDay[day] ?? 0) + record.actualMinutes;
-        scoreSumByDay[day] = (scoreSumByDay[day] ?? 0.0) + record.adherenceScore;
+        scoreSumByDay[day] =
+            (scoreSumByDay[day] ?? 0.0) + record.adherenceScore;
         countByDay[day] = (countByDay[day] ?? 0) + 1;
       }
 
@@ -264,6 +289,7 @@ class PlanAdherenceOrchestrator {
         lowDaySet,
         DateTime.now(),
         evaluatedDays: dayScores.keys.toSet(),
+        restDays: restDays,
       ).take(lowDays);
 
       var missed = 0;
@@ -278,8 +304,7 @@ class PlanAdherenceOrchestrator {
           final shortfall = dayPlanned - (actualByDay[expected] ?? 0);
           if (shortfall > 0) missed += shortfall;
         } else if (plan != null) {
-          missed += ((1 - dayScore.clamp(0.0, 1.0)) *
-                  plan.targetMinutesPerDay)
+          missed += ((1 - dayScore.clamp(0.0, 1.0)) * plan.targetMinutesPerDay)
               .round();
         }
       }
@@ -297,17 +322,23 @@ class PlanAdherenceOrchestrator {
     try {
       final planInitResult = await _planRepository.init();
       if (planInitResult.isFailure) {
-        _logger.w('suggestRegeneration failed to init plan repository',
-            planInitResult.error);
+        _logger.w(
+          'suggestRegeneration failed to init plan repository',
+          planInitResult.error,
+        );
         return Result.failure(
-            planInitResult.error ?? 'Failed to init plan repository');
+          planInitResult.error ?? 'Failed to init plan repository',
+        );
       }
       final existingResult = await _planRepository.loadPlan(studentId);
       if (existingResult.isFailure) {
-        _logger.w('suggestRegeneration failed to load existing plan',
-            existingResult.error);
+        _logger.w(
+          'suggestRegeneration failed to load existing plan',
+          existingResult.error,
+        );
         return Result.failure(
-            existingResult.error ?? 'Failed to load existing plan');
+          existingResult.error ?? 'Failed to load existing plan',
+        );
       }
       final existingPlan = existingResult.data;
 
@@ -317,18 +348,26 @@ class PlanAdherenceOrchestrator {
       } else {
         final factorResult = await _calculateAdjustmentFactor(studentId);
         if (factorResult.isFailure) {
-          _logger.w('suggestRegeneration failed to calculate adjustment '
-              'factor', factorResult.error);
-          return Result.failure(factorResult.error ??
-              'Failed to calculate adjustment factor');
+          _logger.w(
+            'suggestRegeneration failed to calculate adjustment '
+            'factor',
+            factorResult.error,
+          );
+          return Result.failure(
+            factorResult.error ?? 'Failed to calculate adjustment factor',
+          );
         }
         adjustedFactor = factorResult.data ?? 1.0;
       }
 
       final adjustedConfig = PlanGenerationConfig(
         planDurationDays: existingPlan?.planDurationDays ?? 7,
-        targetMinutesPerDay: (existingPlan?.targetMinutesPerDay ?? 30.0) * adjustedFactor,
-        targetQuestionsPerDay: ((existingPlan?.targetQuestionsPerDay ?? 15) * adjustedFactor).round().clamp(5, 50),
+        targetMinutesPerDay:
+            (existingPlan?.targetMinutesPerDay ?? 30.0) * adjustedFactor,
+        targetQuestionsPerDay:
+            ((existingPlan?.targetQuestionsPerDay ?? 15) * adjustedFactor)
+                .round()
+                .clamp(5, 50),
         masteryThreshold: 0.8,
         maxQuestionsPerTopic: 10,
         includeRestDays: true,
@@ -348,7 +387,9 @@ class PlanAdherenceOrchestrator {
     }
   }
 
-  Future<Result<Map<String, dynamic>>> getAdherenceReport(String studentId) async {
+  Future<Result<Map<String, dynamic>>> getAdherenceReport(
+    String studentId,
+  ) async {
     try {
       await _adherenceRepository.init();
       final metricsResult = await _adherenceRepository.getByStudent(studentId);
@@ -358,7 +399,8 @@ class PlanAdherenceOrchestrator {
           metricsResult.error,
         );
         return Result.failure(
-            metricsResult.error ?? 'Failed to read adherence records');
+          metricsResult.error ?? 'Failed to read adherence records',
+        );
       }
       final metrics = metricsResult.data ?? [];
       if (metrics.isEmpty) {
@@ -387,8 +429,8 @@ class PlanAdherenceOrchestrator {
           day: dayTotals[day]! / dayCounts[day]!,
       };
       final totalDays = dayScores.length;
-      final avgAdherence = dayScores.values
-              .fold<double>(0.0, (sum, score) => sum + score) /
+      final avgAdherence =
+          dayScores.values.fold<double>(0.0, (sum, score) => sum + score) /
           totalDays;
       final lowDays = dayScores.values
           .where((score) => score < lowAdherenceThreshold)
@@ -401,7 +443,8 @@ class PlanAdherenceOrchestrator {
           weeklyResult.error,
         );
         return Result.failure(
-            weeklyResult.error ?? 'Failed to read weekly adherence');
+          weeklyResult.error ?? 'Failed to read weekly adherence',
+        );
       }
       final weekly = weeklyResult.data ?? [];
       final weeklyTrend = weekly.map((m) => m.adherenceScore).toList();
@@ -463,7 +506,8 @@ class PlanAdherenceOrchestrator {
         }
       }
 
-      if (plannedMinutes == 0 && plannedQuestions == 0) return Result.success(null);
+      if (plannedMinutes == 0 && plannedQuestions == 0)
+        return Result.success(null);
 
       // Only dimensions with a positive target carry weight: an unplanned
       // dimension must not contribute a full 1.0 and mask low adherence
@@ -471,29 +515,38 @@ class PlanAdherenceOrchestrator {
       // ratio; with both, keep the 60/40 minutes/questions split.
       final double overallRatio;
       if (plannedMinutes > 0 && plannedQuestions > 0) {
-        overallRatio = (actualMinutes / plannedMinutes * 0.6 +
-                actualQuestions / plannedQuestions * 0.4)
+        overallRatio =
+            (actualMinutes / plannedMinutes * 0.6 +
+                    actualQuestions / plannedQuestions * 0.4)
+                .clamp(0.0, 1.5)
+                .toDouble();
+      } else if (plannedMinutes > 0) {
+        overallRatio = (actualMinutes / plannedMinutes)
             .clamp(0.0, 1.5)
             .toDouble();
-      } else if (plannedMinutes > 0) {
-        overallRatio =
-            (actualMinutes / plannedMinutes).clamp(0.0, 1.5).toDouble();
       } else {
-        overallRatio =
-            (actualQuestions / plannedQuestions).clamp(0.0, 1.5).toDouble();
+        overallRatio = (actualQuestions / plannedQuestions)
+            .clamp(0.0, 1.5)
+            .toDouble();
       }
 
       if (overallRatio < criticalAdherenceThreshold) {
-        return Result.success(_l10n?.adherenceLowToday(actualMinutes, plannedMinutes)
-            ?? 'You studied $actualMinutes min today vs $plannedMinutes min planned. '
-               'Consider redistributing the remaining workload.');
+        return Result.success(
+          _l10n?.adherenceLowToday(actualMinutes, plannedMinutes) ??
+              'You studied $actualMinutes min today vs $plannedMinutes min planned. '
+                  'Consider redistributing the remaining workload.',
+        );
       } else if (overallRatio < 0.7) {
-        return Result.success(_l10n?.adherencePartialToday(actualMinutes, plannedMinutes)
-            ?? 'You studied $actualMinutes min today vs $plannedMinutes min planned. '
-               'Try to catch up with the remaining topics.');
+        return Result.success(
+          _l10n?.adherencePartialToday(actualMinutes, plannedMinutes) ??
+              'You studied $actualMinutes min today vs $plannedMinutes min planned. '
+                  'Try to catch up with the remaining topics.',
+        );
       } else if (overallRatio > 1.2) {
-        return Result.success(_l10n?.adherenceExceededToday(actualMinutes, plannedMinutes)
-            ?? 'Great work! You studied $actualMinutes min vs $plannedMinutes min planned.');
+        return Result.success(
+          _l10n?.adherenceExceededToday(actualMinutes, plannedMinutes) ??
+              'Great work! You studied $actualMinutes min vs $plannedMinutes min planned.',
+        );
       }
       return Result.success(null);
     } catch (e) {
@@ -530,12 +583,18 @@ class PlanAdherenceOrchestrator {
     try {
       final initResult = await _adherenceRepository.init();
       if (initResult.isFailure) {
-        _logger.w('_calculateAdjustmentFactor failed to init adherence '
-            'repository', initResult.error);
+        _logger.w(
+          '_calculateAdjustmentFactor failed to init adherence '
+          'repository',
+          initResult.error,
+        );
         return Result.failure(
-            initResult.error ?? 'Failed to init adherence repository');
+          initResult.error ?? 'Failed to init adherence repository',
+        );
       }
-      final avgResult = await _adherenceRepository.getAverageAdherence(studentId);
+      final avgResult = await _adherenceRepository.getAverageAdherence(
+        studentId,
+      );
       if (avgResult.isFailure) {
         // Unknown adherence must not move targets: a failed read is not a
         // zero score (#521). Keep the plan unchanged (factor 1.0) instead

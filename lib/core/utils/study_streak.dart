@@ -69,23 +69,44 @@ Set<DateTime> qualifyingStudyDays(Iterable<Session> sessions) => sessions
 /// neither today nor yesterday qualifies, or when today is in
 /// [evaluatedDays] but does not qualify (the day has already been
 /// evaluated as a non-qualifying day, so no grace fallback).
+///
+/// [restDays] are neutral exactly as in [adherenceStreaks]: they are
+/// skipped by the anchor and by the backward walk, so a rest day
+/// without a session never breaks the run and a session recorded on
+/// one never extends it. They are never part of the returned days.
 List<DateTime> currentStreakDays(
   Set<DateTime> qualifyingDays,
   DateTime now, {
   Set<DateTime> evaluatedDays = const {},
+  Set<DateTime> restDays = const {},
 }) {
   final days = qualifyingDays.map((d) => d.dateOnly).toSet();
+  final evaluated = evaluatedDays.map((d) => d.dateOnly).toSet();
+  final rest = restDays.map((d) => d.dateOnly).toSet();
   final today = now.dateOnly;
-  final yesterday = DateTime(today.year, today.month, today.day - 1);
-  if (!days.contains(today) &&
-      evaluatedDays.map((d) => d.dateOnly).contains(today)) {
-    return const [];
-  }
-  var cursor = days.contains(today) ? today : yesterday;
-  if (!days.contains(cursor)) return const [];
+
+  // Mirrors the adherence walk: a rest day is skipped before any
+  // score/evaluated rule, so a rest day today carrying a legacy record
+  // cannot trigger the evaluated-today break and a rest day at the
+  // anchor is walked over instead of returning empty.
   final streak = <DateTime>[];
-  while (days.contains(cursor)) {
+  var cursor = today;
+  var firstActiveDay = true;
+  while (true) {
+    if (rest.contains(cursor)) {
+      cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
+      continue;
+    }
+    if (!days.contains(cursor)) {
+      if (firstActiveDay && cursor == today && !evaluated.contains(today)) {
+        firstActiveDay = false;
+        cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
+        continue;
+      }
+      break;
+    }
     streak.add(cursor);
+    firstActiveDay = false;
     cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
   }
   return streak;
@@ -97,9 +118,14 @@ int currentStreakLength(
   Set<DateTime> qualifyingDays,
   DateTime now, {
   Set<DateTime> evaluatedDays = const {},
+  Set<DateTime> restDays = const {},
 }) =>
-    currentStreakDays(qualifyingDays, now, evaluatedDays: evaluatedDays)
-        .length;
+    currentStreakDays(
+      qualifyingDays,
+      now,
+      evaluatedDays: evaluatedDays,
+      restDays: restDays,
+    ).length;
 
 /// Current-streak length for a session fetch [sessionsResult]:
 /// a failure propagates unchanged (`Result.failure` with the fetch
