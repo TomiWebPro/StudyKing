@@ -2039,6 +2039,8 @@ class DocumentExtractor {
     Set<String> seenImagePaths,
   ) {
     for (final blip in paragraph.findAllElements('a:blip')) {
+      // Nothing more can be kept, so do not inflate more (#4026).
+      if (figures.length >= maxFiguresPerSource) return;
       final rId = blip.getAttribute('r:embed') ?? '';
       if (rId.isEmpty) continue;
       final imagePath = _resolveDocxImagePath(archive, rId);
@@ -2049,9 +2051,7 @@ class DocumentExtractor {
         imagePath,
         caption: 'Figure (DOCX)',
       );
-      if (figure != null) {
-        figures.add(figure);
-      }
+      _addFigureWithinBudget(figures, figure);
     }
   }
 
@@ -2379,27 +2379,6 @@ class DocumentExtractor {
       // `image/*` media type, spine order first where resolvable,
       // then remaining manifest images in manifest order. Deduped by
       // resolved archive path (and, via the budget helper, by content).
-      String resolveArchivePath(String href) {
-        var path = href;
-        final fragment = path.indexOf('#');
-        if (fragment >= 0) path = path.substring(0, fragment);
-        try {
-          path = Uri.decodeComponent(path);
-        } catch (e) {
-          _logger.w('EPUB: undecodable image href "$href"; using raw href', e);
-        }
-        final segments = <String>[];
-        for (final segment in '$opfDir$path'.split('/')) {
-          if (segment.isEmpty || segment == '.') continue;
-          if (segment == '..') {
-            if (segments.isNotEmpty) segments.removeLast();
-          } else {
-            segments.add(segment);
-          }
-        }
-        return segments.join('/');
-      }
-
       final imageIdsByManifestOrder = manifestItems.keys
           .where(
             (id) =>
@@ -2418,7 +2397,7 @@ class DocumentExtractor {
       for (final id in orderedImageIds) {
         final href = manifestItems[id];
         if (href == null) continue;
-        final resolvedPath = resolveArchivePath(href);
+        final resolvedPath = _resolveEpubHref(opfDir, href);
         if (resolvedPath.isEmpty || !seenImagePaths.add(resolvedPath)) {
           continue;
         }
