@@ -75,8 +75,9 @@ class _FakeQuestionRepository extends QuestionRepository {
   void addQuestion(Question q) => _questions.add(q);
 
   @override
-  Future<void> init() async {
-    if (throwOnInit) throw Exception('init error');
+  Future<Result<void>> init() async {
+    if (throwOnInit) return Result.failure('init error');
+    return Result.success(null);
   }
 
   @override

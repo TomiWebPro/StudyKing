@@ -419,7 +419,7 @@ class _FakeSourceRepository extends SourceRepository {
   _FakeSourceRepository(this._sources);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success(_sources);
