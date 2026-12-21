@@ -92,7 +92,11 @@ final studentIdValueProvider = Provider<String>((ref) {
     data: (value) => value,
     loading: () {
       if (!Hive.isBoxOpen(HiveBoxNames.studentId)) return '';
-      return ref.watch(studentIdServiceProvider).getStudentId().data ?? '';
+      final result = ref.watch(studentIdServiceProvider).requireStudentId();
+      if (result.isFailure) {
+        throw StateError('Student id unavailable: ${result.error}');
+      }
+      return result.data!;
     },
     error: (error, stackTrace) => Error.throwWithStackTrace(error, stackTrace),
   );

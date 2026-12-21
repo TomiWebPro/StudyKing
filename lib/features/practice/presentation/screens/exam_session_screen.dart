@@ -166,8 +166,15 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         _questions.isEmpty) {
       return;
     }
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) return;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot persist exam draft: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
+    final studentId = studentIdResult.data!;
     if (!await _ensureDraftRepo()) return;
     _draftId ??= 'exam_${_examService.examStartTime.millisecondsSinceEpoch}';
     final draft = SessionDraft(
@@ -225,8 +232,15 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   Future<void> _maybeOfferExamResume() async {
     if (_resumePromptShown || !mounted || _pool.isEmpty) return;
     _resumePromptShown = true;
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) return;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot offer exam resume: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
+    final studentId = studentIdResult.data!;
     if (!await _ensureDraftRepo()) return;
     final draftsResult = await _draftRepo.getForStudent(
       studentId,

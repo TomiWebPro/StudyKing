@@ -709,6 +709,9 @@ void main() {
           status: SessionStatus.inProgress,
           subjectId: 'physics',
         ));
+        // A running row counts up to "now" only when this process is
+        // actually running it (#1884): register it like the timer service.
+        repo.registerLiveSession('running', at: DateTime(2024, 6, 15, 10, 0));
         await repo.save('cross', createSession(
           id: 'cross',
           startTime: DateTime(2024, 6, 14, 23, 30),

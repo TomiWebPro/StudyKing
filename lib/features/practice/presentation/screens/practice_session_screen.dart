@@ -212,8 +212,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   Future<void> _persistDraft() async {
     if (_isRestoringDraft || _isSessionComplete || _questions.isEmpty) return;
     if (_answerRecords.isEmpty && _draftAnswerByQuestionId.isEmpty) return;
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) return;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot persist practice draft: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
+    final studentId = studentIdResult.data!;
     if (!await _ensureDraftRepo()) return;
     _draftId ??=
         'practice_${_sessionService.sessionStartTime.millisecondsSinceEpoch}';
@@ -255,8 +262,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   Future<void> _maybeOfferResume() async {
     if (_resumePromptShown || !mounted || _questions.isEmpty) return;
     _resumePromptShown = true;
-    final studentId = _studentIdService.getStudentId().data ?? '';
-    if (studentId.isEmpty) return;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot offer resume: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
+    final studentId = studentIdResult.data!;
     if (!await _ensureDraftRepo()) return;
     final draftsResult = await _draftRepo.getForStudent(
       studentId,
@@ -962,8 +976,16 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   }
 
   Future<bool> _showMistakeReview() async {
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot review mistakes: student identity unavailable',
+        studentIdResult.error,
+      );
+      return false;
+    }
     final mistakesResult = await _mistakeReviewService.getMistakesFromSession(
-      studentId: _studentIdService.getStudentId().data ?? '',
+      studentId: studentIdResult.data!,
       subjectId: widget.args.subjectId,
       after: _sessionService.sessionStartTime,
     );

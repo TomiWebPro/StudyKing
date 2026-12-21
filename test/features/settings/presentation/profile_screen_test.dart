@@ -116,7 +116,21 @@ class _FakeSettingsRepository extends SettingsRepository {
 /// Hand-written fake for the study-data purge step of delete-account (#763).
 class _FakeDataBackupService extends DataBackupService {
   bool clearStudyDataCalled = false;
+  bool deleteAutoBackupCalled = false;
   bool shouldFail = false;
+  bool failDeleteAutoBackup = false;
+  bool Function()? isSettingsCleared;
+  bool? settingsAlreadyClearedWhenBackupDeleted;
+
+  @override
+  Future<Result<void>> deleteAutoBackupFile() async {
+    deleteAutoBackupCalled = true;
+    settingsAlreadyClearedWhenBackupDeleted = isSettingsCleared?.call();
+    if (failDeleteAutoBackup) {
+      return Result.failure('Simulated auto-backup delete error');
+    }
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> clearStudyData() async {
