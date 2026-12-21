@@ -221,16 +221,16 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // 50K spent out of 200K for PDF ingestion
+      // 50K spent out of 180K for PDF ingestion (default cap, issue #1041)
       expect(find.textContaining('50K'), findsWidgets);
-      expect(find.textContaining('200K'), findsWidgets);
+      expect(find.textContaining('180K'), findsWidgets);
     });
 
     testWidgets('progress bars reflect spend ratios', (tester) async {
       final manager = _FakeTaskManager();
       manager.createTask(feature: 'chat', modelId: 'gpt-4');
       final meter = _FakeMeter({
-        'pdf_ingestion': 100000, // 50% of 200K cap
+        'pdf_ingestion': 100000, // ~56% of the 180K default cap
       });
 
       await tester.pumpWidget(_buildTestApp(

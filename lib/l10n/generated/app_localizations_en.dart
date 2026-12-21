@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -1677,6 +1678,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apiKeyCannotBeEmpty => 'API key cannot be empty';
 
   @override
+  String get customProviderBaseUrlRequired =>
+      'Base URL is required for a custom provider.';
+
+  @override
+  String get customBackupProviderBaseUrlRequired =>
+      'Base URL is required for a custom backup provider.';
+
+  @override
   String get apiKeysSavedSuccessfully => 'API keys saved successfully';
 
   @override
@@ -1819,6 +1828,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get thisWeek => 'This Week';
+
+  @override
+  String get lowAdherenceDays => 'Low Days';
+
+  @override
+  String get adherenceWeeklyTrend => '7-Day Trend';
 
   @override
   String get totalTopics => 'Total Topics';
@@ -3631,8 +3646,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count topics that need improvement. Focus on strengthening these areas.',
-      one:
-          'You have 1 topic that needs improvement. Focus on strengthening this area.',
+      one: 'You have 1 topic that needs improvement. Focus on strengthening this area.',
     );
     return '$_temp0';
   }
@@ -4305,8 +4319,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'I noticed you had $count late-night study sessions. Remember that rest is important for effective learning!',
-      one:
-          'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
+      one: 'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
     );
     return '$_temp0';
   }
@@ -4318,8 +4331,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count questions approaching their review date. Time for a revision session!',
-      one:
-          'You have 1 question approaching its review date. Time for a revision session!',
+      one: 'You have 1 question approaching its review date. Time for a revision session!',
     );
     return '$_temp0';
   }
@@ -7155,6 +7167,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not read this file. Make sure it\'s a valid PDF or document.';
 
   @override
+  String get pipelineErrorEncryptedFile =>
+      'This document is password-protected or encrypted, so its content cannot be read.';
+
+  @override
+  String get pipelineErrorNoTextFound =>
+      'No readable text was found in this file. It may be a scanned or image-only document.';
+
+  @override
   String get pipelineErrorDuplicate =>
       'This content was already uploaded. It was not uploaded again.';
 
@@ -7258,6 +7278,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String prepBudgetLoadError(String error) {
     return 'Couldn\'t load your preparation budget: $error';
+  }
+
+  @override
+  String prepBudgetTotalShare(int percent) {
+    return 'Total allocated: $percent% of the preparation budget';
   }
 
   @override
@@ -7590,6 +7615,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restore backup';
+
+  @override
+  String get reorderTopic => 'Reorder topic';
+
+  @override
+  String get moveTopicUp => 'Move up';
+
+  @override
+  String get moveTopicDown => 'Move down';
 
   @override
   String insertMathSymbol(String name) {
