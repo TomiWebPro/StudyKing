@@ -36,13 +36,21 @@ class TopicDropdown extends StatelessWidget {
     };
     return DropdownButtonFormField<String>(
       initialValue: labels.containsKey(topicId) ? topicId : '',
+      isExpanded: true,
       decoration: InputDecoration(
         labelText: l10n.topics,
         border: const OutlineInputBorder(),
       ),
       items: [
         for (final entry in labels.entries)
-          DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+          DropdownMenuItem(
+            value: entry.key,
+            child: Text(
+              entry.value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
       ],
       onChanged: (id) => onChanged(id ?? ''),
     );
