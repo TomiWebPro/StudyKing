@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 class LearningPreferenceAdapter extends TypeAdapter<LearningPreference> {
   @override
@@ -22,7 +23,8 @@ class LearningPreferenceAdapter extends TypeAdapter<LearningPreference> {
           (fields[5] as num?)?.toDouble() ?? 0.0,
       methodEffectivenessScores: _asDoubleMap(fields[6]),
       methodObservationCounts: _asIntMap(fields[8]),
-      lastUpdated: fields[7] as DateTime? ?? DateTime.now(),
+      lastUpdated: DateTimeCodec.orUnknown(fields[7] as DateTime?,
+          context: 'LearningPreference ${fields[0]} lastUpdated'),
     );
   }
 

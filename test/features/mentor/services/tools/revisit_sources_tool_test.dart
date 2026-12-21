@@ -268,6 +268,17 @@ void main() {
         expect(sources[1]['id'], 'old');
       });
 
+      test('normalizes mixed-case subjectId before filtering (#2061)', () async {
+        final tool = RevisitSourcesTool(
+          sourceRepo: sourceRepo,
+          studentIdService: studentIdService,
+        );
+        final result = await tool.execute({'subjectId': ' Math '});
+
+        expect(result['success'], isTrue);
+        expect(result['totalCount'], 2);
+      });
+
       test('includes chunkCount in source entry', () async {
         sourceRepo.add(Source(
           id: 'with-chunks',
