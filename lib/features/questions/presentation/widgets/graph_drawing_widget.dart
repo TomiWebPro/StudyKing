@@ -6,6 +6,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/questions/data/models/drawing_models.dart';
 import 'package:studyking/features/questions/presentation/painters/drawing_painter.dart';
 import 'package:studyking/features/questions/presentation/painters/grid_painter.dart';
+import '../drawing_history_controller.dart';
 import 'drawing_capture.dart';
 
 class GraphDrawingWidget extends StatefulWidget {
@@ -33,12 +34,14 @@ class GraphDrawingWidget extends StatefulWidget {
 class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
   static final Logger _logger = const Logger('GraphDrawingWidget');
   final GlobalKey _paintKey = GlobalKey();
-  final List<Stroke> _strokes = <Stroke>[];
-  final List<List<Stroke>> _undoStack = <List<Stroke>>[];
-  final List<List<Stroke>> _redoStack = <List<Stroke>>[];
+  final DrawingHistoryController _history = DrawingHistoryController();
+  List<Stroke> get _strokes => _history.strokes;
   bool _isDrawing = false;
   bool _isSaving = false;
   bool? _saveSucceeded;
+
+  @visibleForTesting
+  int get undoStackDepth => _history.undoStackDepth;
 
   DrawingTool _currentTool = DrawingTool.freehand;
   Color _currentColor = Colors.black;
@@ -79,53 +82,78 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
             onPanStart: _handlePanStart,
             onPanUpdate: _handlePanUpdate,
             onPanEnd: _handlePanEnd,
-            child: RepaintBoundary(
-              key: _paintKey,
-              child: Container(
-                width: double.infinity,
-                height: (MediaQuery.sizeOf(context).height * 0.4).clamp(200.0, 500.0),
-                decoration: BoxDecoration(
-                  border: Border.all(color: _isDrawing ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.outline, width: _isDrawing ? 2 : 1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Stack(
-                  children: [
-                    RepaintBoundary(child: _buildGrid(context)),
-                    CustomPaint(
-                      size: Size.infinite,
-                      painter: DrawingPainter(
-                        strokes: _strokes,
-                        canvasBackgroundColor: Theme.of(context).colorScheme.surface,
-                      ),
-                    ),
-                    if (isEmpty && !_isDrawing)
-                      Semantics(
-                        label: l10n.canvasIsEmpty,
-                        excludeSemantics: true,
-                        child: Center(
-                          child: Text(
-                            l10n.drawYourGraphHere,
-                            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 16),
-                          ),
+            child: SizedBox(
+              width: double.infinity,
+              height: (MediaQuery.sizeOf(context).height * 0.4).clamp(200.0, 500.0),
+              child: Stack(
+                children: [
+                  // Capture only the graph layers: the hint and the editor
+                  // buttons are chrome and must stay out of the saved PNG.
+                  Positioned.fill(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: RepaintBoundary(
+                        key: _paintKey,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: ColoredBox(color: Theme.of(context).colorScheme.surface),
+                            ),
+                            Positioned.fill(child: RepaintBoundary(child: _buildGrid(context))),
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: DrawingPainter(strokes: _strokes),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    Positioned.directional(
-                      textDirection: Directionality.of(context),
-                      end: 8,
-                      top: 8,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _buildIconButton(icon: Icons.undo, onTap: _handleUndo, label: l10n.undoLastStroke),
-                          const SizedBox(width: 8),
-                          _buildIconButton(icon: Icons.redo, onTap: _handleRedo, label: l10n.redoLastStroke),
-                          const SizedBox(width: 8),
-                          _buildIconButton(icon: Icons.delete_outline, onTap: _handleClear, label: l10n.clearAllDrawings),
-                        ],
+                    ),
+                  ),
+                  if (isEmpty && !_isDrawing)
+                    Semantics(
+                      label: l10n.canvasIsEmpty,
+                      excludeSemantics: true,
+                      child: Center(
+                        child: Text(
+                          l10n.drawYourGraphHere,
+                          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 16),
+                        ),
                       ),
                     ),
-                  ],
-                ),
+                  Positioned.directional(
+                    textDirection: Directionality.of(context),
+                    end: 8,
+                    top: 8,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildIconButton(icon: Icons.undo, onTap: _handleUndo, label: l10n.undoLastStroke),
+                        const SizedBox(width: 8),
+                        _buildIconButton(icon: Icons.redo, onTap: _handleRedo, label: l10n.redoLastStroke),
+                        const SizedBox(width: 8),
+                        _buildIconButton(icon: Icons.delete_outline, onTap: _handleClear, label: l10n.clearAllDrawings),
+                      ],
+                    ),
+                  ),
+                  // The border is an overlay so its width changes never shift
+                  // the capture boundary the strokes are stored against.
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: _isDrawing
+                                ? Theme.of(context).colorScheme.primary
+                                : Theme.of(context).colorScheme.outline,
+                            width: _isDrawing ? 2 : 1,
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -323,6 +351,8 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
       final lastStroke = _strokes.last;
       if (lastStroke.tool == DrawingTool.freehand || lastStroke.tool == DrawingTool.plotPoint || lastStroke.tool == DrawingTool.eraser) {
         lastStroke.points.add(DrawingPoint(point: point));
+      } else if (lastStroke.points.length < 2) {
+        lastStroke.points.add(DrawingPoint(point: point));
       } else {
         lastStroke.points.last = DrawingPoint(point: point);
       }
@@ -340,54 +370,19 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     });
   }
 
-  void _saveToUndo() {
-    _undoStack.add(List<Stroke>.from(_strokes.map((s) => Stroke(
-      points: List<DrawingPoint>.from(s.points.map((p) => DrawingPoint(point: p.point, pressure: p.pressure))),
-      color: s.color,
-      strokeWidth: s.strokeWidth,
-      tool: s.tool,
-    ))));
-    _redoStack.clear();
-  }
+  void _saveToUndo() => _history.pushUndoSnapshot();
 
   void _handleUndo() {
-    if (_strokes.isEmpty && _undoStack.isEmpty) return;
-    _redoStack.add(List<Stroke>.from(_strokes.map((s) => Stroke(
-      points: List<DrawingPoint>.from(s.points.map((p) => DrawingPoint(point: p.point, pressure: p.pressure))),
-      color: s.color,
-      strokeWidth: s.strokeWidth,
-      tool: s.tool,
-    ))));
-    if (_undoStack.isNotEmpty) {
-      final restored = _undoStack.removeLast();
-      setState(() {
-        _strokes..clear()..addAll(restored);
-      });
-    } else {
-      setState(() {
-        _strokes.removeLast();
-      });
-    }
+    if (_history.undo()) setState(() {});
   }
 
   void _handleRedo() {
-    if (_redoStack.isEmpty) return;
-    _undoStack.add(List<Stroke>.from(_strokes.map((s) => Stroke(
-      points: List<DrawingPoint>.from(s.points.map((p) => DrawingPoint(point: p.point, pressure: p.pressure))),
-      color: s.color,
-      strokeWidth: s.strokeWidth,
-      tool: s.tool,
-    ))));
-    final restored = _redoStack.removeLast();
-    setState(() {
-      _strokes..clear()..addAll(restored);
-    });
+    if (_history.redo()) setState(() {});
   }
 
   void _handleClear() {
-    _saveToUndo();
     setState(() {
-      _strokes.clear();
+      _history.clear();
     });
   }
 
@@ -408,6 +403,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
         return;
       }
       widget.onDrawingComplete(data);
+      _history.trimStacks();
       if (mounted) {
         setState(() {
           _saveSucceeded = true;

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/section_header.dart';
@@ -76,7 +77,7 @@ class PracticeModeGrid extends StatelessWidget {
               context,
             ).colorScheme.primaryContainer.withValues(alpha: 0.3),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: ResponsiveUtils.cardPadding(context),
               child: Row(
                 children: [
                   Icon(

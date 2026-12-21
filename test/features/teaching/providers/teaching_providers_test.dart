@@ -6,14 +6,24 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
-import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
+import 'package:studyking/core/providers/llm_providers.dart'
+    show llmServiceProvider, llmTaskManagerProvider, llmUsageMeterProvider;
+import 'package:studyking/core/providers/prep_budget_providers.dart'
+    show prepBudgetServiceProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/services/notification_service.dart';
+import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/features/lessons/providers/lesson_providers.dart'
+    show lessonAgentServiceProvider;
+import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -940,6 +950,77 @@ void main() {
               'stale TutorService never reconstructs prep tasks');
       executor.dispose();
     });
+  });
+
+  group('preGenerateLessonToolProvider capability gate (#1348)', () {
+    ProviderContainer createContainer({
+      required LlmProvider provider,
+      required String apiKey,
+    }) {
+      final llm = LlmService(
+        config: LlmConfiguration(provider: provider, apiKey: apiKey),
+      );
+      return ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(llm),
+          lessonAgentServiceProvider.overrideWith(
+            (ref) => LessonAgentService(
+              llmService: llm,
+              modelId: 'test-model',
+              lessonRepository: LessonRepository(),
+              database: DatabaseService(
+                topicRepository: TopicRepository(),
+                questionRepository: QuestionRepository(),
+                attemptRepository: AttemptRepository(),
+                lessonRepository: LessonRepository(),
+                sessionRepository: SessionRepository(),
+                subjectRepository: SubjectRepository(),
+                conversationRepository: ConversationRepository(),
+                tutorSessionRepository: TutorSessionRepository(),
+              ),
+            ),
+          ),
+          llmTaskManagerProvider.overrideWith((ref) => LlmTaskManager()),
+          llmUsageMeterProvider.overrideWith((ref) => LlmUsageMeter()),
+          prepBudgetServiceProvider.overrideWith(
+            (ref) => PrepBudgetService(
+              meter: ref.watch(llmUsageMeterProvider),
+              budget: PrepBudget.defaults,
+            ),
+          ),
+          notificationServiceProvider.overrideWith(
+            (ref) => NotificationService(),
+          ),
+        ],
+      );
+    }
+
+    // Table: provider × key presence. The tool must exist exactly when
+    // LlmConfiguration.canUseProvider says the provider is usable.
+    final cases = <({LlmProvider provider, String apiKey})>[
+      (provider: LlmProvider.ollama, apiKey: ''),
+      (provider: LlmProvider.ollama, apiKey: 'key'),
+      (provider: LlmProvider.openRouter, apiKey: ''),
+      (provider: LlmProvider.openRouter, apiKey: 'key'),
+      (provider: LlmProvider.openAI, apiKey: ''),
+      (provider: LlmProvider.openAI, apiKey: 'key'),
+    ];
+
+    for (final c in cases) {
+      test('${c.provider.name} key="${c.apiKey}"', () {
+        final container = createContainer(
+          provider: c.provider,
+          apiKey: c.apiKey,
+        );
+        addTearDown(container.dispose);
+
+        final canUse = LlmConfiguration(
+          provider: c.provider,
+          apiKey: c.apiKey,
+        ).canUseProvider;
+        expect(container.read(preGenerateLessonToolProvider) != null, canUse);
+      });
+    }
   });
 }
 
