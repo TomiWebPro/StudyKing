@@ -356,11 +356,11 @@ void main() {
       final config = container.read(engagementSchedulerConfigProvider);
 
       expect(config.studentId, equals('student-42'));
-      expect(config.studentId,
-          isNot(equals(EngagementSchedulerConfig.fallbackStudentId)));
+      expect(config.studentId, isNot(equals('default')));
+      expect(config.hasUsableStudentId, isTrue);
     });
 
-    test('behavioral: falls back only when the persisted id is empty',
+    test('behavioral: no fabricated id when the persisted id is empty (#2669)',
         () async {
       final container = ProviderContainer(
         overrides: [
@@ -371,10 +371,14 @@ void main() {
 
       await container.read(studentIdProvider.future);
 
-      expect(
-        container.read(engagementSchedulerConfigProvider).studentId,
-        equals(EngagementSchedulerConfig.fallbackStudentId),
-      );
+      final config = container.read(engagementSchedulerConfigProvider);
+      // The config must carry the empty id through (never the legacy
+      // fabricated 'default'), so the scheduler refuses to create nudges
+      // instead of attributing them to a student that does not exist.
+      expect(config.studentId, equals(''));
+      expect(config.studentId, isNot(equals('default')));
+      expect(config.hasUsableStudentId, isFalse);
+      expect(isUsableSchedulerStudentId(config.studentId), isFalse);
     });
   });
 
