@@ -1595,10 +1595,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   /// re-entering the deck cannot record one block twice.
   void _onSlideAnswered(LessonBlock block, bool? isCorrect, String answer) {
     if (!_slideAnsweredBlockIds.add(block.id)) return;
-    _manager?.recordSlideAnswer(
-      questionText: block.content,
-      studentAnswer: answer,
-      isCorrect: isCorrect,
+    unawaited(
+      _manager?.recordSlideAnswer(
+        questionText: block.content,
+        studentAnswer: answer,
+        isCorrect: isCorrect,
+      ),
     );
   }
 

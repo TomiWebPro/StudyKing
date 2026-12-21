@@ -443,8 +443,9 @@ void main() {
     });
 
     group('slide answers', () {
-      test('records a graded correct answer for lesson-end write-through', () {
-        manager.recordSlideAnswer(
+      test('records a graded correct answer for lesson-end write-through',
+          () async {
+        await manager.recordSlideAnswer(
           questionText: 'Capital of France?',
           studentAnswer: 'Paris',
           isCorrect: true,
@@ -462,8 +463,8 @@ void main() {
         expect(recorded.topicId, equals('topic-1'));
       });
 
-      test('records a wrong answer without counting it correct', () {
-        manager.recordSlideAnswer(
+      test('records a wrong answer without counting it correct', () async {
+        await manager.recordSlideAnswer(
           questionText: 'Capital of France?',
           studentAnswer: 'Rome',
           isCorrect: false,
@@ -475,8 +476,8 @@ void main() {
         expect(manager.evaluatedExercises.single.evaluable, isTrue);
       });
 
-      test('records an ungraded answer as non-evaluable', () {
-        manager.recordSlideAnswer(
+      test('records an ungraded answer as non-evaluable', () async {
+        await manager.recordSlideAnswer(
           questionText: 'Explain your reasoning.',
           studentAnswer: 'Because it follows.',
           isCorrect: null,
