@@ -438,21 +438,39 @@ void main() {
       expect(picture, isA<ui.Picture>());
     });
 
-    test('paint with eraser tool uses canvasBackgroundColor', () {
+    test('paint with eraser tool clears instead of painting a patch', () async {
       final pictureRecorder = ui.PictureRecorder();
       final canvas = Canvas(pictureRecorder);
       const size = Size(100, 100);
       final strokes = [
         Stroke(
-          points: [DrawingPoint(point: const Offset(50, 50))],
+          points: [
+            DrawingPoint(point: const Offset(20, 50)),
+            DrawingPoint(point: const Offset(80, 50)),
+          ],
+          color: Colors.black,
+          strokeWidth: 4,
+        ),
+        Stroke(
+          points: [
+            DrawingPoint(point: const Offset(40, 50)),
+            DrawingPoint(point: const Offset(60, 50)),
+          ],
           tool: DrawingTool.eraser,
-          strokeWidth: 20,
+          strokeWidth: 30,
         ),
       ];
-      final painter = DrawingPainter(strokes: strokes, canvasBackgroundColor: Colors.blue);
+      final painter = DrawingPainter(strokes: strokes);
       painter.paint(canvas, size);
       final picture = pictureRecorder.endRecording();
-      expect(picture, isA<ui.Picture>());
+      final image = await picture.toImage(100, 100);
+      final byteData = await image.toByteData();
+      expect(byteData, isNotNull);
+      final pixels = byteData!.buffer.asUint32List();
+      expect((pixels[50 * 100 + 50] >> 24) & 0xFF, 0,
+          reason: 'the eraser must clear the stroke, leaving transparency');
+      expect((pixels[50 * 100 + 20] >> 24) & 0xFF, greaterThan(0),
+          reason: 'pixels outside the eraser path keep the stroke');
     });
 
     test('paint with eraser single point draws without error', () {
@@ -472,12 +490,6 @@ void main() {
       expect(picture, isA<ui.Picture>());
     });
 
-    test('shouldRepaint returns true when canvasBackgroundColor differs', () {
-      final strokes = [Stroke(points: [DrawingPoint(point: const Offset(0, 0))])];
-      final painter1 = DrawingPainter(strokes: strokes, canvasBackgroundColor: Colors.white);
-      final painter2 = DrawingPainter(strokes: strokes, canvasBackgroundColor: Colors.black);
-      expect(painter1.shouldRepaint(painter2), isTrue);
-    });
   });
 
   group('DrawingPainter - pixel verification', () {

@@ -32,6 +32,11 @@ class MasteryProgressCard extends StatelessWidget {
   /// (multi-syllabus support) instead of the overall snapshot. The
   /// [subjectTitle] is shown as a subtitle to make the active scope clear.
   final List<MasteryState>? syllabusMastery;
+
+  /// Total number of topics in the selected syllabus. Mastery records only
+  /// exist for attempted topics, so without this the filtered card would use
+  /// the attempted count as denominator and inflate the mastery percentage.
+  final int? syllabusTotalTopics;
   final String? subjectTitle;
 
   const MasteryProgressCard({
@@ -39,6 +44,7 @@ class MasteryProgressCard extends StatelessWidget {
     this.snapshot,
     this.asOf,
     this.syllabusMastery,
+    this.syllabusTotalTopics,
     this.subjectTitle,
   });
 
@@ -49,7 +55,9 @@ class MasteryProgressCard extends StatelessWidget {
     final filtered = syllabusMastery != null;
     final masteryStates = syllabusMastery ?? const <MasteryState>[];
 
-    final totalTopics = filtered ? masteryStates.length : data.totalTopics;
+    final totalTopics = filtered
+        ? (syllabusTotalTopics ?? masteryStates.length)
+        : data.totalTopics;
     final masteredTopics = filtered
         ? masteryStates
               .where(
@@ -84,7 +92,10 @@ class MasteryProgressCard extends StatelessWidget {
         ? _calendarDayDiff(asOf ?? DateTime.now(), lastUpdated)
         : -1;
 
-    if (filtered && masteryStates.isEmpty) {
+    // Only show the empty state when the syllabus itself has no topics.
+    // With a known topic count, zero mastery records is 0% of N - not
+    // "no data" - and must match the syllabus progress card.
+    if (filtered && masteryStates.isEmpty && totalTopics == 0) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
