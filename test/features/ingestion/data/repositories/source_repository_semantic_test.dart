@@ -40,7 +40,7 @@ class TestSourceRepository extends SourceRepository {
   void add(Source source) => _store[source.id] = source;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async {
