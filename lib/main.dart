@@ -1814,56 +1814,59 @@ class StudyKingShell extends StatelessWidget {
           right: false,
           child: Column(
             children: [
-            if (banner != null) banner!,
-            Expanded(
-              child: isWideScreen
-                  ? Row(
-                      children: [
-                        NavigationRail(
-                          selectedIndex: selectedIndex,
-                          onDestinationSelected: onSelected,
-                          scrollable: true,
-                          labelType: NavigationRailLabelType.all,
-                          destinations: _buildDestinations(l10n).map((d) {
-                            return NavigationRailDestination(
-                              icon: Icon(d.icon),
-                              selectedIcon: Icon(d.selectedIcon),
-                              label: Tooltip(
-                                message: d.tooltip,
-                                child: SizedBox(
-                                  width: MediaQuery.textScalerOf(
-                                    context,
-                                  ).scale(96).clamp(96, 156),
-                                  child: Text(
-                                    d.label,
-                                    maxLines: 2,
-                                    textAlign: TextAlign.center,
-                                    overflow: TextOverflow.ellipsis,
+              if (banner != null) banner!,
+              Expanded(
+                child: isWideScreen
+                    ? Row(
+                        children: [
+                          NavigationRail(
+                            selectedIndex: selectedIndex,
+                            onDestinationSelected: onSelected,
+                            scrollable: true,
+                            labelType: NavigationRailLabelType.all,
+                            destinations: _buildDestinations(l10n).map((d) {
+                              return NavigationRailDestination(
+                                icon: Icon(d.icon),
+                                selectedIcon: Icon(d.selectedIcon),
+                                label: Tooltip(
+                                  message: d.tooltip,
+                                  child: SizedBox(
+                                    width: MediaQuery.textScalerOf(context)
+                                        .scale(96)
+                                        .clamp(96, 156),
+                                    child: Text(
+                                      d.label,
+                                      maxLines: 2,
+                                      textAlign: TextAlign.center,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                        VerticalDivider(width: thickness, thickness: thickness),
-                        Expanded(
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final media = MediaQuery.of(context);
-                              return MediaQuery(
-                                data: media.copyWith(
-                                  size: Size(
-                                    constraints.maxWidth,
-                                    media.size.height,
-                                  ),
-                                ),
-                                child: bodyContent,
                               );
-                            },
+                            }).toList(),
                           ),
-                        ),
-                      ],
-                    )
+                          VerticalDivider(
+                            width: thickness,
+                            thickness: thickness,
+                          ),
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final media = MediaQuery.of(context);
+                                return MediaQuery(
+                                  data: media.copyWith(
+                                    size: Size(
+                                      constraints.maxWidth,
+                                      media.size.height,
+                                    ),
+                                  ),
+                                  child: bodyContent,
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      )
                     : bodyContent,
               ),
             ],

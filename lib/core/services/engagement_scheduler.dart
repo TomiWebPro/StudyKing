@@ -1626,6 +1626,16 @@ class EngagementScheduler {
   Future<Result<List<EngagementNudgeModel>>> evaluateProactiveTriggers({
     int preLessonWindowDays = 1,
   }) async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'evaluateProactiveTriggers skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       final triggers = _resolveProactiveTriggers();
       if (triggers == null) return Result.success(const []);
@@ -1683,6 +1693,16 @@ class EngagementScheduler {
   }
 
   Future<Result<void>> _sendProactiveTriggerNudgesInner() async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'sendProactiveTriggerNudges skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       if (_disposed) return Result.success(null);
       final triggers = _resolveProactiveTriggers();
@@ -1848,6 +1868,16 @@ class EngagementScheduler {
   Future<Result<void>> startProactiveTriggerChecks({
     Duration interval = const Duration(minutes: 15),
   }) async {
+    if (!_config.hasUsableStudentId) {
+      _logger.w(
+        'startProactiveTriggerChecks skipped: no usable persisted student id '
+        '(empty or \'default\'); refusing to create nudges under a '
+        'fabricated id',
+      );
+      return Result.failure(
+        'EngagementScheduler requires a usable persisted student id',
+      );
+    }
     try {
       if (_disposed) return Result.success(null);
       _proactiveTimer?.cancel();
