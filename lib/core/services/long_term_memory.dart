@@ -279,6 +279,12 @@ class LongTermMemory {
       }
     }
 
+    if (pendingResult.isFailure) {
+      // Say so: silence would read as "nothing is pending" (#4010).
+      buffer.writeln('\nPending Action Items: unavailable, they could not be '
+          'read. Do not assume there are none.');
+    }
+
     if (pendingItems.isNotEmpty) {
       buffer.writeln('\nPending Action Items:');
       for (final item in pendingItems) {
