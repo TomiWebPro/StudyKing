@@ -11,6 +11,8 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -106,7 +108,15 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   /// Mastery states returned by [getAllMasteryStates]; when null the
   /// default two-topic fixture below is used.
   List<MasteryState>? injectedMasteryStates;
+
+  /// Dependencies returned by [getAllDependencies]; when null the
+  /// default two-topic fixture below is used.
+  List<TopicDependency>? injectedDependencies;
   int getMasteryStateCallCount = 0;
+
+  /// When true [getAllMasteryStates] fails, exercising the callers'
+  /// failure branches.
+  bool failOnGetAll = false;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -127,6 +137,7 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 
   @override
   Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async {
+    if (failOnGetAll) return Result.failure('mastery read failed');
     final states = injectedMasteryStates;
     if (states != null) {
       return Result.success(states);
@@ -165,7 +176,7 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async {
@@ -183,6 +194,8 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 
   @override
   Future<Result<List<TopicDependency>>> getAllDependencies() async {
+    final injected = injectedDependencies;
+    if (injected != null) return Result.success(injected);
     return Result.success([
       TopicDependency(topicId: 'topic1', prerequisites: [], downstreamTopics: ['topic2']),
       TopicDependency(topicId: 'topic2', prerequisites: ['topic1'], downstreamTopics: []),
@@ -249,6 +262,18 @@ class FakeTopicRepository extends TopicRepository {
   Future<Result<void>> addParent(Topic topic, String parentId) async {
     return Result.success(null);
   }
+}
+
+class FakeSubjectRepository extends SubjectRepository {
+  final List<Subject> subjects;
+
+  FakeSubjectRepository([this.subjects = const []]);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Subject>>> getAll() async => Result.success(subjects);
 }
 
 class _FakePlanRepository extends PlanRepository {
@@ -339,6 +364,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 class _FakeRoadmapRepository extends RoadmapRepository {
   final Map<String, RoadmapModel> _roadmaps = {};
   int saveCount = 0;
+  bool failOnSave = false;
 
   @override
   Future<Result<void>> init() async {
@@ -347,6 +373,7 @@ class _FakeRoadmapRepository extends RoadmapRepository {
 
   @override
   Future<Result<void>> saveRoadmap(RoadmapModel roadmap) async {
+    if (failOnSave) return Result.failure('roadmap save failed');
     _roadmaps[roadmap.id] = roadmap;
     saveCount++;
     return Result.success(null);
@@ -397,6 +424,57 @@ PersonalLearningPlan _testPlan(
     ),
     recommendations: [],
     planDurationDays: dayCount,
+  );
+}
+
+/// One-day plan whose only day is [day].
+PersonalLearningPlan _singleDayPlan(DailyPlan day) {
+  return PersonalLearningPlan(
+    studentId: 'student1',
+    generatedAt: day.date,
+    dailyPlans: [day],
+    summary: PlanSummary(
+      totalQuestions: day.targetQuestions,
+      totalMinutes: day.targetMinutes,
+      newTopics: 1,
+      reviewTopics: 0,
+      estimatedCoverage: 0.5,
+      focusAreas: [],
+    ),
+    recommendations: [],
+    planDurationDays: 1,
+  );
+}
+
+/// A study day on [day] with one planned topic per id in [topicIds].
+DailyPlan _dayWithTopics(
+  DateTime day,
+  List<String> topicIds, {
+  int targetQuestions = 15,
+  int targetMinutes = 30,
+}) {
+  return DailyPlan(
+    date: day,
+    dayNumber: 1,
+    priorityTopics: [
+      for (final id in topicIds)
+        PlannedTopic(
+          topicId: id,
+          topicTitle: id,
+          priority: 1.0,
+          reason: 'test',
+          readinessScore: 0.5,
+          reviewUrgency: 0.0,
+          estimatedQuestions: 5,
+          estimatedMinutes: 10,
+          reasons: const [],
+        ),
+    ],
+    reviewQuestionIds: const [],
+    stretchGoalQuestionIds: const [],
+    targetQuestions: targetQuestions,
+    targetMinutes: targetMinutes,
+    focus: 'Study',
   );
 }
 
@@ -457,14 +535,20 @@ void main() {
     late PersonalLearningPlanService service;
     late FakeMasteryGraphRepository mockRepo;
     late FakeTopicRepository mockTopicRepo;
+    late _FakePlanRepository genPlanRepo;
 
     setUp(() {
       mockRepo = FakeMasteryGraphRepository();
       mockTopicRepo = FakeTopicRepository();
+      // Generation now propagates a failed plan save (#517), so the
+      // generation tests must not fall through to the real Hive-backed
+      // PlanRepository (its box is not open here).
+      genPlanRepo = _FakePlanRepository();
       service = PersonalLearningPlanService(
         masteryService: FakeMasteryGraphService(mockRepo),
         repository: mockRepo,
         topicRepository: mockTopicRepo,
+        planRepository: genPlanRepo,
         config: PlanGenerationConfig(planDurationDays: 3),
         l10n: AppLocalizationsEn(),
       );
@@ -491,6 +575,7 @@ void main() {
         final serviceWithConfig = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: customConfig,
           l10n: AppLocalizationsEn(),
@@ -518,6 +603,7 @@ void main() {
         final dstService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
@@ -643,6 +729,7 @@ void main() {
         final serviceWithoutL10n = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
         );
@@ -665,6 +752,7 @@ void main() {
         final serviceWithoutL10n = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 1),
         );
@@ -691,6 +779,7 @@ void main() {
         final serviceWithRest = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: configWithRest,
           l10n: AppLocalizationsEn(),
@@ -703,11 +792,99 @@ void main() {
         expect(hasRestDay, isTrue);
       });
 
+      test('summary folds the day targets when rest days are enabled', () async {
+        // Regression (#2852): the empty-mastery plan multiplied the daily
+        // config by the plan length, counting zero-target rest days as full
+        // workload and breaking the documented summary == dailyPlans fold.
+        final emptyRepo = _EmptyMasteryGraphRepository();
+        final summaryService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(emptyRepo),
+          repository: emptyRepo,
+          planRepository: genPlanRepo,
+          topicRepository: mockTopicRepo,
+          config: PlanGenerationConfig(
+            planDurationDays: 7,
+            includeRestDays: true,
+            restDayFrequency: 3,
+          ),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await summaryService.generatePlan(
+          'student1',
+          courseName: 'Chemistry',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final plan = result.data!;
+        expect(plan.dailyPlans.where((d) => d.isRestDay), isNotEmpty);
+        expect(
+          plan.summary.totalQuestions,
+          plan.dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
+        );
+        expect(
+          plan.summary.totalMinutes,
+          plan.dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+        );
+        // Rest days carry zero targets, so the folded summary is strictly
+        // smaller than the config multiplication it used to report.
+        expect(plan.summary.totalQuestions, lessThan(15 * 7));
+        expect(plan.summary.totalMinutes, lessThan(30 * 7));
+      });
+
+      test('masteryThreshold decides which topics count as completed', () async {
+        // A topic at 0.75 accuracy counts as completed at a 0.7 threshold
+        // and not at 0.8, so its dependent topic is only scheduled in the
+        // first case (#2853: the configured threshold used to be dead and
+        // an enum-index comparison decided instead).
+        mockRepo.injectedMasteryStates = [
+          MasteryState.initial(studentId: 'student1', topicId: 'topic1')
+              .copyWith(accuracy: 0.75, masteryLevel: MasteryLevel.developing),
+          MasteryState.initial(studentId: 'student1', topicId: 'topic2')
+              .copyWith(accuracy: 0.4, masteryLevel: MasteryLevel.developing),
+        ];
+        mockRepo.injectedDependencies = [
+          TopicDependency(topicId: 'topic1', downstreamTopics: ['topic2']),
+          // Readiness is not the gate under test here.
+          TopicDependency(
+            topicId: 'topic2',
+            prerequisites: ['topic1'],
+            masteryThreshold: 0.0,
+          ),
+        ];
+
+        Future<Set<String>> scheduledTopicIds(double threshold) async {
+          final gatedService = PersonalLearningPlanService(
+            masteryService: FakeMasteryGraphService(mockRepo),
+            repository: mockRepo,
+            planRepository: genPlanRepo,
+            topicRepository: mockTopicRepo,
+            config: PlanGenerationConfig(
+              planDurationDays: 1,
+              targetQuestionsPerDay: 30,
+              targetMinutesPerDay: 90,
+              masteryThreshold: threshold,
+            ),
+            l10n: AppLocalizationsEn(),
+          );
+          final result = await gatedService.generatePlan('student1');
+          expect(result.isSuccess, isTrue);
+          return result.data!.dailyPlans
+              .expand((d) => d.priorityTopics)
+              .map((t) => t.topicId)
+              .toSet();
+        }
+
+        expect(await scheduledTopicIds(0.7), contains('topic2'));
+        expect(await scheduledTopicIds(0.8), isNot(contains('topic2')));
+      });
+
       test('returns failure when topicMastery isEmpty and no courseName or syllabusGoals', () async {
         final emptyRepo = _EmptyMasteryGraphRepository();
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           l10n: AppLocalizationsEn(),
         );
@@ -723,6 +900,7 @@ void main() {
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
@@ -781,6 +959,7 @@ void main() {
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
@@ -807,6 +986,7 @@ void main() {
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
@@ -845,6 +1025,7 @@ void main() {
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 7),
           l10n: AppLocalizationsEn(),
@@ -887,6 +1068,7 @@ void main() {
         final serviceWithAdvisor = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
@@ -913,6 +1095,7 @@ void main() {
         final longService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 30),
           l10n: AppLocalizationsEn(),
@@ -967,6 +1150,7 @@ void main() {
         final largeService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
           repository: mockRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 365),
           l10n: AppLocalizationsEn(),
@@ -984,6 +1168,46 @@ void main() {
         // _getReadinessScore + _getReviewUrgency each call
         // getMasteryState once per unique topic = 2 × 2 = 4, NOT 2 × 365 × 2.
         expect(mockRepo.getMasteryStateCallCount, lessThanOrEqualTo(4));
+      });
+
+      test('a course-filtered plan never schedules another subject\'s mastery topics', () async {
+        // Issue #519: with mastery only in Physics and a Chemistry course
+        // filter, the empty filtered list used to keep the Physics mastery,
+        // so a Chemistry plan scheduled Physics topics.
+        final scopedService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(mockRepo),
+          repository: mockRepo,
+          planRepository: genPlanRepo,
+          topicRepository: mockTopicRepo,
+          subjectRepository: FakeSubjectRepository([
+            Subject(id: 'chem-1', name: 'Chemistry', topicIds: ['chem-topic-1']),
+          ]),
+          config: PlanGenerationConfig(planDurationDays: 3),
+          l10n: AppLocalizationsEn(),
+        );
+        mockTopicRepo.addTopic(Topic(
+          id: 'chem-topic-1', subjectId: 'chem-1', title: 'Chemical Bonding',
+          description: '', syllabusText: '',
+        ));
+        mockRepo.injectedMasteryStates = [
+          MasteryState.initial(studentId: 'student1', topicId: 'physics-topic-1')
+              .copyWith(accuracy: 0.9),
+        ];
+
+        final result = await scopedService.generatePlan(
+          'student1',
+          courseName: 'Chemistry',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final scheduledTopicIds = result.data!.dailyPlans
+            .expand((d) => d.priorityTopics)
+            .map((t) => t.topicId)
+            .toList();
+        expect(scheduledTopicIds, isNot(contains('physics-topic-1')),
+            reason: 'a Chemistry plan must not schedule Physics topics');
+        expect(scheduledTopicIds, contains('chem-topic-1'));
+        expect(result.data!.metadata?['empty_mastery_fallback'], isTrue);
       });
     });
 
@@ -1050,6 +1274,31 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(result.data, isA<List<String>>());
+      });
+
+      test('honours the configured masteryThreshold', () async {
+        // A topic at 0.75 mastery with a 3-day streak is ready at a 0.7
+        // threshold and not at 0.8 (#2853).
+        mockRepo.injectedMasteryStates = [
+          MasteryState.initial(studentId: 'student1', topicId: 'topic1')
+              .copyWith(accuracy: 0.75, currentStreak: 3),
+        ];
+
+        Future<List<String>> readyAt(double threshold) async {
+          final gatedService = PersonalLearningPlanService(
+            masteryService: FakeMasteryGraphService(mockRepo),
+            repository: mockRepo,
+            topicRepository: mockTopicRepo,
+            config: PlanGenerationConfig(masteryThreshold: threshold),
+          );
+          final result =
+              await gatedService.getReadyToAdvanceTopicIds('student1');
+          expect(result.isSuccess, isTrue);
+          return result.data!;
+        }
+
+        expect(await readyAt(0.7), contains('topic1'));
+        expect(await readyAt(0.8), isEmpty);
       });
 
       test('returns failure on error', () async {
@@ -1144,16 +1393,19 @@ void main() {
       late _FakePlanRepository planRepo;
       late _FakePlanAdherenceRepository adherenceRepo;
       late _FakeRoadmapRepository roadmapRepo;
+      late FakeMasteryGraphRepository masteryRepo;
       late PersonalLearningPlanService svc;
 
       setUp(() {
         planRepo = _FakePlanRepository();
         adherenceRepo = _FakePlanAdherenceRepository();
         roadmapRepo = _FakeRoadmapRepository();
+        masteryRepo = FakeMasteryGraphRepository();
         svc = PersonalLearningPlanService(
           planRepository: planRepo,
           adherenceRepository: adherenceRepo,
           roadmapRepository: roadmapRepo,
+          repository: masteryRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
         );
       });
@@ -1331,6 +1583,88 @@ void main() {
             logs.any((l) =>
                 l.contains('[W]') &&
                 l.contains('Failed to persist daily adherence')),
+            isTrue,
+          );
+        });
+
+        test('logs a mastery read failure during milestone linking', () async {
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          addTearDown(() => debugPrint = original);
+
+          final now = DateTime.now();
+          await planRepo.savePlan(
+              _singleDayPlan(_dayWithTopics(now, ['topic1'])));
+          masteryRepo.failOnGetAll = true;
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 30,
+          );
+
+          // The failure is logged, not fatal: the adherence record is
+          // still written and no milestone is completed from guesswork.
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          expect(roadmapRepo.saveCount, 0);
+          expect(
+            logs.any((l) =>
+                l.contains('[W]') &&
+                l.contains('Failed to read mastery states for roadmap linking')),
+            isTrue,
+          );
+        });
+
+        test('logs a failed roadmap save during milestone linking', () async {
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          addTearDown(() => debugPrint = original);
+
+          final now = DateTime.now();
+          await planRepo.savePlan(
+              _singleDayPlan(_dayWithTopics(now, ['topic1'])));
+          masteryRepo.injectedMasteryStates = [
+            MasteryState.initial(studentId: 'student1', topicId: 'topic1')
+                .copyWith(totalAttempts: 2, lastAttempt: now),
+          ];
+          await roadmapRepo.saveRoadmap(RoadmapModel(
+            id: 'rm-1',
+            studentId: 'student1',
+            goal: 'Goal',
+            createdAt: now,
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: now,
+                topicsCovered: ['topic1'],
+                order: 1,
+              ),
+            ],
+          ));
+          roadmapRepo.failOnSave = true;
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 30,
+          );
+
+          // The save Result is checked and logged; the adherence write
+          // does not silently claim the milestone was persisted.
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          expect(
+            logs.any((l) =>
+                l.contains('[W]') &&
+                l.contains('Failed to update roadmap milestones')),
             isTrue,
           );
         });
@@ -1890,6 +2224,139 @@ void main() {
           expect(stored.dailyPlans[2].targetMinutes, greaterThan(60));
         });
 
+        test('does not record adherence on a rest day', () async {
+          // Issue #520: a rest day has no planned work, and 0/0 used to
+          // score 1.0, inflating the average and streaks whenever the
+          // student studied on a rest day.
+          final now = DateTime.now();
+          await planRepo.savePlan(_singleDayPlan(DailyPlan(
+            date: now,
+            dayNumber: 1,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 0,
+            targetMinutes: 0,
+            focus: 'Rest and review',
+            isRestDay: true,
+          )));
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 10,
+            actualMinutes: 30,
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, isEmpty);
+        });
+
+        test('does not record adherence outside the plan', () async {
+          // The plan ended days ago: a session now has no planned target
+          // to adhere to and must not be recorded as a perfect day.
+          final now = DateTime.now();
+          await planRepo.savePlan(
+            _testPlan(now.subtract(const Duration(days: 5)), dayCount: 3),
+          );
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 10,
+            actualMinutes: 30,
+          );
+
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, isEmpty);
+        });
+
+        test('a half-adherence day with no topic attempts completes no milestone',
+            () async {
+          // Issue #518: a 0.8 day used to complete every milestone touched
+          // by the plan, although no topic was actually studied.
+          final now = DateTime.now();
+          await planRepo.savePlan(
+            _singleDayPlan(_dayWithTopics(now, ['topic-1'])),
+          );
+          masteryRepo.injectedMasteryStates = [];
+          await roadmapRepo.saveRoadmap(RoadmapModel(
+            id: 'rm-518',
+            studentId: 'student1',
+            goal: 'Learn topic-1',
+            createdAt: now,
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Topic 1',
+                deadline: now.add(const Duration(days: 7)),
+                topicsCovered: ['topic-1'],
+                order: 1,
+              ),
+            ],
+          ));
+
+          // 15/15 questions but 15/30 minutes → 0.8: a half-done day.
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 15,
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = await roadmapRepo.loadRoadmap('rm-518');
+          expect(saved.data!.milestones.single.isCompleted, isFalse);
+        });
+
+        test('a full day completes only the milestones of topics attempted today',
+            () async {
+          final now = DateTime.now();
+          await planRepo.savePlan(
+            _singleDayPlan(_dayWithTopics(now, ['topic-1', 'topic-2'])),
+          );
+          masteryRepo.injectedMasteryStates = [
+            MasteryState.initial(studentId: 'student1', topicId: 'topic-1')
+                .copyWith(totalAttempts: 3, lastAttempt: now),
+            MasteryState.initial(studentId: 'student1', topicId: 'topic-2')
+                .copyWith(
+                  totalAttempts: 3,
+                  lastAttempt: now.subtract(const Duration(days: 1)),
+                ),
+          ];
+          await roadmapRepo.saveRoadmap(RoadmapModel(
+            id: 'rm-518b',
+            studentId: 'student1',
+            goal: 'Learn topics',
+            createdAt: now,
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Topic 1',
+                deadline: now,
+                topicsCovered: ['topic-1'],
+                order: 1,
+              ),
+              MilestoneModel(
+                id: 'ms-2',
+                title: 'Topic 2',
+                deadline: now,
+                topicsCovered: ['topic-2'],
+                order: 2,
+              ),
+            ],
+          ));
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 30,
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = (await roadmapRepo.loadRoadmap('rm-518b')).data!;
+          expect(saved.milestones[0].isCompleted, isTrue);
+          expect(saved.milestones[1].isCompleted, isFalse,
+              reason: 'topic-2 was not attempted today');
+        });
+
         test('returns failure when error occurs', () async {
           final throwingSvc = PersonalLearningPlanService(
             planRepository: planRepo,
@@ -1963,6 +2430,66 @@ void main() {
           await roadmapRepo.saveRoadmap(roadmap);
 
           await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
+        });
+
+        test('propagates a failed roadmap save instead of discarding it',
+            () async {
+          // Issue #518: the save Result was discarded, so a milestone
+          // completion that was never persisted still looked successful.
+          final now = DateTime.now();
+          await roadmapRepo.saveRoadmap(RoadmapModel(
+            id: 'rm-save-fail',
+            studentId: 'student1',
+            goal: 'Learn Physics',
+            createdAt: now,
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: now,
+                topicsCovered: ['topic-1'],
+                order: 1,
+              ),
+            ],
+          ));
+          roadmapRepo.failOnSave = true;
+
+          final result =
+              await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'roadmap save failed');
+        });
+      });
+
+      group('plan generation save failures', () {
+        test('generatePlan returns failure when the generated plan save fails',
+            () async {
+          // Issue #517: the save Result was discarded, so a plan that was
+          // never persisted was reported as successfully generated.
+          planRepo.failOnSave = true;
+
+          final result = await svc.generatePlan('student1');
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan save failed');
+          expect(planRepo.storedPlan, isNull);
+        });
+
+        test(
+            'generatePlan returns failure when the empty-mastery plan save '
+            'fails', () async {
+          // Issue #517/#546: the empty-mastery fallback had the same
+          // discard-and-report-success shape.
+          masteryRepo.injectedMasteryStates = [];
+          planRepo.failOnSave = true;
+
+          final result =
+              await svc.generatePlan('student1', courseName: 'IB Physics');
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, 'plan save failed');
+          expect(planRepo.storedPlan, isNull);
         });
       });
 
@@ -2885,9 +3412,8 @@ void main() {
           expect(result.isSuccess, isTrue);
         });
 
-        test('redistributeMissedWorkload skips when lastRedistributionDate is recent', () async {
+        test('redistributeMissedWorkload skips when it already ran today', () async {
           final now = DateTime.now();
-          final yesterday = now.subtract(const Duration(days: 1));
           final plan = PersonalLearningPlan(
             studentId: 'student1',
             generatedAt: now.subtract(const Duration(days: 2)),
@@ -2900,14 +3426,138 @@ void main() {
             summary: PlanSummary(totalQuestions: 15, totalMinutes: 30, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
             recommendations: [],
             planDurationDays: 3,
-            metadata: {'lastRedistributionDate': yesterday.toIso8601String()},
+            metadata: {'lastRedistributionDate': now.toIso8601String()},
           );
           await planRepo.savePlan(plan);
 
           final result = await svc.redistributeMissedWorkload('student1', 30, plan, strategy: 'days:1');
           expect(result.isSuccess, isTrue);
           final stored = planRepo.storedPlan!;
-          expect(stored.metadata!['lastRedistributionDate'], yesterday.toIso8601String());
+          expect(stored.metadata!['lastRedistributionDate'], now.toIso8601String());
+          expect(stored.dailyPlans.single.targetMinutes, 30);
+        });
+
+        test('redistributeMissedWorkload skips a yesterday marker on the spring-forward day',
+            () async {
+          // Regression (#2855): the once-per-day guard subtracted 24
+          // elapsed hours from local midnight. On the spring-forward day
+          // that boundary lands on 2026-03-07T00:00, so a marker from
+          // 2026-03-07 (yesterday) classified as stale and redistribution
+          // re-ran. Calendar-day comparison keeps yesterday recent no
+          // matter how long the day is.
+          if (!_zoneObserves2026UsSpringForward()) return;
+
+          final today = DateTime(2026, 3, 8);
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: DateTime(2026, 3, 7),
+            dailyPlans: [
+              for (var i = 0; i < 4; i++)
+                DailyPlan(
+                  date: DateTime(2026, 3, 8 + i),
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 30,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 60, totalMinutes: 120,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+            planDurationDays: 4,
+            metadata: {
+              'lastRedistributionDate': DateTime(2026, 3, 7).toIso8601String(),
+            },
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 30, plan,
+            strategy: 'days:2',
+            now: today,
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          expect(saved.dailyPlans[1].targetMinutes, 30);
+          expect(saved.dailyPlans[2].targetMinutes, 30);
+        });
+
+        test('redistributeMissedWorkload skips a yesterday marker but runs for an older one after spring-forward',
+            () async {
+          // The guard deliberately keeps yesterday recent: the day a
+          // redistribution ran only becomes finalized the day after, so it
+          // must not be handled twice. A marker older than yesterday is
+          // finalized and redistribution still runs across the transition
+          // (#2855 acceptance).
+          if (!_zoneObserves2026UsSpringForward()) return;
+
+          final today = DateTime(2026, 3, 9);
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: DateTime(2026, 3, 8),
+            dailyPlans: [
+              for (var i = 0; i < 4; i++)
+                DailyPlan(
+                  date: DateTime(2026, 3, 9 + i),
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 30,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 60, totalMinutes: 120,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+            planDurationDays: 4,
+            metadata: {
+              'lastRedistributionDate': DateTime(2026, 3, 8).toIso8601String(),
+            },
+          );
+          await planRepo.savePlan(plan);
+
+          final skipped = await svc.redistributeMissedWorkload(
+            'student1', 30, plan,
+            strategy: 'days:2',
+            now: today,
+          );
+
+          expect(skipped.isSuccess, isTrue);
+          final unchanged = planRepo.storedPlan!;
+          expect(unchanged.dailyPlans[1].targetMinutes, 30);
+          expect(unchanged.dailyPlans[2].targetMinutes, 30);
+          expect(unchanged.metadata!['lastRedistributionDate'],
+              DateTime(2026, 3, 8).toIso8601String());
+
+          // Two calendar days back: finalized, so the same call runs.
+          final older = plan.copyWith(metadata: {
+            'lastRedistributionDate': DateTime(2026, 3, 7).toIso8601String(),
+          });
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 30, older,
+            strategy: 'days:2',
+            now: today,
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          // 30 missed minutes over the two receiving days after today,
+          // each capped at ceil(30 * 0.5) = 15.
+          expect(saved.dailyPlans[1].targetMinutes, 45); // 2026-03-10
+          expect(saved.dailyPlans[2].targetMinutes, 45); // 2026-03-11
+          expect(saved.dailyPlans[3].targetMinutes, 30); // 2026-03-12
         });
 
         test('rest-day-only window leaves the marker untouched for a retry',
@@ -3112,7 +3762,7 @@ class _EmptyMasteryGraphRepository extends MasteryGraphRepository {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async => Result.failure('Failed');
@@ -3138,7 +3788,7 @@ class _FailingAdherenceRepository extends PlanAdherenceRepository {
   Future<Result<double>> getAverageAdherence(String studentId) async => Result.failure('failed');
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async => Result.failure('failed');
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5, Set<DateTime> restDays = const {}}) async => Result.failure('failed');
 }
 
 class _ErrorAdherenceRepository extends PlanAdherenceRepository {
@@ -3149,7 +3799,7 @@ class _ErrorAdherenceRepository extends PlanAdherenceRepository {
   Future<Result<double>> getAverageAdherence(String studentId) async => Result.failure('getAverageAdherence failed');
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async => Result.failure('getConsecutiveLowAdherenceDays failed');
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5, Set<DateTime> restDays = const {}}) async => Result.failure('getConsecutiveLowAdherenceDays failed');
 }
 
 class _FailingMasteryGraphRepository extends MasteryGraphRepository {
@@ -3192,7 +3842,7 @@ class _FailingMasteryGraphRepository extends MasteryGraphRepository {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async =>
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async =>
       Result.success(null);
 
   @override

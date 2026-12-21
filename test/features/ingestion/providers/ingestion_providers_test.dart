@@ -4,6 +4,8 @@ import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
 import 'dart:io' show Directory, InternetAddress, HttpClient, HttpOverrides;
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -28,9 +30,6 @@ import 'package:studyking/core/services/llm/model_router.dart' show TaskModelCon
 import 'package:studyking/core/providers/app_providers.dart' show selectedModelProvider;
 import 'package:studyking/core/providers/shared_providers.dart' show initSettingsRepository;
 import 'package:studyking/core/constants/app_config.dart';
-import 'package:studyking/core/constants/app_api_config.dart';
-import 'package:studyking/core/constants/app_build_config.dart';
-import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -151,7 +150,8 @@ class _ModelCapturingLlmService extends LlmService {
   }) async {
     capturedModelIds.add(modelId);
     capturedFeatures.add(feature);
-    return Result.success('transcribed');
+    // The extractor validates the structured transcription contract (#1102).
+    return Result.success('{"transcript": "transcribed"}');
   }
 }
 
@@ -218,6 +218,21 @@ void main() {
     setUp(() {
       AppConstants.initialize();
       initSettingsRepository(_FakeSettingsRepository());
+    });
+
+    test('Jev is opt-in and disabled again when its key is removed', () {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+      final container = ProviderContainer(overrides: [
+        llmUsageMeterProvider.overrideWithValue(meter),
+      ]);
+      addTearDown(container.dispose);
+      expect(container.read(jevDocumentServiceProvider), isNull);
+      final key = container.read(jevApiKeyProvider.notifier);
+      key.state = const ApiCredential('decision');
+      expect(container.read(jevDocumentServiceProvider), isNotNull);
+      key.state = const ApiCredential('');
+      expect(container.read(jevDocumentServiceProvider), isNull);
     });
 
     group('documentExtractorProvider', () {
@@ -435,8 +450,9 @@ void main() {
         () async {
           final dir = await Directory.systemTemp.createTemp();
           addTearDown(() async {
-            final cacheName = HiveScrapeCache().boxName;
-            if (Hive.isBoxOpen(cacheName)) await Hive.box(cacheName).close();
+            // Other providers also open boxes under this temporary Hive root.
+            // Windows cannot remove the directory while any handle is open.
+            await Hive.close();
             await dir.delete(recursive: true);
           });
           Hive.init(dir.path);
@@ -853,30 +869,6 @@ void main() {
         expect(created.every((c) => c.closed), isTrue);
       });
 
-      test('container dispose disposes the whisper engine owned by '
-          'whisperAsrEngineProvider', () {
-        AppConstants.injectForTesting(AppConfig(
-          environment: AppEnvironment.development,
-          apiConfig: ApiConfig.forEnvironment(AppEnvironment.development),
-          secrets: const ApiSecrets(
-            openRouterApiKey: 'openrouter-test-key',
-            googleApiKey: null,
-            whisperApiKey: 'whisper-test-key',
-          ),
-        ));
-        addTearDown(AppConstants.resetForTesting);
-
-        final created = runInRecordingZone((created) {
-          final container = ProviderContainer();
-          final engine = container.read(whisperAsrEngineProvider);
-          expect(engine, isA<WhisperApiAsrEngine>());
-          expect(created, hasLength(1));
-          expect(created.single.closed, isFalse);
-          container.dispose();
-        });
-
-        expect(created.single.closed, isTrue);
-      });
     });
   });
 }

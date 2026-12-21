@@ -362,10 +362,23 @@ class PlannerService {
         planId: planId,
         name: name?.isNotEmpty == true ? name! : plan.name,
       );
-      await planRepo.savePlan(namedPlan);
+      final saveResult = await planRepo.savePlan(namedPlan);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to save generated plan ${namedPlan.planId}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error ?? 'Failed to save generated plan');
+      }
       final activeResult = await planContextRepo.setActivePlanId(studentId, planId);
       if (activeResult.isFailure) {
-        _logger.w('Failed to persist active plan id: ${activeResult.error}');
+        _logger.w(
+          'Failed to persist active plan id for plan $planId',
+          activeResult.error,
+        );
+        return Result.failure(
+          activeResult.error ?? 'Failed to persist active plan id',
+        );
       }
       return Result.success(namedPlan);
     } catch (e) {
@@ -459,11 +472,24 @@ class PlannerService {
           planId: existingPlanId,
           name: existing?.name.isNotEmpty == true ? existing!.name : (name ?? ''),
         );
-        await planRepo.savePlan(preserved);
+        final saveResult = await planRepo.savePlan(preserved);
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to save generated plan ${preserved.planId}',
+            saveResult.error,
+          );
+          return Result.failure(saveResult.error ?? 'Failed to save generated plan');
+        }
         await planContextRepo.init();
         final activeResult = await planContextRepo.setActivePlanId(studentId, existingPlanId);
         if (activeResult.isFailure) {
-          _logger.w('Failed to persist active plan id: ${activeResult.error}');
+          _logger.w(
+            'Failed to persist active plan id for plan $existingPlanId',
+            activeResult.error,
+          );
+          return Result.failure(
+            activeResult.error ?? 'Failed to persist active plan id',
+          );
         }
         return Result.success(preserved);
       }
@@ -480,10 +506,25 @@ class PlannerService {
     required PersonalLearningPlan existingPlan,
   }) async {
     try {
+      final existingGoals = existingPlan.syllabusGoals;
+      // The planner widget guards duplicates, but the mentor tool path
+      // (add_subject_to_plan -> onAddSubject -> here) does not: appending the
+      // same subject twice doubles its daily hours and duplicates its sliders
+      // (#2126). Reject before touching any storage; hours for an existing
+      // subject are changed through updateSyllabusGoalHours instead.
+      if (existingGoals.any((g) => g.subjectId == newGoal.subjectId)) {
+        _logger.w(
+          'addSubjectToPlan rejected duplicate subject ${newGoal.subjectId}; '
+          'already part of plan ${existingPlan.planId}',
+        );
+        return Result.failure(
+          'Subject ${newGoal.subjectId} is already part of this plan',
+        );
+      }
+
       await planRepo.init();
       await roadmapRepo.init();
-      
-      final existingGoals = existingPlan.syllabusGoals;
+
       final combinedGoals = [...existingGoals, newGoal];
       final dims = PlannerService.computeSyllabusDimensions(combinedGoals);
 
@@ -553,11 +594,24 @@ class PlannerService {
           dailyPlans: mergedDailyPlans,
           metadata: updatedMetadata,
         );
-        await planRepo.savePlan(preservedNewPlan);
+        final saveResult = await planRepo.savePlan(preservedNewPlan);
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to save plan ${preservedNewPlan.planId} with added subject',
+            saveResult.error,
+          );
+          return Result.failure(saveResult.error ?? 'Failed to save plan');
+        }
         await planContextRepo.init();
         final activeResult = await planContextRepo.setActivePlanId(studentId, existingPlan.planId);
         if (activeResult.isFailure) {
-          _logger.w('Failed to persist active plan id: ${activeResult.error}');
+          _logger.w(
+            'Failed to persist active plan id for plan ${existingPlan.planId}',
+            activeResult.error,
+          );
+          return Result.failure(
+            activeResult.error ?? 'Failed to persist active plan id',
+          );
         }
         return Result.success(preservedNewPlan);
       }
@@ -577,33 +631,48 @@ class PlannerService {
   /// calendar dates, so a monthly subject-add does not silently reset the
   /// rest days and completion state already chosen by the student.
   ///
+  /// A rest day is kept target-free and topic-free: `markRestDay` writes zero
+  /// targets with the rest focus, and `recordDailyAdherence` does not exclude
+  /// rest days, so merging only the flag onto a regenerated day would score it
+  /// against real study targets (#1472).
+  ///
   /// Only matching calendar dates are touched; the regenerated plan's
-  /// freshly-derived topics/exercises for the added subject are preserved.
-  /// Days the student left untouched (no rest-day, not completed) are passed
-  /// through unchanged.
+  /// freshly-derived topics/exercises for the added subject are preserved on
+  /// every other day. Days the student left untouched (no rest-day, not
+  /// completed) are passed through unchanged.
   List<DailyPlan> _mergeDailyPlanState(
     List<DailyPlan> previous,
     List<DailyPlan> regenerated,
   ) {
     if (previous.isEmpty) return regenerated;
 
-    final stateByDate = <DateTime, ({bool isRestDay, bool isCompleted})>{};
-    for (final d in previous) {
-      stateByDate[d.date.dateOnly] = (
-        isRestDay: d.isRestDay,
-        isCompleted: d.isCompleted,
-      );
-    }
-    if (stateByDate.isEmpty) return regenerated;
+    final previousByDate = <DateTime, DailyPlan>{
+      for (final d in previous) d.date.dateOnly: d,
+    };
 
     return regenerated.map((d) {
-      final prev = stateByDate[d.date.dateOnly];
+      final prev = previousByDate[d.date.dateOnly];
       if (prev == null) return d;
-      if (!prev.isRestDay && !prev.isCompleted) return d;
-      return d.copyWith(
-        isRestDay: prev.isRestDay,
-        isCompleted: prev.isCompleted,
-      );
+      if (prev.isRestDay) {
+        // Rebuild the rest-day shape from the regenerated day (keeping its
+        // date/day number) instead of copying the flag alone: 0 targets,
+        // empty topic/review lists and the rest focus keep the day out of
+        // adherence scoring while preserving the student's completion state.
+        return DailyPlan(
+          date: d.date,
+          dayNumber: d.dayNumber,
+          priorityTopics: const <PlannedTopic>[],
+          reviewQuestionIds: const <String>[],
+          stretchGoalQuestionIds: const <String>[],
+          targetQuestions: 0,
+          targetMinutes: 0,
+          focus: prev.focus,
+          isRestDay: true,
+          isCompleted: prev.isCompleted,
+        );
+      }
+      if (!prev.isCompleted) return d;
+      return d.copyWith(isCompleted: prev.isCompleted);
     }).toList();
   }
 
@@ -626,9 +695,19 @@ class PlannerService {
           studentId: studentId,
           l10n: l10n,
         );
-        if (result.isSuccess) {
-          syllabusTopicIds = result.data!.map((n) => n.topic.id).toList();
+        if (result.isFailure) {
+          // Without a resolved syllabus every milestone would be saved with
+          // `topicsCovered: []`, so it could never be completed by
+          // linkDailyPlanToRoadmap while the UI still reports success (#1262).
+          _logger.w(
+            'createRoadmap: syllabus resolution failed for subject '
+            '$subjectId: ${result.error}',
+          );
+          return Result.failure(
+            result.error ?? 'Failed to resolve syllabus for subject $subjectId',
+          );
         }
+        syllabusTopicIds = result.data!.map((n) => n.topic.id).toList();
       }
 
       for (var i = 0; i < numMilestones; i++) {
@@ -669,7 +748,13 @@ class PlannerService {
       );
 
       await roadmapRepo.init();
-      await roadmapRepo.saveRoadmap(roadmap);
+      final saveResult = await roadmapRepo.saveRoadmap(roadmap);
+      if (saveResult.isFailure) {
+        // A failed write is not a created roadmap (#517): the UI would
+        // claim success while the roadmap was never persisted.
+        _logger.w('Failed to save created roadmap', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(roadmap);
     } catch (e) {
       _logger.w('createRoadmap failed', e);
@@ -687,23 +772,124 @@ class PlannerService {
     try {
       await roadmapRepo.init();
       final existingResult = await roadmapRepo.loadRoadmap(roadmapId);
+      if (existingResult.isFailure) {
+        _logger.w(
+          'Failed to load roadmap $roadmapId for update',
+          existingResult.error,
+        );
+        return Result.failure(existingResult.error);
+      }
       final existing = existingResult.data;
       if (existing == null) return Result.success(null);
 
       final now = _clock.now();
       final targetDate = addCalendarDays(now, days);
+      // `copyWith` keeps the existing subject when the argument is null, so
+      // the milestone regeneration must reason about that effective value.
+      final effectiveSubjectId = subjectId ?? existing.subjectId;
+      final subjectChanged = effectiveSubjectId != existing.subjectId;
+
+      // #524: a changed subject must re-resolve the syllabus, otherwise the
+      // milestones keep covering the old subject's topics.
+      var reResolveTopics = false;
+      var syllabusTopicIds = <String>[];
+      if (subjectChanged && effectiveSubjectId != null) {
+        final resolved = await syllabusResolver.resolveSyllabus(
+          subjectId: effectiveSubjectId,
+          studentId: studentId,
+          l10n: l10n,
+        );
+        if (resolved.isSuccess) {
+          reResolveTopics = true;
+          syllabusTopicIds = resolved.data!.map((n) => n.topic.id).toList();
+        } else {
+          _logger.w(
+            'Failed to resolve syllabus for subject $effectiveSubjectId while '
+            'updating roadmap $roadmapId; keeping existing milestone topics',
+            resolved.error,
+          );
+        }
+      }
+
       final updated = existing.copyWith(
         goal: goal,
         targetCompletionDate: targetDate,
         subjectId: subjectId,
+        milestones: _regenerateMilestones(
+          existing: existing.milestones,
+          days: days,
+          now: now,
+          l10n: l10n,
+          subjectId: effectiveSubjectId,
+          syllabusTopicIds: syllabusTopicIds,
+          reResolveTopics: reResolveTopics,
+        ),
       );
 
-      await roadmapRepo.saveRoadmap(updated);
+      final saveResult = await roadmapRepo.saveRoadmap(updated);
+      if (saveResult.isFailure) {
+        // #524: the edit must not be reported as applied when the write
+        // failed.
+        _logger.w(
+          'Failed to save updated roadmap $roadmapId',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
       return Result.success(updated);
     } catch (e) {
       _logger.w('updateRoadmap failed', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Rebuilds the milestones of an edited roadmap (#524).
+  ///
+  /// The week count follows the edited [days] (the same formula as
+  /// [createRoadmap]), each deadline is re-anchored from [now], and topics
+  /// are re-partitioned: from the re-resolved [syllabusTopicIds] when the
+  /// subject changed, otherwise from the union of the existing milestones'
+  /// topics. Milestone ids, completion flags and progress are preserved by
+  /// index so `plannedVsActual` keeps matching and completed weeks stay
+  /// completed.
+  List<MilestoneModel> _regenerateMilestones({
+    required List<MilestoneModel> existing,
+    required int days,
+    required DateTime now,
+    required AppLocalizations l10n,
+    required String? subjectId,
+    required List<String> syllabusTopicIds,
+    required bool reResolveTopics,
+  }) {
+    final count = (days / 7).ceil().clamp(1, 52);
+    final topicIds = reResolveTopics
+        ? syllabusTopicIds
+        : existing.expand((m) => m.topicsCovered).toList();
+    final milestones = <MilestoneModel>[];
+    for (var i = 0; i < count; i++) {
+      final previous = i < existing.length ? existing[i] : null;
+      final startIdx = (i * topicIds.length / count).round();
+      final endIdx = ((i + 1) * topicIds.length / count).round();
+      final milestoneTopics = topicIds.sublist(
+        startIdx.clamp(0, topicIds.length),
+        endIdx.clamp(0, topicIds.length),
+      );
+      milestones.add(MilestoneModel(
+        id: previous?.id ?? const Uuid().v4(),
+        title: l10n.weekNumber(i + 1),
+        description: subjectId != null
+            ? l10n.syllabusTopics(milestoneTopics.length)
+            : l10n.milestoneForWeek(i + 1),
+        deadline: addCalendarDays(now, ((i + 1) * days / count).round()),
+        order: i + 1,
+        topicsCovered: milestoneTopics,
+        assessmentCriteria: previous?.assessmentCriteria ??
+            (subjectId != null ? [l10n.masteryRequirement] : const <String>[]),
+        isCompleted: previous?.isCompleted ?? false,
+        progress: previous?.progress ?? 0.0,
+      ));
+    }
+    return milestones;
   }
 
   Future<Result<RoadmapModel?>> toggleMilestoneCompletion({
@@ -741,7 +927,13 @@ class PlannerService {
         plannedVsActual: plannedVsActual.isNotEmpty ? plannedVsActual : null,
       );
 
-      await roadmapRepo.saveRoadmap(updated);
+      final saveResult = await roadmapRepo.saveRoadmap(updated);
+      if (saveResult.isFailure) {
+        // A failed write must not look like a completed milestone toggle
+        // (#517).
+        _logger.w('Failed to save milestone completion', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(updated);
     } catch (e) {
       _logger.w('toggleMilestoneCompletion failed', e);
@@ -776,6 +968,19 @@ class PlannerService {
       session.status == SessionStatus.inProgress ||
       !_plannedEnd(session).isBefore(now);
 
+  /// Shared scheduled classification (#358): [getScheduledLessons] is the
+  /// only reader of "upcoming", so it must not re-derive the conditions.
+  bool _isScheduledLesson(Session session, DateTime now) =>
+      !_isInactiveLesson(session) && _isStillRunning(session, now);
+
+  /// Shared missed classification (#358): [getMissedLessons] and
+  /// [dismissAllMissed] must agree on exactly which lessons count as missed
+  /// so the dismiss flow can never act on a lesson the read did not report.
+  bool _isMissedLesson(Session session, DateTime now) =>
+      !_isInactiveLesson(session) &&
+      session.status != SessionStatus.inProgress &&
+      _plannedEnd(session).isBefore(now);
+
   Future<Result<bool>> scheduleLesson({
     required String topicId,
     required String topicTitle,
@@ -783,6 +988,15 @@ class PlannerService {
     required DateTime scheduledTime,
     int durationMinutes = defaultSessionDurationMinutes,
   }) async {
+    if (topicId.isEmpty || subjectId.isEmpty) {
+      _logger.w(
+        'Refusing to schedule lesson with empty ids: '
+        'topicId="$topicId" subjectId="$subjectId"',
+      );
+      return Result.failure(
+        'topicId and subjectId are required to schedule a lesson',
+      );
+    }
     // Set once the primary session save lands (#1861): from that point the
     // booking has happened, so no later secondary failure (lesson-state
     // write, reminder arming, prep enqueue) may report the booking as
@@ -1112,6 +1326,12 @@ class PlannerService {
       );
       return Result.failure(result.error);
     }
+    if (result.data == null) {
+      // The delivery gate suppressed the alarm (notifications disabled):
+      // do not persist reminderScheduled, or the scheduler would skip the
+      // lesson forever although no OS alarm exists (#1221).
+      return Result.success(false);
+    }
     // Re-read before writing so a concurrent prep task that linked a lesson
     // (lessonReady/lessonIds) is not overwritten by this stale snapshot.
     final currentResult = await sessionRepo.get(session.id);
@@ -1229,6 +1449,8 @@ class PlannerService {
       // Persist as cancelled, not completed (#2288): completed sessions
       // are credited in today's stats/history, so a cancelled lesson
       // must record completed:false with SessionStatus.cancelled.
+      // The canonical streak rule (#351) excludes cancelled sessions
+      // by status, so it does not rely on the legacy `completed` flag.
       final cancelled = result.data!.copyWith(
         completed: false,
         status: SessionStatus.cancelled,
@@ -1255,11 +1477,42 @@ class PlannerService {
     required String sessionId,
     required DateTime newStartTime,
     int durationMinutes = defaultSessionDurationMinutes,
+    DateTime? expectedStartTime,
   }) async {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure || result.data == null) return Result.success(false);
+      // Stale-original guard (#363): the confirmation may be accepted long
+      // after it was proposed. Refuse to move a session that was completed,
+      // cancelled or already moved elsewhere, so the student never loses
+      // the lesson they actually had. `expectedStartTime` is the start the
+      // proposal was based on; absent only for legacy actions.
+      final session = result.data!;
+      if (session.completed ||
+          session.status == SessionStatus.completed ||
+          session.status == SessionStatus.cancelled) {
+        _logger.w(
+          'rescheduleLesson refused for $sessionId: session is already '
+          '${session.status.name}',
+        );
+        return Result.failure(
+          'Session $sessionId is already ${session.status.name}; '
+          'it can no longer be rescheduled',
+        );
+      }
+      if (expectedStartTime != null &&
+          !session.startTime.isAtSameMomentAs(expectedStartTime)) {
+        _logger.w(
+          'rescheduleLesson refused for $sessionId: session moved from '
+          '${expectedStartTime.toIso8601String()} to '
+          '${session.startTime.toIso8601String()} after the proposal',
+        );
+        return Result.failure(
+          'Session $sessionId changed since this reschedule was proposed; '
+          'nothing was moved',
+        );
+      }
       // Daily-cap gate (#814): the moved lesson must not push the target
       // day past the cap (its own current minutes are excluded).
       final capMinutes = _resolveDailyCapMinutes();
@@ -1382,14 +1635,22 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success([]);
-      final now = DateTime.now();
+      if (result.isFailure) {
+        // #525: a failed read is not "no lessons" -- reporting success
+        // empty hides the error behind an "all caught up" UI.
+        _logger.w(
+          'Failed to read sessions for scheduled lessons',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
+      final now = _clock.now();
       // Classify by the planned end, not the start (#2627): a lesson is
       // scheduled until its end passes, so a 120-minute lesson started
       // 70 minutes ago is still scheduled (and an in-progress lesson
       // stays scheduled however long it runs).
       final lessons = result.data!
-          .where((s) => !_isInactiveLesson(s) && _isStillRunning(s, now))
+          .where((s) => _isScheduledLesson(s, now))
           .toList()
         ..sort((a, b) => a.startTime.compareTo(b.startTime));
       return Result.success(lessons);
@@ -1403,16 +1664,19 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success([]);
-      final now = DateTime.now();
+      if (result.isFailure) {
+        // #525: propagate the read failure so the planner can show an
+        // error/retry state instead of a false "all caught up", and so
+        // dismissAllMissed's failure check can actually fire.
+        _logger.w('Failed to read sessions for missed lessons', result.error);
+        return Result.failure(result.error);
+      }
+      final now = _clock.now();
       // Missed only once the planned end has passed and the lesson is
       // not in progress (#2627): in-progress sessions are never missed,
       // even if they overrun their planned end.
       final lessons = result.data!
-          .where((s) =>
-              !_isInactiveLesson(s) &&
-              s.status != SessionStatus.inProgress &&
-              _plannedEnd(s).isBefore(now))
+          .where((s) => _isMissedLesson(s, now))
           .toList()
         ..sort((a, b) => b.startTime.compareTo(a.startTime));
       return Result.success(lessons);
@@ -1428,17 +1692,20 @@ class PlannerService {
       final missedResult = await getMissedLessons();
       if (missedResult.isFailure) return Result.failure(missedResult.error);
       final missed = missedResult.data!;
+      final now = _clock.now();
       for (final session in missed) {
-        // Defense in depth (#2627): never dismiss a session that is
-        // still running, even if it somehow reached the missed list.
-        if (_isStillRunning(session, DateTime.now())) {
+        // Defense in depth (#2627/#358): never dismiss a session the
+        // shared missed predicate no longer classifies as missed (e.g. a
+        // still-running lesson that somehow reached the missed list).
+        if (!_isMissedLesson(session, now)) {
           _logger.w(
-            'Skipping dismiss for still-running lesson ${session.id}',
+            'Skipping dismiss for lesson that is no longer missed: ${session.id}',
           );
           continue;
         }
         // Dismissed lessons did not happen (#2288): persist cancelled
-        // with completed:false, never completed:true.
+        // with completed:false, never completed:true. The canonical
+        // streak rule (#351) excludes cancelled sessions by status.
         final dismissed = session.copyWith(
           completed: false,
           status: SessionStatus.cancelled,
@@ -1564,13 +1831,30 @@ class PlannerService {
       }
       final executed = executedResult.data ?? false;
       if (executed) {
-        final completedResult = await pendingActionRepo.markCompleted(actionId);
+        final completedResult =
+            await pendingActionRepo.markCompleted(actionId);
         if (completedResult.isFailure) {
+          // The side effects already happened, so the claim must never be
+          // handed back (a retry would execute the action twice). Move it
+          // to the terminal `executed-unconfirmed` state instead and
+          // surface the error for manual resolution.
+          final unconfirmedResult =
+              await pendingActionRepo.markExecutedUnconfirmed(actionId);
+          if (unconfirmedResult.isFailure) {
+            _logger.w(
+              'Pending action $actionId was executed but neither marked completed '
+              'nor executed-unconfirmed; it stays executing: ${unconfirmedResult.error}',
+            );
+          }
           _logger.w(
             'Pending action $actionId was executed but failed to mark completed '
             '(left non-pending so it cannot be executed again): ${completedResult.error}',
           );
-          return Result.failure(completedResult.error);
+          return Result.failure(
+            'Pending action $actionId was executed but its completion could not '
+            'be saved; it is left non-pending for manual review: '
+            '${completedResult.error}',
+          );
         }
       } else {
         // Executor ran but reported no booking; restore pending so a
@@ -1749,8 +2033,14 @@ class PlannerService {
 
       final ratio = newTargetMinutesPerDay / oldTarget;
 
-      if (recalculateDuration && plan.summary.totalMinutes > 0) {
-        final newTotalDays = (plan.summary.totalMinutes / newTargetMinutesPerDay).ceil();
+      // #544: derive the current workload from the daily plans, never the
+      // stored summary -- a summary left stale by an earlier mutation would
+      // compress the plan to the wrong number of days.
+      final currentTotalMinutes =
+          plan.dailyPlans.fold<int>(0, (sum, day) => sum + day.targetMinutes);
+
+      if (recalculateDuration && currentTotalMinutes > 0) {
+        final newTotalDays = (currentTotalMinutes / newTargetMinutesPerDay).ceil();
         final oldNonRestDays = plan.dailyPlans.where((d) => !d.isRestDay).length;
         if (newTotalDays < oldNonRestDays && newTotalDays > 0) {
           final compressedPlans = plan.dailyPlans.where((d) => !d.isRestDay).toList();
@@ -1779,6 +2069,11 @@ class PlannerService {
             targetQuestionsPerDay: (plan.targetQuestionsPerDay * ratio).round().clamp(5, 50),
             dailyPlans: newPlans,
             planDurationDays: newTotalDays,
+            // #544: the summary totals must follow the compressed days.
+            summary: PersonalLearningPlanService.summaryWithTotalsFrom(
+              plan.summary,
+              newPlans,
+            ),
           );
           final saveResult = await planRepo.savePlan(updatedPlan);
           if (saveResult.isFailure) {
@@ -1807,6 +2102,11 @@ class PlannerService {
         targetMinutesPerDay: newTargetMinutesPerDay,
         targetQuestionsPerDay: newTargetQuestions,
         dailyPlans: updatedPlans,
+        // #544: rescaling the days must rescale the summary totals too.
+        summary: PersonalLearningPlanService.summaryWithTotalsFrom(
+          plan.summary,
+          updatedPlans,
+        ),
       );
 
       final saveResult = await planRepo.savePlan(updatedPlan);
@@ -2009,8 +2309,15 @@ class PlannerService {
         return d;
       }).toList();
 
-      final saveResult =
-          await planRepo.savePlan(plan.copyWith(dailyPlans: updatedPlans));
+      final saveResult = await planRepo.savePlan(plan.copyWith(
+        dailyPlans: updatedPlans,
+        // #544: a rest day zeroes that day's targets, so the summary totals
+        // must be recomputed from the updated days before saving.
+        summary: PersonalLearningPlanService.summaryWithTotalsFrom(
+          plan.summary,
+          updatedPlans,
+        ),
+      ));
       if (saveResult.isFailure) {
         // #810: never report a rest day as applied when the write failed;
         // callers (e.g. ScheduleRestDayTool) read success from this Result.

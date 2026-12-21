@@ -20,7 +20,7 @@ class LongTermMemory {
   /// when the attempt finishes, so a second caller awaits the same future
   /// instead of returning early against a half-open store, and a failed
   /// attempt can be retried because [_initialized] is set only on success.
-  Future<void>? _initFuture;
+  Future<Result<void>>? _initFuture;
 
   LongTermMemory({
     AgentMemoryStore? store,
@@ -28,16 +28,37 @@ class LongTermMemory {
   })  : _store = store ?? AgentMemoryStore(),
         _pendingActionRepo = pendingActionRepo ?? PendingActionRepository();
 
-  Future<void> init() {
-    if (_initialized) return Future<void>.value();
+  /// Opens the agent-memory box and the pending-actions box.
+  ///
+  /// Returns a [Result] instead of swallowing a failed box open (#1832): a
+  /// caller that sees a failure must not treat long-term memory as healthy
+  /// and empty for the rest of the process. [_initialized] stays false on
+  /// failure, so the next call retries both opens (#1675).
+  Future<Result<void>> init() {
+    if (_initialized) return Future<Result<void>>.value(Result.success(null));
     return _initFuture ??= _doInit();
   }
 
-  Future<void> _doInit() async {
+  Future<Result<void>> _doInit() async {
     try {
-      await _store.init();
-      await _pendingActionRepo.init();
+      try {
+        await _store.init();
+      } catch (e) {
+        _logger.w('AgentMemoryStore init failed', e);
+        return Result.failure('AgentMemoryStore init failed: $e');
+      }
+      final pendingResult = await _pendingActionRepo.init();
+      if (pendingResult.isFailure) {
+        _logger.w('PendingActionRepository init failed', pendingResult.error);
+        return pendingResult;
+      }
       _initialized = true;
+      return Result.success(null);
+    } catch (e) {
+      // A public method must never throw (AGENTS.md Result rule): an
+      // unexpected init error is reported like any other failure.
+      _logger.w('LongTermMemory init failed', e);
+      return Result.failure(e.toString());
     } finally {
       _initFuture = null;
     }
@@ -86,7 +107,7 @@ class LongTermMemory {
     return _store.getSessionSummary(studentId, sessionId);
   }
 
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -101,7 +122,7 @@ class LongTermMemory {
     // via the LLM only to discard it would waste tokens on top of losing data.
     if (!_store.isInitialized) {
       _logger.w('Session summary skipped: AgentMemoryStore not initialized');
-      return '';
+      return Result.failure('AgentMemoryStore not initialized');
     }
     final prompt = _buildSummaryPrompt(
       topicTitle: topicTitle ?? 'General',
@@ -120,16 +141,23 @@ class LongTermMemory {
 
     if (result.isFailure) {
       _logger.w('Failed to generate session summary', result.error);
-      return '';
+      return Result.failure(result.error ?? 'Failed to generate session summary');
     }
 
     final summary = result.data!;
-    final storeResult = await storeSessionSummary(studentId, sessionId, summary);
-    if (storeResult.isFailure) {
-      _logger.w('Failed to persist generated session summary', storeResult.error);
-      return '';
+    try {
+      final storeResult =
+          await storeSessionSummary(studentId, sessionId, summary);
+      if (storeResult.isFailure) {
+        _logger.w(
+            'Failed to persist generated session summary', storeResult.error);
+        return Result.failure(storeResult.error ?? 'Failed to persist session summary');
+      }
+    } catch (e) {
+      _logger.w('Failed to store session summary', e);
+      return Result.failure(e.toString());
     }
-    return summary;
+    return Result.success(summary);
   }
 
   String _buildSummaryPrompt({

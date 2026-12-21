@@ -153,6 +153,18 @@ void main() {
         expect(restored.masteryChanges, {'a': 0.1, 'b': -0.05});
       });
 
+      test('coerces integer masteryChanges values to double', () {
+        final json = {
+          'id': id,
+          'studentId': studentId,
+          'startTime': now.toIso8601String(),
+          'masteryChanges': {'math': 1, 'physics': 2.5},
+        };
+        final restored = FocusSession.fromJson(json);
+        expect(restored.masteryChanges, {'math': 1.0, 'physics': 2.5});
+        expect(restored.masteryChanges['math'], isA<double>());
+      });
+
       test('handles round-trip serialization and deserialization', () {
         final session = FocusSession(
           id: id, studentId: studentId, startTime: now, endTime: endTime,

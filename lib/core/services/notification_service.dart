@@ -15,7 +15,16 @@ import '../utils/number_format_utils.dart';
 class NotificationService {
   static final _logger = const Logger('NotificationService');
 
-  NotificationService();
+  NotificationService({bool Function()? isDeliveryEnabled})
+      : _isDeliveryEnabled = isDeliveryEnabled;
+
+  /// Master-switch gate (#1221): the "Enable Notifications" setting is
+  /// injected here so every delivery path (immediate posts and OS-scheduled
+  /// alarms), not only the scheduler's per-channel checks, honors it.
+  /// Null means no gate: deliver everything (tests, early startup).
+  final bool Function()? _isDeliveryEnabled;
+
+  bool get _deliveryEnabled => _isDeliveryEnabled?.call() ?? true;
 
   @visibleForTesting
   FlutterLocalNotificationsPlugin plugin = FlutterLocalNotificationsPlugin();
@@ -26,6 +35,23 @@ class NotificationService {
 
   void setAppLocalizations(AppLocalizations l10n) {
     _l10n = l10n;
+    if (_initialized) {
+      // init() may have run before localizations were available (app startup
+      // wires the scheduler before l10n resolves), which skips channel
+      // creation while still marking init final. Retry now that l10n arrived
+      // so the Android channels actually exist (and pick up the locale).
+      unawaited(_refreshChannels());
+    }
+  }
+
+  /// (Re)creates the Android notification channels, logging instead of
+  /// throwing so late-l10n retries from [setAppLocalizations] stay silent.
+  Future<void> _refreshChannels() async {
+    try {
+      await _createNotificationChannels();
+    } catch (e) {
+      _logger.w('Failed to (re)create notification channels', e);
+    }
   }
 
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
@@ -178,6 +204,10 @@ class NotificationService {
     String? channelName,
   }) async {
     try {
+      if (!_deliveryEnabled) {
+        _logger.d('Notification $id suppressed: notifications disabled');
+        return Result.success(null);
+      }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
       final androidDetails = AndroidNotificationDetails(
@@ -258,6 +288,10 @@ class NotificationService {
     tz.Location? location,
   }) async {
     try {
+      if (!_deliveryEnabled) {
+        _logger.d('Daily reminder $id suppressed: notifications disabled');
+        return Result.success(null);
+      }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
       final androidDetails = AndroidNotificationDetails(
@@ -322,6 +356,9 @@ class NotificationService {
   Future<Result<void>> showRevisionNudge({
     required int id,
     required String topicName,
+    // Kept for the tap payload: [topicName] is display text, the payload
+    // must stay an id so a consumer can target the topic.
+    String? topicId,
     required int daysSinceLastPractice,
   }) async {
     try {
@@ -331,7 +368,7 @@ class NotificationService {
         id: id,
         title: l10n.notifTitleTimeToReview,
         body: l10n.notificationTimeToReviewBody(daysSinceLastPractice, topicName),
-        payload: 'topic_$topicName',
+        payload: 'topic_${topicId ?? topicName}',
         channelId: NotificationChannelIds.revision,
         channelName: l10n.notifChannelRevision,
       );
@@ -510,13 +547,20 @@ class NotificationService {
   /// final lead window.
   ///
   /// The derived ID (see [lessonNotificationId]) is returned so the caller
-  /// can track or cancel it later with [cancelLessonReminder].
-  Future<Result<int>> scheduleLessonReminder({
+  /// can track or cancel it later with [cancelLessonReminder]; a null
+  /// payload means the alarm was suppressed by the delivery gate (#1221).
+  Future<Result<int?>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,
   }) async {
     try {
+      if (!_deliveryEnabled) {
+        _logger.d(
+          'Lesson reminder $sessionId suppressed: notifications disabled',
+        );
+        return Result.success(null);
+      }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
 

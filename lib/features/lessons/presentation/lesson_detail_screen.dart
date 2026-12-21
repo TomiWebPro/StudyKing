@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,7 +62,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   /// Collects one answered block for the session record written on leave.
   /// Blocks only report once (their submit button disappears afterwards);
   /// the id set keeps a rebuilt card from double-counting anyway.
-  void _onBlockAnswered(LessonBlock block, bool? isCorrect) {
+  void _onBlockAnswered(LessonBlock block, bool? isCorrect, String answer) {
     if (!_answeredBlockIds.add(block.id)) return;
     _outcomes.add(LessonStudyOutcome(blockId: block.id, isCorrect: isCorrect));
   }
@@ -126,15 +127,28 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     try {
       final repo = ref.read(lessonRepositoryProvider);
       final lessonResult = await repo.get(widget.args.lessonId);
-      if (mounted) {
+      if (!mounted) return;
+      if (lessonResult.isFailure) {
+        // A failed read must surface as an error with retry, never as an
+        // endless skeleton, and it must not start the lesson timer (#376).
+        _logger.w(
+          'Failed to load lesson ${widget.args.lessonId}',
+          lessonResult.error,
+        );
         setState(() {
-          _lesson = lessonResult.data;
+          _lesson = null;
           _recap = null;
-          _loadError = false;
+          _loadError = true;
         });
-        _loadRecap(lessonResult.data?.id);
-        _startTimer();
+        return;
       }
+      setState(() {
+        _lesson = lessonResult.data;
+        _recap = null;
+        _loadError = false;
+      });
+      _loadRecap(lessonResult.data?.id);
+      _startTimer();
     } catch (e) {
       if (mounted) {
         setState(() => _loadError = true);
@@ -230,7 +244,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
   static const int _defaultDurationMinutes = Timeouts.defaultLessonDurationMinutes;
 
-  Future<void> _openTutorMode() async {
+  Future<void> _openTutorMode({bool byCall = false}) async {
     if (!mounted) return;
     final argsSubjectId = widget.args.subjectId ?? '';
     // #1853: carry the opened lesson id into the tutor so it reuses this
@@ -243,6 +257,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       context,
       AppRoutes.tutor,
       arguments: TutorArgs(
+        byCall: byCall,
         topicId: widget.args.topicId,
         topicTitle: widget.args.topicTitle,
         subjectId: argsSubjectId.isNotEmpty
@@ -258,14 +273,20 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   /// Turns the recap's assigned homework into an actionable next step: start
   /// adaptive practice scoped to the lesson's topic, so the off-period half of
   /// the teaching loop does not dead-end on inert homework text.
-  void _practiceFromRecap() {
+  Future<void> _practiceFromRecap() async {
     if (!mounted) return;
     final argsSubjectId = widget.args.subjectId ?? '';
     final subjectId = argsSubjectId.isNotEmpty
         ? argsSubjectId
         : _lesson?.subjectId ?? '';
     if (subjectId.isEmpty) return;
-    Navigator.pushNamed(
+    // The practice route records its own session: stop this screen's timer
+    // while it is on top so the same minutes are never counted twice as
+    // lesson-study time (same invariant as _openTutorMode). Restart directly
+    // on return - no reload is needed, and a failed reload would leave the
+    // timer paused.
+    _timer?.cancel();
+    await Navigator.pushNamed(
       context,
       AppRoutes.practiceSession,
       arguments: PracticeSessionArgs(
@@ -274,6 +295,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
         isSpacedRepetition: true,
       ),
     );
+    if (mounted) _startTimer();
   }
 
   @override
@@ -398,6 +420,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       appBar: AppBar(
         title: Text(lesson.title),
         actions: [
+          IconButton(
+            tooltip: l10n.lessonByCall,
+            icon: const Icon(Icons.call_outlined),
+            onPressed: () => _openTutorMode(byCall: true),
+          ),
           Semantics(
             button: true,
             label: l10n.aiTutor,
@@ -429,6 +456,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                         block: block,
                         allBlocks: slideBlocks.isEmpty ? null : slideBlocks,
                         blockIndex: slideIndex >= 0 ? slideIndex : null,
+                        onStartTutor: _openTutorMode,
                         onAnswered: _onBlockAnswered,
                       ),
                     );
@@ -515,7 +543,11 @@ class _LessonRecapCard extends StatelessWidget {
                 ),
                 _RecapMetric(
                   label: l10n.recapParticipation,
-                  value: recap.participationMessages.toString(),
+                  value: formatDecimal(
+                    recap.participationMessages.toDouble(),
+                    localeName,
+                    maxFractionDigits: 0,
+                  ),
                 ),
                 _RecapMetric(
                   label: l10n.recapConfidence,

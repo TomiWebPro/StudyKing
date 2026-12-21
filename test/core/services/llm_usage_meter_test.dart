@@ -3,6 +3,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/utils/json_decode.dart';
 
 void main() {
   group('LlmUsageRecord', () {
@@ -138,6 +139,51 @@ void main() {
       );
       expect(record.sessionId, isNull);
     });
+
+    test('fromJson tolerates numeric strings for token and cost fields', () {
+      final restored = LlmUsageRecord.fromJson({
+        'id': 's1',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': '100',
+        'outputTokens': 50.0,
+        'cost': '0.002',
+        'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+      });
+      expect(restored.inputTokens, equals(100));
+      expect(restored.outputTokens, equals(50));
+      expect(restored.cost, closeTo(0.002, 1e-9));
+      expect(restored.success, isTrue, reason: 'missing legacy field defaults');
+    });
+
+    test('fromJson throws for a malformed timestamp', () {
+      expect(
+        () => LlmUsageRecord.fromJson({
+          'id': 'bad',
+          'feature': 'chat',
+          'modelId': 'gpt-4',
+          'inputTokens': 10,
+          'outputTokens': 5,
+          'cost': 0.001,
+          'timestamp': 'not-a-timestamp',
+        }),
+        throwsA(isA<JsonDecodeException>()),
+      );
+    });
+
+    test('fromJson throws for a missing required field', () {
+      expect(
+        () => LlmUsageRecord.fromJson({
+          'feature': 'chat',
+          'modelId': 'gpt-4',
+          'inputTokens': 10,
+          'outputTokens': 5,
+          'cost': 0.001,
+          'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+        }),
+        throwsA(isA<JsonDecodeException>()),
+      );
+    });
   });
 
   group('LlmUsageMeter', () {
@@ -154,6 +200,68 @@ void main() {
       expect(meter.getTotalCost(), equals(0.0));
       expect(meter.getTotalTokens(), equals(0));
       expect(meter.getRecords(), isEmpty);
+    });
+
+    test('init skips a corrupt record and keeps the valid one', () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      await box.put('good', {
+        'id': 'good',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 100,
+        'outputTokens': 50,
+        'cost': 0.001,
+        'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+      });
+      await box.put('bad', {
+        'id': 'bad',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 'many',
+        'outputTokens': 5,
+        'cost': 0.001,
+        'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+      });
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+
+      final ids = reloaded.getRecords().map((r) => r.id);
+      expect(ids, contains('good'));
+      expect(ids, isNot(contains('bad')));
+    });
+
+    test('init skips a non-map entry and keeps the valid record', () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      await box.put('good', {
+        'id': 'good',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 100,
+        'outputTokens': 50,
+        'cost': 0.001,
+        'timestamp': DateTime(2026, 5, 19).toIso8601String(),
+      });
+      await box.put('not_a_map', 'garbage');
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+
+      expect(reloaded.getRecords().map((r) => r.id), contains('good'));
+      expect(reloaded.getRecords(), hasLength(1));
+    });
+
+    test('Jev meters only input and switches prices at the UTC cutoff', () {
+      double costAt(DateTime time) => meter.recordUsage(
+        id: time.toIso8601String(),
+        feature: 'pdf_ingestion',
+        modelId: 'jev-1.16.0',
+        inputTokens: 1000000,
+        outputTokens: 12000,
+        timestamp: time,
+      ).cost;
+      expect(costAt(DateTime.utc(2026, 12, 31, 23, 59, 59)), closeTo(.021, 1e-10));
+      expect(costAt(DateTime.utc(2027)), closeTo(.042, 1e-10));
     });
 
     test('recordUsage creates and stores a record', () {
@@ -189,6 +297,45 @@ void main() {
       expect(reloaded.getRecords().length, 20);
       final ids = reloaded.getRecords().map((r) => r.id).toSet();
       expect(ids, containsAll(['burst-0', 'burst-10', 'burst-19']));
+    });
+
+    // #2282: a record made while init is in flight (provider handed
+    // the instance out early) must survive the box load — merge, not
+    // clear — and must persist for reload.
+    test('record made before init completes survives load and persists',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmUsageRecords);
+      await box.clear();
+      final seed = LlmUsageRecord(
+        id: 'seed-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 7,
+        outputTokens: 3,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      );
+      await box.put(seed.id, seed.toJson());
+
+      final pending = LlmUsageMeter();
+      final initFuture = pending.init();
+      pending.recordUsage(
+        id: 'window-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+      );
+      await initFuture;
+      await pending.persistenceComplete;
+
+      expect(pending.getRecords().map((r) => r.id),
+          containsAll(['seed-1', 'window-1']));
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords().map((r) => r.id),
+          containsAll(['seed-1', 'window-1']));
     });
 
     test('recordUsage stores unsuccessful record', () {
@@ -763,3 +910,4 @@ void main() {
     });
   });
 }
+

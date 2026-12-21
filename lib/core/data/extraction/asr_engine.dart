@@ -60,7 +60,7 @@ class WhisperApiAsrEngine implements AsrEngine {
       return const TranscriptionResult(
         text: '',
         extractionMethod: 'whisper_no_api_key',
-        errorMessage: 'Whisper API key is not configured',
+        failure: TranscriptionFailure(TranscriptionErrorCode.asrNotConfigured),
       );
     }
 
@@ -71,7 +71,7 @@ class WhisperApiAsrEngine implements AsrEngine {
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_file_not_found',
-          errorMessage: 'Audio file not found for transcription',
+          failure: TranscriptionFailure(TranscriptionErrorCode.audioFileNotFound),
         );
       }
 
@@ -102,7 +102,11 @@ class WhisperApiAsrEngine implements AsrEngine {
         return TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_api_error',
-          errorMessage: 'Whisper API error: ${response.statusCode}',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrHttpError,
+            params: {'statusCode': response.statusCode},
+            technicalDetail: response.body,
+          ),
         );
       }
 
@@ -112,7 +116,10 @@ class WhisperApiAsrEngine implements AsrEngine {
       return TranscriptionResult(
         text: '',
         extractionMethod: 'whisper_failed',
-        errorMessage: 'Whisper transcription failed: $e',
+        failure: TranscriptionFailure(
+          TranscriptionErrorCode.asrException,
+          technicalDetail: '$e',
+        ),
       );
     }
   }

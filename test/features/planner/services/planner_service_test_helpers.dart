@@ -133,6 +133,7 @@ class FakePlanRepository extends PlanRepository {
 
 class FakeRoadmapRepository extends RoadmapRepository {
   final Map<String, RoadmapModel> _roadmaps = {};
+  bool failOnSave = false;
 
   @override
   Future<Result<void>> init() async {
@@ -141,6 +142,7 @@ class FakeRoadmapRepository extends RoadmapRepository {
 
   @override
   Future<Result<void>> saveRoadmap(RoadmapModel roadmap) async {
+    if (failOnSave) return Result.failure('save roadmap failure');
     _roadmaps[roadmap.id] = roadmap;
     return Result.success(null);
   }
@@ -270,6 +272,20 @@ class FakePendingActionRepository extends PendingActionRepository {
   }
 
   @override
+  Future<Result<void>> markExecutedUnconfirmed(String id) async {
+    final action = _actions[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _actions[id] = action.copyWith(status: 'executed-unconfirmed');
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     if (throwOnMarkRejected) throw Exception('mark rejected error');
     if (failOnMarkRejected) {
@@ -362,7 +378,7 @@ class ThrowingInitPlanRepository extends PlanRepository {
 }
 
 class StubLessonAgentService implements LessonAgentService {
-  final Future<Lesson?> Function(String subjectId, String topicId, String topicTitle, String localeName, String feature) _generate;
+  final Future<Result<Lesson>> Function(String subjectId, String topicId, String topicTitle, String localeName, String feature) _generate;
 
   StubLessonAgentService(this._generate);
 
@@ -375,11 +391,7 @@ class StubLessonAgentService implements LessonAgentService {
     String feature = 'lesson_agent',
     String? taskType,
   }) async {
-    final lesson =
-        await _generate(subjectId, topicId, topicTitle, localeName, feature);
-    return lesson == null
-        ? Result.failure('Lesson generation failed')
-        : Result.success(lesson);
+    return _generate(subjectId, topicId, topicTitle, localeName, feature);
   }
 
   @override
@@ -398,6 +410,7 @@ class StubLessonAgentService implements LessonAgentService {
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};
   bool failOnGetActive = false;
+  bool failOnSetActive = false;
   bool failOnClear = false;
 
   @override
@@ -411,6 +424,7 @@ class FakePlanContextRepository extends PlanContextRepository {
 
   @override
   Future<Result<void>> setActivePlanId(String studentId, String planId) async {
+    if (failOnSetActive) return Result.failure('set active plan failed');
     _active[studentId] = planId;
     return Result.success(null);
   }
@@ -547,7 +561,7 @@ class RecordingNotificationService extends NotificationService {
       Result.success(Set.of(pendingIds));
 
   @override
-  Future<Result<int>> scheduleLessonReminder({
+  Future<Result<int?>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,

@@ -5,7 +5,9 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import '../data/hive_box_names.dart';
 import '../theme/llm_task_status.dart';
+import '../utils/json_decode.dart';
 import '../utils/logger.dart';
+import 'init_gate.dart';
 export '../theme/llm_task_status.dart';
 
 class LlmTask {
@@ -93,26 +95,33 @@ class LlmTask {
     'sourceId': sourceId,
   };
 
+  /// Decodes one persisted task through the shared [JsonDecode] policy.
+  ///
+  /// Throws [JsonDecodeException] (a [FormatException]) with the offending
+  /// field name on corrupt data; `_loadFromBox` catches it per entry so one
+  /// bad record never aborts the rest of the restore.
   factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
-    id: json['id'] as String,
-    feature: json['feature'] as String,
-    modelId: json['modelId'] as String,
-    status: LlmTaskStatus.values.firstWhere(
-      (s) => s.name == json['status'],
-      orElse: () => LlmTaskStatus.queued,
+    id: JsonDecode.requireString(json['id'], 'id'),
+    feature: JsonDecode.requireString(json['feature'], 'feature'),
+    modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+    status: JsonDecode.toEnum(
+      json['status'],
+      'status',
+      LlmTaskStatus.values,
+      fallback: LlmTaskStatus.queued,
     ),
-    startTime: DateTime.parse(json['startTime'] as String),
-    endTime: json['endTime'] != null ? DateTime.parse(json['endTime'] as String) : null,
-    tokensUsed: (json['tokensUsed'] as num?)?.toInt() ?? 0,
-    estimatedCost: (json['estimatedCost'] as num?)?.toDouble() ?? 0.0,
-    inputTokens: (json['inputTokens'] as num?)?.toInt() ?? 0,
-    outputTokens: (json['outputTokens'] as num?)?.toInt() ?? 0,
-    error: json['error'] as String?,
-    description: json['description'] as String?,
-    taskType: json['taskType'] as String?,
-    sessionId: json['sessionId'] as String?,
-    isAggregatedParent: json['isAggregatedParent'] as bool? ?? false,
-    sourceId: json['sourceId'] as String?,
+    startTime: JsonDecode.toDateTime(json['startTime'], 'startTime'),
+    endTime: JsonDecode.nullableDateTime(json['endTime'], 'endTime'),
+    tokensUsed: JsonDecode.toInt(json['tokensUsed'], 'tokensUsed', fallback: 0),
+    estimatedCost: JsonDecode.toDouble(json['estimatedCost'], 'estimatedCost', fallback: 0.0),
+    inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens', fallback: 0),
+    outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens', fallback: 0),
+    error: JsonDecode.nullableString(json['error'], 'error'),
+    description: JsonDecode.nullableString(json['description'], 'description'),
+    taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
+    sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
+    isAggregatedParent: JsonDecode.toBool(json['isAggregatedParent'], 'isAggregatedParent', fallback: false),
+    sourceId: JsonDecode.nullableString(json['sourceId'], 'sourceId'),
   );
 
   LlmTask copyWith({
@@ -163,7 +172,7 @@ class LlmTask {
 /// its own children's tokens instead of every task created mid-run.
 const Symbol prepAttributionKey = #studykingPrepAttribution;
 
-class LlmTaskManager {
+class LlmTaskManager with InitGate {
   static final Logger _logger = const Logger('LlmTaskManager');
   final List<LlmTask> _tasks = [];
   int _counter = 0;
@@ -184,36 +193,44 @@ class LlmTaskManager {
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
-  Future<void> init() async {
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'LlmTaskManager';
+
+  @override
+  String get initFailureMessage =>
+      'Failed to open the LLM tasks box; persistence disabled and tasks '
+      'kept in memory only (#2282, #2429)';
+
+  /// Idempotent: only the first call opens the box; later calls return
+  /// the same future instead of reloading over newer in-memory state.
+  Future<void> init() => initOnce(_doInit);
+
+  Future<void> _doInit() async {
     try {
       _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
-    } catch (e) {
-      // Callers (e.g. the provider) fire init() without awaiting it: a
-      // failed box open must never surface as an unhandled async error.
-      // Without a box the manager keeps working in memory and saves are
-      // no-ops (issue #2429).
-      _logger.w('Failed to open the LLM tasks box; persistence disabled', e);
-      _notify();
-      return;
-    }
-    try {
-      final reconciled = _loadFromBox();
-      if (reconciled) {
-        // Persist the reconciliation so a second restart does not reload the
-        // ghost running/queued tasks (issue #1678).
-        await _saveToBox();
+      try {
+        final reconciled = _loadFromBox();
+        if (reconciled) {
+          // Persist the reconciliation so a second restart does not reload the
+          // ghost running/queued tasks (issue #1678).
+          await _saveToBox();
+        }
+      } catch (e, stackTrace) {
+        // A partially restored history must never be written back over the
+        // box: the next save would clear the entries that could not be read.
+        _restoreIncomplete = true;
+        _logger.w('Failed to restore persisted LLM tasks', e, stackTrace);
       }
-    } catch (e) {
-      // A partially restored history must never be written back over the
-      // box: the next save would clear the entries that could not be read.
-      _restoreIncomplete = true;
-      _logger.w('Failed to restore persisted LLM tasks', e);
+    } finally {
+      // Consumers (e.g. the portal screen) register their listener before
+      // this future completes and render once from the initially empty
+      // list; notify exactly once so persisted tasks appear on cold start
+      // without waiting for the next task mutation (#1040).
+      _notify();
     }
-    // Consumers (e.g. the portal screen) register their listener before
-    // this future completes and render once from the initially empty
-    // list; notify exactly once so persisted tasks appear on cold start
-    // without waiting for the next task mutation (#1040).
-    _notify();
   }
 
   /// Loads persisted tasks and reconciles tasks that were still
@@ -230,24 +247,25 @@ class LlmTaskManager {
   bool _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return false;
-    final restored = <LlmTask>[];
+    final loaded = <LlmTask>[];
     for (final entry in box.values) {
       if (entry is! Map) continue;
       try {
-        restored.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+        loaded.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
       } catch (e) {
         _logger.w('Skipping malformed persisted LLM task entry', e);
       }
     }
-    _tasks
-      ..clear()
-      ..addAll(restored);
+    // Reconcile only the persisted tasks: anything restored as
+    // running/queued died with the previous process (issue #1678).
+    // Pre-init tasks created in THIS process are genuinely live and must
+    // not be marked interrupted (#2282).
     var reconciled = false;
-    for (var i = 0; i < _tasks.length; i++) {
-      final task = _tasks[i];
+    for (var i = 0; i < loaded.length; i++) {
+      final task = loaded[i];
       if (task.status == LlmTaskStatus.running ||
           task.status == LlmTaskStatus.queued) {
-        _tasks[i] = task.copyWith(
+        loaded[i] = task.copyWith(
           status: LlmTaskStatus.failed,
           endTime: DateTime.now(),
           error: 'Interrupted by app restart',
@@ -255,6 +273,14 @@ class LlmTaskManager {
         reconciled = true;
       }
     }
+    // Merge rather than clear: tasks created while init was in flight
+    // (#2282) must survive the load; persisted (older) tasks come first.
+    final preInit = List<LlmTask>.from(_tasks);
+    final existingIds = preInit.map((t) => t.id).toSet();
+    _tasks
+      ..clear()
+      ..addAll(loaded.where((t) => !existingIds.contains(t.id)))
+      ..addAll(preInit);
     if (_tasks.isNotEmpty) {
       final maxId = _tasks.map((t) {
         final parts = t.id.split('_');
@@ -265,9 +291,23 @@ class LlmTaskManager {
     return reconciled;
   }
 
+  /// Test seam: injects the backing box directly (a hand-written fake with
+  /// a gated `put`) so a save can be held mid-flight while the live task
+  /// list is mutated, proving the save writes its snapshot (issue #1037).
+  @visibleForTesting
+  set boxForTesting(Box<dynamic> box) => _box = box;
+
   Future<void> _saveToBox() async {
     final box = _box;
-    if (box == null || !box.isOpen) return;
+    if (box == null || !box.isOpen) {
+      if (initFailed) {
+        _logger.w(
+          'LlmTaskManager box unavailable after failed init; '
+          '${_tasks.length} task(s) kept in memory only (#2282)',
+        );
+      }
+      return;
+    }
     if (_restoreIncomplete) {
       // Clearing the box now would permanently delete the history that
       // could not be read during init (issue #2429).
@@ -280,6 +320,12 @@ class LlmTaskManager {
     // own save, so writing this snapshot never loses state permanently.
     final snapshot = List<LlmTask>.of(_tasks);
     try {
+      // The snapshot above is taken before the first await: createTask/
+      // startTask/completeTask mutate _tasks synchronously while this save is
+      // suspended on a Hive write, and iterating the live list across those
+      // awaits threw ConcurrentModificationError (issue #1037), aborting the
+      // save with a partially written box (issue #2170). The chained
+      // follow-up save still persists the newer state afterwards.
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
       // which nondeterministically either drops the just-written
@@ -295,9 +341,17 @@ class LlmTaskManager {
 
   /// Schedules an ordered box save. Saves run one after another, each
   /// writing the full current state, so rapid successive mutations
-  /// coalesce without ever interleaving their writes.
+  /// coalesce without ever interleaving their writes. A save scheduled
+  /// while init is still in flight waits for init first (#2282), so a
+  /// mutation made immediately after the provider hands this instance
+  /// out is persisted instead of being silently skipped.
   void _persist() {
-    _saveChain = _saveChain.then((_) => _saveToBox());
+    _saveChain = _saveChain.then((_) async {
+      // A save scheduled while init is in flight waits for it first
+      // (#2282), so a mutation made right after hand-out is persisted.
+      await ready;
+      await _saveToBox();
+    });
   }
 
   /// Completes once every save scheduled so far has finished.
@@ -401,6 +455,9 @@ class LlmTaskManager {
       _notify();
       return;
     }
+    // Terminal states are sticky (#170): a late completion must not
+    // rewrite a done/failed row either (cancelled is handled above).
+    if (_isTerminal(task.status)) return;
     _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.done,
       endTime: DateTime.now(),
@@ -486,6 +543,11 @@ class LlmTaskManager {
       _notify();
       return;
     }
+    // A late failure must not overwrite an earlier failure's error (#170).
+    // A done row is deliberately still updatable: the streaming catch
+    // meters the partial usage first (completing the row) and only then
+    // marks the stream failed.
+    if (task.status == LlmTaskStatus.failed) return;
     _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.failed,
       endTime: DateTime.now(),

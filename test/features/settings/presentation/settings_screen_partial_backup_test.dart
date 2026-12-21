@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
@@ -12,7 +11,7 @@ class _RecordingBackupService extends FakeDataBackupService {
   @override
   Future<Result<ShareOutcome>> shareBackupFileAndCleanup({
     required String filePath,
-    required Future<ShareResult> Function() share,
+    required Future<Result<ShareOutcome>> Function() share,
   }) async {
     await share();
     return Result.success(ShareOutcome.shared);
