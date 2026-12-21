@@ -1865,7 +1865,7 @@ class ContentPipeline {
             // #1903: only a persisted question occupies the seen slot.
             seenTexts.add(normalizedText);
             questionIds.add(qId);
-            if (topicId.isEmpty) _questionsSavedWithoutTopic++;
+            if (question.topicId.isEmpty) _questionsSavedWithoutTopic++;
           } else {
             _failedQuestionSaveCount++;
             _logger.w(
@@ -2225,7 +2225,7 @@ class ContentPipeline {
         if (result.isSuccess) {
           seenTexts.add(normalizedText);
           questionIds.add(qId);
-          if (topicId.isEmpty) _questionsSavedWithoutTopic++;
+          if (question.topicId.isEmpty) _questionsSavedWithoutTopic++;
         } else {
           _failedQuestionSaveCount++;
           _logger.w(
