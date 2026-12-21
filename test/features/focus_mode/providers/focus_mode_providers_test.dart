@@ -4,8 +4,8 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show notificationServiceProvider;
 import 'package:studyking/core/services/notification_service.dart';
-import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
+import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -28,7 +28,7 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (throwOnGetByDate) return Result.failure('getByDate failed');
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
@@ -41,6 +41,19 @@ class FakeSessionRepository extends SessionRepository {
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
     return Result.success(sessions.where((s) => s.studentId == studentId).toList());
+  }
+
+  @override
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
+    // Canned-data fake: the provider-wiring tests below don't run a Hive
+    // student_id box, so the real student filter is exercised by
+    // session_repository_test.dart instead (#2876).
+    if (throwOnGetAll) return Result.failure('getAll failed');
+    final todayResult = await getByDate(studentId, DateTime.now());
+    if (todayResult.isFailure) return Result.failure(todayResult.error);
+    return Result.success(
+      todayResult.data!.fold<int>(0, (sum, s) => sum + s.actualDurationMs),
+    );
   }
 
   @override
@@ -63,6 +76,21 @@ class FakeSessionRepository extends SessionRepository {
   }
 }
 
+class _FakeFocusSessionRepository extends FocusSessionRepository {
+  final bool failInit;
+  bool initCalled = false;
+
+  _FakeFocusSessionRepository({this.failInit = false});
+
+  @override
+  Future<Result<void>> init() async {
+    initCalled = true;
+    return failInit
+        ? Result.failure('disk full')
+        : Result.success(null);
+  }
+}
+
 class _FailingSessionRepository extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async {
@@ -70,7 +98,7 @@ class _FailingSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     return Result.failure('Database error');
   }
 
@@ -208,7 +236,7 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(studyTimerServiceProvider);
-      final sessions = await service.repository.getByDate(now);
+      final sessions = await service.repository.getByDate('student-1', now);
       expect(sessions.isFailure, true);
     });
 
@@ -342,16 +370,7 @@ void main() {
     });
 
     test('dependency wiring: fake repo injected through override is used by service methods', () async {
-      final now = DateTime.now();
-      final session = Session(
-        id: 'wired-test',
-        studentId: 'stu1',
-        type: SessionType.focus,
-        startTime: now,
-        actualDurationMs: 1200000,
-        completed: true,
-      );
-      final fakeRepo = FakeSessionRepository(seed: [session]);
+      final fakeRepo = FakeSessionRepository();
       final container = ProviderContainer(
         overrides: [
           sessionRepositoryProvider.overrideWithValue(fakeRepo),
@@ -360,10 +379,19 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(studyTimerServiceProvider);
+      final session = Session(
+        id: 'wired-test',
+        studentId: service.studentId,
+        type: SessionType.focus,
+        startTime: DateTime.now(),
+        actualDurationMs: 1200000,
+        completed: true,
+      );
+      fakeRepo.sessions.add(session);
       final sessions = await service.getRecentSessions(limit: 10);
       expect(sessions.data!.length, 1);
       expect(sessions.data![0].id, 'wired-test');
-      expect(sessions.data![0].studentId, 'stu1');
+      expect(sessions.data![0].studentId, service.studentId);
     });
 
     test('focusPracticeServiceProvider creates FocusPracticeService and is singleton', () {
@@ -384,6 +412,53 @@ void main() {
         () => container.read(focusPracticeServiceProvider),
         returnsNormally,
       );
+    });
+
+    test(
+        'focusSessionRepositoryProvider surfaces init failure as an error instead of a usable repository',
+        () async {
+      final fakeRepo = _FakeFocusSessionRepository(failInit: true);
+      final container = ProviderContainer(
+        overrides: [
+          focusSessionRepositoryFactoryProvider
+              .overrideWithValue(() => fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(focusSessionRepositoryProvider.future),
+        throwsA(
+          isA<FocusSessionRepositoryInitException>().having(
+            (e) => e.error,
+            'error',
+            contains('disk full'),
+          ),
+        ),
+      );
+      expect(fakeRepo.initCalled, isTrue);
+      expect(
+        container.read(focusSessionRepositoryProvider),
+        isA<AsyncError<FocusSessionRepository>>(),
+      );
+    });
+
+    test(
+        'focusSessionRepositoryProvider returns the factory repository when init succeeds',
+        () async {
+      final fakeRepo = _FakeFocusSessionRepository();
+      final container = ProviderContainer(
+        overrides: [
+          focusSessionRepositoryFactoryProvider
+              .overrideWithValue(() => fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final repo =
+          await container.read(focusSessionRepositoryProvider.future);
+      expect(repo, same(fakeRepo));
+      expect(fakeRepo.initCalled, isTrue);
     });
 
     test('provider container can be disposed safely after reading all providers', () {

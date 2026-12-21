@@ -23,11 +23,6 @@ class FocusSessionRepositoryInitException implements Exception {
       'FocusSessionRepositoryInitException: ${error ?? 'unknown error'}';
 }
 
-/// Seam for tests (and alternative storage) to supply the repository that
-/// [focusSessionRepositoryProvider] initializes.
-final focusSessionRepositoryFactoryProvider =
-    Provider<FocusSessionRepository Function()>((ref) => FocusSessionRepository.new);
-
 final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
   final repository = ref.watch(sessionRepositoryProvider);
   final notificationService = ref.watch(notificationServiceProvider);
@@ -42,6 +37,12 @@ final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {
   );
 });
 
+/// Seam so tests can inject a repository whose `init()` fails (#1075).
+final focusSessionRepositoryFactoryProvider =
+    Provider<FocusSessionRepository Function()>(
+  (ref) => () => FocusSessionRepository(),
+);
+
 final focusSessionRepositoryProvider = FutureProvider<FocusSessionRepository>((ref) async {
   final repository = ref.watch(focusSessionRepositoryFactoryProvider)();
   final initResult = await repository.init();
@@ -49,6 +50,9 @@ final focusSessionRepositoryProvider = FutureProvider<FocusSessionRepository>((r
     _focusModeLogger.w(
       'Failed to initialize FocusSessionRepository: ${initResult.error}',
     );
+    // Surface the failure as an AsyncError (retriable via invalidate)
+    // instead of handing out a repository whose box is null and whose
+    // every method then fails with a generic "call init() first" error.
     throw FocusSessionRepositoryInitException(initResult.error);
   }
   return repository;
