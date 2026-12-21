@@ -665,7 +665,13 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
       selected: selected,
       label: label,
       child: InputChip(
-        label: Text(label),
+        label: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: AppWeight.title,
+          ),
+        ),
         selected: selected,
         onPressed: onSelected,
         deleteIcon: onClear != null

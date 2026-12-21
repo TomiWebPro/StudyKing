@@ -2195,6 +2195,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     l10n.questionsCount(filtered.length),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: AppWeight.medium,
                     ),
                   ),
                 ),

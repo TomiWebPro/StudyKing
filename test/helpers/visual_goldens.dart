@@ -185,6 +185,29 @@ void visualMatrix(
   }
 }
 
+/// Runs the accessibility guidelines against the tree currently mounted in
+/// [tester].
+///
+/// Shared by [visualMatrix] and the screen golden registry
+/// (`runScreenGoldenRegistry`) so both enforce exactly the same guideline set
+/// with the same semantics setup. Requires a pumped widget tree; `testWidgets`
+/// enables semantics by default, so tap-target and label checks can run
+/// without an explicit [WidgetTester.ensureSemantics] handle.
+Future<void> expectAccessible(
+  WidgetTester tester, {
+  bool checkContrast = true,
+  AccessibilityGuideline contrastGuideline = textContrastGuideline,
+}) async {
+  for (final guideline in <AccessibilityGuideline>[
+    androidTapTargetGuideline,
+    iOSTapTargetGuideline,
+    labeledTapTargetGuideline,
+    if (checkContrast) contrastGuideline,
+  ]) {
+    await expectLater(tester, meetsGuideline(guideline));
+  }
+}
+
 void _accessibilityMatrix(
   String name,
   Widget Function(Locale, ThemeMode, double) build,
@@ -204,14 +227,11 @@ void _accessibilityMatrix(
           addTearDown(tester.view.reset);
           await tester.pumpWidget(build(locale, mode, scale));
           await tester.pumpAndSettle();
-          for (final guideline in [
-            androidTapTargetGuideline,
-            iOSTapTargetGuideline,
-            labeledTapTargetGuideline,
-            if (checkContrast) contrastGuideline,
-          ]) {
-            await expectLater(tester, meetsGuideline(guideline));
-          }
+          await expectAccessible(
+            tester,
+            checkContrast: checkContrast,
+            contrastGuideline: contrastGuideline,
+          );
         });
       }
     }

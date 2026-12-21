@@ -95,8 +95,9 @@ class SubjectColorSelector extends StatelessWidget {
               onTap: () => onColorSelected(colorString),
               borderRadius: BorderRadius.circular(20),
               child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.2),
                   border: Border.all(
@@ -120,9 +121,14 @@ class SubjectColorSelector extends StatelessWidget {
                     Text(
                       ColorUtils.getColorLabel(colorString, l10n: l10n),
                       style: TextStyle(
-                        color: isSelected ? color : Theme.of(context).colorScheme.onSurface,
-                        fontWeight:
-                            isSelected ? AppWeight.emphasis : AppWeight.regular,
+                        // The swatch itself carries the subject color; the
+                        // label stays on onSurface so every swatch label keeps
+                        // a readable contrast ratio (the picked color as
+                        // foreground was as low as 1.95:1).
+                        color: Theme.of(context).colorScheme.onSurface,
+                        fontWeight: isSelected
+                            ? AppWeight.emphasis
+                            : AppWeight.medium,
                       ),
                     ),
                   ],
