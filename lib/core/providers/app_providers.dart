@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +7,9 @@ import 'package:studyking/core/providers/shared_providers.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show masteryGraphServiceProvider;
+    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
+    show topicRepositoryProvider;
 import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -14,12 +17,21 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
 import 'package:studyking/core/providers/service_providers.dart';
 import '../services/engagement_scheduler.dart';
+import '../services/display_name_resolver.dart';
 import '../services/notification_service.dart';
 import '../services/plan_adherence_orchestrator.dart';
 import '../services/badge_service.dart';
 import '../../features/dashboard/data/repositories/badge_repository.dart';
 
 export 'shared_providers.dart';
+
+/// Tabs of the app shell, in the order of `_buildDestinations` in
+/// `main.dart`. Shared so any feature can switch tabs (#3393).
+enum ShellTab { home, subjects, practice, mentor, focus }
+
+/// Currently selected shell tab. Owned by the shell's state so features
+/// (e.g. the getting-started checklist) can navigate between tabs.
+final shellTabProvider = StateProvider<ShellTab>((ref) => ShellTab.home);
 
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
@@ -79,41 +91,22 @@ final engagementSchedulerConfigProvider =
   );
 });
 
-/// The single [EngagementScheduler] owned by the startup sequence.
+/// Resolves entity ids to display names for user-facing nudge and
+/// notification text: ids stay the identity (targeting, payloads), the
+/// resolved title is display-only.
+final displayNameResolverProvider = Provider<DisplayNameResolver>((ref) {
+  return DisplayNameResolver(
+    topicRepository: ref.watch(topicRepositoryProvider),
+  );
+});
+
+/// The single EngagementScheduler owned by this provider.
 ///
-/// Startup has to build the scheduler before any provider is readable: it
-/// needs the freshly opened database and the persisted student id. Widgets
-/// (the settings screen's "Check nudges now", the shell's localization and
-/// settings pushes) read the scheduler back through
-/// [engagementSchedulerProvider], so this holder is the one hand-off point.
-/// Without it two schedulers ran with separate timers, dedupe state and
-/// notification-id counters (#1551).
-EngagementScheduler? _startupEngagementScheduler;
-
-/// The startup-owned scheduler, or null before startup installed one.
-EngagementScheduler? get startupEngagementScheduler =>
-    _startupEngagementScheduler;
-
-/// Installs the startup-owned scheduler; [engagementSchedulerProvider]
-/// returns it instead of building a second instance. Disposal stays with the
-/// app lifecycle that installed it.
-void installStartupEngagementScheduler(EngagementScheduler scheduler) {
-  _startupEngagementScheduler = scheduler;
-}
-
-/// Drops the holder on app teardown (after the owner disposed the scheduler).
-void clearStartupEngagementScheduler() {
-  _startupEngagementScheduler = null;
-}
-
+/// The widget tree must use this configured instance for manual
+/// "check nudges now" runs: a second, lazily-created scheduler never receives
+/// settings or `init()`, so it would ignore the notification toggles and
+/// reuse notification ids / timestamp nudge ids owned by the real scheduler.
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
-  // Reuse the startup instance when it exists: it owns the timers and has the
-  // loaded settings box, so notification toggles are honored by the instance
-  // that actually fires and a manual check cannot duplicate its reminders.
-  final startupScheduler = _startupEngagementScheduler;
-  if (startupScheduler != null) return startupScheduler;
-
-  // Fallback for widget tests and early reads that run without a started app.
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
     _appProvidersLogger.w('l10nProvider returned null for engagementSchedulerProvider, using English fallback');
@@ -128,8 +121,13 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     adherenceRepository: ref.watch(engagementAdherenceRepoProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     sessionRepository: ref.watch(databaseProvider).sessionRepository,
+    displayNameResolver: ref.watch(displayNameResolverProvider),
     plannerService: ref.watch(engagementPlannerServiceProvider),
     mentorService: ref.watch(mentorServiceProvider(studentId)),
+    // Without this the scheduler cannot resolve its proactive triggers
+    // (streak/revision/pre-lesson) and every proactive entry point is a
+    // silent no-op in the shipped app.
+    spacedRepetitionService: ref.watch(spacedRepetitionServiceProvider),
     // Vision: proactive nudges/backfill/weekly digest belong to the persisted
     // student. Without this config the scheduler falls back to `'default'`,
     // so every nudge it persists is invisible to the real student.
@@ -147,7 +145,22 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
 });
 
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return NotificationService();
+  final service = NotificationService(
+    // #1221: the master "Enable Notifications" switch must gate every
+    // delivery path, not only the scheduler's per-channel checks. Read
+    // lazily so toggling the switch takes effect without rebuilding the
+    // service (and so construction touches no Hive box).
+    isDeliveryEnabled: () => ref.read(settingsProvider).studyRemindersEnabled,
+  );
+  service.setAppLocalizations(ref.watch(l10nProvider) ?? (() {
+    _appProvidersLogger.w(
+        'l10nProvider returned null for notificationServiceProvider, using English fallback');
+    return lookupAppLocalizations(const Locale('en'));
+  })());
+  ref.listen(l10nProvider, (_, next) {
+    if (next != null) service.setAppLocalizations(next);
+  });
+  return service;
 });
 
 final badgeRepositoryProvider = Provider<BadgeRepository>((ref) {

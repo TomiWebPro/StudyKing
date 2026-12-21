@@ -52,7 +52,8 @@ class SyllabusResolver {
       final topics = topicsResult.data ?? [];
       if (topics.isEmpty) {
         return Result.failure(
-          l10n?.noTopicsFoundForSubject(subjectId),
+          l10n?.noTopicsFoundForSubject(subjectId) ??
+              'No topics found for subject $subjectId',
         );
       }
 
@@ -129,7 +130,14 @@ class SyllabusResolver {
     AppLocalizations? l10n,
   }) async {
     try {
-      await _questionRepository.init();
+      final initResult = await _questionRepository.init();
+      if (initResult.isFailure) {
+        _logger.w('Failed to initialize question repository', initResult.error);
+        return Result.failure(
+          l10n?.failedToGetQuestionsForTopic(initResult.error ?? 'init failed') ??
+              'Failed to get questions for topic: ${initResult.error}',
+        );
+      }
       final allQuestionsResult = await _questionRepository.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
       final questions = allQuestions
@@ -149,7 +157,14 @@ class SyllabusResolver {
     AppLocalizations? l10n,
   }) async {
     try {
-      await _questionRepository.init();
+      final initResult = await _questionRepository.init();
+      if (initResult.isFailure) {
+        _logger.w('Failed to initialize question repository', initResult.error);
+        return Result.failure(
+          l10n?.failedToGetQuestionsForTopics(initResult.error ?? 'init failed') ??
+              'Failed to get questions for topics: ${initResult.error}',
+        );
+      }
       final allQuestionsResult = await _questionRepository.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
       final result = <String, List<Question>>{};

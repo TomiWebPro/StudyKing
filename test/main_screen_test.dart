@@ -82,6 +82,7 @@ import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.da
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
+import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
 
 class _FakeSubjectRepository extends SubjectRepository {
   @override
@@ -177,6 +178,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'Mock response';
   }
@@ -390,7 +392,8 @@ Widget _buildTestApp({
       ),
       mentorModelIdProvider.overrideWithValue('test-model'),
       settingsProvider.overrideWith(
-        (ref) => SettingsController(settingsRepository ?? SettingsRepository()),
+        (ref) =>
+            SettingsController(settingsRepository ?? _FakeSettingsRepository()),
       ),
     ],
     child: MaterialApp(
@@ -608,6 +611,25 @@ void main() {
 
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
       expect(navBar.selectedIndex, 2);
+    });
+
+    testWidgets('checklist Start Practicing switches to the Practice tab', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_buildTestApp());
+      await pumpAndSettleSafe(tester);
+
+      final startPracticing = find.text('Start Practicing');
+      expect(startPracticing, findsOneWidget);
+      await tester.ensureVisible(startPracticing);
+      await pumpAndSettleSafe(tester);
+      await tester.tap(startPracticing);
+      await pumpAndSettleSafe(tester);
+
+      final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      expect(navBar.selectedIndex, 2);
+      expect(find.byType(PracticeScreen), findsOneWidget);
+      expect(find.byType(SubjectSelectionScreen), findsNothing);
     });
 
     testWidgets('switching to mentor tab updates selected index', (
@@ -1006,7 +1028,7 @@ void main() {
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
             ],
             child: StudyKingApp(
@@ -1021,6 +1043,129 @@ void main() {
         await pumpAndSettleSafe(tester);
 
         expect(find.byType(MainScreen), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a reset-initiated startup offers the backup restore entry (#3403)',
+      (tester) async {
+        const pickerChannel = MethodChannel(
+          'miguelruivo.flutter.plugins.filepicker',
+          StandardMethodCodec(),
+        );
+        var pickerCalls = 0;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          pickerChannel,
+          (call) async {
+            if (call.method == 'custom') pickerCalls++;
+            // The user dismisses the picker.
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger
+              .setMockMethodCallHandler(pickerChannel, null),
+        );
+
+        var startupCalls = 0;
+        var resetCalls = 0;
+        final mentor = MentorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: QuestionRepository(),
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: SessionRepository(),
+            subjectRepository: SubjectRepository(),
+            conversationRepository: ConversationRepository(),
+            tutorSessionRepository: TutorSessionRepository(),
+          ),
+          llmService: _FakeLlmService(apiKey: 'test-key'),
+          masteryService: _FakeMasteryGraphService(),
+          progressTracker: _FakeStudyProgressTracker(),
+          modelId: 'test-model',
+          studentId: 'test-student',
+          plannerService: PlannerService(),
+          localeName: 'en',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              studentIdValueProvider.overrideWithValue('test-student'),
+              mentorServiceProvider('test-student').overrideWithValue(mentor),
+              subjectsRepositoryProvider.overrideWith(
+                () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
+              ),
+              spacedRepetitionServiceProvider.overrideWithValue(
+                _FakeSpacedRepetitionService(),
+              ),
+              questionRepositoryProvider
+                  .overrideWithValue(_FakeQuestionRepository()),
+              masteryGraphServiceProvider
+                  .overrideWithValue(_FakeMasteryGraphService()),
+              llmServiceProvider.overrideWithValue(_FakeLlmService()),
+              mentorProgressTrackerProvider
+                  .overrideWithValue(_FakeStudyProgressTracker()),
+              mentorModelIdProvider.overrideWithValue('test-model'),
+              settingsProvider.overrideWith(
+                (ref) => SettingsController(_FakeSettingsRepository()),
+              ),
+              // No onboarding modal over the shell: it would block the
+              // restore entry this test taps.
+              onboardingServiceProvider.overrideWithValue(
+                OnboardingService(
+                  storage: InMemoryOnboardingStorage({
+                    OnboardingService.onboardingKey: true,
+                  }),
+                ),
+              ),
+            ],
+            child: StudyKingApp(
+              startupInitializer: () async {
+                startupCalls++;
+                if (startupCalls == 1) {
+                  throw const HiveKeyUnavailableException.missingKey();
+                }
+                return Result<void>.success(null);
+              },
+              storageResetter: () async => resetCalls++,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Permanent key loss: the destructive action is offered.
+        expect(find.text('Reset local data'), findsOneWidget);
+        await tester.tap(find.text('Reset local data'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'RESET');
+        await tester.pump();
+        await tester.tap(
+          find.widgetWithText(FilledButton, 'Reset local data'),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await pumpAndSettleSafe(tester);
+
+        expect(resetCalls, 1);
+        expect(startupCalls, 2);
+        expect(find.byType(MainScreen), findsOneWidget);
+
+        // The shell points the user at the existing backup import.
+        expect(
+          find.text(
+            'Local data was reset. You can restore a backup if you have one.',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Restore backup'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SettingsScreen), findsOneWidget);
+        expect(pickerCalls, 1);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1068,7 +1213,7 @@ void main() {
                   .overrideWithValue(_FakeStudyProgressTracker()),
               mentorModelIdProvider.overrideWithValue('test-model'),
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
             ],
             child: StudyKingApp(
@@ -1167,6 +1312,66 @@ void main() {
         );
         await pumpAndSettleSafe(tester);
         expect(find.text('pushed-in-tab'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a tab Navigator survives a switch away past the fade and back (#2011)',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+
+        // Push a route onto the dashboard tab's own Navigator and keep the
+        // state instance to prove it is the same one after the switch.
+        final dashboardNavigator =
+            Navigator.of(tester.element(find.byType(DashboardScreen)));
+        dashboardNavigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) =>
+                const Scaffold(body: Center(child: Text('rapid-switch-route'))),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+
+        final practiceTab = find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Practice'),
+        );
+        final homeTab = find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Home'),
+        );
+
+        // Switch away, wait out the old 200 ms fade, then switch back.
+        // With the pre-#2635 AnimatedSwitcher the outgoing tab stayed
+        // mounted during the fade and was disposed when it finished, so
+        // switching back after the fade remounted the tab at its root and
+        // lost the Navigator (and the route pushed in it). Switching back
+        // inside the fade still passes on the old mechanism, so the 300 ms
+        // pump is what makes this test discriminate.
+        await tester.tap(practiceTab);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(homeTab);
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+
+        await pumpAndSettleSafe(tester);
+
+        // The tab's Navigator was never unmounted or rebuilt, and the route
+        // pushed in it is still on the stack.
+        expect(dashboardNavigator.mounted, isTrue);
+        expect(dashboardNavigator.canPop(), isTrue);
+        expect(find.text('rapid-switch-route'), findsOneWidget);
       },
     );
 
