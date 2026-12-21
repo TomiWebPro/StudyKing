@@ -98,31 +98,10 @@ class _SubjectLessonsTabState extends ConsumerState<SubjectLessonsTab> {
         final subjectLessons = lessonsResult.data ?? [];
 
         if (subjectLessons.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.book_outlined,
-                  size: 64,
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  l10n.noLessonsYet,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  l10n.startLearningByCreatingTopics,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
+          return EmptyStateWidget(
+            icon: Icons.book_outlined,
+            title: l10n.noLessonsYet,
+            subtitle: l10n.startLearningByCreatingTopics,
           );
         }
 
