@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/study_chart.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/mermaid_parser.dart';
@@ -199,17 +200,59 @@ class LabelCard extends StatelessWidget {
 // Pie chart
 // ---------------------------------------------------------------------------
 
+/// How a pie slice is textured on top of its fill colour.
+///
+/// Neighbouring slices alternate patterns so the chart stays readable when
+/// hue alone cannot separate them (colour-vision deficiency); the legend
+/// swatch repeats the same pattern.
+enum PieSlicePattern { solid, hatch, dots }
+
+/// Pie slice fills for [theme], in slice order.
+///
+/// The categorical chart accents ([AppTheme.chartSeriesColors]) are
+/// interleaved with a lightness-shifted counterpart, so consecutive slices
+/// alternate between a dark and a light step and clear the WCAG 3:1
+/// non-text contrast threshold against each other in both themes. The
+/// sequence repeats after `pieSliceColors(theme).length` slices.
+///
+/// A closed ring cannot clear 3:1 between *every* neighbour and also against
+/// the card background for every slice: 3:1 against the card bounds each
+/// slice into a narrow luminance band, and a ring of pairwise-contrasting
+/// slices would need the product of the ratios around the ring to exceed 1.
+/// Adjacency is therefore the priority (it is what the student compares);
+/// the slice separator and [pieSlicePattern] carry the remaining identity.
+List<Color> pieSliceColors(ThemeData theme) {
+  final scheme = theme.colorScheme;
+  final dark = scheme.brightness == Brightness.dark;
+  final colors = <Color>[];
+  for (final accent in AppTheme.chartSeriesColors(scheme)) {
+    final hsl = HSLColor.fromColor(accent);
+    final shifted = dark
+        ? hsl.withLightness(math.max(hsl.lightness - 0.45, 0.15))
+        : hsl.withLightness(math.min(hsl.lightness + 0.45, 0.85));
+    colors
+      ..add(accent)
+      ..add(shifted.toColor());
+  }
+  return colors;
+}
+
+/// Pattern for slice [index] of [count] slices.
+///
+/// Neighbours always differ: even slices are solid, odd slices hatched, and
+/// the closing slice is dotted so the wrap-around pair still separates when
+/// an odd slice count breaks the alternation.
+PieSlicePattern pieSlicePattern(int index, int count) {
+  if (count > 1 && index == count - 1) return PieSlicePattern.dots;
+  return index.isEven ? PieSlicePattern.solid : PieSlicePattern.hatch;
+}
+
 class _PieRenderer extends StatelessWidget {
   final MermaidSpec spec;
   final TextStyle? textStyle;
   final String locale;
 
   const _PieRenderer(this.spec, this.textStyle, this.locale);
-
-  static const _colors = [
-    Color(0xFF667EEA), Color(0xFFF47C54), Color(0xFF48A999),
-    Color(0xFF9B5DE5), Color(0xFFF9C741), Color(0xFF61A0AF), Color(0xFF00BBF9),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -224,13 +267,15 @@ class _PieRenderer extends StatelessWidget {
       );
     }
 
+    final colors = pieSliceColors(theme);
     final arcs = <_PieArc>[];
     var start = -math.pi / 2;
     for (var i = 0; i < slices.length; i++) {
       final s = slices[i];
       final sweep = s.fraction * 2 * math.pi;
       arcs.add(_PieArc(
-        color: _colors[i % _colors.length],
+        color: colors[i % colors.length],
+        pattern: pieSlicePattern(i, slices.length),
         startAngle: start,
         sweepAngle: sweep,
       ));
@@ -240,7 +285,8 @@ class _PieRenderer extends StatelessWidget {
     final legend = <Widget>[
       for (var i = 0; i < slices.length; i++)
         _LegendDot(
-          color: _colors[i % _colors.length],
+          color: colors[i % colors.length],
+          pattern: pieSlicePattern(i, slices.length),
           label: slices[i].label,
           fraction: slices[i].fraction,
           locale: locale,
@@ -258,7 +304,11 @@ class _PieRenderer extends StatelessWidget {
             child: Center(
               child: CustomPaint(
                 size: const Size.square(120),
-                painter: _PiePainter(arcs),
+                painter: _PiePainter(
+                  arcs,
+                  separatorColor:
+                      theme.cardTheme.color ?? theme.colorScheme.surface,
+                ),
               ),
             ),
           ),
@@ -272,15 +322,65 @@ class _PieRenderer extends StatelessWidget {
 
 class _PieArc {
   final Color color;
+  final PieSlicePattern pattern;
   final double startAngle;
   final double sweepAngle;
-  const _PieArc(
-      {required this.color, required this.startAngle, required this.sweepAngle});
+  const _PieArc({
+    required this.color,
+    required this.pattern,
+    required this.startAngle,
+    required this.sweepAngle,
+  });
+}
+
+/// Textures [path] (clipped to [bounds]) with [pattern] in an ink that stays
+/// visible on both dark and light slice fills.
+void _paintSlicePattern(
+  Canvas canvas,
+  Path path,
+  Rect bounds,
+  Color fill,
+  PieSlicePattern pattern,
+) {
+  if (pattern == PieSlicePattern.solid) return;
+  final ink =
+      ThemeData.estimateBrightnessForColor(fill) == Brightness.dark
+          ? Colors.white.withValues(alpha: 0.72)
+          : Colors.black.withValues(alpha: 0.55);
+  canvas.save();
+  canvas.clipPath(path);
+  switch (pattern) {
+    case PieSlicePattern.solid:
+      break;
+    case PieSlicePattern.hatch:
+      final paint = Paint()
+        ..color = ink
+        ..strokeWidth = 1.2
+        ..style = PaintingStyle.stroke;
+      for (var x = bounds.left - bounds.height;
+          x <= bounds.right;
+          x += 7) {
+        canvas.drawLine(
+          Offset(x, bounds.bottom),
+          Offset(x + bounds.height, bounds.top),
+          paint,
+        );
+      }
+    case PieSlicePattern.dots:
+      final paint = Paint()..color = ink;
+      for (var x = bounds.left; x <= bounds.right; x += 6) {
+        for (var y = bounds.top; y <= bounds.bottom; y += 6) {
+          canvas.drawCircle(Offset(x, y), 0.9, paint);
+        }
+      }
+  }
+  canvas.restore();
 }
 
 class _PiePainter extends CustomPainter {
   final List<_PieArc> arcs;
-  _PiePainter(this.arcs);
+  final Color separatorColor;
+  _PiePainter(this.arcs, {required this.separatorColor});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -289,32 +389,40 @@ class _PiePainter extends CustomPainter {
     if (radius <= 0) return;
     final rect = Rect.fromCircle(center: center, radius: radius);
     for (final a in arcs) {
-      canvas.drawArc(
-        rect,
-        a.startAngle,
-        a.sweepAngle,
-        true,
+      final path = Path()
+        ..moveTo(center.dx, center.dy)
+        ..arcTo(rect, a.startAngle, a.sweepAngle, false)
+        ..close();
+      canvas.drawPath(path, Paint()..color = a.color);
+      _paintSlicePattern(canvas, path, rect, a.color, a.pattern);
+      canvas.drawPath(
+        path,
         Paint()
-          ..color = a.color
-          ..style = PaintingStyle.fill,
+          ..color = separatorColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
       );
     }
   }
 
   @override
-  bool shouldRepaint(covariant _PiePainter old) => old.arcs != arcs;
+  bool shouldRepaint(covariant _PiePainter old) =>
+      old.arcs != arcs || old.separatorColor != separatorColor;
 }
 
 class _LegendDot extends StatelessWidget {
   final Color color;
+  final PieSlicePattern pattern;
   final String label;
   final double fraction;
   final String locale;
-  const _LegendDot(
-      {required this.color,
-      required this.label,
-      required this.fraction,
-      required this.locale});
+  const _LegendDot({
+    required this.color,
+    required this.pattern,
+    required this.label,
+    required this.fraction,
+    required this.locale,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -324,16 +432,35 @@ class _LegendDot extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        SizedBox.square(
+          dimension: 10,
+          child: CustomPaint(
+            painter: _LegendSwatchPainter(color, pattern),
+          ),
         ),
         const SizedBox(width: 4),
         Text('$label ($pct)', style: theme.textTheme.bodySmall),
       ],
     );
   }
+}
+
+class _LegendSwatchPainter extends CustomPainter {
+  final Color color;
+  final PieSlicePattern pattern;
+  _LegendSwatchPainter(this.color, this.pattern);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final path = Path()..addOval(rect.deflate(0.5));
+    canvas.drawPath(path, Paint()..color = color);
+    _paintSlicePattern(canvas, path, rect, color, pattern);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LegendSwatchPainter old) =>
+      old.color != color || old.pattern != pattern;
 }
 
 // ---------------------------------------------------------------------------

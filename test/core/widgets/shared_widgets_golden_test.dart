@@ -11,6 +11,7 @@ import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/gradient_container.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/mermaid_diagram.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/widgets/practice_performance_card.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -141,6 +142,14 @@ void main() {
         ['2', '3', '2.5'],
         ['3', '2.5', '4'],
       ])!,
+    );
+  });
+
+  _widgetGoldens('mermaid_pie', 430, (context, l10n) {
+    return const MermaidDiagram(
+      spec:
+          'pie title Study time\n"Math" : 40\n"Science" : 30\n'
+          '"Languages" : 20\n"History" : 10',
     );
   });
 
