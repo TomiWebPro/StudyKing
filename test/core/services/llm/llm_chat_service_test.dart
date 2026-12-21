@@ -2252,6 +2252,41 @@ void main() {
         await sub.cancel();
       });
 
+      test('consumer stop after a chunk meters the spent tokens once (#170)',
+          () async {
+        final client = _GatedStreamHttpClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+
+        // The agent loop breaks out of the stream once it has what it
+        // needs; the generator is suspended at a yield, so the break
+        // cancels it and its finally must meter the spent tokens.
+        final chunks = <String>[];
+        await for (final chunk
+            in service.chatStream(message: 'Hi', modelId: 'm', feature: 'abandon-stream')) {
+          chunks.add(chunk);
+          if (chunks.length == 1) break;
+        }
+        expect(chunks, ['Hello']);
+
+        expect(usageMeter.getRecords(), hasLength(1));
+        expect(usageMeter.getRecords().first.outputTokens, greaterThan(0));
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
+      });
+
       test('portal cancel aborts an in-flight non-streaming request', () async {
         final client = _FakeHttpClient();
         final never = Completer<http.Response>();
@@ -3627,6 +3662,114 @@ void main() {
           final persisted =
               box.values.map((entry) => entry['response'].toString()).join('\n');
           expect(persisted, isNot(contains('Streamed answer 2')));
+        },
+      );
+
+      test(
+        'agent turn is not cached by the backup provider either (#2749)',
+        () async {
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          const inlineJsonCall = '{"tool":"switch_provider","arguments":'
+              '{"provider":"openAI","credential":"backup-token-1"}}';
+          client.handler = (request) async {
+            if (request.url.host.contains('openai')) {
+              return http.Response(
+                jsonEncode({
+                  'choices': [
+                    {
+                      'message': {'content': inlineJsonCall},
+                    },
+                  ],
+                }),
+                200,
+                headers: {'Content-Type': 'application/json'},
+              );
+            }
+            return http.Response('Server Error', 500);
+          };
+          final service = LlmService(
+            config: LlmConfiguration(
+              provider: LlmProvider.openRouter,
+              apiKey: 'primary-key',
+              backupProvider: LlmProvider.openAI,
+              backupApiKey: 'backup-key',
+              backupModel: 'backup-model',
+            ),
+            httpClient: client,
+            cache: cache,
+            retryConfig: const LlmRetryConfig(maxAttempts: 0),
+          );
+
+          final reply = await service.chat(
+            message: 'agent-backup-2749',
+            modelId: 'test-model',
+            cacheable: false,
+          );
+          expect(reply.data, inlineJsonCall);
+
+          // The backup is a full LlmService: without the forwarded signal it
+          // caches this reply under its own model id. The value has no
+          // TOOL_CALL marker, apiKey entry or sk- shape, so only the
+          // structured signal keeps it out of Hive.
+          final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted =
+              box.values.map((entry) => entry['response'].toString()).join('\n');
+          expect(persisted, isNot(contains('backup-token-1')));
+          expect(persisted, isNot(contains('"tool":"switch_provider"')));
+        },
+      );
+
+      test(
+        'agent stream is not cached by the backup provider either (#2749)',
+        () async {
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          const inlineJsonCall = '{"tool":"switch_provider","arguments":'
+              '{"provider":"openAI","credential":"backup-stream-token-1"}}';
+          client.handler = (request) async {
+            if (request.url.host.contains('openai')) {
+              final sse =
+                  'data: ${jsonEncode({
+                    'choices': [
+                      {
+                        'delta': {'content': inlineJsonCall},
+                      },
+                    ],
+                  })}\n'
+                  'data: [DONE]\n';
+              return http.Response(sse, 200);
+            }
+            return http.Response('Server Error', 500);
+          };
+          final service = LlmService(
+            config: LlmConfiguration(
+              provider: LlmProvider.openRouter,
+              apiKey: 'primary-key',
+              backupProvider: LlmProvider.openAI,
+              backupApiKey: 'backup-key',
+              backupModel: 'backup-model',
+            ),
+            httpClient: client,
+            cache: cache,
+            retryConfig: const LlmRetryConfig(maxAttempts: 0),
+          );
+
+          final answer = await service
+              .chatStream(
+                message: 'agent-stream-backup-2749',
+                modelId: 'test-model',
+                cacheable: false,
+              )
+              .join();
+          expect(answer, contains(inlineJsonCall));
+
+          final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted =
+              box.values.map((entry) => entry['response'].toString()).join('\n');
+          expect(persisted, isNot(contains('backup-stream-token-1')));
         },
       );
 
