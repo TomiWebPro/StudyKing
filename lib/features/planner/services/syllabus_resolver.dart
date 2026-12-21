@@ -52,7 +52,8 @@ class SyllabusResolver {
       final topics = topicsResult.data ?? [];
       if (topics.isEmpty) {
         return Result.failure(
-          l10n?.noTopicsFoundForSubject(subjectId),
+          l10n?.noTopicsFoundForSubject(subjectId) ??
+              'No topics found for subject $subjectId',
         );
       }
 
@@ -129,7 +130,14 @@ class SyllabusResolver {
     AppLocalizations? l10n,
   }) async {
     try {
-      await _questionRepository.init();
+      final initResult = await _questionRepository.init();
+      if (initResult.isFailure) {
+        _logger.w('Failed to initialize question repository', initResult.error);
+        return Result.failure(
+          l10n?.failedToGetQuestionsForTopic(initResult.error ?? 'init failed') ??
+              'Failed to get questions for topic: ${initResult.error}',
+        );
+      }
       final allQuestionsResult = await _questionRepository.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
       final questions = allQuestions
@@ -149,7 +157,14 @@ class SyllabusResolver {
     AppLocalizations? l10n,
   }) async {
     try {
-      await _questionRepository.init();
+      final initResult = await _questionRepository.init();
+      if (initResult.isFailure) {
+        _logger.w('Failed to initialize question repository', initResult.error);
+        return Result.failure(
+          l10n?.failedToGetQuestionsForTopics(initResult.error ?? 'init failed') ??
+              'Failed to get questions for topics: ${initResult.error}',
+        );
+      }
       final allQuestionsResult = await _questionRepository.getAll();
       final allQuestions = allQuestionsResult.data ?? [];
       final result = <String, List<Question>>{};
@@ -261,6 +276,14 @@ class SyllabusResolver {
   /// Estimates the plan feasibility ratio (available minutes / needed
   /// minutes, clamped to 0..3) for a syllabus.
   ///
+  /// Degenerate inputs get explicit, documented semantics instead of a
+  /// confident maximum:
+  /// - an empty syllabus ([totalTopics] <= 0) has nothing to work on, so
+  ///   the ratio is not applicable and `null` is returned (never 3.0 from
+  ///   `x / 0` or NaN from `0 / 0`);
+  /// - with topics to work on but no available time ([targetDays] <= 0),
+  ///   nothing fits and `0` is returned.
+  ///
   /// When [topics] (the output of [resolveSyllabus]) is provided, the
   /// per-topic minutes are weighted by the data the flat 45-minute
   /// placeholder ignored: the dependency's own `estimatedMinutes` and
@@ -268,13 +291,14 @@ class SyllabusResolver {
   /// ([questionCounts] or `TopicDependency.estimatedQuestions`), and
   /// current mastery (`MasteryState.accuracy` reduces remaining work).
   /// Without [topics] the flat base estimate is kept for compatibility.
-  double estimateWorkload({
+  double? estimateWorkload({
     required int totalTopics,
     required int targetDays,
     required int hoursPerDay,
     List<SyllabusTopicNode> topics = const [],
     Map<String, int> questionCounts = const {},
   }) {
+    if (totalTopics <= 0) return null;
     if (targetDays <= 0) return 0;
     final minutesPerDay = hoursPerDay * 60.0;
     final totalMinutesAvailable = targetDays * minutesPerDay;

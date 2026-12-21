@@ -3,124 +3,6 @@ import 'package:studyking/features/settings/data/models/llm_models.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
 
 void main() {
-  group('SettingsAPIKey', () {
-    test('constructor sets all fields', () {
-      const key = SettingsAPIKey(
-        provider: 'openai',
-        key: 'sk-test',
-        password: 'pw123',
-      );
-      expect(key.provider, 'openai');
-      expect(key.key, 'sk-test');
-      expect(key.password, 'pw123');
-    });
-
-    test('constructor allows null password', () {
-      const key = SettingsAPIKey(provider: 'openrouter', key: 'key');
-      expect(key.provider, 'openrouter');
-      expect(key.key, 'key');
-      expect(key.password, isNull);
-    });
-
-    test('fromJson applies defaults for null values', () {
-      final key = SettingsAPIKey.fromJson({
-        'provider': null,
-        'key': null,
-        'password': 'secret',
-      });
-      expect(key.provider, 'openrouter');
-      expect(key.key, '');
-      expect(key.password, 'secret');
-    });
-
-    test('fromJson parses all fields', () {
-      final key = SettingsAPIKey.fromJson({
-        'provider': 'openai',
-        'key': 'sk-test-key',
-        'password': 'test-password',
-      });
-      expect(key.provider, 'openai');
-      expect(key.key, 'sk-test-key');
-      expect(key.password, 'test-password');
-    });
-
-    test('toJson returns correct structure without password', () {
-      const key = SettingsAPIKey(
-        provider: 'openrouter',
-        key: 'test-key',
-        password: 'secret',
-      );
-      final json = key.toJson();
-      expect(json['provider'], 'openrouter');
-      expect(json['key'], 'test-key');
-      expect(json.containsKey('password'), isFalse);
-    });
-
-    test('equality compares provider, key, and password', () {
-      const key1 = SettingsAPIKey(
-        provider: 'openrouter', key: 'key1', password: 'pw1',
-      );
-      const key2 = SettingsAPIKey(
-        provider: 'openrouter', key: 'key1', password: 'pw2',
-      );
-      const key3 = SettingsAPIKey(
-        provider: 'openai', key: 'key1', password: 'pw1',
-      );
-      const key4 = SettingsAPIKey(
-        provider: 'openrouter', key: 'key1', password: 'pw1',
-      );
-      expect(key1, equals(key4));
-      expect(key1, isNot(equals(key2)));
-      expect(key1, isNot(equals(key3)));
-    });
-
-    test('hashCode depends on provider and key only', () {
-      const key1 = SettingsAPIKey(
-        provider: 'test', key: 'key', password: 'pw1',
-      );
-      const key2 = SettingsAPIKey(
-        provider: 'test', key: 'key', password: 'pw2',
-      );
-      const key3 = SettingsAPIKey(
-        provider: 'other', key: 'key', password: 'pw1',
-      );
-      expect(key1.hashCode, equals(key2.hashCode));
-      expect(key1.hashCode, isNot(equals(key3.hashCode)));
-    });
-
-    test('identical instances are equal', () {
-      const key = SettingsAPIKey(provider: 'p', key: 'k');
-      expect(key == key, isTrue);
-    });
-
-    test('different runtime types are not equal', () {
-      const key = SettingsAPIKey(provider: 'p', key: 'k');
-      expect(key == Object(), isFalse);
-    });
-
-    test('toJson/fromJson round-trip preserves fields (password excluded for security)', () {
-      const original = SettingsAPIKey(
-        provider: 'openai',
-        key: 'sk-test-key',
-        password: 'secret-password',
-      );
-      final json = original.toJson();
-      final restored = SettingsAPIKey.fromJson(json);
-      expect(restored.provider, original.provider);
-      expect(restored.key, original.key);
-      expect(restored.password, isNull);
-    });
-
-    test('toJson/fromJson round-trip with null password', () {
-      const original = SettingsAPIKey(provider: 'openrouter', key: 'test-key');
-      final json = original.toJson();
-      final restored = SettingsAPIKey.fromJson(json);
-      expect(restored.provider, 'openrouter');
-      expect(restored.key, 'test-key');
-      expect(restored.password, isNull);
-    });
-  });
-
   group('UsageRecord', () {
     test('constructor sets all fields', () {
       final record = UsageRecord(
@@ -309,10 +191,8 @@ void main() {
   });
 
   group('LLMSettingsModel', () {
-    test('initial state has no api key, empty history, and no pricing', () {
+    test('initial state has empty history and no pricing', () {
       final model = LLMSettingsModel();
-      expect(model.apiKey, isNull);
-      expect(model.hasApiKey, isFalse);
       expect(model.usageHistory, isEmpty);
       expect(model.modelPricing, isEmpty);
       expect(model.lastCost, isNull);
@@ -320,56 +200,6 @@ void main() {
       expect(model.getTotalCost(), 0.0);
       expect(model.avgCostPer1000Tokens, 0.0);
       expect(model.projectedMonthlyCost, 0.0);
-    });
-
-    group('api key management', () {
-      test('addApiKey sets the key with password', () {
-        final model = LLMSettingsModel();
-        model.addApiKey('openrouter', 'abc123', password: 'pw');
-        expect(model.hasApiKey, isTrue);
-        expect(model.apiKey!.provider, 'openrouter');
-        expect(model.apiKey!.key, 'abc123');
-        expect(model.apiKey!.password, 'pw');
-      });
-
-      test('addApiKey sets the key without password', () {
-        final model = LLMSettingsModel();
-        model.addApiKey('openai', 'sk-test');
-        expect(model.hasApiKey, isTrue);
-        expect(model.apiKey!.provider, 'openai');
-        expect(model.apiKey!.key, 'sk-test');
-        expect(model.apiKey!.password, isNull);
-      });
-
-      test('hasApiKey returns false when key is empty string', () {
-        final model = LLMSettingsModel();
-        model.addApiKey('openrouter', '');
-        expect(model.hasApiKey, isFalse);
-      });
-
-      test('removeApiKey clears the key', () {
-        final model = LLMSettingsModel();
-        model.addApiKey('openrouter', 'key1');
-        expect(model.hasApiKey, isTrue);
-        model.removeApiKey();
-        expect(model.apiKey, isNull);
-        expect(model.hasApiKey, isFalse);
-      });
-
-      test('addApiKey and removeApiKey notify listeners', () {
-        final model = LLMSettingsModel();
-        var notifyCount = 0;
-        model.addListener(() => notifyCount++);
-
-        model.addApiKey('openrouter', 'key1');
-        expect(notifyCount, 1);
-
-        model.addApiKey('openai', 'key2');
-        expect(notifyCount, 2);
-
-        model.removeApiKey();
-        expect(notifyCount, 3);
-      });
     });
 
     group('usage history', () {
@@ -454,8 +284,8 @@ void main() {
         expect(model.lastCost, isNull);
         model.setModelPricing('test-model', testPricing);
         expect(model.modelPricing['test-model'], testPricing);
-        expect(model.lastCost, isNotNull);
-        expect(model.lastCost, contains('Instance of'));
+        expect(model.lastCost, '1.0/2.0');
+        expect(model.lastCost, isNot(contains('Instance of')));
       });
 
       test('setModelPricing notifies listeners', () {
@@ -546,7 +376,6 @@ void main() {
         final notifications = <String>[];
         model.addListener(() => notifications.add('notify'));
 
-        model.addApiKey('openrouter', 'key');
         model.addUsageRecord(UsageRecord(
           id: 'r', timestamp: DateTime.now(),
           provider: 'p', modelId: 'm',
@@ -556,9 +385,8 @@ void main() {
           modelId: 'm', inputPrice: 0.5, outputPrice: 1.0,
           cacheReadPrice: 0.1, contextWindow: 8192,
         ));
-        model.removeApiKey();
 
-        expect(notifications.length, 4);
+        expect(notifications.length, 2);
       });
     });
   });

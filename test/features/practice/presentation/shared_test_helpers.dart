@@ -1,3 +1,4 @@
+import '../../../helpers/model_grader.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +13,6 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
@@ -25,6 +25,8 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/features/practice/data/models/session_draft.dart';
+import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController, planOrchestratorProvider;
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -32,11 +34,15 @@ import 'package:studyking/core/providers/service_providers.dart' show studentIdS
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/features/settings/data/models/settings_box.dart' show SettingsBox;
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart' show SettingsRepository;
+import 'package:studyking/core/utils/clock.dart';
+
+import '../../../helpers/fakes.dart' show InMemoryMasteryGraphService;
 
 class FakeQuestionRepository extends QuestionRepository {
   final Result<List<Question>> result;
@@ -44,7 +50,7 @@ class FakeQuestionRepository extends QuestionRepository {
   FakeQuestionRepository(this.result);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
@@ -74,13 +80,69 @@ class FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async => Result.success(sessions.where((s) => s.studentId == studentId).toList());
+
+  @override
+  Future<Result<Session?>> get(String key) async {
+    for (final session in sessions) {
+      if (session.id == key) return Result.success(session);
+    }
+    return Result.success(null);
+  }
+}
+
+/// In-memory draft store: same key semantics as the Hive-backed repository
+/// (one row per draft id, overwritten on save) without touching disk.
+class FakeSessionDraftRepository extends SessionDraftRepository {
+  final List<SessionDraft> drafts = [];
+  int saveCount = 0;
+  bool failSaves = false;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> save(SessionDraft draft) async {
+    if (failSaves) return Result.failure('draft save failed');
+    saveCount++;
+    drafts.removeWhere((d) => d.id == draft.id);
+    drafts.add(draft);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<SessionDraft?>> get(String id) async {
+    for (final draft in drafts) {
+      if (draft.id == id) return Result.success(draft);
+    }
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<SessionDraft>>> getForStudent(
+    String studentId, {
+    SessionDraftKind? kind,
+    String? subjectId,
+  }) async {
+    return Result.success(drafts
+        .where((d) =>
+            d.studentId == studentId &&
+            (kind == null || d.kind == kind) &&
+            (subjectId == null || d.subjectId == subjectId))
+        .toList());
+  }
+
+  @override
+  Future<Result<void>> delete(String id) async {
+    drafts.removeWhere((d) => d.id == id);
+    return Result.success(null);
+  }
 }
 
 class FakeSpacedRepetitionService extends SpacedRepetitionService {
   FakeSpacedRepetitionService()
       : super(
           questionRepo: FakeQuestionRepository(Result.success([])),
-          attemptRepo: AttemptRepository(),
+          attemptRepo: FakeAttemptRepository(),
         );
   final updateCalls = <UpdateNextReviewCall>[];
 
@@ -112,7 +174,7 @@ class FakeSettingsRepository extends SettingsRepository {
 }
 
 class FakeSettingsController extends SettingsController {
-  FakeSettingsController() : super(FakeSettingsRepository());
+  FakeSettingsController({super.initialSettings}) : super(FakeSettingsRepository());
 }
 
 class FakeTopicRepository extends TopicRepository {
@@ -125,7 +187,7 @@ class FakeTopicRepository extends TopicRepository {
 
 class FakeSourceRepository extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success([]);
@@ -177,8 +239,7 @@ class FakeAttemptRepository extends AttemptRepository {
   Future<Result<StudentAttempt?>> get(String key) async => Result.success(null);
 }
 
-class FakeMasteryGraphService extends MasteryGraphService {
-  FakeMasteryGraphService() : super();
+class FakeMasteryGraphService extends InMemoryMasteryGraphService {
   @override
   Future<Result<void>> init() async => Result.success(null);
   @override
@@ -192,17 +253,21 @@ class FakeReadinessScorer extends ReadinessScorer {
   FakeReadinessScorer([this.overrideScoreResult]) : super();
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
     scoreCalls.add(List.of(questions));
-    if (overrideScoreResult != null) return overrideScoreResult!;
+    if (overrideScoreResult != null) return Result.success(overrideScoreResult!);
     // Return in reverse order with distinct scores so ordering is observable.
     final reversed = List<Question>.of(questions.reversed);
-    return reversed
-        .asMap()
-        .entries
-        .map((e) => ScoredQuestion(
-            question: e.value, score: (e.key + 1).toDouble()))
-        .toList();
+    return Result.success(
+      reversed
+          .asMap()
+          .entries
+          .map((e) => ScoredQuestion(
+              question: e.value, score: (e.key + 1).toDouble()))
+          .toList(),
+    );
   }
 }
 
@@ -254,6 +319,7 @@ Question question({
   required String markschemeText,
   String topicId = 'topic-a',
   List<String> options = const [],
+  List<String> sourceIds = const [],
 }) {
   final now = DateTime.utc(2024, 1, 1);
   return Question(
@@ -264,6 +330,7 @@ Question question({
     topicId: topicId,
     markscheme: Markscheme(questionId: id, correctAnswer: markschemeText),
     options: options,
+    sourceIds: sourceIds,
     createdAt: now,
     updatedAt: now,
   );
@@ -272,6 +339,7 @@ Question question({
 Widget sessionApp({
   required Result<List<Question>> result,
   String? topicId,
+  String? sourceId,
   int? questionCount,
   NavigatorObserver? observer,
   SessionRepository? sessionRepo,
@@ -286,10 +354,14 @@ Widget sessionApp({
   MistakeReviewService? mistakeReviewService,
   VoiceService? voiceService,
   PlanAdherenceOrchestrator? planOrchestrator,
+  Clock? clock,
+  LlmAnswerEvaluator? llmEvaluator,
+  SessionDraftRepository? draftRepo,
+  SettingsController? settingsController,
 }) {
   return ProviderScope(
     overrides: [
-      settingsProvider.overrideWith((ref) => FakeSettingsController()),
+      settingsProvider.overrideWith((ref) => settingsController ?? FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(
         questionRepository ?? FakeQuestionRepository(result),
       ),
@@ -297,6 +369,7 @@ Widget sessionApp({
       topicRepositoryProvider.overrideWithValue(FakeTopicRepository()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       masteryRecorderProvider.overrideWithValue(masteryRecorder ?? FakeMasteryRecorder()),
+      llmAnswerEvaluatorProvider.overrideWithValue(llmEvaluator ?? WidgetTestGrader()),
       mistakeReviewServiceProvider.overrideWithValue(mistakeReviewService ?? FakeMistakeReviewService()),
       questionVariantServiceProvider.overrideWithValue(
         variantService ?? FakeQuestionVariantService(),
@@ -306,6 +379,9 @@ Widget sessionApp({
         planOrchestratorProvider.overrideWithValue(planOrchestrator),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
+      sessionDraftRepositoryProvider
+          .overrideWithValue(draftRepo ?? FakeSessionDraftRepository()),
+      if (clock != null) practiceClockProvider.overrideWithValue(clock),
       if (srService != null)
         spacedRepetitionServiceProvider.overrideWithValue(srService)
       else
@@ -331,6 +407,7 @@ Widget sessionApp({
                     args: PracticeSessionArgs(
                       subjectId: 'subject-a',
                       topicId: topicId,
+                      sourceId: sourceId,
                       questionCount: questionCount,
                       isSpacedRepetition: isSpacedRepetition,
                       orderedQuestionIds: orderedQuestionIds,

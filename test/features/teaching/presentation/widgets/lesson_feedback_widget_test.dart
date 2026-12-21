@@ -150,6 +150,10 @@ void main() {
 
       final l10n = AppLocalizations.of(
           tester.element(find.byType(LessonFeedbackWidget)))!;
+      // Submit is disabled until there is input, so give it one before
+      // exercising the repository failure path.
+      await tester.tap(find.text(l10n.feedbackThumbsUp));
+      await tester.pumpAndSettle();
       await tester.tap(find.text(l10n.feedbackSubmit));
       await tester.pumpAndSettle();
 
@@ -158,6 +162,76 @@ void main() {
       expect(find.text(l10n.feedbackThanks), findsNothing);
       expect(
           find.text(l10n.feedbackSectionTitle), findsOneWidget);
+    });
+
+    testWidgets('submit with no input stores nothing and shows no thanks view',
+        (tester) async {
+      final fake = _FakeRepo();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            lessonFeedbackRepositoryProvider.overrideWithValue(fake),
+          ],
+          child: buildFeedbackTest(
+            const LessonFeedbackWidget(
+              studentId: 'test-student',
+              targetType: 'explanation',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final l10n = AppLocalizations.of(
+          tester.element(find.byType(LessonFeedbackWidget)))!;
+      final submitButton = tester.widget<FilledButton>(
+        find.byWidgetPredicate((w) => w is FilledButton),
+      );
+      expect(submitButton.onPressed, isNull);
+
+      await tester.tap(find.text(l10n.feedbackSubmit));
+      await tester.pumpAndSettle();
+
+      expect(fake.stored, isEmpty);
+      expect(find.text(l10n.feedbackThanks), findsNothing);
+      expect(find.text(l10n.feedbackSectionTitle), findsOneWidget);
+    });
+
+    testWidgets('a comment alone is enough to submit one row', (tester) async {
+      final fake = _FakeRepo();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            lessonFeedbackRepositoryProvider.overrideWithValue(fake),
+          ],
+          child: buildFeedbackTest(
+            const LessonFeedbackWidget(
+              studentId: 'test-student',
+              targetType: 'explanation',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final l10n = AppLocalizations.of(
+          tester.element(find.byType(LessonFeedbackWidget)))!;
+      await tester.enterText(find.byType(TextField), 'Only a comment');
+      await tester.pumpAndSettle();
+
+      final submitButton = tester.widget<FilledButton>(
+        find.byWidgetPredicate((w) => w is FilledButton),
+      );
+      expect(submitButton.onPressed, isNotNull);
+
+      await tester.tap(find.text(l10n.feedbackSubmit));
+      await tester.pumpAndSettle();
+
+      expect(fake.stored, hasLength(1));
+      expect(fake.stored.first.comment, 'Only a comment');
+      expect(fake.stored.first.sentimentEnum.name, 'none');
+      expect(fake.stored.first.starRating, 0);
+      expect(find.text(l10n.feedbackThanks), findsOneWidget);
     });
 
     testWidgets('optional comment is persisted when provided',

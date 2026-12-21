@@ -1,7 +1,11 @@
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/init_gate.dart';
+import 'package:studyking/core/utils/json_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
 
@@ -42,6 +46,33 @@ class LlmUsageRecord {
 
   int get totalTokens => inputTokens + outputTokens;
 
+  /// Copy with the given fields replaced. A `null` argument keeps the
+  /// current value (the record's nullable fields cannot be cleared here).
+  LlmUsageRecord copyWith({
+    String? id,
+    String? feature,
+    String? modelId,
+    int? inputTokens,
+    int? outputTokens,
+    double? cost,
+    DateTime? timestamp,
+    bool? success,
+    String? taskType,
+    String? sessionId,
+  }) =>
+      LlmUsageRecord(
+        id: id ?? this.id,
+        feature: feature ?? this.feature,
+        modelId: modelId ?? this.modelId,
+        inputTokens: inputTokens ?? this.inputTokens,
+        outputTokens: outputTokens ?? this.outputTokens,
+        cost: cost ?? this.cost,
+        timestamp: timestamp ?? this.timestamp,
+        success: success ?? this.success,
+        taskType: taskType ?? this.taskType,
+        sessionId: sessionId ?? this.sessionId,
+      );
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'feature': feature,
@@ -55,22 +86,47 @@ class LlmUsageRecord {
     'sessionId': sessionId,
   };
 
+  /// Decodes one persisted usage record through the shared [JsonDecode]
+  /// policy.
+  ///
+  /// Throws [JsonDecodeException] (a [FormatException]) with the offending
+  /// field name on corrupt data; `_loadFromBox` catches it per entry so one
+  /// bad record never aborts the rest of the restore.
   factory LlmUsageRecord.fromJson(Map<String, dynamic> json) => LlmUsageRecord(
-    id: json['id'] as String,
-    feature: json['feature'] as String,
-    modelId: json['modelId'] as String,
-    inputTokens: (json['inputTokens'] as num).toInt(),
-    outputTokens: (json['outputTokens'] as num).toInt(),
-    cost: (json['cost'] as num).toDouble(),
-    timestamp: DateTime.parse(json['timestamp'] as String),
-    success: json['success'] as bool? ?? true,
-    taskType: json['taskType'] as String?,
-    sessionId: json['sessionId'] as String?,
+    id: JsonDecode.requireString(json['id'], 'id'),
+    feature: JsonDecode.requireString(json['feature'], 'feature'),
+    modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+    inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens'),
+    outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens'),
+    cost: JsonDecode.toDouble(json['cost'], 'cost'),
+    timestamp: JsonDecode.toDateTime(json['timestamp'], 'timestamp'),
+    success: JsonDecode.toBool(json['success'], 'success', fallback: true),
+    taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
+    sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
   );
 }
 
-class LlmUsageMeter {
+/// Mutable LLM usage history.
+///
+/// Extends [ChangeNotifier] so reactive consumers (the Settings token
+/// summary, see `llmUsageRevisionProvider` in `llm_providers.dart`) rebuild
+/// when usage is recorded or cleared instead of showing stale totals until
+/// an unrelated interaction happens to rebuild them (#992).
+class LlmUsageMeter extends ChangeNotifier with InitGate {
   static final Logger _logger = const Logger('LlmUsageMeter');
+
+  bool _isDisposed = false;
+
+  void _notifyListeners() {
+    if (_isDisposed) return;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
+  }
 
   final List<LlmUsageRecord> _records = [];
   Box? _box;
@@ -78,7 +134,23 @@ class LlmUsageMeter {
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
 
-  Future<void> init() async {
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'LlmUsageMeter';
+
+  @override
+  String get initFailureMessage =>
+      'Failed to initialize LlmUsageMeter; usage records will be kept in '
+      'memory only and logged on every save instead of being lost '
+      'silently (#2282)';
+
+  /// Idempotent: only the first call opens the box; later calls return
+  /// the same future instead of reloading over newer in-memory state.
+  Future<void> init() => initOnce(_doInit);
+
+  Future<void> _doInit() async {
     _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
     _loadFromBox();
   }
@@ -86,17 +158,45 @@ class LlmUsageMeter {
   void _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
-    _records.clear();
+    final loaded = <LlmUsageRecord>[];
     for (final entry in box.values) {
       if (entry is Map) {
-        _records.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+        // One malformed persisted record must never abort the whole restore:
+        // init() is fire-and-forget, and the next save rewrites the box from
+        // the (then partial) list, permanently deleting the remaining
+        // history (#2145).
+        try {
+          loaded.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+        } catch (e) {
+          _logger.w('Skipping corrupt usage record', e);
+        }
+      } else {
+        _logger.w('Skipping non-map usage record');
       }
     }
+    // Merge rather than clear: records created while init was in
+    // flight (#2282) must survive the load; persisted (older)
+    // records come first.
+    final preInit = List<LlmUsageRecord>.from(_records);
+    final existingIds = preInit.map((r) => r.id).toSet();
+    _records
+      ..clear()
+      ..addAll(loaded.where((r) => !existingIds.contains(r.id)))
+      ..addAll(preInit);
+    _notifyListeners();
   }
 
   Future<void> _saveToBox() async {
     final box = _box;
-    if (box == null || !box.isOpen) return;
+    if (box == null || !box.isOpen) {
+      if (initFailed) {
+        _logger.w(
+          'LlmUsageMeter box unavailable after failed init; '
+          '${_records.length} record(s) kept in memory only (#2282)',
+        );
+      }
+      return;
+    }
     try {
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
@@ -117,9 +217,17 @@ class LlmUsageMeter {
 
   /// Schedules an ordered box save. Saves run one after another, each
   /// writing the full current state, so rapid successive mutations
-  /// coalesce without ever interleaving their writes.
+  /// coalesce without ever interleaving their writes. A save scheduled
+  /// while init is still in flight waits for init first (#2282), so a
+  /// record made immediately after the provider hands this instance
+  /// out is persisted instead of being silently skipped.
   void _persist() {
-    _saveChain = _saveChain.then((_) => _saveToBox());
+    _saveChain = _saveChain.then((_) async {
+      // A save scheduled while init is in flight waits for it first
+      // (#2282), so records made right after hand-out are persisted.
+      await ready;
+      await _saveToBox();
+    });
   }
 
   /// Completes once every save scheduled so far has finished.
@@ -137,7 +245,10 @@ class LlmUsageMeter {
     String? sessionId,
     DateTime? timestamp,
   }) {
-    final pricing = UsageRecord.pricingConfig;
+    final recordedAt = timestamp ?? DateTime.now();
+    final pricing =
+        TokenPricingConfig.pricingFor(modelId, recordedAt) ??
+        UsageRecord.pricingConfig;
     final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
     final record = LlmUsageRecord(
       id: id,
@@ -146,7 +257,7 @@ class LlmUsageMeter {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cost: cost,
-      timestamp: timestamp ?? DateTime.now(),
+      timestamp: recordedAt,
       success: success,
       taskType: taskType,
       sessionId: sessionId,
@@ -156,7 +267,54 @@ class LlmUsageMeter {
       _records.removeAt(0);
     }
     _persist();
+    _notifyListeners();
     return record;
+  }
+
+  /// Re-attributes already-recorded usage to [taskType] and returns the
+  /// total tokens now recorded under the re-attributed entries.
+  ///
+  /// Entries are matched by [ids] (a usage entry shares its id with the
+  /// `LlmTask` that produced it) or, when [sessionId] is given, by the
+  /// attribution session stamped on the entry. Matching entries whose task
+  /// type is in [keepTaskTypes] keep their attribution: a per-call entry that
+  /// already landed in a preparation category is more specific than the
+  /// run-level category and must not be overwritten.
+  ///
+  /// Used by the idle-prep aggregate bridge (#1289) so a prep run is
+  /// attributed to its preparation category by CORRECTING the physical usage
+  /// entries (their real input/output counts and cost are preserved) instead
+  /// of adding a second entry for tokens that were already metered.
+  int reattributeUsageTaskType({
+    required String taskType,
+    Iterable<String> ids = const [],
+    String? sessionId,
+    Set<String> keepTaskTypes = const {},
+  }) {
+    final idSet = ids.toSet();
+    bool matches(LlmUsageRecord record) =>
+        idSet.contains(record.id) ||
+        (sessionId != null && record.sessionId == sessionId);
+
+    var changed = false;
+    for (var i = 0; i < _records.length; i++) {
+      final record = _records[i];
+      if (!matches(record)) continue;
+      final current = record.taskType;
+      if (current == taskType) continue;
+      if (current != null && keepTaskTypes.contains(current)) continue;
+      _records[i] = record.copyWith(taskType: taskType);
+      changed = true;
+    }
+    if (changed) {
+      _persist();
+      _notifyListeners();
+    }
+    var total = 0;
+    for (final record in _records) {
+      if (matches(record)) total += record.totalTokens;
+    }
+    return total;
   }
 
   List<LlmUsageRecord> getRecords({String? feature, int? limit, String? sessionId}) {
@@ -243,6 +401,7 @@ class LlmUsageMeter {
   void clear() {
     _records.clear();
     _persist();
+    _notifyListeners();
   }
 }
 

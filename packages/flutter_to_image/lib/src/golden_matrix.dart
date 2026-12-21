@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
