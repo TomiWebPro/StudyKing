@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -81,7 +82,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       }
       if (mounted) {
         setState(() {
-          _subjects = result.data ?? [];
+          _subjects = result.requireData();
           if (_subjects.isNotEmpty && _selectedSubjectId.isEmpty) {
             _selectedSubjectId = _subjects.first.id;
           }
@@ -145,7 +146,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         }
         return;
       }
-      final sessions = sessionsResult.data ?? [];
+      final sessions = sessionsResult.requireData();
       if (mounted) {
         setState(() {
           _allSessions = sessions.toList();
@@ -297,10 +298,20 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     final fixed = widget.fixedStudentId;
     if (fixed != null && fixed.isNotEmpty) return fixed;
     final result = ref.read(studentIdServiceProvider).getStudentId();
-    final id = result.data ?? '';
-    if (result.isFailure || id.isEmpty) {
+    if (result.isFailure) {
       _logger.w('Failed to read student id for session completion',
-          result.error ?? 'empty student id');
+          result.error);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+        );
+      }
+      return null;
+    }
+    final id = result.requireData();
+    if (id.isEmpty) {
+      _logger.w('Failed to read student id for session completion',
+          'empty student id');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),

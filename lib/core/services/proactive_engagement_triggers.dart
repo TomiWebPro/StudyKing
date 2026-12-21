@@ -194,7 +194,7 @@ class ProactiveEngagementTriggers {
       }
       final now = asOf ?? _clock.now();
       final windowEnd = addCalendarDays(now, windowDays);
-      final lessons = (scheduledResult.data ?? []).where((s) {
+      final lessons = scheduledResult.requireData().where((s) {
         if (s.completed || s.endTime != null) return false;
         if (!s.startTime.isAfter(now)) return false;
         return !s.startTime.isAfter(windowEnd);

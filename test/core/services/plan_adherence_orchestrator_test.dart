@@ -23,6 +23,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   bool failOnGetAverage = false;
   bool failOnGetByStudent = false;
   bool failOnGetWeekly = false;
+  bool failOnGetConsecutiveLowDays = false;
 
   @override
   Future<Result<void>> init() async {
@@ -67,6 +68,9 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 
   @override
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold}) async {
+    if (failOnGetConsecutiveLowDays) {
+      return Result.failure('low days read failed');
+    }
     final metrics = _storage.where((m) => m.studentId == studentId).toList();
     if (metrics.isEmpty) return Result.success(0);
     // Mirror of the real implementation: one mean score per calendar
@@ -377,6 +381,45 @@ void main() {
         final result = await adapter.checkAdherence('student-1');
 
         expect(result.isFailure, true);
+      });
+
+      test('returns failure instead of 0 low days when the streak read fails',
+          () async {
+        adherenceRepo.failOnGetConsecutiveLowDays = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isFailure, true,
+            reason: 'a failed streak read must not look like "no low days"');
+      });
+
+      test('returns failure instead of 0.0 adherence when the average read '
+          'fails', () async {
+        adherenceRepo.failOnGetAverage = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isFailure, true,
+            reason: 'a failed average read must not look like 0% adherence');
+      });
+
+      test('returns failure instead of 0 missed minutes when the records read '
+          'fails', () async {
+        // A non-empty low-adherence streak makes checkAdherence compute the
+        // missed minutes, which reads the records a second time.
+        await adherenceRepo.create(PlanAdherenceModel(
+          id: 'adh_fail_read',
+          studentId: 'student-1',
+          date: DateTime.now(),
+          adherenceScore: 0.3,
+        ));
+        adherenceRepo.failOnGetByStudent = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isFailure, true,
+            reason: 'a failed records read must not look like 0 missed '
+                'minutes');
       });
 
       test('succeeds when unused plan repository cannot open (#964)', () async {

@@ -97,11 +97,32 @@ class PlanAdherenceOrchestrator {
       }
 
       final lowDaysResult = await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
+      if (lowDaysResult.isFailure) {
+        _logger.w(
+          'checkAdherence failed to read consecutive low-adherence days',
+          lowDaysResult.error,
+        );
+        return Result.failure(
+            lowDaysResult.error ?? 'Failed to read adherence records');
+      }
       final avgAdherenceResult = await _adherenceRepository.getAverageAdherence(studentId);
-      final lowDays = lowDaysResult.data ?? 0;
-      final avgAdherence = avgAdherenceResult.data ?? 0.0;
-      final missedMinutes =
+      if (avgAdherenceResult.isFailure) {
+        _logger.w(
+          'checkAdherence failed to read average adherence',
+          avgAdherenceResult.error,
+        );
+        return Result.failure(
+            avgAdherenceResult.error ?? 'Failed to read adherence records');
+      }
+      final lowDays = lowDaysResult.requireData();
+      final avgAdherence = avgAdherenceResult.requireData();
+      final missedMinutesResult =
           await _computeMissedMinutes(studentId, lowDays);
+      if (missedMinutesResult.isFailure) {
+        return Result.failure(
+            missedMinutesResult.error ?? 'Failed to compute missed minutes');
+      }
+      final missedMinutes = missedMinutesResult.requireData();
 
       AdherenceDeviation result;
       if (lowDays >= 7) {
@@ -152,12 +173,21 @@ class PlanAdherenceOrchestrator {
   /// rest days). Only when a day has no planned-minutes data at all does it
   /// fall back to `plan.targetMinutesPerDay * (1 - dayScore)`; the global
   /// daily target alone is never used as the missed amount.
-  Future<int> _computeMissedMinutes(String studentId, int lowDays) async {
-    if (lowDays <= 0) return 0;
+  Future<Result<int>> _computeMissedMinutes(
+      String studentId, int lowDays) async {
+    if (lowDays <= 0) return Result.success(0);
     try {
       final recordsResult = await _adherenceRepository.getByStudent(studentId);
-      final records = recordsResult.data ?? [];
-      if (records.isEmpty) return 0;
+      if (recordsResult.isFailure) {
+        _logger.w(
+          '_computeMissedMinutes failed to read adherence records',
+          recordsResult.error,
+        );
+        return Result.failure(
+            recordsResult.error ?? 'Failed to read adherence records');
+      }
+      final records = recordsResult.requireData();
+      if (records.isEmpty) return Result.success(0);
 
       final planResult = await _planRepository.loadPlan(studentId);
       final plan = planResult.data;
@@ -220,10 +250,10 @@ class PlanAdherenceOrchestrator {
               .round();
         }
       }
-      return missed;
+      return Result.success(missed);
     } catch (e) {
       _logger.w('_computeMissedMinutes failed for $studentId', e);
-      return 0;
+      return Result.failure(e.toString());
     }
   }
 
@@ -484,7 +514,7 @@ class PlanAdherenceOrchestrator {
         );
         return Result.success(1.0);
       }
-      final avg = avgResult.data ?? 0.0;
+      final avg = avgResult.requireData();
       if (avg <= 0.0) return Result.success(0.7);
       return Result.success((avg + 0.3).clamp(0.5, 1.0));
     } catch (e) {
