@@ -1920,7 +1920,7 @@ void main() {
         // A ready scheduled session whose lesson repository cannot even be
         // opened: silently falling back to live generation would pay for a
         // lesson the persisted prep was supposed to avoid.
-        fakeSessionRepo.save(
+        await fakeSessionRepo.save(
           'scheduled-session-broken-box',
           Session(
             id: 'scheduled-session-broken-box',
