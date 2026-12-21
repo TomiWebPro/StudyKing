@@ -469,6 +469,10 @@ class PersonalLearningPlanService {
       }
     }
 
+    // Rotation advances only on teaching days (#3308): indexing by
+    // calendar day let each rest day consume a topic slot, so with
+    // enough rest days some topics were never taught.
+    var teachingDayIndex = 0;
     for (var day = 1; day <= totalDays; day++) {
       final isRestDay = config.includeRestDays && day % config.restDayFrequency == 0;
 
@@ -487,7 +491,8 @@ class PersonalLearningPlanService {
         continue;
       }
 
-      final topicIndex = (day - 1) % topicNames.length;
+      final topicIndex = teachingDayIndex % topicNames.length;
+      teachingDayIndex++;
       // Every branch pre-fills topicIds in the same order as topicNames,
       // so a cycled topic keeps its id across repetitions.
       final topicId = topicIds[topicIndex];
