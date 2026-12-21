@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import '../data/hive_box_names.dart';
 import '../theme/llm_task_status.dart';
+import '../utils/json_decode.dart';
 import '../utils/logger.dart';
 import 'init_gate.dart';
 export '../theme/llm_task_status.dart';
@@ -112,36 +113,45 @@ class LlmTask {
     'sourceId': sourceId,
   };
 
+  /// Decodes one persisted task through the shared [JsonDecode] policy.
+  ///
+  /// Throws [JsonDecodeException] (a [FormatException]) with the offending
+  /// field name on corrupt data; `_loadFromBox` catches it per entry so one
+  /// bad record never aborts the rest of the restore.
   factory LlmTask.fromJson(Map<String, dynamic> json) {
-    final rawSessionId = json['sessionId'] as String?;
+    final rawSessionId =
+        JsonDecode.nullableString(json['sessionId'], 'sessionId');
     // Pre-#2171 records stored the prep attribution key (the parent task id
     // or `idle_<id>`) in sessionId. Move it to the dedicated field on load so
     // the portal never lists internal ids as teaching sessions.
-    final attributionId = json['attributionId'] as String? ??
-        (isPrepAttributionId(rawSessionId) ? rawSessionId : null);
+    final attributionId =
+        JsonDecode.nullableString(json['attributionId'], 'attributionId') ??
+            (isPrepAttributionId(rawSessionId) ? rawSessionId : null);
     return LlmTask(
-      id: json['id'] as String,
-      feature: json['feature'] as String,
-      modelId: json['modelId'] as String,
-      status: LlmTaskStatus.values.firstWhere(
-        (s) => s.name == json['status'],
-        orElse: () => LlmTaskStatus.queued,
+      id: JsonDecode.requireString(json['id'], 'id'),
+      feature: JsonDecode.requireString(json['feature'], 'feature'),
+      modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+      status: JsonDecode.toEnum(
+        json['status'],
+        'status',
+        LlmTaskStatus.values,
+        fallback: LlmTaskStatus.queued,
       ),
-      startTime: DateTime.parse(json['startTime'] as String),
-      endTime: json['endTime'] != null ? DateTime.parse(json['endTime'] as String) : null,
-      tokensUsed: (json['tokensUsed'] as num?)?.toInt() ?? 0,
-      estimatedCost: (json['estimatedCost'] as num?)?.toDouble() ?? 0.0,
-      inputTokens: (json['inputTokens'] as num?)?.toInt() ?? 0,
-      outputTokens: (json['outputTokens'] as num?)?.toInt() ?? 0,
-      error: json['error'] as String?,
-      description: json['description'] as String?,
-      taskType: json['taskType'] as String?,
+      startTime: JsonDecode.toDateTime(json['startTime'], 'startTime'),
+      endTime: JsonDecode.nullableDateTime(json['endTime'], 'endTime'),
+      tokensUsed: JsonDecode.toInt(json['tokensUsed'], 'tokensUsed', fallback: 0),
+      estimatedCost: JsonDecode.toDouble(json['estimatedCost'], 'estimatedCost', fallback: 0.0),
+      inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens', fallback: 0),
+      outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens', fallback: 0),
+      error: JsonDecode.nullableString(json['error'], 'error'),
+      description: JsonDecode.nullableString(json['description'], 'description'),
+      taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
       sessionId: attributionId != null && attributionId == rawSessionId
           ? null
           : rawSessionId,
       attributionId: attributionId,
-      isAggregatedParent: json['isAggregatedParent'] as bool? ?? false,
-      sourceId: json['sourceId'] as String?,
+      isAggregatedParent: JsonDecode.toBool(json['isAggregatedParent'], 'isAggregatedParent', fallback: false),
+      sourceId: JsonDecode.nullableString(json['sourceId'], 'sourceId'),
     );
   }
 
@@ -478,6 +488,9 @@ class LlmTaskManager with InitGate {
       _notify();
       return;
     }
+    // Terminal states are sticky (#170): a late completion must not
+    // rewrite a done/failed row either (cancelled is handled above).
+    if (_isTerminal(task.status)) return;
     _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.done,
       endTime: DateTime.now(),
@@ -563,6 +576,11 @@ class LlmTaskManager with InitGate {
       _notify();
       return;
     }
+    // A late failure must not overwrite an earlier failure's error (#170).
+    // A done row is deliberately still updatable: the streaming catch
+    // meters the partial usage first (completing the row) and only then
+    // marks the stream failed.
+    if (task.status == LlmTaskStatus.failed) return;
     _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.failed,
       endTime: DateTime.now(),

@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
+import '../data/adapters/datetime_codec.dart';
 import '../../l10n/generated/app_localizations.dart';
 
 String _getDurationDays(int count, AppLocalizations l10n) {
@@ -61,7 +62,9 @@ String _durationPart(int count, AppLocalizations? l10n, String Function(int, App
 String formatDate(DateTime? date, {AppLocalizations? l10n, DateTime? now}) {
   // covariant: l10n is always non-null in production (AppLocalizations.of(context) is called upstream)
   final unknown = l10n?.unknown ?? 'Unknown';
-  if (date == null) return unknown;
+  // A persisted timestamp that was missing when restored decodes to the
+  // shared epoch sentinel - show the unknown label, never a 1970 date.
+  if (date == null || DateTimeCodec.isUnknown(date)) return unknown;
   final today = (now ?? DateTime.now()).dateOnly;
   final sessionDate = date.dateOnly;
   if (sessionDate.isSameDay(today)) {
