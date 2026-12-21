@@ -19,6 +19,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _storage = [];
+  int averageAdherenceCallCount = 0;
   bool failOnInit = false;
   bool failOnGetAverage = false;
   bool failOnGetByStudent = false;
@@ -46,6 +47,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 
   @override
   Future<Result<double>> getAverageAdherence(String studentId) async {
+    averageAdherenceCallCount++;
     if (failOnGetAverage) return Result.failure('adherence avg read failed');
     final metrics = _storage.where((m) => m.studentId == studentId).toList();
     if (metrics.isEmpty) return Result.success(0.0);
@@ -475,10 +477,10 @@ void main() {
         expect(planRepo.initCallCount, 0);
       });
 
-      test('AbsenceDeviation never reports 100% adherence (#1057)', () {
+      test('AbsenceDeviation reports unknown adherence, never 0% or 100% (#1057/#3774)', () {
         const absence = AbsenceDeviation(daysSinceLastActivity: 5);
 
-        expect(absence.averageAdherence, 0.0);
+        expect(absence.averageAdherence, isNull);
         expect(absence.consecutiveLowDays, 0);
         expect(absence.daysSinceLastActivity, 5);
       });
@@ -580,6 +582,14 @@ void main() {
           'lastActivityAt',
           DateTime.now().subtract(const Duration(days: 10)).toIso8601String(),
         );
+        // High adherence records exist, but the absence branch must not read
+        // them: its adherence value is unknown, never a measured 0% (#3774).
+        await adherenceRepo.create(PlanAdherenceModel(
+          id: 'adh_high',
+          studentId: 'student-1',
+          date: DateTime.now().subtract(const Duration(days: 11)),
+          adherenceScore: 0.9,
+        ));
 
         final studentIdService = StudentIdService();
         final absenceAdapter = PlanAdherenceOrchestrator(
@@ -595,7 +605,8 @@ void main() {
         expect(result.data, isA<AbsenceDeviation>());
         final absence = result.data! as AbsenceDeviation;
         expect(absence.daysSinceLastActivity, 10);
-        expect(absence.averageAdherence, 0.0);
+        expect(absence.averageAdherence, isNull);
+        expect(adherenceRepo.averageAdherenceCallCount, 0);
         expect(absence.consecutiveLowDays, 0);
         expect(absence.requiresRegeneration, true);
         expect(absence.requiresEscalation, true);
