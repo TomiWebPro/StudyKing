@@ -1,5 +1,6 @@
 import '../errors/result.dart';
 import '../utils/logger.dart';
+import '../utils/secret_redaction.dart';
 import '../utils/study_utils.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -128,11 +129,13 @@ class PlanAdherenceOrchestrator {
         : _adherenceRepository.getAverageAdherence(studentId);
   }
 
-  Future<Result<int>> _lowDaysForPlan(String studentId, String? planId) {
+  Future<Result<int>> _lowDaysForPlan(String studentId, String? planId,
+      {Set<DateTime> restDays = const {}}) {
     return planId != null
         ? _adherenceRepository.getConsecutiveLowAdherenceDaysForPlan(
-            studentId, planId)
-        : _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
+            studentId, planId, restDays: restDays)
+        : _adherenceRepository.getConsecutiveLowAdherenceDays(studentId,
+            restDays: restDays);
   }
 
   Future<Result<List<PlanAdherenceModel>>> _weeklyForPlan(
@@ -168,13 +171,31 @@ class PlanAdherenceOrchestrator {
         return Result.success(absenceDeviation);
       }
 
+      // Rest days are neutral for the adherence walks (#520/#3372).
+      // The plan is the only source that knows them; a failed read is
+      // non-fatal (#964): keep going with no rest days instead of
+      // flattening the streak to zero.
+      final planResult = await _planRepository.loadPlan(studentId);
+      final plan = planResult.data;
+      if (planResult.isFailure) {
+        _logger.w(
+          'checkAdherence could not load the plan for ${redactIdentifier(studentId)}',
+          planResult.error,
+        );
+      }
+      final restDays = <DateTime>{
+        for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
+          if (day.isRestDay) day.date.dateOnly,
+      };
+
       final planId = await _resolveActivePlanId(studentId);
-      final lowDaysResult = await _lowDaysForPlan(studentId, planId);
+      final lowDaysResult =
+          await _lowDaysForPlan(studentId, planId, restDays: restDays);
       final avgAdherenceResult = await _averageForPlan(studentId, planId);
       final lowDays = lowDaysResult.data ?? 0;
       final avgAdherence = avgAdherenceResult.data ?? 0.0;
-      final missedMinutes =
-          await _computeMissedMinutes(studentId, lowDays, planId);
+      final missedMinutes = await _computeMissedMinutes(
+          studentId, lowDays, planId, plan: plan, restDays: restDays);
 
       AdherenceDeviation result;
       if (lowDays >= 7) {
@@ -225,16 +246,15 @@ class PlanAdherenceOrchestrator {
   /// rest days). Only when a day has no planned-minutes data at all does it
   /// fall back to `plan.targetMinutesPerDay * (1 - dayScore)`; the global
   /// daily target alone is never used as the missed amount.
-  Future<int> _computeMissedMinutes(
-      String studentId, int lowDays, String? planId) async {
+  Future<int> _computeMissedMinutes(String studentId, int lowDays,
+      String? planId,
+      {PersonalLearningPlan? plan, Set<DateTime> restDays = const {}}) async {
     if (lowDays <= 0) return 0;
     try {
       final recordsResult = await _recordsForPlan(studentId, planId);
       final records = recordsResult.data ?? [];
       if (records.isEmpty) return 0;
 
-      final planResult = await _planRepository.loadPlan(studentId);
-      final plan = planResult.data;
       final planTargetByDay = <DateTime, int>{
         for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
           day.date.dateOnly: day.targetMinutes,
@@ -269,6 +289,7 @@ class PlanAdherenceOrchestrator {
         lowDaySet,
         DateTime.now(),
         evaluatedDays: dayScores.keys.toSet(),
+        restDays: restDays,
       ).take(lowDays);
 
       var missed = 0;
