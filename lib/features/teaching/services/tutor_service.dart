@@ -1689,6 +1689,8 @@ class TutorService {
       subjectId: session.subjectId,
       topicId: session.topicId,
       sourceIds: ['tutor_${session.id}'],
+      // A null model means "written by the student" (#3836).
+      model: _modelId,
       createdAt: now,
       updatedAt: now,
       options: options,

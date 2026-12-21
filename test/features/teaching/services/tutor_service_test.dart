@@ -2388,6 +2388,7 @@ void main() {
 
         expect(fakeQuestionRepo.createdQuestions.length, equals(2));
         for (final question in fakeQuestionRepo.createdQuestions) {
+          expect(question.model, isNotEmpty);
           // Difficulty is a property of the question itself, not of the
           // student's performance, so it must not vary with the eval score.
           expect(question.difficulty, equals(3));
