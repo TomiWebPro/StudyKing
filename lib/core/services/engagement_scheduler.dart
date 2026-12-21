@@ -469,12 +469,39 @@ class EngagementScheduler {
     return attempt;
   }
 
+  static const String _markerStudentKey = 'engagement_marker_student';
+
+  /// The cadence markers describe one student; when another becomes active on
+  /// this device they start over (#3934).
+  Future<void> _resetMarkersOnStudentChange() async {
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      final owner = box.get(_markerStudentKey);
+      if (owner == _config.studentId) return;
+      if (owner != null) {
+        await box.deleteAll([
+          _weeklyDigestLastSentKey,
+          _dailyCheckLastRunKey,
+          _eveningCheckLastRunKey,
+          _schedulerLastRunKey,
+          SettingsService.mentorLastCheckinKey,
+        ]);
+      }
+      await box.put(_markerStudentKey, _config.studentId);
+    } catch (e, st) {
+      _logger.w('Failed to check the owner of the engagement markers', e, st);
+    }
+  }
+
   /// Runs one full init attempt. The attempt is recorded in [_initFuture]
   /// while it runs and its outcome in [_initResult]: timers are armed only
   /// inside the success body, and a failed attempt is never cached as
   /// initialized, so callers can simply retry [init] (#315).
   Future<Result<void>> _runInit() async {
     try {
+      await _resetMarkersOnStudentChange();
       final notifResult = await _notificationService.init();
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
