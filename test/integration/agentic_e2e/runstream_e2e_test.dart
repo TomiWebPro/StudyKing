@@ -395,8 +395,9 @@ void main() {
         // Should have hit the max-iterations guard.
         expect(tool.callCount, AgentLoop.maxIterations);
 
-        // The loop sets a default completion message when finalContent is empty.
-        expect(collected, contains('completed the required actions'));
+        // Cap exhaustion reports the limit, never fabricated success (#397).
+        expect(collected, contains('stopped after 10 tool steps without finishing'));
+        expect(collected, isNot(contains('completed the required actions')));
 
         // No syntax leaked.
         expect(collected, isNot(contains('TOOL_CALL')));
