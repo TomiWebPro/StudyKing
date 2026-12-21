@@ -12,6 +12,7 @@ class _FakeLlmService extends LlmService {
   String? lastImageDataUrl;
   String? lastMessage;
   String? lastModelId;
+  bool chatCalled = false;
 
   _FakeLlmService({this.onChat})
       : super(
@@ -20,6 +21,22 @@ class _FakeLlmService extends LlmService {
             apiKey: 'fake-key',
           ),
         );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    chatCalled = true;
+    return Result.success('text-only chat');
+  }
 
   @override
   Future<Result<String>> chatWithImage({
@@ -52,6 +69,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'stream';
   }
@@ -159,6 +177,44 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(llm.lastImageDataUrl, 'https://example.com/a.png');
       expect(llm.lastMessage, contains('https://example.com/a.png'));
+    });
+
+    test('fails explicitly when no image data is available', () async {
+      final llm = _FakeLlmService(onChat: () async => Result.success('ok'));
+      final engine = LlmOcrEngine(
+        llmService: llm,
+        modelId: 'vision-model',
+        localeName: 'en',
+      );
+
+      // A bare filesystem path (no bytes, not a URL/data URL) carries no
+      // pixels: the prompt must not claim an attached image (#1398).
+      final result = await engine.recognize(
+        const OcrImageInput(rawContent: 'just/a/path.png'),
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'no_image_data');
+      expect(llm.chatCalled, isFalse);
+      expect(llm.lastImageDataUrl, isNull);
+      expect(llm.lastMessage, isNull);
+    });
+
+    test('passes data: image URLs through unchanged', () async {
+      final llm = _FakeLlmService(onChat: () async => Result.success('ok'));
+      final engine = LlmOcrEngine(
+        llmService: llm,
+        modelId: 'vision-model',
+        localeName: 'en',
+      );
+      const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+
+      final result = await engine.recognize(
+        const OcrImageInput(rawContent: dataUrl),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(llm.lastImageDataUrl, dataUrl);
     });
   });
 }

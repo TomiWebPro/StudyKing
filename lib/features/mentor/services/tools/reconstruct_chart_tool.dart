@@ -124,7 +124,22 @@ class ReconstructChartTool extends AgentTool {
       };
     }
 
-    final spec = result.data ?? '';
+    // A 200 with empty content is reported by LlmService as
+    // `Result.success('')`, and `data` is nullable. Never claim a diagram
+    // exists when there is nothing to render: the model would tell the
+    // student the diagram is ready and the lesson renderer would receive an
+    // empty block (#2028).
+    final spec = result.data?.trim() ?? '';
+    if (spec.isEmpty) {
+      _logger.w('reconstruct_chart LLM returned an empty chart spec');
+      return {
+        'success': false,
+        'error': 'The model returned an empty chart specification. '
+            'Retry with a more detailed chartDescription.',
+        'chartDescription': description,
+        'chartType': chartType,
+      };
+    }
 
     return {
       'success': true,

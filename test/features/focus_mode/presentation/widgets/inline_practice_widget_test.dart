@@ -1,3 +1,4 @@
+import '../../../../helpers/model_grader.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -6,9 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
@@ -20,12 +19,14 @@ import 'package:studyking/features/practice/presentation/widgets/confidence_sele
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusPracticeServiceProvider;
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryRecorderProvider, spacedRepetitionServiceProvider, masteryGraphServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show llmAnswerEvaluatorProvider, masteryRecorderProvider, spacedRepetitionServiceProvider, masteryGraphServiceProvider;
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+import '../../../../helpers/fakes.dart';
 
 class _FakeAttemptRepository extends AttemptRepository {
   final List<StudentAttempt> _attempts = [];
@@ -84,13 +85,7 @@ class _FakeMasteryRecorder extends MasteryRecorder {
 
   _FakeMasteryRecorder()
       : super(
-          masteryGraphService: MasteryGraphService(
-            masteryStateRepo: null,
-            questionMasteryRepo: null,
-            topicDependencyRepo: null,
-            questionEvaluationRepo: null,
-            calculationService: null,
-          ),
+          masteryGraphService: InMemoryMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: _FakeAttemptRepository(),
           questionRepo: _FakeQuestionRepository([]),
@@ -119,13 +114,6 @@ class _FakeMasteryRecorder extends MasteryRecorder {
   }
 }
 
-class _FakeMasteryGraphService extends MasteryGraphService {
-  @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
-    return Result.success([]);
-  }
-}
-
 Widget _buildTestApp(
   Widget child, {
   QuestionRepository? questionRepo,
@@ -133,9 +121,10 @@ Widget _buildTestApp(
 }) {
   final fakeQRepo = questionRepo ?? _FakeQuestionRepository([]);
   final srService = _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
-  final mgService = _FakeMasteryGraphService();
+  final mgService = InMemoryMasteryGraphService();
   return ProviderScope(
     overrides: [
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQRepo),
       masteryRecorderProvider.overrideWithValue(
         masteryRecorder ?? _FakeMasteryRecorder(),
@@ -194,7 +183,9 @@ Question canvasQuestion({
     type: QuestionType.canvas,
     subjectId: 'sub-1',
     topicId: topicId,
-    markscheme: Markscheme(correctAnswer: ''),
+    // A non-empty key so the shared grading boundary reaches the canvas
+    // evaluation branch; the drawing itself is graded by the test grader.
+    markscheme: Markscheme(correctAnswer: 'any drawing'),
     createdAt: DateTime(2026, 5, 19),
     updatedAt: DateTime(2026, 5, 19),
   );
@@ -427,9 +418,46 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      expect(find.text('Correct!'), findsOneWidget);
+      expect(find.text('Practice Complete!'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
       expect(find.textContaining('1 / 1'), findsOneWidget);
       expect(find.text('Close'), findsOneWidget);
+    });
+
+    // #1284: the completion card title must not be the per-answer
+    // "Correct!" feedback string when the score is mixed.
+    testWidgets('mixed-score completion card is titled Practice Complete, not Correct! (#1284)', (tester) async {
+      final questions = [
+        typedQuestion(id: 'q1', correctAnswer: 'Paris'),
+        typedQuestion(id: 'q2', correctAnswer: 'Paris'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      // First question answered correctly.
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      // Second question answered wrong (clear the uncontrolled field first).
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'London');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Practice Complete!'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
+      expect(find.textContaining('1 / 2'), findsOneWidget);
     });
 
     testWidgets('records all attempts (correct and incorrect) via MasteryRecorder', (tester) async {
@@ -718,23 +746,31 @@ void main() {
       expect(find.text('Drawing with 1 stroke'), findsOneWidget);
 
       // Save the drawing so the answer is set and Submit becomes enabled.
+      // The capture is real async repaint+encode work, so wait (bounded) for
+      // the save confirmation instead of a fixed delay: a loaded machine
+      // must not race the submit.
       await tester.runAsync(() async {
         await tester.tap(find.widgetWithText(ElevatedButton, 'Save Drawing'));
         await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        await tester.pump();
+        for (var i = 0;
+            i < 200 && find.text('Drawing saved.').evaluate().isEmpty;
+            i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await tester.pump();
+        }
       });
       await tester.pumpAndSettle();
+      expect(find.text('Drawing saved.'), findsOneWidget);
 
       await tester.tap(find.text('Submit Answer'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
 
-      // Question 2 renders a fresh canvas: no strokes carried over.
-      // (Its text appears twice: card title and canvas instruction.)
-      expect(find.text('Canvas question two'), findsWidgets);
+      // The second question renders a fresh canvas: no strokes carried
+      // over. The practice service shuffles the question order, so assert
+      // on the position and the blank canvas instead of a question name.
+      expect(find.text('2 / 2'), findsOneWidget);
       expect(find.text('Drawing with 1 stroke'), findsNothing);
       expect(find.text('Canvas is empty'), findsOneWidget);
     });
