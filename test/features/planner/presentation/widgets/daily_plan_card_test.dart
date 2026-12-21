@@ -261,4 +261,53 @@ void main() {
       expect(find.byIcon(Icons.school), findsNothing);
     });
   });
+
+  group('DailyPlanCard topic row layout', () {
+    Future<void> pumpCard(
+      WidgetTester tester, {
+      required double textScale,
+      double width = 375,
+    }) async {
+      tester.view.physicalSize = Size(width, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(buildApp(
+        MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
+          child: DailyPlanCard(
+            day: plan(topics: [topic()]),
+            onStartTutoring: (_, __, ___) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('topic row reserves the two-line tile height at 1x', (tester) async {
+      await pumpCard(tester, textScale: 1.0);
+
+      final tileFinder = find.byType(ListTile).first;
+      expect(tester.getSize(tileFinder).height, greaterThanOrEqualTo(72));
+    });
+
+    testWidgets('topic row grows at 2x text instead of clamping to 48dp',
+        (tester) async {
+      await pumpCard(tester, textScale: 2.0, width: 800);
+
+      final tileFinder = find.byType(ListTile).first;
+      final tileRect = tester.getRect(tileFinder);
+      final tile = tester.widget<ListTile>(tileFinder);
+      final subtitleRect = tester.getRect(find.byWidget(tile.subtitle!));
+      final trailingRect = tester.getRect(find.byWidget(tile.trailing!));
+
+      expect(tileRect.height, greaterThan(48),
+          reason: 'the row must grow with its content, not clamp to 48dp');
+      expect(subtitleRect.bottom, lessThanOrEqualTo(tileRect.bottom + 0.5),
+          reason: 'subtitle must paint inside the row bounds');
+      expect(trailingRect.bottom, lessThanOrEqualTo(tileRect.bottom + 0.5),
+          reason: 'trailing action must paint inside the row bounds');
+      expect(trailingRect.top, greaterThanOrEqualTo(tileRect.top - 0.5),
+          reason: 'trailing action must paint inside the row bounds');
+    });
+  });
 }
