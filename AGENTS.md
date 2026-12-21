@@ -71,6 +71,7 @@ When writing tests for `MentorService` or `MentorScreen`, provide these fakes:
 ## Logger Conventions
 
 - All Logger instances must be `static final` at class level.
+- Exception: a module-level `final _logger = const Logger('Name');` is allowed only when the logger is used from top-level functions/providers (or shared by several top-level entry points) and no single class owns it. This inventory is pinned by `test/architecture/logger_convention_guard_test.dart`; adding a module-level Logger requires an allowlist entry there with its reason.
 - Inline `const Logger('Name').e(...)` is forbidden.
 - `.e()` should only be used for unexpected exceptions that require immediate investigation.
 - `.w()` should be used for caught exceptions in expected error paths (e.g., box not open, item not found).
