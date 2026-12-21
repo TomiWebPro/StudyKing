@@ -635,6 +635,28 @@ class DocumentExtractor {
     'tar',
   };
 
+
+  /// Heuristic: true when [bytes] look like human-readable text rather than
+  /// a binary container. Any NUL byte disqualifies; otherwise a high
+  /// printable ratio over a prefix sample is required.
+  static bool _looksLikeText(Uint8List bytes) {
+    final sampleLen = bytes.length < 4096 ? bytes.length : 4096;
+    if (sampleLen == 0) return false;
+    var printable = 0;
+    for (var i = 0; i < sampleLen; i++) {
+      final b = bytes[i];
+      if (b == 0) return false;
+      if (b == 0x09 ||
+          b == 0x0A ||
+          b == 0x0D ||
+          (b >= 0x20 && b <= 0x7E) ||
+          b >= 0x80) {
+        printable++;
+      }
+    }
+    return printable / sampleLen >= 0.85;
+  }
+
   Future<ExtractionResult> _extractPdfOrDocument(
     String rawContent,
     SourceType sourceType,
@@ -887,31 +909,15 @@ class DocumentExtractor {
           : split;
       return ExtractionResult(
         text: rawContent,
-        extractionMethod: 'pdf_text_direct',
+        extractionMethod: extractionMethod,
         pageCount: chunks.length > 1 ? chunks.length : null,
         chunks: chunks,
       );
     }
     return ExtractionResult(
       text: rawContent,
-      extractionMethod: 'pdf_text_direct',
+      extractionMethod: extractionMethod,
     );
-  }
-
-  /// Handles a `file://` document input end-to-end. Every outcome is an
-  /// explicit success with real extracted text or an explicit error —
-  /// the `file://` path itself is never returned as content (#1305), a
-  /// failed PDF never degrades into UTF-8-decoded binary garbage (#1304),
-  /// and oversized files are rejected from their metadata length before
-  /// a single byte is read (#1514).
-  /// Lower-cased extension of [path]'s final segment, or `''` when the
-  /// file name has no extension. Dots in directory names are ignored.
-  static String _extensionOf(String path) {
-    final slash = path.lastIndexOf('/');
-    final name = slash >= 0 ? path.substring(slash + 1) : path;
-    final dot = name.lastIndexOf('.');
-    if (dot < 0 || dot == name.length - 1) return '';
-    return name.substring(dot + 1).normalized;
   }
 
   /// Splits pasted/plain-document text into chunks of at most
