@@ -200,20 +200,21 @@ class SsrfGuard {
     final raw = address.rawAddress;
     if (raw.length == 4) return _isBlockedIpv4Bytes(raw);
     if (raw.length != 16) return true;
-    // IPv4-mapped IPv6 (::ffff:a.b.c.d): judge the embedded IPv4 address.
-    var isMapped = raw[10] == 0xff && raw[11] == 0xff;
-    if (isMapped) {
-      for (var i = 0; i < 10; i++) {
-        if (raw[i] != 0) isMapped = false;
-      }
+    // Teredo (2001::/32) and local-use NAT64 (64:ff9b:1::/48): fail closed.
+    if (raw[0] == 0x20 && raw[1] == 0x01 && raw[2] == 0x00 && raw[3] == 0x00) {
+      return true;
     }
-    if (isMapped) return _isBlockedIpv4Bytes(raw.sublist(12));
-    // Unspecified :: and loopback ::1.
-    var prefixZero = true;
-    for (var i = 0; i < 15; i++) {
-      if (raw[i] != 0) prefixZero = false;
+    if (raw[0] == 0x00 &&
+        raw[1] == 0x64 &&
+        raw[2] == 0xff &&
+        raw[3] == 0x9b &&
+        raw[4] == 0x00 &&
+        raw[5] == 0x01) {
+      return true;
     }
-    if (prefixZero && (raw[15] == 0 || raw[15] == 1)) return true;
+    // IPv6 forms embedding an IPv4 address: judge the embedded address.
+    final embedded = _embeddedIpv4Bytes(raw);
+    if (embedded != null) return _isBlockedIpv4Bytes(embedded);
     final b0 = raw[0];
     final b1 = raw[1];
     if (b0 == 0xff) return true;
@@ -224,5 +225,43 @@ class SsrfGuard {
       return true;
     }
     return false;
+  }
+
+  /// The IPv4 address embedded in a 16-byte IPv6 address, or null when the
+  /// address embeds none.
+  static List<int>? _embeddedIpv4Bytes(List<int> raw) {
+    bool allZero(int from, int to) {
+      for (var i = from; i < to; i++) {
+        if (raw[i] != 0) return false;
+      }
+      return true;
+    }
+
+    // IPv4-compatible ::/96 (also covers unspecified :: and loopback ::1,
+    // whose embedded forms 0.0.0.0/0.0.0.1 are blocked as a == 0).
+    if (allZero(0, 12)) return raw.sublist(12);
+    // IPv4-mapped ::ffff:a.b.c.d.
+    if (allZero(0, 10) && raw[10] == 0xff && raw[11] == 0xff) {
+      return raw.sublist(12);
+    }
+    // IPv4-translated ::ffff:0:a.b.c.d (::ffff:0:0/96).
+    if (allZero(0, 8) &&
+        raw[8] == 0xff &&
+        raw[9] == 0xff &&
+        raw[10] == 0x00 &&
+        raw[11] == 0x00) {
+      return raw.sublist(12);
+    }
+    // NAT64 well-known prefix 64:ff9b::/96.
+    if (raw[0] == 0x00 &&
+        raw[1] == 0x64 &&
+        raw[2] == 0xff &&
+        raw[3] == 0x9b &&
+        allZero(4, 12)) {
+      return raw.sublist(12);
+    }
+    // 6to4 2002:<ipv4>::/16 embeds the IPv4 in bytes 2..6.
+    if (raw[0] == 0x20 && raw[1] == 0x02) return raw.sublist(2, 6);
+    return null;
   }
 }

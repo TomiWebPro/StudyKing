@@ -235,7 +235,7 @@ class _FakeQuestionRepository extends QuestionRepository {
   final List<Question> _questions;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async =>
@@ -256,7 +256,7 @@ class _FakeSourceRepository extends SourceRepository {
   final List<Source> _sources;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success(_sources);
@@ -326,7 +326,7 @@ class _FakeSettingsRepository extends SettingsRepository {
 
 class _FakeStudentIdService extends StudentIdService {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Result<String> getStudentId() => Result.success('test-student');
@@ -417,7 +417,7 @@ class _FakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Lesson?>> get(String id) async =>
@@ -498,7 +498,7 @@ class _FakeStudyTimerService extends StudyTimerService {
       Result.success(0);
 
   @override
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async =>
+  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async =>
       Result.success([]);
 }
 
