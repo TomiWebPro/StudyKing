@@ -22,7 +22,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_to_image/flutter_to_image.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-import 'visual_goldens.dart' show desktop, expectVisualGolden, phone;
+import 'visual_goldens.dart'
+    show desktop, expectVisualGolden, narrow, phone;
 
 /// Builds the complete screen tree (including any `ProviderScope` or
 /// `Scaffold` ancestors) for one matrix cell.
@@ -64,6 +65,12 @@ const screenGoldenLocales = [Locale('en'), Locale('es')];
 
 /// Widths covered by every registry entry.
 const screenGoldenSizes = [phone, desktop];
+
+/// Narrowest supported phone width (xs is < 600dp), rendered at 1.0x only:
+/// the text-scale sweep stays at [phone]/[desktop] because 320dp at
+/// 1.5x/2.0x overflows broadly and would only grow the tolerance list.
+/// See docs/development/visual-testing.md.
+const screenGoldenNarrowSize = narrow;
 
 /// Themes covered by every registry entry.
 const screenGoldenThemes = [ThemeMode.light, ThemeMode.dark];
@@ -124,6 +131,29 @@ void runScreenGoldenRegistry(List<ScreenGoldenEntry> entries) {
               await expectVisualGolden(png, path);
             }
           }
+        }
+      }
+
+      // Narrow-phone pass: 320x640 at 1.0x only (en/es x light/dark). Kept
+      // out of [screenGoldenSizes] so 320 is never rendered at 1.5x/2.0x,
+      // where it overflows broadly and would only grow the tolerance list.
+      for (final locale in screenGoldenLocales) {
+        for (final theme in screenGoldenThemes) {
+          final png = await _renderCatchingOverflow(
+            entry,
+            locale: locale,
+            size: screenGoldenNarrowSize,
+            theme: theme,
+            textScale: 1.0,
+            overflowed: overflowed,
+          );
+          if (!listEquals(png, base[_cell(locale, phone, theme)])) {
+            _narrowDiffersFromPhone = true;
+          }
+          await expectVisualGolden(
+            png,
+            buildGoldenPath(entry.name, locale, screenGoldenNarrowSize, theme),
+          );
         }
       }
 
@@ -217,10 +247,29 @@ void runScreenGoldenRegistry(List<ScreenGoldenEntry> entries) {
       await tester.pump();
     });
   }
+
+  // Regression guard for the narrow pass: at least one entry must render
+  // differently at 320dp than at 375dp (same locale/theme). An empty loop or
+  // a width that never reached the screen would otherwise pass vacuously -
+  // golden PNGs are untracked, so in CI the distinctness check is the only
+  // real narrow assertion.
+  testWidgets('screen golden narrow pass renders distinct cells', (_) async {
+    expect(
+      _narrowDiffersFromPhone,
+      isTrue,
+      reason:
+          'every 320dp render equals its 375dp counterpart - the narrow loop '
+          'rendered nothing or the width never reached the screen',
+    );
+  });
 }
 
 String _cell(Locale locale, Size size, ThemeMode theme) =>
     '${locale.languageCode}_${size.width.toInt()}_${theme.name}';
+
+/// True once any narrow render differed from the 375dp render of the same
+/// locale/theme. Guards the narrow pass against silently rendering nothing.
+bool _narrowDiffersFromPhone = false;
 
 /// Renders one cell, demoting `RenderFlex overflowed` errors to entries in
 /// [overflowed] while letting every other exception reach the test binding.
