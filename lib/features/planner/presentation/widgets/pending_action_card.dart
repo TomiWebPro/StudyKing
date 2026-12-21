@@ -63,15 +63,25 @@ class PendingActionCard extends StatelessWidget {
                     ],
                     const SizedBox(height: 2),
                     Text(
-                      _rescheduleDetail(l10n),
+                      _timingDetail(l10n),
                       style: theme.textTheme.bodySmall,
                     ),
-                  ] else if (action.topicTitle.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      action.topicTitle,
-                      style: theme.textTheme.bodySmall,
-                    ),
+                  ] else ...[
+                    if (action.topicTitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        action.topicTitle,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                    // Accept books exactly this time, so it must be visible.
+                    if (_timingDetail(l10n).isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        _timingDetail(l10n),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
                   ],
                 ],
               ),
@@ -157,9 +167,9 @@ class PendingActionCard extends StatelessWidget {
     return action.topicTitle;
   }
 
-  /// Proposed date/time and duration of a reschedule (#363): the student must
-  /// see what they are confirming, not just "Reschedule lesson".
-  String _rescheduleDetail(AppLocalizations l10n) {
+  /// Proposed date/time and duration of a booking or reschedule (#363): the
+  /// student must see what they are confirming, not just "Reschedule lesson".
+  String _timingDetail(AppLocalizations l10n) {
     final timeStr = action.payload['scheduledTime'] as String?;
     final time = timeStr == null ? null : DateTime.tryParse(timeStr);
     final duration = (action.payload['durationMinutes'] as num?)?.toInt();
