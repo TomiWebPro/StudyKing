@@ -217,6 +217,41 @@ void main() {
     });
   });
 
+  group('generatePlan failure propagation (#3847)', () {
+    test('generatePlan returns the original failure instead of success(null)',
+        () async {
+      masteryRepo.failOnGetAllMasteryStates = true;
+      masteryRepo.masteryFailureMessage = 'mastery read failed';
+
+      final result = await service.generatePlan(
+        course: 'Physics',
+        daysValue: 3,
+        hoursValue: 1,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'mastery read failed');
+    });
+
+    test(
+        'generatePlanFromSyllabus returns the original failure instead of success(null)',
+        () async {
+      masteryRepo.failOnGetAllMasteryStates = true;
+      masteryRepo.masteryFailureMessage = 'mastery read failed';
+
+      final result = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(subjectId: 'sub_physics', subjectTitle: 'IB Physics'),
+        ],
+        daysValue: 3,
+        hoursValue: 1,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'mastery read failed');
+    });
+  });
+
   group('createRoadmap', () {
     test('returns failure when the roadmap save fails', () async {
       // Issue #517: a failed write was reported as a created roadmap.

@@ -429,7 +429,10 @@ class PlannerService {
         studentId,
         courseName: course,
       );
-      if (!result.isSuccess || result.data == null) {
+      if (result.isFailure) {
+        return Result.failure(result.error, errorKind: result.errorKind);
+      }
+      if (result.data == null) {
         return Result.success(null);
       }
       final persisted = await _persistGeneratedPlan(result.data!, name: name ?? course);
@@ -461,7 +464,10 @@ class PlannerService {
         studentId: studentId,
         syllabusGoals: syllabusGoals,
       );
-      if (!result.isSuccess || result.data == null) {
+      if (result.isFailure) {
+        return Result.failure(result.error, errorKind: result.errorKind);
+      }
+      if (result.data == null) {
         return Result.success(null);
       }
       if (existingPlanId != null && existingPlanId.isNotEmpty) {

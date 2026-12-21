@@ -677,7 +677,10 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
         }
 
-        expect(find.byType(SnackBar).evaluate().length, greaterThanOrEqualTo(0));
+        // #3847: the actionable service reason must reach the UI, not only
+        // the generic "Failed to generate plan" string.
+        expect(find.text('Simulated generation error'), findsWidgets);
+        expect(find.text(_l10n.failedToGeneratePlan), findsNothing);
       });
 
       testWidgets('generate button shows progress indicator during generation', (tester) async {
