@@ -390,18 +390,17 @@ class IdleExecutor with InitGate {
       'persistence disabled until the next init() retries';
 
   Future<void> _doInit() async {
+    // Never cache a failed open (issue #2400): the completed future would
+    // make every later init() a no-op for the process lifetime, so
+    // persistence could not recover once Hive becomes available (startup,
+    // sign-in). init() clears the failed attempt before retrying; meanwhile
+    // the queue keeps working in memory. The InitGate logs the failure and
+    // records initFailed - the open failure propagates from here, and _box
+    // stays null because the assignment below only happens on success. This
+    // file must not raise the raw throw itself (architecture #208).
     try {
       _box = await HiveInitializer.box<dynamic>(HiveBoxNames.idleTasks);
       _loadFromBox();
-    } catch (_) {
-      // Never cache a failed open (issue #2400): the completed future would
-      // make every later init() a no-op for the process lifetime, so
-      // persistence could not recover once Hive becomes available (startup,
-      // sign-in). init() clears the failed attempt before retrying; meanwhile
-      // the queue keeps working in memory. The InitGate logs the failure and
-      // records initFailed.
-      _box = null;
-      rethrow;
     } finally {
       _initDone = true;
     }
