@@ -291,6 +291,17 @@ class EngagementScheduler {
     return Result.success(null);
   }
 
+  /// Applies [settingsBox] for toggle gating without touching alarms.
+  ///
+  /// The scheduler owns the daily-reminder alarm (see
+  /// [_syncDailyReminderSchedule]); manual "check nudges now" runs must
+  /// respect the toggles without re-registering or cancelling that alarm, so
+  /// they sync through this side-effect-free snapshot.
+  Result<void> applySettingsSnapshot(SettingsBox settingsBox) {
+    _settingsBox = settingsBox;
+    return Result.success(null);
+  }
+
   /// The mentor service the next daily check will use.
   MentorService? get currentMentorService => _mentorService;
 
@@ -825,6 +836,35 @@ class EngagementScheduler {
     return s.allowsNudge(nudgeType);
   }
 
+  /// Whether a nudge of [nudgeType] (and [topicId] when given) was already
+  /// persisted today. The daily timer and manual "check nudges now" runs
+  /// share the repository, so without this guard every manual run re-persists
+  /// timestamp-id nudges and re-fires notifications for the same condition.
+  /// Calendar-day comparison keeps the boundary DST-safe. Fail-open: when the
+  /// repository is unavailable the check is skipped rather than suppressing
+  /// a nudge the student has not seen.
+  Future<bool> _hasTodayNudge(String studentId, String nudgeType,
+      {String? topicId}) async {
+    try {
+      final existingResult =
+          await _nudgeRepository.getByType(studentId, nudgeType);
+      if (existingResult.isFailure) {
+        _logger.w('Dedupe lookup failed for $nudgeType', existingResult.error);
+        return false;
+      }
+      final now = _clock.now();
+      for (final nudge in existingResult.data ?? <EngagementNudgeModel>[]) {
+        if (calendarDaysBetween(now, nudge.sentAt) != 0) continue;
+        if (topicId != null && nudge.topicId != topicId) continue;
+        return true;
+      }
+      return false;
+    } catch (e) {
+      _logger.w('Dedupe check failed for $nudgeType', e);
+      return false;
+    }
+  }
+
   /// Runs [_checkUpcomingLessonsInner] unless a check is already in
   /// flight; overlapping callers share that in-flight future instead of
   /// racing its check-then-await-then-add dedupe.
@@ -936,6 +976,10 @@ class EngagementScheduler {
       _logger.d('Overwork nudges disabled by user preferences');
       return;
     }
+    if (await _hasTodayNudge(studentId, NudgeType.overwork.name)) {
+      _logger.d('Overwork nudge already sent today, skipping duplicate');
+      return;
+    }
     try {
       final nudgesResult = await getOverworkNudge(studentId);
       if (nudgesResult.isFailure) {
@@ -988,6 +1032,12 @@ class EngagementScheduler {
           };
       nudges.sort((a, b) => severityRank(b).compareTo(severityRank(a)));
       for (final nudge in nudges) {
+        if (await _hasTodayNudge(studentId, NudgeType.revision.name,
+            topicId: nudge.topicId)) {
+          _logger.d(
+              'Revision nudge for topic ${nudge.topicId} already sent today, skipping duplicate');
+          continue;
+        }
         final createResult = await _nudgeRepository.create(nudge);
         if (createResult.isFailure) {
           _logger.w('Failed to persist revision nudge', createResult.error);
@@ -1015,6 +1065,10 @@ class EngagementScheduler {
   Future<void> _sendPlanAdjustmentNudges(String studentId) async {
     if (!_isNotificationEnabled('planAdjustment')) {
       _logger.d('Plan adjustment nudges disabled by user preferences');
+      return;
+    }
+    if (await _hasTodayNudge(studentId, NudgeType.planAdjustment.name)) {
+      _logger.d('Plan adjustment nudge already sent today, skipping duplicate');
       return;
     }
     try {
@@ -1101,6 +1155,10 @@ class EngagementScheduler {
   Future<void> _sendAdherenceNudges(String studentId) async {
     final orchestrator = _planOrchestrator;
     if (orchestrator == null) return;
+    if (!_isNotificationEnabled('planAdjustment')) {
+      _logger.d('Auto-regeneration nudges disabled by user preferences');
+      return;
+    }
     try {
       final deviation = await orchestrator.checkAdherence(studentId);
       if (deviation.isFailure) {
@@ -1108,6 +1166,11 @@ class EngagementScheduler {
         return;
       }
       if (deviation.isSuccess && deviation.data!.requiresRegeneration) {
+        if (await _hasTodayNudge(studentId, NudgeType.autoRegeneration.name)) {
+          _logger.d(
+              'Auto-regeneration nudge already sent today, skipping duplicate');
+          return;
+        }
         final createResult = await _nudgeRepository.create(EngagementNudgeModel(
           id: 'adp_reg_${_clock.now().millisecondsSinceEpoch}_$studentId',
           studentId: studentId,
