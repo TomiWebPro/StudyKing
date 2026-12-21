@@ -514,7 +514,7 @@ class DocumentExtractor {
     // (#937 per-figure cap, #941 declared-size ceiling).
     if (archiveFile.size > maxBytesPerFigure) {
       _logger.w(
-        'Skipping archive figure $resolvedPath: declared '
+        'Skipping archive figure ${redactPath(resolvedPath)}: declared '
         '${archiveFile.size} bytes exceeds per-figure budget '
         '$maxBytesPerFigure',
       );
@@ -526,7 +526,7 @@ class DocumentExtractor {
     if (bytes.isEmpty || bytes.length > maxBytesPerFigure) {
       if (bytes.length > maxBytesPerFigure) {
         _logger.w(
-          'Skipping archive figure $resolvedPath: inflated '
+          'Skipping archive figure ${redactPath(resolvedPath)}: inflated '
           '${bytes.length} bytes exceeds per-figure budget '
           '$maxBytesPerFigure',
         );
