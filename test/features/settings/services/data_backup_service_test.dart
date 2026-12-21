@@ -17,6 +17,8 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
@@ -1916,6 +1918,120 @@ void main() {
           expect(backupBoxes, contains(name));
           expect(DataBackupService.dynamicBoxContract(name), isNotNull);
         }
+      });
+
+      group('settings restore contract', () {
+        test('accepts every key the real settings writers store', () async {
+          final settings = await Hive.openBox(HiveBoxNames.settings);
+          final target = service.openRestoreTarget(HiveBoxNames.settings);
+
+          final prepBudget = PrepBudgetRepository();
+          expect((await prepBudget.init()).isSuccess, isTrue);
+          final saved = await prepBudget.save(
+            const PrepBudget(
+              enabled: false,
+              caps: {PrepCategory.lessonPrep: 123},
+              quietHoursStart: 22,
+              quietHoursEnd: 7,
+              disabledSubjects: {'math'},
+              window: PrepBudgetWindow.day,
+            ),
+          );
+          expect(saved.isSuccess, isTrue);
+          expect(await SettingsService.setMentorCheckinFrequency(5), isTrue);
+          expect(
+            await SettingsService.setMentorLastCheckin(DateTime.utc(2026, 1, 2)),
+            isTrue,
+          );
+          expect(
+            await SettingsService.saveWellbeingReminder({
+              'reminderType': 'bedtime',
+              'time': '22:00',
+              'enabled': true,
+            }),
+            isTrue,
+          );
+
+          expect(settings.keys, isNotEmpty);
+          for (final key in settings.keys) {
+            final value = settings.get(key);
+            expect(
+              target.accepts(key, value),
+              isTrue,
+              reason: 'settings key "$key" (${value.runtimeType}) is '
+                  'written in lib/ but rejected by the restore contract',
+            );
+          }
+        });
+
+        test(
+          'restores a backup carrying prep-budget disabled subjects',
+          () async {
+            final settings = await Hive.openBox(HiveBoxNames.settings);
+
+            final result = await service.applyRestore(
+              {
+                HiveBoxNames.settings: [
+                  {
+                    '_backupKey': 'prepBudgetDisabledSubjects',
+                    '_backupValue': ['math'],
+                  },
+                ],
+              },
+              merge: false,
+              deserialize: (_, record) => record,
+            );
+
+            expect(result.error, isNull);
+            expect(settings.get('prepBudgetDisabledSubjects'), ['math']);
+          },
+        );
+
+        test('pins the declared shape of specialised settings keys', () async {
+          await Hive.openBox(HiveBoxNames.settings);
+          final target = service.openRestoreTarget(HiveBoxNames.settings);
+
+          expect(target.accepts('dailyCapMinutes', 30), isTrue);
+          expect(target.accepts('dailyCapMinutes', '30'), isFalse);
+          expect(target.accepts('mentorCheckinFrequencyDays', 3), isTrue);
+          expect(target.accepts('mentorCheckinFrequencyDays', null), isFalse);
+          expect(target.accepts('apiKeyBannerDismissedTime', 1000), isTrue);
+          expect(target.accepts('apiKeyBannerDismissedTime', '1000'), isFalse);
+          expect(
+            target.accepts('wellbeing_reminders', [
+              {'time': '18:00'},
+            ]),
+            isTrue,
+          );
+          expect(target.accepts('wellbeing_reminders', ['18:00']), isFalse);
+          expect(
+            target.accepts('prepBudgetDisabledSubjects', ['math', 'physics']),
+            isTrue,
+          );
+          expect(target.accepts('prepBudgetDisabledSubjects', [1]), isFalse);
+          expect(target.accepts('prepBudgetDisabledSubjects', 'math'), isFalse);
+          expect(target.accepts('settings', {'themeMode': 2}), isTrue);
+          expect(target.accepts('settings', 'themeMode'), isFalse);
+        });
+
+        test('undeclared settings keys accept scalars and maps only', () async {
+          await Hive.openBox(HiveBoxNames.settings);
+          final target = service.openRestoreTarget(HiveBoxNames.settings);
+
+          expect(target.accepts('aFutureFeatureKey', 'text'), isTrue);
+          expect(target.accepts('aFutureFeatureKey', 3), isTrue);
+          expect(target.accepts('aFutureFeatureKey', {'a': 1}), isTrue);
+          expect(
+            target.accepts('aFutureFeatureKey', DateTime.utc(2026)),
+            isTrue,
+          );
+          expect(target.accepts('aFutureFeatureKey', Object()), isFalse);
+          expect(
+            target.accepts('aFutureFeatureKey', ['a', 1]),
+            isFalse,
+            reason: 'a List must be declared with its shape in the table',
+          );
+        });
       });
 
       group('legacy backups without _backupKey (#3901)', () {

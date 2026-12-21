@@ -592,53 +592,113 @@ class DataBackupService {
     );
   }
 
-  /// Flat settings-box keys that consumers read with an `as int` cast
-  /// (e.g. `main.dart` auto-backup check, SR config). A restored value of
-  /// any other type would crash those readers, so restore rejects it.
-  static const _settingsIntKeys = {
-    'autoBackupIntervalDays',
-    'dailyCapMinutes',
-    'themeMode',
-    'totalSessionCount',
-    'totalStudyTimeMs',
-    'totalQuestions',
-    'requestTimeoutSeconds',
-    'sessionDurationMinutes',
-    'breakDurationSeconds',
-    'dailyReminderHour',
-    'dailyReminderMinute',
-    'lastConnectionTestMs',
-    'srMinIntervalDays',
-    'srMaxIntervalDays',
-    'srDailyReviewLimit',
+  /// Accepted shape of every flat settings-box key, in one descriptor table.
+  ///
+  /// The settings box is a shared `Box<dynamic>`: several features write raw
+  /// keys into it and each reader casts to the type it expects (`as int`,
+  /// `as String`, `is List`). Restore validates every record against this
+  /// table before writing, so an untrusted backup cannot plant a value that
+  /// crashes a reader. A rejected record aborts the whole restore (not just
+  /// that record), so a legitimate value must never be rejected either.
+  ///
+  /// Keep the shape equal to what the *reader* casts to, not what the writer
+  /// happens to store. Writers live in `settings_service.dart`,
+  /// `prep_budget_repository.dart`, `engagement_scheduler.dart`,
+  /// `settings_repository.dart`, `settings_screen.dart`, `main.dart` and
+  /// `onboarding_storage.dart`; a key written there with a specialised shape
+  /// belongs in this table. Keys absent here fall back to
+  /// [_isUncontractedSettingsValue].
+  static final Map<String, BackupRecordContract> _settingsKeyContracts = {
+    // Keys a consumer reads with an `as int` cast (settings_screen SR
+    // config, main.dart auto-backup and banner, mentor check-in cadence).
+    for (final key in <String>[
+      'autoBackupIntervalDays',
+      'dailyCapMinutes',
+      'themeMode',
+      'totalSessionCount',
+      'totalStudyTimeMs',
+      'totalQuestions',
+      'requestTimeoutSeconds',
+      'sessionDurationMinutes',
+      'breakDurationSeconds',
+      'dailyReminderHour',
+      'dailyReminderMinute',
+      'lastConnectionTestMs',
+      'srMinIntervalDays',
+      'srMaxIntervalDays',
+      'srDailyReviewLimit',
+      'mentorCheckinFrequencyDays',
+      'apiKeyBannerDismissedTime',
+    ])
+      key: _isInt,
+    for (final key in <String>['fontSize', 'srMinEaseFactor']) key: _isNum,
+    for (final key in <String>[
+      'studyRemindersEnabled',
+      'highContrastEnabled',
+      'largeTouchTargets',
+      'reduceMotion',
+      'boldText',
+      'revisionRemindersEnabled',
+      'lessonNotificationsEnabled',
+      'overworkAlertsEnabled',
+      'planAdjustmentNotificationsEnabled',
+      'firstFocusVisit',
+      'dailyReminderEnabled',
+      'weeklyDigestEnabled',
+    ])
+      key: _isBool,
+    for (final key in <String>[
+      'lastAutoBackupDate',
+      'lastAutoBackupPath',
+      'llmProvider',
+      'apiBaseUrl',
+      'selectedModel',
+      'ocrMode',
+      'lastLlmError',
+      SettingsService.mentorLastCheckinKey,
+      // ISO timestamps persisted by EngagementScheduler.
+      'scheduler_last_run',
+      'weekly_digest_last_sent',
+      'daily_check_last_run',
+      'daily_evening_check_last_run',
+      // PrepBudgetWindow.name, parsed back by PrepBudgetWindow.fromName.
+      'prepBudgetWindow',
+    ])
+      key: _isString,
+    // Remaining PrepBudgetRepository keys.
+    'prepBudgetEnabled': _isBool,
+    'prepBudgetQuietStart': _isInt,
+    'prepBudgetQuietEnd': _isInt,
+    'prepBudgetCaps': _isMap,
+    'settings': _isMap,
+    // Written by SettingsService as a List of Maps and tolerated entry by
+    // entry when read (settings_service.dart getWellbeingReminders).
+    SettingsService.wellbeingRemindersKey: _isMapList,
+    // Written by PrepBudgetRepository.save as List<String> and read back as
+    // a List filtered to Strings (prep_budget_repository.dart).
+    'prepBudgetDisabledSubjects': _isStringList,
   };
 
-  static const _settingsNumKeys = {'fontSize', 'srMinEaseFactor'};
+  static bool _isInt(Object? _, Object? value) => value is int;
+  static bool _isNum(Object? _, Object? value) => value is num;
+  static bool _isBool(Object? _, Object? value) => value is bool;
+  static bool _isString(Object? _, Object? value) => value is String;
+  static bool _isMapList(Object? _, Object? value) =>
+      value is List && value.every((entry) => entry is Map);
+  static bool _isStringList(Object? _, Object? value) =>
+      value is List && value.every((entry) => entry is String);
 
-  static const _settingsBoolKeys = {
-    'studyRemindersEnabled',
-    'highContrastEnabled',
-    'largeTouchTargets',
-    'reduceMotion',
-    'boldText',
-    'revisionRemindersEnabled',
-    'lessonNotificationsEnabled',
-    'overworkAlertsEnabled',
-    'planAdjustmentNotificationsEnabled',
-    'firstFocusVisit',
-    'dailyReminderEnabled',
-    'weeklyDigestEnabled',
-  };
-
-  static const _settingsStringKeys = {
-    'lastAutoBackupDate',
-    'lastAutoBackupPath',
-    'llmProvider',
-    'apiBaseUrl',
-    'selectedModel',
-    'ocrMode',
-    'lastLlmError',
-  };
+  /// Fallback for settings keys without a descriptor: scalars and maps only,
+  /// never collections that no settings consumer expects. A new key with a
+  /// specialised shape (a List, say) must be declared above - the
+  /// `settings_box_writers_guard_test` fails until it is, so the restore
+  /// contract cannot drift behind the writers.
+  static bool _isUncontractedSettingsValue(Object? value) =>
+      value is String ||
+      value is num ||
+      value is bool ||
+      value is DateTime ||
+      value is Map;
 
   /// The single source of truth for what a box opened as `Box<dynamic>` may
   /// contain. Hive carries no element type for those boxes, so without this
@@ -698,28 +758,20 @@ class DataBackupService {
   static Iterable<String> get declaredDynamicBoxNames =>
       _dynamicBoxContracts.keys;
 
+  /// Test seam: every settings-box key with a declared restore shape. The
+  /// `settings_box_writers_guard_test` keeps this in step with the keys
+  /// actually written in `lib/`.
+  @visibleForTesting
+  static Iterable<String> get declaredSettingsKeys =>
+      _settingsKeyContracts.keys;
+
   static bool _isMap(Object? _, Object? value) => value is Map;
 
   static bool _acceptsSettingsValue(Object? key, Object? value) {
-    if (key == 'settings') return value is Map;
-    // SettingsService stores the wellbeing reminders as a List of Maps and
-    // tolerates malformed entries when reading, so the list itself is the
-    // shape every consumer expects (settings_service.dart).
-    if (key == SettingsService.wellbeingRemindersKey) {
-      return value is List && value.every((entry) => entry is Map);
-    }
     if (key is! String) return false;
-    if (_settingsIntKeys.contains(key)) return value is int;
-    if (_settingsNumKeys.contains(key)) return value is num;
-    if (_settingsBoolKeys.contains(key)) return value is bool;
-    if (_settingsStringKeys.contains(key)) return value is String;
-    // Unknown flat keys: scalars and maps only, never collections that no
-    // settings consumer expects.
-    return value is String ||
-        value is num ||
-        value is bool ||
-        value is DateTime ||
-        value is Map;
+    final contract = _settingsKeyContracts[key];
+    if (contract != null) return contract(key, value);
+    return _isUncontractedSettingsValue(value);
   }
 
   /// Derives the student id a backup was made under.
