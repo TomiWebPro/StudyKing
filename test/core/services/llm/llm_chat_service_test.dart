@@ -2030,36 +2030,6 @@ void main() {
     });
 
     group('usage-only SSE chunk (#1031)', () {
-      test('streamDeltaContent returns null for empty/missing choices', () {
-        // The documented final chunk when include_usage is on: no throw.
-        expect(
-          LlmService.streamDeltaContent({
-            'choices': <dynamic>[],
-            'usage': {'prompt_tokens': 11, 'completion_tokens': 7},
-          }),
-          isNull,
-        );
-        expect(
-          LlmService.streamDeltaContent({'usage': <String, dynamic>{}}),
-          isNull,
-        );
-        expect(
-          LlmService.streamDeltaContent({
-            'choices': [
-              {
-                'delta': {'content': 'Hello'},
-              },
-            ],
-          }),
-          'Hello',
-        );
-        // Genuinely malformed shapes still throw so callers log a warning.
-        expect(
-          () => LlmService.streamDeltaContent({'choices': 'nope'}),
-          throwsA(isA<TypeError>()),
-        );
-      });
-
       // Captures every debugPrint line (Logger output) for the body.
       Future<List<String>> captureLogs(Future<void> Function() body) async {
         final lines = <String>[];

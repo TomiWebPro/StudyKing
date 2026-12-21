@@ -674,26 +674,6 @@ class LlmService {
     throw _ProviderHttpError(0, '$providerName stream error: $detail');
   }
 
-  /// Extracts the delta content of one OpenAI/OpenRouter SSE event (#1031).
-  ///
-  /// Both streaming requests send `stream_options: {include_usage: true}`,
-  /// so the final event is the documented usage-only shape
-  /// `{"choices": [], "usage": {...}}` with no content. Indexing
-  /// `data['choices']?[0]` on that empty list throws a `RangeError` that
-  /// the per-line catch logged as a false parse warning on every streamed
-  /// call. This helper returns `null` for a missing/empty `choices` list
-  /// (nothing to yield) while deliberately letting genuinely malformed
-  /// shapes (non-list `choices`, non-map choice, non-map `delta`,
-  /// non-string content) throw so the caller's catch still logs a warning.
-  @visibleForTesting
-  static String? streamDeltaContent(Map<String, dynamic> data) {
-    final choices = data['choices'] as List?;
-    if (choices == null || choices.isEmpty) return null;
-    final choice = choices.first as Map<String, dynamic>;
-    final delta = choice['delta'] as Map<String, dynamic>?;
-    return delta?['content'] as String?;
-  }
-
   /// Feeds one SSE [line] into [pending] and returns the completed event
   /// payload, or null while the event is still incomplete (#2115).
   ///
@@ -2297,7 +2277,12 @@ class LlmService {
       sessionId: sessionId,
     );
     config.onTokenUsage?.call(inputTokens, outputTokens, modelId);
-    onTokenUsage?.call(inputTokens, outputTokens, modelId);
+    dispatchTokenUsage(
+      inputTokens,
+      outputTokens,
+      modelId,
+      sessionId: sessionId,
+    );
   }
 
   /// Use native content parts. Never retry a media request as text only.
