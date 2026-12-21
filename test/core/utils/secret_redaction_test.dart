@@ -94,6 +94,40 @@ void main() {
     });
   });
 
+  group('redactKeyShapedText', () {
+    test('scrubs a bare sk- key pasted into free text (#2500)', () {
+      final redacted =
+          redactKeyShapedText('switch to openAI, my key is sk-live-secret-381');
+      expect(redacted, isNot(contains('sk-live-secret-381')));
+      expect(redacted, contains(redactedApiKeyValue));
+      expect(redacted, contains('switch to openAI'));
+    });
+
+    test('scrubs Bearer and apiKey-labelled values', () {
+      final bearer = redactKeyShapedText('Authorization: Bearer abcdefgh1234');
+      expect(bearer, isNot(contains('abcdefgh1234')));
+      expect(bearer, contains(redactedApiKeyValue));
+
+      final labelled = redactKeyShapedText('apiKey: sk-whatever-9999 use this');
+      expect(labelled, isNot(contains('sk-whatever-9999')));
+      expect(labelled, contains('use this'));
+    });
+
+    test('scrubs a PEM private key block', () {
+      const input = 'here is my key:\n'
+          '-----BEGIN PRIVATE KEY-----\nMIIEvwIBADANBg==\n-----END PRIVATE KEY-----\nthanks';
+      final redacted = redactKeyShapedText(input);
+      expect(redacted, isNot(contains('MIIEvwIBADANBg==')));
+      expect(redacted, contains(redactedApiKeyValue));
+      expect(redacted, contains('thanks'));
+    });
+
+    test('leaves ordinary chat text untouched', () {
+      const input = 'my api key is wrong, how do I reset it?';
+      expect(redactKeyShapedText(input), input);
+    });
+  });
+
   group('redactApiKeyInArgs', () {
     test('replaces the apiKey entry in place and keeps other entries', () {
       final args = <String, dynamic>{
@@ -183,6 +217,36 @@ void main() {
 
     test('leaves an empty path untouched', () {
       expect(redactPath(''), '');
+    });
+  });
+
+  group('isSecretMaterial / redactSecretMaterial (one shared pattern list)', () {
+    // Same corpus for both predicates: detection must imply scrubbing, so
+    // the "is it a secret?" and "scrub it" lists can never drift apart.
+    const corpus = <String>[
+      'sk-live-secret-381',
+      'AIzaSyA1234567890abcdefg',
+      'ghp_abcdefgh12345678',
+      'AKIAABCDEFGHIJKLMNOP',
+      'xoxb-1234567890-abcdef',
+      '-----BEGIN PRIVATE KEY-----\nMIIEvwIBADANBg==\n-----END PRIVATE KEY-----',
+      '{"provider":"openAI","apiKey":"sk-json-secret"}',
+      'Authorization: Bearer abcdefgh1234',
+    ];
+
+    for (final sample in corpus) {
+      test('detect implies scrub: ${sample.split('\n').first}', () {
+        expect(isSecretMaterial(sample), isTrue);
+        final scrubbed = redactSecretMaterial(sample);
+        expect(scrubbed, isNot(equals(sample)));
+        expect(scrubbed, contains(redactedApiKeyValue));
+      });
+    }
+
+    test('ordinary chat text is neither detected nor changed', () {
+      const plain = 'my api key is wrong, how do I reset it?';
+      expect(isSecretMaterial(plain), isFalse);
+      expect(redactSecretMaterial(plain), plain);
     });
   });
 }

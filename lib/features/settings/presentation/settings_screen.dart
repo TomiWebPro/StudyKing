@@ -21,10 +21,10 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
+import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/providers/service_providers.dart';
-import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -60,7 +60,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider, notificationServiceProvider;
+    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
@@ -170,16 +170,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       if (result.isSuccess) {
         if (!mounted) return true;
-        final box = Hive.box(HiveBoxNames.settings);
         final filePath = result.data;
         if (filePath == null || filePath.isEmpty) {
           _logger.w('Auto-backup export returned null payload');
           return false;
         }
-        await box.putAll({
-          'lastAutoBackupDate': DateTime.now().toIso8601String(),
-          'lastAutoBackupPath': filePath,
-        });
+        final repository = ref.read(settingsRepositoryProvider);
+        final dateResult = await repository.saveAuxiliaryValue(
+          'lastAutoBackupDate',
+          DateTime.now().toIso8601String(),
+        );
+        final pathResult = await repository.saveAuxiliaryValue('lastAutoBackupPath', filePath);
+        for (final saveResult in [dateResult, pathResult]) {
+          if (saveResult.isFailure) {
+            _logger.w('Failed to persist auto-backup metadata', saveResult.error);
+          }
+        }
         if (!mounted) return true;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -477,7 +483,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.runNudgeChecks),
                 trailing: DirectionalChevron(),
                 onTap: () async {
+                  // The provider owns the single scheduler; sync the current
+                  // settings as a side-effect-free snapshot so a manual run
+                  // always honors the notification toggles without
+                  // re-registering the daily-reminder alarm.
                   final scheduler = ref.read(engagementSchedulerProvider);
+                  scheduler.applySettingsSnapshot(ref.read(settingsProvider));
                   try {
                     final result = await scheduler.runDailyChecksNow();
                     if (!context.mounted) return;
@@ -748,7 +759,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   void _showFontSizeDialog(double currentSize) {
     final l10n = AppLocalizations.of(context)!;
     // Hoisted out of the StatefulBuilder so drag-tick rebuilds update the
-    // captured value instead of re-initializing it to the opening size.
+    // captured value instead of re-initializing it to the opening size
+    // (#415, #2641).
     var localSize = currentSize;
     showDialog(
       context: context,
@@ -880,6 +892,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
+  int _readDailyCapMinutes() {
+    // The overwork guard reads this key through SettingsService: it parses
+    // num/String values, rejects negatives and falls back to the conservative
+    // cap for unreadable data (#1758). Reading the raw box value as int here
+    // showed "No limit" while the guard still enforced a cap, so the label
+    // and the dialog must use the same canonical reader.
+    return SettingsService.getDailyCapMinutes();
+  }
+
   String _getMentorCheckinFrequencyLabel(AppLocalizations l10n) {
     try {
       return l10n.mentorCheckinFrequencyDaysValue(
@@ -931,13 +952,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   String _getDailyCapLabel(AppLocalizations l10n) {
-    final cap = ref.watch(settingsProvider).dailyCapMinutes;
+    // The overwork guard reads this key through SettingsService: it parses
+    // num/String values, rejects negatives and falls back to the conservative
+    // cap for unreadable data (#1758, #2942). The typed settings record is
+    // read first, so this stays consistent with the typed channel (#414).
+    final cap = _readDailyCapMinutes();
     return cap > 0 ? l10n.minutesValue(cap) : l10n.noLimit;
   }
 
   Future<void> _showDailyCapDialog() async {
     try {
-      final current = ref.read(settingsProvider).dailyCapMinutes;
+      final current = _readDailyCapMinutes();
       final options = [0, 30, 60, 90, 120, 180, 240];
       final l10n = AppLocalizations.of(context)!;
       showModalBottomSheet(
@@ -1129,7 +1154,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       ),
     );
   }
-
 
   void _showSrMinIntervalDialog() {
     final l10n = AppLocalizations.of(context)!;
@@ -2845,6 +2869,21 @@ class _PrepBudgetSection extends ConsumerWidget {
                   : (value) =>
                       controller.setCategoryPercent(category, value),
             )),
+        // The five caps partition one reference budget (issue #1041), so
+        // show the total allocated share next to the per-category sliders:
+        // raising one category can only spend share the others leave free.
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              l10n.prepBudgetTotalShare(budget.totalPercentAllocated),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ),
+        ),
         const SizedBox(height: 8),
         _QuietHoursSection(
           budget: budget,

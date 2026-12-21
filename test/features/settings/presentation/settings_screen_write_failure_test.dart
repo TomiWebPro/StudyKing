@@ -7,6 +7,8 @@ void main() {
   setUp(() {
     fakeRepo.settings = SettingsBox();
     fakeRepo.failUpdateSettings = false;
+    fakeRepo.failAuxiliaryWrite = false;
+    fakeRepo.auxiliaryValues.clear();
   });
 
   group('SettingsScreen write failures', () {
@@ -97,6 +99,50 @@ void main() {
       expect(fakeRepo.settings.dailyCapMinutes, 30);
       // Sheet closed: its options are gone.
       expect(find.text('90 minutes'), findsNothing);
+    });
+
+    testWidgets('failing daily-cap read falls back instead of crashing',
+        (tester) async {
+      fakeRepo.failAuxiliaryRead = true;
+      addTearDown(() => fakeRepo.failAuxiliaryRead = false);
+
+      await pumpWithSettings(tester, initialSettings: SettingsBox());
+
+      await scrollToWidget(tester, find.text('Daily Study Cap'));
+      expect(tester.takeException(), isNull);
+      expect(find.text('No limit'), findsWidgets);
+    });
+
+    testWidgets('failing SR config read falls back to the defaults',
+        (tester) async {
+      fakeRepo.failAuxiliaryRead = true;
+      addTearDown(() => fakeRepo.failAuxiliaryRead = false);
+
+      await pumpWithSettings(tester, initialSettings: SettingsBox());
+
+      await scrollToWidget(tester, find.text('Min interval'));
+      expect(tester.takeException(), isNull);
+      expect(find.text('1 Days'), findsOneWidget);
+    });
+
+    testWidgets('failing SR config write is surfaced and keeps the sheet open',
+        (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
+
+      await pumpWithSettings(tester, initialSettings: SettingsBox());
+
+      await scrollToWidget(tester, find.text('Min interval'));
+      await tester.tap(find.text('Min interval'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('2 Days').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      // Sheet did not close as if saved.
+      expect(find.text('2 Days'), findsOneWidget);
     });
   });
 }

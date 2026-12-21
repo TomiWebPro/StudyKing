@@ -124,16 +124,6 @@ void main() {
         final result = await repository.clearProfile();
         expect(result.isFailure, isTrue);
       });
-
-      test('saveProvider before init', () async {
-        final result = await repository.saveProvider(LlmProvider.openRouter);
-        expect(result.isFailure, isTrue);
-      });
-
-      test('getProvider before init', () async {
-        final result = await repository.getProvider();
-        expect(result.isFailure, isTrue);
-      });
     });
 
     group('API keys do not require the settings box (#2082)', () {
@@ -224,15 +214,36 @@ void main() {
       });
     });
 
-    group('saveProvider and getProvider', () {
+    group('llm provider persistence (settings map, #2634)', () {
       setUp(() async {
         await repository.init();
       });
 
-      test('defaults to openRouter when no provider saved', () async {
-        final result = await repository.getProvider();
-        expect(result.isSuccess, isTrue);
-        expect(result.data, LlmProvider.openRouter);
+      test('saved provider survives a simulated restart', () async {
+        final saved = await repository.updateSettings(
+          SettingsUpdate(llmProviderName: LlmProvider.ollama.name),
+        );
+        expect(saved.isSuccess, isTrue);
+
+        // Simulated restart: a fresh repository instance reads the same box.
+        final restarted = SettingsRepository();
+        await restarted.init();
+        final settings = (await restarted.getSettings()).data!;
+        expect(settings.llmProviderName, equals(LlmProvider.ollama.name));
+
+        // Exactly one source of truth: no top-level Hive key is written.
+        final box = Hive.box(HiveBoxNames.settings);
+        expect(box.get('llmProvider'), isNull);
+      });
+
+      test('saving a provider keeps the rest of the settings map', () async {
+        await repository.updateSettings(SettingsUpdate(fontSize: 22.0));
+        await repository.updateSettings(
+          SettingsUpdate(llmProviderName: LlmProvider.openAI.name),
+        );
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, equals(LlmProvider.openAI.name));
+        expect(settings.fontSize, equals(22.0));
       });
 
       test('saves and retrieves openRouter provider', () async {
@@ -531,6 +542,50 @@ void main() {
     group('updateSettings', () {
       setUp(() async {
         await repository.init();
+      });
+
+      test('concurrent updateSettings calls do not lose each other (#2611)', () async {
+        await Future.wait([
+          repository.updateSettings(const SettingsUpdate(boldText: true)),
+          repository.updateSettings(const SettingsUpdate(fontSize: 24.0)),
+        ]);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.boldText, isTrue);
+        expect(settings.fontSize, equals(24.0));
+      });
+
+      test('concurrent updateStats and updateSettings do not clobber each other (#2611)', () async {
+        await Future.wait([
+          repository.updateSettings(const SettingsUpdate(themeMode: ThemeMode.dark)),
+          repository.updateStats(sessionCount: 7, questions: 12),
+        ]);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.themeModeEnum, equals(ThemeMode.dark));
+        expect(settings.totalSessionCount, equals(7));
+        expect(settings.totalQuestions, equals(12));
+      });
+
+      test('auxiliary values round-trip through the repository', () async {
+        final saveResult = await repository.saveAuxiliaryValue('dailyCapMinutes', 30);
+        expect(saveResult.isSuccess, isTrue);
+
+        final readResult =
+            repository.readAuxiliaryValue<int>('dailyCapMinutes', defaultValue: 0);
+        expect(readResult.data, equals(30));
+        expect(Hive.box(HiveBoxNames.settings).get('dailyCapMinutes'), equals(30));
+      });
+
+      test('auxiliary write and settings update both survive (#2611)', () async {
+        await Future.wait([
+          repository.saveAuxiliaryValue('dailyCapMinutes', 60),
+          repository.updateSettings(const SettingsUpdate(fontSize: 26.0)),
+        ]);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.fontSize, equals(26.0));
+        expect(
+          repository.readAuxiliaryValue<int>('dailyCapMinutes', defaultValue: 0).data,
+          equals(60),
+        );
       });
 
       test('persists OCR mode across reads', () async {
@@ -1051,18 +1106,6 @@ void main() {
         final read = await repository.getApiKey(service: 'default');
         expect(read.isSuccess, isTrue);
         expect(read.data, equals('key'));
-      });
-
-      test('saveProvider handles Hive error gracefully', () async {
-        await Hive.close();
-        final result = await repository.saveProvider(LlmProvider.openRouter);
-        expect(result.isFailure, isTrue);
-      });
-
-      test('getProvider handles Hive error gracefully', () async {
-        await Hive.close();
-        final result = await repository.getProvider();
-        expect(result.isFailure, isTrue);
       });
 
       test('getSettings handles Hive error gracefully', () async {
