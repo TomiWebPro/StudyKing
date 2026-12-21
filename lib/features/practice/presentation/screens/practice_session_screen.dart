@@ -808,8 +808,23 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     if (_queuedVariantIds.contains(variant.id)) return;
     setState(() {
       _queuedVariantIds.add(variant.id);
-      _questions.insert(insertAt.clamp(0, _questions.length), variant);
+      // Keep the navigated-to question's transient input under its own id
+      // before the insert can change which question is current (#3801).
+      _saveDraftAnswer();
+      final insertIndex = insertAt.clamp(0, _questions.length);
+      _questions.insert(insertIndex, variant);
+      if (insertIndex < _currentIndex) {
+        // The insert shifted the displayed question forward by one; follow
+        // it so the question on screen never changes silently.
+        _currentIndex++;
+      } else if (insertIndex == _currentIndex) {
+        // The variant became current: restore its own answer state so the
+        // previous question's answer is never shown or saved under its id.
+        _restoreQuestionState();
+      }
     });
+    // Persist the draft saved above together with the adjusted index.
+    unawaited(_persistDraft());
   }
 
   /// Saves the current question's unsubmitted draft answer so Back/Next
