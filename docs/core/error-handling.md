@@ -50,6 +50,8 @@ if (result.isSuccess) {
 
 For spaced repetition errors, use `SpacedRepetitionErrorCode` from `lib/core/errors/spaced_repetition_error_codes.dart` instead of string literals.
 
+For audio chunking/transcription failures, use the typed codes instead of English prose: `AudioChunkFailure` (`AudioChunkErrorCode` + params) from `lib/core/data/extraction/audio_chunker.dart`, and `TranscriptionFailure` (`TranscriptionErrorCode` + params + log-only `technicalDetail`) from `lib/core/data/extraction/transcription_extractor.dart`. Data-layer tests assert codes and parameters; the message is produced only at the boundary via `transcriptionFailureMessage` (`lib/core/utils/transcription_failure_message.dart`), which renders the localized `AppLocalizations` string with locale-aware number formatting.
+
 ## Throw Policy
 
 - **`throw` is only allowed** in:

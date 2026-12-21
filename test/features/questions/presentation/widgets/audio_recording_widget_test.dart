@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -329,6 +330,9 @@ void main() {
         final previousPlatform = RecordPlatform.instance;
         final fakeRecord = FakePendingRecordPlatform();
         RecordPlatform.instance = fakeRecord;
+        final recordingsDir =
+            Directory.systemTemp.createTempSync('audio_dispose_test_');
+        addTearDown(() => recordingsDir.deleteSync(recursive: true));
         try {
           String? changedAnswer;
           await tester.pumpWidget(
@@ -337,6 +341,7 @@ void main() {
                 currentAnswer: null,
                 isSubmitted: false,
                 onAnswerChanged: (value) => changedAnswer = value,
+                recordingDirectoryResolver: () async => recordingsDir,
               ),
             ),
           );
@@ -372,5 +377,6 @@ void main() {
         }
       });
     });
+
   });
 }

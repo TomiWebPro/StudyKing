@@ -5,103 +5,95 @@ import 'package:studyking/core/utils/in_flight_guard.dart';
 
 void main() {
   group('InFlightGuard', () {
-    test('drops a second run with the same key while the first is pending',
+    test('concurrent run for one key executes once and shares the result',
         () async {
       final guard = InFlightGuard();
-      final gate = Completer<int>();
-      var calls = 0;
+      var runs = 0;
+      final completer = Completer<int>();
 
-      final first = guard.run('action', () {
-        calls++;
-        return gate.future;
-      });
-      final second = await guard.run('action', () async {
-        calls++;
-        return 2;
-      });
+      Future<int> action() async {
+        runs++;
+        return completer.future;
+      }
 
-      expect(second, isNull);
-      expect(calls, 1);
-      expect(guard.isInFlight('action'), isTrue);
-      expect(guard.inFlightKeys, {'action'});
+      final first = guard.run('k', action);
+      final second = guard.run('k', action);
 
-      gate.complete(1);
-      expect(await first, 1);
-      expect(guard.isInFlight('action'), isFalse);
-      expect(guard.inFlightKeys, isEmpty);
+      expect(runs, 1);
+      expect(guard.isInFlight('k'), isTrue);
+
+      completer.complete(7);
+      expect(await first, 7);
+      expect(await second, 7);
+
+      await Future<void>.delayed(Duration.zero);
+      expect(guard.isInFlight('k'), isFalse);
+      expect(runs, 1);
     });
 
-    test('runs different keys concurrently', () async {
+    test('a later run after completion executes again', () async {
       final guard = InFlightGuard();
-      final firstGate = Completer<String>();
-      final secondGate = Completer<String>();
+      var runs = 0;
 
-      final first = guard.run('a', () => firstGate.future);
-      final second = guard.run('b', () => secondGate.future);
+      await guard.run('k', () async => ++runs);
+      final result = await guard.run('k', () async => ++runs);
+
+      expect(result, 2);
+      expect(runs, 2);
+    });
+
+    test('a failed run releases the key', () async {
+      final guard = InFlightGuard();
+      final failing = Completer<int>();
+      final first = guard.run('k', () => failing.future);
+
+      failing.completeError(StateError('boom'));
+      await expectLater(first, throwsStateError);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(guard.isInFlight('k'), isFalse);
+      expect(await guard.run('k', () async => 2), 2);
+    });
+
+    test('different keys run independently', () async {
+      final guard = InFlightGuard();
+      final a = Completer<int>();
+      final b = Completer<int>();
+
+      final first = guard.run('a', () => a.future);
+      final second = guard.run('b', () => b.future);
 
       expect(guard.isInFlight('a'), isTrue);
       expect(guard.isInFlight('b'), isTrue);
 
-      secondGate.complete('b done');
-      expect(await second, 'b done');
-      expect(guard.isInFlight('b'), isFalse);
-      expect(guard.isInFlight('a'), isTrue);
-
-      firstGate.complete('a done');
-      expect(await first, 'a done');
-      expect(guard.isInFlight('a'), isFalse);
+      a.complete(1);
+      b.complete(2);
+      expect(await first, 1);
+      expect(await second, 2);
     });
 
-    test('releases the key when the action throws', () async {
+    test('tryEnter refuses a second entry until leave', () {
       final guard = InFlightGuard();
 
-      await expectLater(
-        guard.run('action', () async => throw StateError('boom')),
-        throwsStateError,
-      );
+      expect(guard.tryEnter('k'), isTrue);
+      expect(guard.tryEnter('k'), isFalse);
+      expect(guard.isInFlight('k'), isTrue);
 
-      expect(guard.isInFlight('action'), isFalse);
-      expect(await guard.run('action', () async => 42), 42);
+      guard.leave('k');
+
+      expect(guard.isInFlight('k'), isFalse);
+      expect(guard.tryEnter('k'), isTrue);
     });
 
-    test('uses singleKey when no key is given', () async {
+    test('tryEnter also respects a running action', () {
       final guard = InFlightGuard();
-      final gate = Completer<void>();
+      final completer = Completer<void>();
 
-      final first = guard.run(InFlightGuard.singleKey, () => gate.future);
-      expect(guard.isInFlight(), isTrue);
-      expect(await guard.run(InFlightGuard.singleKey, () async => 1), isNull);
+      unawaited(guard.run('k', () => completer.future));
 
-      gate.complete();
-      await first;
-      expect(guard.isInFlight(), isFalse);
-    });
+      expect(guard.tryEnter('k'), isFalse);
 
-    test('notifies listeners when a run starts and finishes', () async {
-      final guard = InFlightGuard();
-      final gate = Completer<void>();
-      var notifications = 0;
-      guard.addListener(() => notifications++);
-
-      final run = guard.run('action', () => gate.future);
-      expect(notifications, 1);
-
-      gate.complete();
-      await run;
-      expect(notifications, 2);
-    });
-
-    test('does not notify after dispose while a run completes', () async {
-      final guard = InFlightGuard();
-      final gate = Completer<void>();
-
-      final run = guard.run('action', () => gate.future);
-      guard.dispose();
-      gate.complete();
-
-      await run;
-      // No notifyListeners() after dispose (ChangeNotifier asserts in debug).
-      expect(guard.isInFlight('action'), isFalse);
+      completer.complete();
     });
   });
 }

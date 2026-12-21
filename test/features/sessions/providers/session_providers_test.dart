@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -21,10 +22,10 @@ class _FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async {
     if (throwOnGetTodayStats) return Result.failure('getTodayStats failed');
     final now = DateTime.now();
-    final todayResult = await getByDate(now);
+    final todayResult = await getByDate(studentId, now);
     if (todayResult.isFailure) return Result.failure(todayResult.error);
     final todaySessions = todayResult.data!;
     final totalMs = todaySessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
@@ -41,7 +42,7 @@ class _FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     final allResult = await getAll();
     if (allResult.isFailure) return Result.failure(allResult.error);
     final start = DateTime(date.year, date.month, date.day);
@@ -321,6 +322,13 @@ void main() {
     });
 
     test('aggregates multiple sessions correctly', () async {
+      // Anchor to local midday, not DateTime.now(): with now-relative
+      // offsets a run in the first 30 minutes after midnight puts the
+      // "30 minutes ago" session on yesterday, so todayStats counts 1
+      // session instead of 2 (the failure seen in PR #1506's CI at
+      // 00:17 UTC and on master just after midnight). Midday today
+      // and midday yesterday fall on the intended calendar days at
+      // any wall-clock time the suite runs.
       final now = DateTime.now();
       final middayToday = DateTime(now.year, now.month, now.day, 12);
       final session1 = Session(

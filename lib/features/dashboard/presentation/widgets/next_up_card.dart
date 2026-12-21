@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -5,28 +7,34 @@ import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
-import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 final _dashboardUpcomingLessonsProvider =
     FutureProvider.family<List<Session>, String>((ref, studentId) async {
-  final plannerService = ref.watch(plannerServiceProvider);
-  final result = await plannerService.getScheduledLessons();
-  return result.data ?? [];
-});
+      final plannerService = ref.watch(plannerServiceProvider);
+      final result = await plannerService.getScheduledLessons();
+      return result.data ?? [];
+    });
 
 final _dashboardWeakTopicsProvider =
-    FutureProvider.family<int, String>((ref, studentId) async {
-  final masteryService = ref.watch(masteryGraphServiceProvider);
-  final result = await masteryService.getWeakTopics(studentId);
-  return result.isSuccess ? (result.data?.length ?? 0) : 0;
-});
+    FutureProvider.family<List<MasteryState>, String>((ref, studentId) async {
+      final masteryService = ref.watch(masteryGraphServiceProvider);
+      final result = await masteryService.getWeakTopics(studentId);
+      return result.isSuccess
+          ? (result.data ?? const <MasteryState>[])
+          : const <MasteryState>[];
+    });
 
 class NextUpCard extends ConsumerStatefulWidget {
   final String studentId;
@@ -39,25 +47,38 @@ class NextUpCard extends ConsumerStatefulWidget {
 
 class _NextUpCardState extends ConsumerState<NextUpCard>
     with InFlightStateMixin<NextUpCard> {
-  static const Object _plannerKey = 'next-up:planner';
-  static const Object _reviewsKey = 'next-up:reviews';
-  static const Object _weakTopicsKey = 'next-up:weak-topics';
+  static const String _plannerKey = 'next-up:planner';
+  static const String _reviewsKey = 'next-up:reviews';
+  static const String _weakTopicsKey = 'next-up:weak-topics';
 
   @override
   Widget build(BuildContext context) {
     final studentId = widget.studentId;
     final dueReviewsAsync = ref.watch(dashboardDueReviewsProvider(studentId));
-    final upcomingLessonsAsync = ref.watch(_dashboardUpcomingLessonsProvider(studentId));
-    final weakCountAsync = ref.watch(_dashboardWeakTopicsProvider(studentId));
+    final upcomingLessonsAsync = ref.watch(
+      _dashboardUpcomingLessonsProvider(studentId),
+    );
+    final weakTopicsAsync = ref.watch(_dashboardWeakTopicsProvider(studentId));
     final subjectsAsync = ref.watch(subjectListProvider);
+    final topicTitles =
+        ref.watch(topicTitlesProvider).valueOrNull ?? const <String, String>{};
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
     final l10n = AppLocalizations.of(context)!;
-    final dueCount = dueReviewsAsync.valueOrNull?.totalDue ?? 0;
+    final dueReviews = dueReviewsAsync.valueOrNull;
+    final dueCount = dueReviews?.totalDue ?? 0;
+    final dueSubjects =
+        dueReviews?.subjectBreakdown.where((s) => s.dueCount > 0).toList() ??
+        const <SubjectDueCount>[];
     final upcomingLessons = upcomingLessonsAsync.valueOrNull ?? [];
-    final weakCount = weakCountAsync.valueOrNull ?? 0;
-    final firstSubjectId = subjectsAsync.valueOrNull?.firstOrNull?.id;
+    final weakTopics = weakTopicsAsync.valueOrNull ?? const <MasteryState>[];
+    final weakCount = weakTopics.length;
+    final subjects = subjectsAsync.valueOrNull ?? const [];
+    final subjectNames = {
+      for (final subject in subjects) subject.id: subject.name,
+    };
+    final nextLesson = upcomingLessons.isEmpty ? null : upcomingLessons[0];
 
     if (dueCount == 0 && upcomingLessons.isEmpty && weakCount == 0) {
       return Card(
@@ -65,7 +86,11 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
           padding: ResponsiveUtils.cardPadding(context),
           child: Row(
             children: [
-              Icon(Icons.check_circle, color: cs.primary, size: AppIconSize.inline),
+              Icon(
+                Icons.check_circle,
+                color: cs.primary,
+                size: AppIconSize.inline,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -86,13 +111,16 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SectionHeader(icon: Icons.trending_up, title: l10n.nextUp),
-            if (upcomingLessons.isNotEmpty)
+            if (nextLesson != null)
               _buildActionTile(
                 context: context,
                 guardKey: _plannerKey,
                 icon: Icons.schedule,
                 iconColor: cs.tertiary,
-                title: upcomingLessons.first.tutorMetadata?.topicTitle ?? upcomingLessons.first.topicId ?? l10n.scheduledLesson,
+                title:
+                    nextLesson.tutorMetadata?.topicTitle ??
+                    nextLesson.topicId ??
+                    l10n.scheduledLesson,
                 subtitle: l10n.upcomingLessonsCount(upcomingLessons.length),
                 launch: () async {
                   await Navigator.pushNamed(context, AppRoutes.planner);
@@ -106,15 +134,7 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
                 iconColor: cs.primary,
                 title: l10n.reviewsDueCount(dueCount),
                 subtitle: l10n.dueForReviewSubtitle,
-                launch: () async {
-                  if (firstSubjectId != null) {
-                    await Navigator.pushNamed(context, AppRoutes.practiceSession, arguments: PracticeSessionArgs(subjectId: firstSubjectId, isSpacedRepetition: true));
-                  } else {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(AppLocalizations.of(context)!.addSubjectFirst)),
-                    );
-                  }
-                },
+                launch: () => _openDueReviews(context, dueSubjects, dueCount),
               ),
             if (weakCount > 0)
               _buildActionTile(
@@ -124,15 +144,12 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
                 iconColor: cs.error,
                 title: l10n.weakTopicsCount(weakCount),
                 subtitle: l10n.practiceWeakAreas,
-                launch: () async {
-                  if (firstSubjectId != null) {
-                    await Navigator.pushNamed(context, AppRoutes.practiceSession, arguments: PracticeSessionArgs(subjectId: firstSubjectId));
-                  } else {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(AppLocalizations.of(context)!.addSubjectFirst)),
-                    );
-                  }
-                },
+                launch: () => _openWeakTopics(
+                  context,
+                  weakTopics,
+                  subjectNames,
+                  topicTitles,
+                ),
               ),
           ],
         ),
@@ -140,9 +157,218 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
     );
   }
 
+  /// Opens a spaced-repetition session for the subject(s) owning the due
+  /// reviews: a single owner navigates directly, several owners ask the
+  /// student to pick. Never substitutes an arbitrary subject.
+  Future<void> _openDueReviews(
+    BuildContext context,
+    List<SubjectDueCount> dueSubjects,
+    int dueCount,
+  ) async {
+    if (dueSubjects.isEmpty) {
+      _showAddSubjectMessage(context);
+      return;
+    }
+    if (dueSubjects.length == 1) {
+      await _openPracticeSession(
+        context,
+        subjectId: dueSubjects[0].subjectId,
+        isSpacedRepetition: true,
+      );
+      return;
+    }
+    final l10n = AppLocalizations.of(context)!;
+    final sorted = [...dueSubjects]
+      ..sort((a, b) => b.dueCount.compareTo(a.dueCount));
+    await _showPracticePicker(
+      context,
+      title: l10n.reviewsDueCount(dueCount),
+      entries: [
+        for (final subject in sorted)
+          _PracticePickerEntry.action(
+            icon: Icons.autorenew,
+            title: subject.subjectName,
+            subtitle: l10n.dueQuestionsCount(subject.dueCount),
+            onTap: () => _openPracticeSession(
+              context,
+              subjectId: subject.subjectId,
+              isSpacedRepetition: true,
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Opens practice for the weak topic(s): a single subject navigates
+  /// directly (adding the topic when it is the only weak one), several
+  /// subjects open a picker grouped by subject then topic. Entries whose
+  /// subject is unknown stay visible but disabled - never guessed.
+  Future<void> _openWeakTopics(
+    BuildContext context,
+    List<MasteryState> weakTopics,
+    Map<String, String> subjectNames,
+    Map<String, String> topicTitles,
+  ) async {
+    final l10n = AppLocalizations.of(context)!;
+    final grouped = <String, List<MasteryState>>{};
+    for (final state in weakTopics) {
+      grouped.putIfAbsent(state.subjectId, () => []).add(state);
+    }
+    if (grouped.isEmpty) {
+      _showAddSubjectMessage(context);
+      return;
+    }
+    if (grouped.length == 1) {
+      final subjectId = grouped.keys.single;
+      if (subjectId.isNotEmpty) {
+        final topics = grouped[subjectId]!;
+        await _openPracticeSession(
+          context,
+          subjectId: subjectId,
+          topicId: topics.length == 1 ? topics[0].topicId : null,
+        );
+        return;
+      }
+    }
+    final subjectIds = grouped.keys.toList()
+      ..sort(
+        (a, b) => _subjectLabel(
+          subjectNames,
+          a,
+          l10n,
+        ).compareTo(_subjectLabel(subjectNames, b, l10n)),
+      );
+    await _showPracticePicker(
+      context,
+      title: l10n.practiceWeakAreas,
+      entries: [
+          for (final subjectId in subjectIds) ...[
+            _PracticePickerEntry.header(
+              _subjectLabel(subjectNames, subjectId, l10n),
+            ),
+            for (final state in grouped[subjectId]!)
+              _PracticePickerEntry.action(
+                icon: Icons.psychology,
+                title: topicTitles[state.topicId] ?? state.topicId,
+                subtitle: formatPercent(
+                  state.accuracy * 100,
+                  l10n.localeName,
+                  minFractionDigits: 0,
+                  maxFractionDigits: 0,
+                ),
+                onTap: subjectId.isEmpty
+                    ? null
+                    : () => _openPracticeSession(
+                        context,
+                        subjectId: subjectId,
+                        topicId: state.topicId,
+                      ),
+              ),
+          ],
+        ],
+    );
+  }
+
+  static String _subjectLabel(
+    Map<String, String> subjectNames,
+    String subjectId,
+    AppLocalizations l10n,
+  ) {
+    if (subjectId.isEmpty) return l10n.unknown;
+    return subjectNames[subjectId] ?? subjectId;
+  }
+
+  Future<void> _openPracticeSession(
+    BuildContext context, {
+    required String subjectId,
+    String? topicId,
+    bool isSpacedRepetition = false,
+  }) {
+    return Navigator.pushNamed(
+      context,
+      AppRoutes.practiceSession,
+      arguments: PracticeSessionArgs(
+        subjectId: subjectId,
+        topicId: topicId,
+        isSpacedRepetition: isSpacedRepetition,
+      ),
+    );
+  }
+
+  void _showAddSubjectMessage(BuildContext context) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(AppLocalizations.of(context)!.addSubjectFirst)),
+    );
+  }
+
+  Future<void> _showPracticePicker(
+    BuildContext context, {
+    required String title,
+    required List<_PracticePickerEntry> entries,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.6,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(title, style: theme.textTheme.titleMedium),
+                ),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final entry in entries)
+                        if (entry.isHeader)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                            child: Text(
+                              entry.title,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          )
+                        else
+                          ListTile(
+                            leading: Icon(entry.icon ?? Icons.play_arrow),
+                            title: Text(entry.title),
+                            subtitle: entry.subtitle == null
+                                ? null
+                                : Text(entry.subtitle!),
+                            enabled: entry.onTap != null,
+                            onTap: entry.onTap == null
+                                ? null
+                                : () {
+                                    Navigator.pop(sheetContext);
+                                    entry.onTap!();
+                                  },
+                          ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildActionTile({
     required BuildContext context,
-    required Object guardKey,
+    required String guardKey,
     required IconData icon,
     required Color iconColor,
     required String title,
@@ -152,16 +378,44 @@ class _NextUpCardState extends ConsumerState<NextUpCard>
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: RowLeading.icon(icon, color: iconColor),
-      title: Text(title, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.medium)),
+      title: Text(
+        title,
+        style: Theme.of(
+          context,
+        ).textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.medium),
+      ),
       subtitle: Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
-      trailing: DirectionalChevron(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      trailing: DirectionalChevron(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
       // The guard holds until the pushed route is popped, so a double tap
       // cannot stack two identical screens.
       onTap: isInFlight(guardKey)
           ? null
           : () {
-              runInFlight<void>(guardKey, launch);
+              unawaited(runInFlight<void>(guardKey, launch));
             },
     );
   }
+}
+
+class _PracticePickerEntry {
+  final bool isHeader;
+  final IconData? icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onTap;
+
+  const _PracticePickerEntry.header(this.title)
+    : isHeader = true,
+      icon = null,
+      subtitle = null,
+      onTap = null;
+
+  const _PracticePickerEntry.action({
+    this.icon,
+    required this.title,
+    this.subtitle,
+    required this.onTap,
+  }) : isHeader = false;
 }

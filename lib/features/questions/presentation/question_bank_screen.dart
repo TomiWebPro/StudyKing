@@ -1,7 +1,9 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
+import 'package:studyking/core/widgets/source_filter_chip.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -20,24 +22,28 @@ import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider, questionVariantServiceProvider;
+import 'package:studyking/features/questions/providers/question_providers.dart'
+    show
+        questionRepositoryProvider,
+        sourceRepositoryProvider,
+        questionVariantServiceProvider;
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
 import 'package:studyking/core/utils/question_import_utils.dart';
+import 'package:studyking/features/questions/presentation/question_draft_validator.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 
 class QuestionBankScreen extends ConsumerStatefulWidget {
   final String? initialQuestionId;
 
-  const QuestionBankScreen({
-    super.key,
-    this.initialQuestionId,
-  });
+  const QuestionBankScreen({super.key, this.initialQuestionId});
 
   @override
   ConsumerState<QuestionBankScreen> createState() => _QuestionBankScreenState();
@@ -46,9 +52,7 @@ class QuestionBankScreen extends ConsumerStatefulWidget {
 class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     with InFlightStateMixin<QuestionBankScreen> {
   static final Logger _logger = const Logger('QuestionBankScreen');
-  static const Object _textImportKey = 'import:text';
-
-  String _variantKey(String questionId) => 'variants:$questionId';
+  static const String _textImportKey = 'import:text';
   late final QuestionRepository _questionRepo;
   late final SubjectRepository _subjectRepo;
   late final TopicRepository _topicRepo;
@@ -65,12 +69,20 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
   String _typeFilter = '';
   String _sourceFilter = '';
   String _searchQuery = '';
-  bool? _modelFilter; // null = all, true = manual (model == null), false = AI (model != null)
+  bool?
+  _modelFilter; // null = all, true = manual (model == null), false = AI (model != null)
   final _searchController = TextEditingController();
   Timer? _debounceTimer;
 
   final Set<String> _selectedIds = {};
   bool _selectionMode = false;
+
+  /// Shared re-entrancy guard for variant generation. A second run for the
+  /// same question would split the variant family and double the LLM cost
+  /// (#1359), so re-entry is blocked while the key is held. The keyed guard
+  /// comes from [InFlightStateMixin] and is shared with the text import.
+  /// One generation run per question.
+  String _variantKey(String questionId) => 'variants:$questionId';
 
   final _scrollController = ScrollController();
 
@@ -145,7 +157,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         });
         if (!loadFailed && widget.initialQuestionId != null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            final idx = _allQuestions.indexWhere((q) => q.id == widget.initialQuestionId);
+            final idx = _allQuestions.indexWhere(
+              (q) => q.id == widget.initialQuestionId,
+            );
             if (idx >= 0) {
               _scrollController.animateTo(
                 idx * 100.0,
@@ -158,20 +172,26 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       }
     } catch (e) {
       _logger.w('Failed to load questions', e);
-      if (mounted) setState(() { _loadFailed = true; _isLoading = false; });
+      if (mounted)
+        setState(() {
+          _loadFailed = true;
+          _isLoading = false;
+        });
     }
   }
 
   List<Question> get _filteredQuestions {
+    final query = _searchQuery.searchFold;
     return _allQuestions.where((q) {
-      if (_subjectFilter.isNotEmpty && q.subjectId != _subjectFilter) return false;
-      if (_typeFilter.isNotEmpty && q.type.index.toString() != _typeFilter) return false;
-      if (_sourceFilter.isNotEmpty && !q.sourceIds.contains(_sourceFilter)) return false;
-      if (_modelFilter != null && _modelFilter! == _isAiGenerated(q)) return false;
-      if (_searchQuery.isNotEmpty) {
-        final query = _searchQuery.normalized;
-        if (!q.text.normalized.contains(query)) return false;
-      }
+      if (_subjectFilter.isNotEmpty && q.subjectId != _subjectFilter)
+        return false;
+      if (_typeFilter.isNotEmpty && q.type.index.toString() != _typeFilter)
+        return false;
+      if (_sourceFilter.isNotEmpty && !q.sourceIds.contains(_sourceFilter))
+        return false;
+      if (_modelFilter != null && _modelFilter! == _isAiGenerated(q))
+        return false;
+      if (query.isNotEmpty && !q.text.searchFold.contains(query)) return false;
       return true;
     }).toList();
   }
@@ -202,12 +222,45 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     return options.indexWhere((o) => o.normalized == target);
   }
 
+  /// Resolves a stored multi-choice key to option indices (#2442).
+  ///
+  /// Producers disagree on shape: variant generation and CSV import store
+  /// `correctAnswer` comma-joined (`'Beta,Delta'`, the separator
+  /// `validateMCQAnswer` splits on), other paths may use `'||'`, and this
+  /// dialog stores the first correct option in `correctAnswer` with the
+  /// rest in `acceptableAnswers`. Matching the whole stored text first
+  /// keeps an option whose own text contains a comma intact; only a key
+  /// that matches no option whole falls back to [MultiAnswerCodec.decode]
+  /// (legacy `','`/`'||'` separators and the JSON array form), unioned with
+  /// every `acceptableAnswers` entry resolved the same way.
+  Set<int> _multiChoiceCorrectIndices(
+    List<String> options,
+    Markscheme markscheme,
+  ) {
+    final indices = <int>{};
+    for (final text in [
+      markscheme.correctAnswer,
+      ...markscheme.acceptableAnswers,
+    ]) {
+      final whole = _indexOfOption(options, text);
+      if (whole >= 0) {
+        indices.add(whole);
+        continue;
+      }
+      for (final piece in MultiAnswerCodec.decode(text)) {
+        final idx = _indexOfOption(options, piece);
+        if (idx >= 0) indices.add(idx);
+      }
+    }
+    return indices;
+  }
+
   /// Filters empty [rawOptions] out and remaps correct-option indices that
   /// were computed against the unfiltered fields onto the filtered list
   /// (#1004). An index pointing at an emptied field maps to nothing (null /
   /// dropped) instead of silently shifting onto the next option.
   ({List<String> options, int? correctOption, List<int> correctOptions})
-      _remapFilteredOptions({
+  _remapFilteredOptions({
     required List<String> rawOptions,
     int? correctOption,
     Iterable<int> correctOptions = const [],
@@ -220,11 +273,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       oldToNew[i] = options.length;
       options.add(text);
     }
-    final remappedOptions = correctOptions
-        .map((i) => oldToNew[i])
-        .whereType<int>()
-        .toList()
-      ..sort();
+    final remappedOptions =
+        correctOptions.map((i) => oldToNew[i]).whereType<int>().toList()
+          ..sort();
     return (
       options: options,
       correctOption: correctOption == null ? null : oldToNew[correctOption],
@@ -262,17 +313,45 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     return _allTopics.where((t) => t.id == topicId).firstOrNull?.title;
   }
 
+  String _typeFilterLabel(AppLocalizations l10n) {
+    if (_typeFilter.isEmpty) return l10n.allTypes;
+    // Defensive: _typeFilter is only ever set from QuestionType.index or
+    // cleared, so a malformed value is unreachable from the UI today.
+    final parsed = int.tryParse(_typeFilter);
+    if (parsed == null ||
+        parsed < 0 ||
+        parsed >= QuestionType.values.length) {
+      _logger.w('Ignoring malformed question type filter: $_typeFilter');
+      return l10n.allTypes;
+    }
+    return questionTypeLabel(QuestionType.values[parsed], l10n);
+  }
+
   Future<void> _deleteQuestion(Question question) async {
     final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showConfirmationDialog(context,
+    final confirmed = await showConfirmationDialog(
+      context,
       title: l10n.deleteQuestion,
       message: l10n.deleteQuestionConfirm,
-      destructive: true, confirmLabel: l10n.delete,
+      destructive: true,
+      confirmLabel: l10n.delete,
     );
     if (confirmed != true || !mounted) return;
 
     final result = await _questionRepo.delete(question.id);
-    if (result.isSuccess && mounted) {
+    if (result.isFailure) {
+      _logger.w('Failed to delete question ${question.id}', result.error);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.somethingWentWrong),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+      return;
+    }
+    if (mounted) {
       setState(() {
         _allQuestions.removeWhere((q) => q.id == question.id);
       });
@@ -284,7 +363,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
             onPressed: () async {
               final recreateResult = await _questionRepo.create(question);
               if (recreateResult.isFailure) {
-                _logger.w('Failed to restore deleted question ${question.id}', recreateResult.error);
+                _logger.w(
+                  'Failed to restore deleted question ${question.id}',
+                  recreateResult.error,
+                );
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text(l10n.somethingWentWrong)),
@@ -309,9 +391,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     if (result.isFailure) {
       _logger.w('Failed to approve question ${question.id}', result.error);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.somethingWentWrong)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.somethingWentWrong)));
       }
       return;
     }
@@ -325,47 +407,59 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         );
       }
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.questionApproved)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(l10n.questionApproved)));
   }
 
-  Future<void> _generateVariants(Question question) =>
-      runInFlight<void>(_variantKey(question.id), () => _generateVariantsOnce(question));
-
-  Future<void> _generateVariantsOnce(Question question) async {
+  Future<void> _generateVariants(Question question) async {
+    if (!mounted) return;
+    final key = _variantKey(question.id);
+    if (!inFlight.tryEnter(key)) return;
     final l10n = AppLocalizations.of(context)!;
-    if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.generateVariants)),
-    );
+    setState(() {});
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(l10n.generateVariants)));
 
-    final service = ref.read(questionVariantServiceProvider);
-    final result = await service.generateVariants(question, count: 3);
+    try {
+      final service = ref.read(questionVariantServiceProvider);
+      final result = await service.generateVariants(question, count: 3);
 
-    if (!mounted) return;
-    if (result.isSuccess) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.variantsGenerated(result.data!.length))),
-      );
-      await _load();
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.error ?? l10n.generateVariants),
-          backgroundColor: Theme.of(context).colorScheme.error,
-        ),
-      );
+      if (!mounted) return;
+      if (result.isSuccess) {
+        final variants = result.data;
+        if (variants == null) {
+          _logger.w('Variant generation returned null payload');
+          return;
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.variantsGenerated(variants.length))),
+        );
+        await _load();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.error ?? l10n.generateVariants),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      inFlight.leave(key);
+      if (mounted) setState(() {});
     }
   }
 
   Future<void> _deleteSelected() async {
     final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showConfirmationDialog(context,
+    final confirmed = await showConfirmationDialog(
+      context,
       title: l10n.deleteQuestions,
       message: l10n.deleteQuestionsConfirm(_selectedIds.length),
-      destructive: true, confirmLabel: l10n.delete,
+      destructive: true,
+      confirmLabel: l10n.delete,
     );
     if (confirmed != true || !mounted) return;
 
@@ -407,11 +501,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
 
   Future<void> _exportQuestions() async {
     final l10n = AppLocalizations.of(context)!;
-    final filtered = _filteredQuestions;
-    if (filtered.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.noQuestionsAvailable)),
-      );
+    // The backup action must contain the whole bank: exporting the filtered
+    // view silently dropped questions whenever a filter was active (#2458).
+    final questions = _allQuestions;
+    if (questions.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
       return;
     }
 
@@ -419,27 +515,71 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.exportBackup),
-        content: Text(l10n.questionsCount(filtered.length)),
+        content: Text(l10n.questionsCount(questions.length)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
-          TextButton(onPressed: () => Navigator.pop(ctx, 'csv'), child: Text(l10n.exportCsv)),
-          FilledButton(onPressed: () => Navigator.pop(ctx, 'json'), child: Text(l10n.labelJson)),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'csv'),
+            child: Text(l10n.exportCsv),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'json'),
+            child: Text(l10n.labelJson),
+          ),
         ],
       ),
     );
     if (format == null || !mounted) return;
 
     final result = format == 'csv'
-        ? await QuestionExportUtils.exportAsCsv(filtered)
-        : await QuestionExportUtils.exportAsJson(filtered);
+        ? await QuestionExportUtils.exportAsCsv(questions)
+        : await QuestionExportUtils.exportAsJson(questions);
 
-    if (result.isSuccess && mounted) {
-      await QuestionExportUtils.shareFile(result.data!);
-    } else if (mounted) {
+    if (!mounted) return;
+    if (result.isFailure) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.exportFailed(result.error ?? ''))),
       );
+      return;
     }
+    final exportFile = result.data;
+    if (exportFile == null) {
+      _logger.w('Question export returned null payload');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+      );
+      return;
+    }
+    final shareResult = await QuestionExportUtils.shareFile(
+      exportFile,
+      sharePositionOrigin: _sharePositionOrigin(),
+    );
+    if (!mounted) return;
+    if (shareResult.isFailure) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+      );
+      return;
+    }
+    final message = ShareHelper.outcomeMessage(l10n, shareResult.data!);
+    if (message != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  /// Anchor for the iPad share popover: the screen's global rect, or null
+  /// (the share utility then falls back to the screen center, #2205).
+  Rect? _sharePositionOrigin() {
+    final box = context.findRenderObject();
+    if (box is RenderBox && box.hasSize) {
+      return box.localToGlobal(Offset.zero) & box.size;
+    }
+    return null;
   }
 
   Future<void> _batchImportQuestions() =>
@@ -469,7 +609,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(l10n.cancel),
+            ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
               child: Text(l10n.save),
@@ -493,20 +636,26 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(l10n.importFailedWithError(
-                importResult.error ?? l10n.somethingWentWrong,
-              )),
+              content: Text(
+                l10n.importFailedWithError(
+                  importResult.error ?? l10n.somethingWentWrong,
+                ),
+              ),
               backgroundColor: Theme.of(context).colorScheme.error,
             ),
           );
         }
-      } else if (importResult.isSuccess && importResult.data != null && mounted) {
+      } else if (importResult.isSuccess &&
+          importResult.data != null &&
+          mounted) {
+        // Local instead of force-unwrap: null-safe loop over imported data.
+        final imported = importResult.data ?? const <Question>[];
         var saved = 0;
         var failed = 0;
         // Start from the current bank and extend it per saved item: the
         // pre-loop snapshot goes stale as soon as the first create awaits.
         final seenTexts = _allQuestions.map((q) => q.text.normalized).toSet();
-        for (final q in importResult.data!) {
+        for (final q in imported) {
           if (seenTexts.contains(q.text.normalized)) {
             continue;
           }
@@ -521,7 +670,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
             }
           } else {
             failed++;
-            _logger.w('Failed to save imported question ${q.id}', saveResult.error);
+            _logger.w(
+              'Failed to save imported question ${q.id}',
+              saveResult.error,
+            );
           }
         }
         // Defer to next frame: see the import-failure branch above.
@@ -555,12 +707,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         withData: false,
       );
       if (picked == null || picked.files.single.path == null) return;
-      await _importFromCsvFile(picked.files.single.path!);
+      final csvPath = picked.files.single.path;
+      if (csvPath == null || csvPath.isEmpty) return;
+      await _importFromCsvFile(csvPath);
     } catch (e) {
       _logger.w('Failed to pick CSV file', e);
       if (!mounted) return;
+      final l10n = AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('en'));
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        SnackBar(content: Text(l10n.somethingWentWrong)),
       );
     }
   }
@@ -580,7 +736,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       );
       return;
     }
-    final csvResult = importResult.data!;
+    final csvResult = importResult.data;
+    if (csvResult == null) {
+      _logger.w('CSV import returned null payload');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
+      return;
+    }
     var saved = 0;
     var failed = 0;
     for (final q in csvResult.questions) {
@@ -599,11 +762,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     final skippedConflict = csvResult.skippedDueToConflict;
     if (malformed > 0 || skippedConflict > 0 || failed > 0) {
       final parts = <String>[];
-      parts.add(failed > 0
-          ? l10n.questionsSavedFailedCount(saved, failed)
-          : l10n.questionsCount(saved));
+      parts.add(
+        failed > 0
+            ? l10n.questionsSavedFailedCount(saved, failed)
+            : l10n.questionsCount(saved),
+      );
       if (malformed > 0) parts.add(l10n.malformedRowsSkipped(malformed));
-      if (skippedConflict > 0) parts.add(l10n.duplicateRowsSkipped(skippedConflict));
+      if (skippedConflict > 0)
+        parts.add(l10n.duplicateRowsSkipped(skippedConflict));
       final message = parts.join(' — ');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -634,50 +800,66 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         ),
       );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.questionsCount(saved))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.questionsCount(saved))));
     }
   }
 
   Future<void> _editQuestion(Question question) async {
     final l10n = AppLocalizations.of(context)!;
     final textController = TextEditingController(text: question.text);
-    final explanationController = TextEditingController(text: question.explanation ?? '');
-    final optionControllers = question.options.map((o) => TextEditingController(text: o)).toList();
+    final explanationController = TextEditingController(
+      text: question.explanation ?? '',
+    );
+    final optionControllers = question.options
+        .map((o) => TextEditingController(text: o))
+        .toList();
     if (optionControllers.isEmpty) {
       optionControllers.add(TextEditingController());
       optionControllers.add(TextEditingController());
     }
-    String selectedSubjectId = question.subjectId;
+    // A question may reference a subject that was deleted or imported from
+    // another device. DropdownButton asserts when no item matches a non-null
+    // value, so sanitise it like TopicDropdown.validId does for topics (#2889).
+    String selectedSubjectId = _subjects.any((s) => s.id == question.subjectId)
+        ? question.subjectId
+        : '';
     String selectedTopicId = question.topicId;
     String selectedType = question.type.name;
-    String selectedDifficulty = ['easy', 'medium', 'hard'][(question.difficulty - 1).clamp(0, 2)];
+    String selectedDifficulty = [
+      'easy',
+      'medium',
+      'hard',
+    ][(question.difficulty - 1).clamp(0, 2)];
     int? selectedCorrectOption;
     final selectedCorrectOptions = <int>{};
     final selectedSourceIds = Set<String>.from(question.sourceIds);
     final correctAnswerController = TextEditingController();
     final acceptableAnswersController = TextEditingController();
     var answerKeyError = false;
+    var textError = false;
+    final blankOptionIndices = <int>{};
 
     if (question.markscheme != null) {
-      final correct = question.markscheme!.correctAnswer;
-      final optIdx = _indexOfOption(question.options, correct);
-      if (optIdx >= 0) {
-        selectedCorrectOption = optIdx;
+      final markscheme = question.markscheme;
+      final correct = markscheme?.correctAnswer ?? '';
+      if (correct.isNotEmpty) {
+        final optIdx = _indexOfOption(question.options, correct);
+        if (optIdx >= 0) {
+          selectedCorrectOption = optIdx;
+        }
       }
       if (question.type == QuestionType.multiChoice) {
-        for (final text in [
-          correct,
-          ...question.markscheme!.acceptableAnswers,
-        ]) {
-          final idx = _indexOfOption(question.options, text);
-          if (idx >= 0) selectedCorrectOptions.add(idx);
-        }
+        selectedCorrectOptions.addAll(
+          _multiChoiceCorrectIndices(question.options, question.markscheme!),
+        );
       } else if (!_isChoiceType(question.type.name)) {
         correctAnswerController.text = correct;
-        acceptableAnswersController.text =
-            question.markscheme!.acceptableAnswers.join(', ');
+        acceptableAnswersController.text = question
+            .markscheme!
+            .acceptableAnswers
+            .join(', ');
       }
     }
 
@@ -694,22 +876,33 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                 children: [
                   TextField(
                     controller: textController,
-                    decoration: InputDecoration(labelText: l10n.questionText, border: const OutlineInputBorder()),
+                    onChanged: (v) {
+                      if (v.trim().isNotEmpty && textError) {
+                        setInnerState(() => textError = false);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: l10n.questionText,
+                      errorText: textError ? l10n.questionTextRequired : null,
+                      border: const OutlineInputBorder(),
+                    ),
                     maxLines: 3,
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedSubjectId.isEmpty ? null : selectedSubjectId,
+                    initialValue: selectedSubjectId.isEmpty
+                        ? null
+                        : selectedSubjectId,
                     decoration: InputDecoration(
                       labelText: l10n.subject,
                       border: const OutlineInputBorder(),
                     ),
                     items: [
                       DropdownMenuItem(value: '', child: Text(l10n.none)),
-                      ..._subjects.map((s) => DropdownMenuItem(
-                        value: s.id,
-                        child: Text(s.name),
-                      )),
+                      ..._subjects.map(
+                        (s) =>
+                            DropdownMenuItem(value: s.id, child: Text(s.name)),
+                      ),
                     ],
                     onChanged: (v) {
                       selectedSubjectId = v ?? '';
@@ -722,7 +915,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                     topics: _allTopics,
                     subjectId: selectedSubjectId,
                     topicId: selectedTopicId,
-                    onChanged: (id) => setInnerState(() => selectedTopicId = id),
+                    onChanged: (id) =>
+                        setInnerState(() => selectedTopicId = id),
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
@@ -731,10 +925,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                       labelText: l10n.type,
                       border: const OutlineInputBorder(),
                     ),
-                    items: QuestionType.values.map((t) => DropdownMenuItem(
-                      value: t.name,
-                      child: Text(questionTypeLabel(t, l10n)),
-                    )).toList(),
+                    items: QuestionType.values
+                        .map(
+                          (t) => DropdownMenuItem(
+                            value: t.name,
+                            child: Text(questionTypeLabel(t, l10n)),
+                          ),
+                        )
+                        .toList(),
                     onChanged: (v) {
                       selectedType = v ?? QuestionType.singleChoice.name;
                       setInnerState(() {});
@@ -747,13 +945,23 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                       labelText: l10n.difficulty,
                       border: const OutlineInputBorder(),
                     ),
-                    items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
-                      value: d,
-                      child: Text(d[0].toUpperCase() + d.substring(1)),
-                    )).toList(),
+                    items: ['easy', 'medium', 'hard']
+                        .map(
+                          (d) => DropdownMenuItem(
+                            value: d,
+                            child: Text(d[0].toUpperCase() + d.substring(1)),
+                          ),
+                        )
+                        .toList(),
                     onChanged: (v) => selectedDifficulty = v ?? 'easy',
                   ),
-                  if (_allSources.where((s) => selectedSubjectId.isEmpty || s.subjectId == selectedSubjectId).isNotEmpty) ...[
+                  if (_allSources
+                      .where(
+                        (s) =>
+                            selectedSubjectId.isEmpty ||
+                            s.subjectId == selectedSubjectId,
+                      )
+                      .isNotEmpty) ...[
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
                       decoration: InputDecoration(
@@ -762,10 +970,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                       ),
                       items: [
                         DropdownMenuItem(value: '', child: Text(l10n.none)),
-                        ..._allSources.where((s) => selectedSubjectId.isEmpty || s.subjectId == selectedSubjectId).map((s) => DropdownMenuItem(
-                          value: s.id,
-                          child: Text(s.title),
-                        )),
+                        ..._allSources
+                            .where(
+                              (s) =>
+                                  selectedSubjectId.isEmpty ||
+                                  s.subjectId == selectedSubjectId,
+                            )
+                            .map(
+                              (s) => DropdownMenuItem(
+                                value: s.id,
+                                child: Text(s.title),
+                              ),
+                            ),
                       ],
                       onChanged: (v) {
                         if (v != null && v.isNotEmpty) {
@@ -787,12 +1003,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                           runSpacing: 2,
                           children: selectedSourceIds.map((sid) {
                             final name = _sourceName(sid) ?? sid;
-                            return Chip(
-                              label: Text(name, style: const TextStyle(fontSize: 12)),
-                              deleteIcon: const Icon(Icons.close, size: 16),
-                              onDeleted: () => setInnerState(() => selectedSourceIds.remove(sid)),
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: VisualDensity.compact,
+                            return SourceFilterChip(
+                              label: name,
+                              labelStyle: const TextStyle(fontSize: 12),
+                              deleteIconSize: 16,
+                              onDeleted: () => setInnerState(
+                                () => selectedSourceIds.remove(sid),
+                              ),
                             );
                           }).toList(),
                         ),
@@ -802,15 +1019,25 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                       selectedType == QuestionType.multiChoice.name) ...[
                     const SizedBox(height: 16),
                     const Divider(),
-                    Text(l10n.answerOptions, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis)),
+                    Text(
+                      l10n.answerOptions,
+                      style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.emphasis,
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     ...[
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(
                           groupValue: selectedCorrectOption,
-                          onChanged: (v) => setInnerState(() => selectedCorrectOption = v),
+                          onChanged: (v) => setInnerState(() {
+                            selectedCorrectOption = v;
+                            answerKeyError = false;
+                          }),
                           child: Column(
-                            children: List.generate(optionControllers.length, (i) {
+                            children: List.generate(optionControllers.length, (
+                              i,
+                            ) {
                               final controller = optionControllers[i];
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
@@ -820,8 +1047,22 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
+                                        onChanged: (v) {
+                                          if (v.trim().isNotEmpty &&
+                                              blankOptionIndices.contains(i)) {
+                                            setInnerState(
+                                              () =>
+                                                  blankOptionIndices.remove(i),
+                                            );
+                                          }
+                                        },
                                         decoration: InputDecoration(
-                                          hintText: '${l10n.addOption} ${i + 1}',
+                                          hintText:
+                                              '${l10n.addOption} ${i + 1}',
+                                          errorText:
+                                              blankOptionIndices.contains(i)
+                                              ? l10n.optionCannotBeEmpty
+                                              : null,
                                           border: const OutlineInputBorder(),
                                           isDense: true,
                                         ),
@@ -829,14 +1070,31 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                     ),
                                     if (optionControllers.length > 2)
                                       IconButton(
-                                        icon: Icon(Icons.remove_circle_outline, color: Theme.of(ctx).colorScheme.error, size: 20),
+                                        icon: Icon(
+                                          Icons.remove_circle_outline,
+                                          color: Theme.of(
+                                            ctx,
+                                          ).colorScheme.error,
+                                          size: 20,
+                                        ),
                                         tooltip: l10n.delete,
                                         onPressed: () {
                                           setInnerState(() {
                                             controller.dispose();
                                             optionControllers.removeAt(i);
                                             selectedCorrectOption =
-                                                _shiftedCorrectOption(selectedCorrectOption, i);
+                                                _shiftedCorrectOption(
+                                                  selectedCorrectOption,
+                                                  i,
+                                                );
+                                            final shiftedBlankIndices =
+                                                _shiftedCorrectOptions(
+                                                  blankOptionIndices,
+                                                  i,
+                                                );
+                                            blankOptionIndices
+                                              ..clear()
+                                              ..addAll(shiftedBlankIndices);
                                           });
                                         },
                                       ),
@@ -859,6 +1117,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                     setInnerState(() {
                                       if (v == true) {
                                         selectedCorrectOptions.add(i);
+                                        answerKeyError = false;
                                       } else {
                                         selectedCorrectOptions.remove(i);
                                       }
@@ -868,8 +1127,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                 Expanded(
                                   child: TextField(
                                     controller: controller,
+                                    onChanged: (v) {
+                                      if (v.trim().isNotEmpty &&
+                                          blankOptionIndices.contains(i)) {
+                                        setInnerState(
+                                          () => blankOptionIndices.remove(i),
+                                        );
+                                      }
+                                    },
                                     decoration: InputDecoration(
                                       hintText: '${l10n.addOption} ${i + 1}',
+                                      errorText: blankOptionIndices.contains(i)
+                                          ? l10n.optionCannotBeEmpty
+                                          : null,
                                       border: const OutlineInputBorder(),
                                       isDense: true,
                                     ),
@@ -877,19 +1147,37 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                 ),
                                 if (optionControllers.length > 2)
                                   IconButton(
-                                    icon: Icon(Icons.remove_circle_outline, color: Theme.of(ctx).colorScheme.error, size: 20),
+                                    icon: Icon(
+                                      Icons.remove_circle_outline,
+                                      color: Theme.of(ctx).colorScheme.error,
+                                      size: 20,
+                                    ),
                                     tooltip: l10n.delete,
                                     onPressed: () {
                                       setInnerState(() {
                                         controller.dispose();
                                         optionControllers.removeAt(i);
                                         selectedCorrectOption =
-                                            _shiftedCorrectOption(selectedCorrectOption, i);
+                                            _shiftedCorrectOption(
+                                              selectedCorrectOption,
+                                              i,
+                                            );
                                         final shiftedCorrectOptions =
-                                            _shiftedCorrectOptions(selectedCorrectOptions, i);
+                                            _shiftedCorrectOptions(
+                                              selectedCorrectOptions,
+                                              i,
+                                            );
                                         selectedCorrectOptions
                                           ..clear()
                                           ..addAll(shiftedCorrectOptions);
+                                        final shiftedBlankIndices =
+                                            _shiftedCorrectOptions(
+                                              blankOptionIndices,
+                                              i,
+                                            );
+                                        blankOptionIndices
+                                          ..clear()
+                                          ..addAll(shiftedBlankIndices);
                                       });
                                     },
                                   ),
@@ -899,7 +1187,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                         }),
                     ],
                     TextButton.icon(
-                      onPressed: () => setInnerState(() => optionControllers.add(TextEditingController())),
+                      onPressed: () => setInnerState(
+                        () => optionControllers.add(TextEditingController()),
+                      ),
                       icon: const Icon(Icons.add, size: 18),
                       label: Text(l10n.addOption),
                     ),
@@ -908,7 +1198,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                   if (!_isChoiceType(selectedType)) ...[
                     const SizedBox(height: 16),
                     const Divider(),
-                    Text(l10n.correctAnswerLabel, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis)),
+                    Text(
+                      l10n.correctAnswerLabel,
+                      style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                        fontWeight: AppWeight.emphasis,
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     TextField(
                       controller: correctAnswerController,
@@ -919,7 +1214,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                       },
                       decoration: InputDecoration(
                         labelText: l10n.correctAnswerLabel,
-                        errorText: answerKeyError &&
+                        errorText:
+                            answerKeyError &&
                                 correctAnswerController.text.trim().isEmpty
                             ? l10n.correctAnswerRequired
                             : null,
@@ -948,28 +1244,82 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(l10n.cancel),
+              ),
               FilledButton(
                 onPressed: () {
                   final isMulti = selectedType == QuestionType.multiChoice.name;
-                  if (!_isChoiceType(selectedType) &&
-                      correctAnswerController.text.trim().isEmpty) {
-                    setInnerState(() => answerKeyError = true);
+                  final validation = QuestionDraftValidator.validate(
+                    text: textController.text,
+                    type: QuestionType.values.firstWhere(
+                      (t) => t.name == selectedType,
+                      orElse: () => QuestionType.singleChoice,
+                    ),
+                    options: optionControllers.map((c) => c.text).toList(),
+                    answerKey: correctAnswerController.text,
+                  );
+                  // Clearing every option is a legitimate edit (#640): the
+                  // save path then drops the markscheme. Clearing an option
+                  // that is not the answer key is also legitimate - the save
+                  // path drops it and remaps the key (#1004). Only a blank
+                  // option that currently holds the correct answer is a draft
+                  // error (#2890): saving would silently delete the key.
+                  final clearingAllOptions =
+                      optionControllers.isNotEmpty &&
+                      optionControllers.every((c) => c.text.trim().isEmpty);
+                  final blankHoldsKey =
+                      validation.blankOptionIndices.contains(
+                        selectedCorrectOption,
+                      ) ||
+                      validation.blankOptionIndices.any(
+                        selectedCorrectOptions.contains,
+                      );
+                  final blockBlankOptions =
+                      validation.blankOptionIndices.isNotEmpty &&
+                      !clearingAllOptions &&
+                      blankHoldsKey;
+                  if (validation.textMissing ||
+                      blockBlankOptions ||
+                      validation.answerKeyMissing) {
+                    setInnerState(() {
+                      textError = validation.textMissing;
+                      blankOptionIndices
+                        ..clear()
+                        ..addAll(
+                          blockBlankOptions
+                              ? validation.blankOptionIndices
+                              : const <int>{},
+                        );
+                      answerKeyError = validation.answerKeyMissing;
+                    });
                     return;
                   }
+                  setInnerState(() {
+                    textError = false;
+                    blankOptionIndices.clear();
+                    answerKeyError = false;
+                  });
                   FocusScope.of(ctx).unfocus();
                   // Remap correct indices onto the filtered option list so
                   // clearing a field before the correct one cannot shift the
                   // saved answer onto a different option (#1004).
                   final remapped = _remapFilteredOptions(
-                    rawOptions: optionControllers.map((c) => c.text.trim()).toList(),
+                    rawOptions: optionControllers
+                        .map((c) => c.text.trim())
+                        .toList(),
                     correctOption: isMulti ? null : selectedCorrectOption,
                     correctOptions: isMulti ? selectedCorrectOptions : const [],
                   );
                   Navigator.pop(ctx, {
                     'text': textController.text.trim(),
                     'subjectId': selectedSubjectId,
-                    'topicId': TopicDropdown.validId(_allTopics, selectedSubjectId, selectedTopicId),
+                    'topicId': TopicDropdown.validId(
+                      _allTopics,
+                      selectedSubjectId,
+                      selectedTopicId,
+                    ),
                     'type': selectedType,
                     'difficulty': selectedDifficulty,
                     'explanation': explanationController.text.trim(),
@@ -1006,29 +1356,54 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
           difficultyValue = 1;
       }
 
-      final options = (result['options'] as List<dynamic>?)?.cast<String>() ?? <String>[];
+      final options =
+          (result['options'] as List<dynamic>?)?.cast<String>() ?? <String>[];
       final correctOption = result['correctOption'] as int?;
-      final correctOptions = (result['correctOptions'] as List<dynamic>?)?.cast<int>();
-      final sourceIds = (result['sourceIds'] as List<dynamic>?)?.cast<String>() ?? selectedSourceIds.toList();
+      final correctOptions = (result['correctOptions'] as List<dynamic>?)
+          ?.cast<int>();
+      final sourceIds =
+          (result['sourceIds'] as List<dynamic>?)?.cast<String>() ??
+          selectedSourceIds.toList();
 
+      // Edit only the fields the dialog exposes on top of the stored
+      // markscheme: rebuilding it from scratch dropped steps, points,
+      // explanation and questionId, silently degrading step-based grading
+      // (#2178). The base also carries the question id when the stored scheme
+      // is missing or was itself persisted without one.
+      final storedMarkscheme =
+          question.markscheme ??
+          Markscheme(questionId: question.id, correctAnswer: '');
       Markscheme? markscheme;
       if (correctOption != null && correctOption < options.length) {
-        markscheme = Markscheme(correctAnswer: options[correctOption]);
+        final newCorrect = options[correctOption];
+        // Keep the stored alternative answers when the key still points at
+        // the same option (a text/difficulty edit). Only a retargeted key
+        // drops them, so a stale alternative can never keep grading the old
+        // answer as correct (#640).
+        final keyUnchanged =
+            storedMarkscheme.correctAnswer.normalized == newCorrect.normalized;
+        markscheme = keyUnchanged
+            ? storedMarkscheme.copyWith(correctAnswer: newCorrect)
+            : storedMarkscheme.copyWith(
+                correctAnswer: newCorrect,
+                acceptableAnswers: const [],
+              );
       } else if (correctOptions != null && correctOptions.isNotEmpty) {
         final correctTexts = correctOptions
             .where((i) => i < options.length)
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
-          markscheme = Markscheme(
+          markscheme = storedMarkscheme.copyWith(
             correctAnswer: correctTexts.first,
             acceptableAnswers: correctTexts.skip(1).toList(),
           );
         }
       } else {
-        final correctText = (result['correctAnswerText'] as String?)?.trim() ?? '';
+        final correctText =
+            (result['correctAnswerText'] as String?)?.trim() ?? '';
         if (correctText.isNotEmpty) {
-          markscheme = Markscheme(
+          markscheme = storedMarkscheme.copyWith(
             correctAnswer: correctText,
             acceptableAnswers: _parseAcceptableAnswers(
               result['acceptableAnswersText'] as String?,
@@ -1047,6 +1422,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
           orElse: () => question.type,
         ),
         difficulty: difficultyValue,
+        // The stored difficulty label belongs to the old difficulty; clear
+        // it when the difficulty changed so the display falls back to the
+        // numeric difficulty (#2571).
+        clearDifficultyText: difficultyValue != question.difficulty,
         options: options,
         sourceIds: sourceIds,
         markscheme: markscheme,
@@ -1060,12 +1439,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       );
       final saveResult = await _questionRepo.save(question.id, updated);
       if (saveResult.isFailure) {
-        _logger.w('Failed to save edited question ${question.id}', saveResult.error);
+        _logger.w(
+          'Failed to save edited question ${question.id}',
+          saveResult.error,
+        );
         if (mounted) {
           await Future<void>.delayed(Duration.zero);
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+            SnackBar(
+              content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+            ),
           );
         }
         return;
@@ -1097,6 +1481,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
     final correctAnswerController = TextEditingController();
     final acceptableAnswersController = TextEditingController();
     var answerKeyError = false;
+    var textError = false;
+    final blankOptionIndices = <int>{};
     final optionControllers = <TextEditingController>[];
     String selectedSubjectId = '';
     String selectedTopicId = '';
@@ -1116,10 +1502,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
 
     List<Source> sourcesForSubject() {
       if (selectedSubjectId.isEmpty) return _allSources;
-      return _allSources.where((s) => s.subjectId == selectedSubjectId).toList();
+      return _allSources
+          .where((s) => s.subjectId == selectedSubjectId)
+          .toList();
     }
 
-    Future<void> continueCreate() async {
+    // Returns whether the question was actually persisted. Callers must not
+    // clear the dialog fields when this is false (#1960): the draft would be
+    // lost even though the save failed.
+    Future<bool> continueCreate() async {
       int difficultyValue;
       switch (selectedDifficulty) {
         case 'easy':
@@ -1141,9 +1532,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       );
       final options = remapped.options;
 
+      // Generate the id first so the markscheme carries the same questionId
+      // as the question it belongs to (the edit path preserves it, #2178).
+      final questionId = IdGenerator.generate('question');
+
       Markscheme? markscheme;
-      if (remapped.correctOption != null && remapped.correctOption! < options.length) {
-        markscheme = Markscheme(correctAnswer: options[remapped.correctOption!]);
+      if (remapped.correctOption != null &&
+          remapped.correctOption! < options.length) {
+        markscheme = Markscheme(
+          questionId: questionId,
+          correctAnswer: options[remapped.correctOption!],
+        );
       } else if (remapped.correctOptions.isNotEmpty) {
         final correctTexts = remapped.correctOptions
             .where((i) => i < options.length)
@@ -1151,6 +1550,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
             .toList();
         if (correctTexts.isNotEmpty) {
           markscheme = Markscheme(
+            questionId: questionId,
             correctAnswer: correctTexts.first,
             acceptableAnswers: correctTexts.skip(1).toList(),
           );
@@ -1162,13 +1562,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
             'Refusing to create non-choice question without a correct answer',
           );
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.correctAnswerRequired)),
-            );
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(l10n.correctAnswerRequired)));
           }
-          return;
+          return false;
         }
         markscheme = Markscheme(
+          questionId: questionId,
           correctAnswer: correctText,
           acceptableAnswers: _parseAcceptableAnswers(
             acceptableAnswersController.text,
@@ -1176,11 +1577,30 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         );
       }
 
+      // Defense in depth (#1464): never persist a choice question without a
+      // key, no matter which UI path produced it - practice refuses such a
+      // question and MCQ validation always fails.
+      if (_isChoiceType(selectedType) && markscheme == null) {
+        _logger.w(
+          'Refusing to create choice question without a correct option',
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.correctAnswerRequired)));
+        }
+        return false;
+      }
+
       final question = Question(
-        id: IdGenerator.generate('question'),
+        id: questionId,
         text: textController.text.trim(),
         subjectId: selectedSubjectId,
-        topicId: TopicDropdown.validId(_allTopics, selectedSubjectId, selectedTopicId),
+        topicId: TopicDropdown.validId(
+          _allTopics,
+          selectedSubjectId,
+          selectedTopicId,
+        ),
         type: QuestionType.values.firstWhere(
           (t) => t.name == selectedType,
           orElse: () => QuestionType.singleChoice,
@@ -1199,23 +1619,27 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       );
 
       final saveResult = await _questionRepo.create(question);
-      if (saveResult.isSuccess && mounted) {
-        // Defer setState to next frame to avoid building dirty widget
-        // while dialog route is still deactivating (focus scope error).
-        await Future<void>.delayed(Duration.zero);
-        if (!mounted) return;
-        setState(() => _allQuestions.add(question));
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.questionCreated)),
-        );
-      } else if (saveResult.isFailure) {
-        _logger.w('Failed to create question ${question.id}', saveResult.error);
+      if (saveResult.isSuccess) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.somethingWentWrong)),
-          );
+          // Defer setState to next frame to avoid building dirty widget
+          // while dialog route is still deactivating (focus scope error).
+          await Future<void>.delayed(Duration.zero);
+          if (mounted) {
+            setState(() => _allQuestions.add(question));
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(l10n.questionCreated)));
+          }
         }
+        return true;
       }
+      _logger.w('Failed to create question ${question.id}', saveResult.error);
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.somethingWentWrong)));
+      }
+      return false;
     }
 
     try {
@@ -1232,26 +1656,36 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                   children: [
                     TextField(
                       controller: textController,
+                      onChanged: (v) {
+                        if (v.trim().isNotEmpty && textError) {
+                          setInnerState(() => textError = false);
+                        }
+                      },
                       decoration: InputDecoration(
                         labelText: l10n.questionText,
                         hintText: l10n.questionTextHint,
+                        errorText: textError ? l10n.questionTextRequired : null,
                         border: const OutlineInputBorder(),
                       ),
                       maxLines: 3,
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      initialValue: selectedSubjectId.isEmpty ? null : selectedSubjectId,
+                      initialValue: selectedSubjectId.isEmpty
+                          ? null
+                          : selectedSubjectId,
                       decoration: InputDecoration(
                         labelText: l10n.subject,
                         border: const OutlineInputBorder(),
                       ),
                       items: [
                         DropdownMenuItem(value: '', child: Text(l10n.none)),
-                        ..._subjects.map((s) => DropdownMenuItem(
-                          value: s.id,
-                          child: Text(s.name),
-                        )),
+                        ..._subjects.map(
+                          (s) => DropdownMenuItem(
+                            value: s.id,
+                            child: Text(s.name),
+                          ),
+                        ),
                       ],
                       onChanged: (v) {
                         selectedSubjectId = v ?? '';
@@ -1265,7 +1699,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                       topics: _allTopics,
                       subjectId: selectedSubjectId,
                       topicId: selectedTopicId,
-                      onChanged: (id) => setInnerState(() => selectedTopicId = id),
+                      onChanged: (id) =>
+                          setInnerState(() => selectedTopicId = id),
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
@@ -1274,13 +1709,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                         labelText: l10n.type,
                         border: const OutlineInputBorder(),
                       ),
-                      items: QuestionType.values.map((t) => DropdownMenuItem(
-                        value: t.name,
-                        child: Text(questionTypeLabel(t, l10n)),
-                      )).toList(),
+                      items: QuestionType.values
+                          .map(
+                            (t) => DropdownMenuItem(
+                              value: t.name,
+                              child: Text(questionTypeLabel(t, l10n)),
+                            ),
+                          )
+                          .toList(),
                       onChanged: (v) {
                         selectedType = v ?? QuestionType.singleChoice.name;
-                        setInnerState(() {});
+                        setInnerState(() => answerKeyError = false);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -1290,10 +1729,14 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                         labelText: l10n.difficulty,
                         border: const OutlineInputBorder(),
                       ),
-                      items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
-                        value: d,
-                        child: Text(d[0].toUpperCase() + d.substring(1)),
-                      )).toList(),
+                      items: ['easy', 'medium', 'hard']
+                          .map(
+                            (d) => DropdownMenuItem(
+                              value: d,
+                              child: Text(d[0].toUpperCase() + d.substring(1)),
+                            ),
+                          )
+                          .toList(),
                       onChanged: (v) => selectedDifficulty = v ?? 'easy',
                     ),
                     if (sourcesForSubject().isNotEmpty) ...[
@@ -1305,10 +1748,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                         ),
                         items: [
                           DropdownMenuItem(value: '', child: Text(l10n.none)),
-                          ...sourcesForSubject().map((s) => DropdownMenuItem(
-                            value: s.id,
-                            child: Text(s.title),
-                          )),
+                          ...sourcesForSubject().map(
+                            (s) => DropdownMenuItem(
+                              value: s.id,
+                              child: Text(s.title),
+                            ),
+                          ),
                         ],
                         onChanged: (v) {
                           if (v != null && v.isNotEmpty) {
@@ -1330,12 +1775,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                             runSpacing: 2,
                             children: selectedSourceIds.map((sid) {
                               final name = _sourceName(sid) ?? sid;
-                              return Chip(
-                                label: Text(name, style: const TextStyle(fontSize: 12)),
-                                deleteIcon: const Icon(Icons.close, size: 16),
-                                onDeleted: () => setInnerState(() => selectedSourceIds.remove(sid)),
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                visualDensity: VisualDensity.compact,
+                              return SourceFilterChip(
+                                label: name,
+                                labelStyle: const TextStyle(fontSize: 12),
+                                deleteIconSize: 16,
+                                onDeleted: () => setInnerState(
+                                  () => selectedSourceIds.remove(sid),
+                                ),
                               );
                             }).toList(),
                           ),
@@ -1345,14 +1791,24 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                         selectedType == QuestionType.multiChoice.name) ...[
                       const SizedBox(height: 16),
                       const Divider(),
-                      Text(l10n.answerOptions, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis)),
+                      Text(
+                        l10n.answerOptions,
+                        style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                          fontWeight: AppWeight.emphasis,
+                        ),
+                      ),
                       const SizedBox(height: 8),
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(
                           groupValue: selectedCorrectOption,
-                          onChanged: (v) => setInnerState(() => selectedCorrectOption = v),
+                          onChanged: (v) => setInnerState(() {
+                            selectedCorrectOption = v;
+                            answerKeyError = false;
+                          }),
                           child: Column(
-                            children: List.generate(optionControllers.length, (i) {
+                            children: List.generate(optionControllers.length, (
+                              i,
+                            ) {
                               final controller = optionControllers[i];
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
@@ -1362,8 +1818,22 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                     Expanded(
                                       child: TextField(
                                         controller: controller,
+                                        onChanged: (v) {
+                                          if (v.trim().isNotEmpty &&
+                                              blankOptionIndices.contains(i)) {
+                                            setInnerState(
+                                              () =>
+                                                  blankOptionIndices.remove(i),
+                                            );
+                                          }
+                                        },
                                         decoration: InputDecoration(
-                                          hintText: '${l10n.addOption} ${i + 1}',
+                                          hintText:
+                                              '${l10n.addOption} ${i + 1}',
+                                          errorText:
+                                              blankOptionIndices.contains(i)
+                                              ? l10n.optionCannotBeEmpty
+                                              : null,
                                           border: const OutlineInputBorder(),
                                           isDense: true,
                                         ),
@@ -1371,14 +1841,31 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                     ),
                                     if (optionControllers.length > 2)
                                       IconButton(
-                                        icon: Icon(Icons.remove_circle_outline, color: Theme.of(ctx).colorScheme.error, size: 20),
+                                        icon: Icon(
+                                          Icons.remove_circle_outline,
+                                          color: Theme.of(
+                                            ctx,
+                                          ).colorScheme.error,
+                                          size: 20,
+                                        ),
                                         tooltip: l10n.delete,
                                         onPressed: () {
                                           setInnerState(() {
                                             controller.dispose();
                                             optionControllers.removeAt(i);
                                             selectedCorrectOption =
-                                                _shiftedCorrectOption(selectedCorrectOption, i);
+                                                _shiftedCorrectOption(
+                                                  selectedCorrectOption,
+                                                  i,
+                                                );
+                                            final shiftedBlankIndices =
+                                                _shiftedCorrectOptions(
+                                                  blankOptionIndices,
+                                                  i,
+                                                );
+                                            blankOptionIndices
+                                              ..clear()
+                                              ..addAll(shiftedBlankIndices);
                                           });
                                         },
                                       ),
@@ -1401,6 +1888,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                     setInnerState(() {
                                       if (v == true) {
                                         selectedCorrectOptions.add(i);
+                                        answerKeyError = false;
                                       } else {
                                         selectedCorrectOptions.remove(i);
                                       }
@@ -1410,8 +1898,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                 Expanded(
                                   child: TextField(
                                     controller: controller,
+                                    onChanged: (v) {
+                                      if (v.trim().isNotEmpty &&
+                                          blankOptionIndices.contains(i)) {
+                                        setInnerState(
+                                          () => blankOptionIndices.remove(i),
+                                        );
+                                      }
+                                    },
                                     decoration: InputDecoration(
                                       hintText: '${l10n.addOption} ${i + 1}',
+                                      errorText: blankOptionIndices.contains(i)
+                                          ? l10n.optionCannotBeEmpty
+                                          : null,
                                       border: const OutlineInputBorder(),
                                       isDense: true,
                                     ),
@@ -1419,19 +1918,37 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                                 ),
                                 if (optionControllers.length > 2)
                                   IconButton(
-                                    icon: Icon(Icons.remove_circle_outline, color: Theme.of(ctx).colorScheme.error, size: 20),
+                                    icon: Icon(
+                                      Icons.remove_circle_outline,
+                                      color: Theme.of(ctx).colorScheme.error,
+                                      size: 20,
+                                    ),
                                     tooltip: l10n.delete,
                                     onPressed: () {
                                       setInnerState(() {
                                         controller.dispose();
                                         optionControllers.removeAt(i);
                                         selectedCorrectOption =
-                                            _shiftedCorrectOption(selectedCorrectOption, i);
+                                            _shiftedCorrectOption(
+                                              selectedCorrectOption,
+                                              i,
+                                            );
                                         final shiftedCorrectOptions =
-                                            _shiftedCorrectOptions(selectedCorrectOptions, i);
+                                            _shiftedCorrectOptions(
+                                              selectedCorrectOptions,
+                                              i,
+                                            );
                                         selectedCorrectOptions
                                           ..clear()
                                           ..addAll(shiftedCorrectOptions);
+                                        final shiftedBlankIndices =
+                                            _shiftedCorrectOptions(
+                                              blankOptionIndices,
+                                              i,
+                                            );
+                                        blankOptionIndices
+                                          ..clear()
+                                          ..addAll(shiftedBlankIndices);
                                       });
                                     },
                                   ),
@@ -1446,12 +1963,28 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                         icon: const Icon(Icons.add, size: 18),
                         label: Text(l10n.addOption),
                       ),
+                      if (answerKeyError)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            l10n.correctAnswerRequired,
+                            style: TextStyle(
+                              color: Theme.of(ctx).colorScheme.error,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
                       const Divider(),
                     ],
                     if (!_isChoiceType(selectedType)) ...[
                       const SizedBox(height: 16),
                       const Divider(),
-                      Text(l10n.correctAnswerLabel, style: Theme.of(ctx).textTheme.titleSmall?.copyWith(fontWeight: AppWeight.emphasis)),
+                      Text(
+                        l10n.correctAnswerLabel,
+                        style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                          fontWeight: AppWeight.emphasis,
+                        ),
+                      ),
                       const SizedBox(height: 8),
                       TextField(
                         controller: correctAnswerController,
@@ -1462,7 +1995,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                         },
                         decoration: InputDecoration(
                           labelText: l10n.correctAnswerLabel,
-                          errorText: answerKeyError &&
+                          errorText:
+                              answerKeyError &&
                                   correctAnswerController.text.trim().isEmpty
                               ? l10n.correctAnswerRequired
                               : null,
@@ -1490,8 +2024,12 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                     const SizedBox(height: 8),
                     CheckboxListTile(
                       value: saveAndAddAnother,
-                      onChanged: (v) => setInnerState(() => saveAndAddAnother = v ?? false),
-                      title: Text(l10n.saveAndAddAnother, style: const TextStyle(fontSize: 13)),
+                      onChanged: (v) =>
+                          setInnerState(() => saveAndAddAnother = v ?? false),
+                      title: Text(
+                        l10n.saveAndAddAnother,
+                        style: const TextStyle(fontSize: 13),
+                      ),
                       controlAffinity: ListTileControlAffinity.leading,
                       dense: true,
                       contentPadding: EdgeInsets.zero,
@@ -1506,19 +2044,46 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                 ),
                 FilledButton(
                   onPressed: () {
-                    if (textController.text.trim().isEmpty) return;
-                    if ((selectedType == QuestionType.singleChoice.name ||
-                        selectedType == QuestionType.multiChoice.name) &&
-                        optionControllers.any((c) => c.text.trim().isEmpty)) {
+                    final validation = QuestionDraftValidator.validate(
+                      text: textController.text,
+                      type: QuestionType.values.firstWhere(
+                        (t) => t.name == selectedType,
+                        orElse: () => QuestionType.singleChoice,
+                      ),
+                      options: optionControllers.map((c) => c.text).toList(),
+                      answerKey: correctAnswerController.text,
+                    );
+                    final isSingle =
+                        selectedType == QuestionType.singleChoice.name;
+                    final isMulti =
+                        selectedType == QuestionType.multiChoice.name;
+                    if (!validation.isValid) {
+                      setInnerState(() {
+                        textError = validation.textMissing;
+                        blankOptionIndices
+                          ..clear()
+                          ..addAll(validation.blankOptionIndices);
+                        answerKeyError = validation.answerKeyMissing;
+                      });
                       return;
                     }
-                    if (!_isChoiceType(selectedType) &&
-                        correctAnswerController.text.trim().isEmpty) {
+                    // A choice question without a correct option can never be
+                    // answered: practice refuses it and MCQ validation always
+                    // fails (#1464). Block the save instead of persisting it.
+                    if ((isSingle && selectedCorrectOption == null) ||
+                        (isMulti && selectedCorrectOptions.isEmpty)) {
                       setInnerState(() => answerKeyError = true);
                       return;
                     }
+                    setInnerState(() {
+                      textError = false;
+                      blankOptionIndices.clear();
+                      answerKeyError = false;
+                    });
                     FocusScope.of(ctx).unfocus();
-                    Navigator.pop(ctx, {'saveAndAddAnother': saveAndAddAnother});
+                    Navigator.pop(ctx, {
+                      'saveAndAddAnother': saveAndAddAnother,
+                    });
                   },
                   child: Text(l10n.save),
                 ),
@@ -1530,8 +2095,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         if (result == null || !mounted) return;
         saveAndAddAnother = result['saveAndAddAnother'] as bool? ?? false;
 
-        await continueCreate();
+        final saved = await continueCreate();
 
+        if (!saved) {
+          // The save failed: keep the draft and reopen the dialog with it
+          // so the student can retry instead of losing the typed question,
+          // options and answer key (#1960, #645) - whether or not
+          // "Save and add another" is checked.
+          if (!mounted) return;
+          continue;
+        }
         if (!saveAndAddAnother || !mounted) break;
 
         textController.clear();
@@ -1539,6 +2112,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         correctAnswerController.clear();
         acceptableAnswersController.clear();
         answerKeyError = false;
+        textError = false;
+        blankOptionIndices.clear();
         for (final c in optionControllers) {
           c.dispose();
         }
@@ -1580,7 +2155,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
             IconButton(
               icon: const Icon(Icons.close),
               tooltip: l10n.cancelSelection,
-              onPressed: () => setState(() { _selectedIds.clear(); _selectionMode = false; }),
+              onPressed: () => setState(() {
+                _selectedIds.clear();
+                _selectionMode = false;
+              }),
             ),
             IconButton(
               icon: const Icon(Icons.delete),
@@ -1602,13 +2180,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
                   enabled: !isInFlight(_textImportKey),
                   child: Text(l10n.importBackup),
                 ),
-                PopupMenuItem(value: 'importCsv', child: Text('${l10n.importBackup} (CSV)')),
+                PopupMenuItem(
+                  value: 'importCsv',
+                  child: Text('${l10n.importBackup} (CSV)'),
+                ),
               ],
             ),
             IconButton(
               icon: const Icon(Icons.checklist),
               tooltip: l10n.selectMultiple,
-              onPressed: () => setState(() { _selectionMode = true; _selectedIds.clear(); }),
+              onPressed: () => setState(() {
+                _selectionMode = true;
+                _selectedIds.clear();
+              }),
             ),
           ],
         ],
@@ -1616,139 +2200,243 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       body: _isLoading
           ? const LoadingScreen()
           : _loadFailed
-              ? ErrorRetryWidget(message: l10n.somethingWentWrong, onRetry: _load)
-              : Column(
-                  children: [
-                    _buildSearchAndFilter(l10n),
-                    const Divider(height: 1),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                      child: Text(
-                        l10n.questionsCount(filtered.length),
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                      ),
+          ? ErrorRetryWidget(message: l10n.somethingWentWrong, onRetry: _load)
+          : Column(
+              children: [
+                _buildSearchAndFilter(l10n),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
+                  child: Text(
+                    l10n.questionsCount(filtered.length),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
-                    Expanded(
-                      child: filtered.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.help_outline, size: 64, color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4)),
-                                  const SizedBox(height: 16),
-                                  Text(l10n.noQuestionsAvailable, style: theme.textTheme.bodyLarge),
-                                ],
+                  ),
+                ),
+                Expanded(
+                  child: filtered.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.help_outline,
+                                size: 64,
+                                color: theme.colorScheme.onSurfaceVariant
+                                    .withValues(alpha: 0.4),
                               ),
-                            )
-                              : RefreshIndicator(
-                              onRefresh: _load,
-                              child: ListView.builder(
-                                controller: _scrollController,
-                                padding: ResponsiveUtils.listPadding(context),
-                                itemCount: filtered.length,
-                                itemBuilder: (context, index) {
-                                  final q = filtered[index];
-                                  final isSelected = _selectedIds.contains(q.id);
-                                  final subjectName = _subjectName(q.subjectId);
-                                  final topicName = _topicName(q.topicId);
+                              const SizedBox(height: 16),
+                              Text(
+                                l10n.noQuestionsAvailable,
+                                style: theme.textTheme.bodyLarge,
+                              ),
+                            ],
+                          ),
+                        )
+                      : RefreshIndicator(
+                          onRefresh: _load,
+                          child: ListView.builder(
+                            controller: _scrollController,
+                            padding: ResponsiveUtils.listPadding(context),
+                            itemCount: filtered.length,
+                            itemBuilder: (context, index) {
+                              final q = filtered[index];
+                              final isSelected = _selectedIds.contains(q.id);
+                              final subjectName = _subjectName(q.subjectId);
+                              final topicName = _topicName(q.topicId);
 
-                                  return Card(
-                                    margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 0),
-                                    child: Semantics(
-                                      button: true,
-                                      child: InkWell(
-                                      onTap: _selectionMode
-                                          ? () => setState(() {
-                                                if (isSelected) { _selectedIds.remove(q.id); } else { _selectedIds.add(q.id); }
-                                              })
-                                          : () => _editQuestion(q),
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: Row(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            if (_selectionMode)
-                                              Padding(
-                                                padding: const EdgeInsetsDirectional.only(end: 12, top: 4),
-                                                child: Icon(
-                                                  isSelected ? Icons.check_box : Icons.check_box_outline_blank,
-                                                  color: isSelected ? theme.colorScheme.primary : null,
-                                                ),
-                                              ),
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    q.text,
-                                                    maxLines: 3,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: theme.textTheme.bodyMedium,
+                              return Card(
+                                margin: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                  horizontal: 0,
+                                ),
+                                child: Semantics(
+                                  button: true,
+                                  // In selection mode the row is a toggle: expose its
+                                  // checked state (WCAG 4.1.2). Outside selection mode
+                                  // the row opens the editor and has no selected state.
+                                  selected: _selectionMode ? isSelected : null,
+                                  child: InkWell(
+                                    onTap: _selectionMode
+                                        ? () => setState(() {
+                                            if (isSelected) {
+                                              _selectedIds.remove(q.id);
+                                            } else {
+                                              _selectedIds.add(q.id);
+                                            }
+                                          })
+                                        : () => _editQuestion(q),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(12),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          if (_selectionMode)
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsetsDirectional.only(
+                                                    end: 12,
+                                                    top: 4,
                                                   ),
-                                                  const SizedBox(height: 6),
-                                                    Wrap(
-                                                      spacing: 8,
-                                                      runSpacing: 4,
-                                                      children: [
-                                                        _smallChip(questionTypeLabel(q.type, l10n), theme),
-                                                        _smallChip(l10n.difficultyLabel(difficultyWord(q.difficulty, l10n)), theme),
-                                                        if (subjectName != null) _smallChip(subjectName, theme),
-                                                        if (topicName != null) _smallChip(topicName, theme),
-                                                        if (q.sourceIds.isNotEmpty)
-                                                          _smallChip(l10n.sourcesCount(q.sourceIds.length), theme),
-                                                        if (q.variantIds.isNotEmpty)
-                                                          _smallChip(l10n.variantCount(q.variantIds.length), theme),
-                                                        _smallChip(
-                                                          _isAiGenerated(q) ? l10n.aiGenerated : l10n.manual,
-                                                          theme,
-                                                        ),
-                                                        if (q.validationStatus == ValidationStatus.pending ||
-                                                            q.validationStatus == ValidationStatus.needsReview)
-                                                          _smallChip(l10n.needsReview, theme, warning: true),
-                                                      ],
-                                                    ),
-                                                ],
+                                              child: Icon(
+                                                isSelected
+                                                    ? Icons.check_box
+                                                    : Icons
+                                                          .check_box_outline_blank,
+                                                color: isSelected
+                                                    ? theme.colorScheme.primary
+                                                    : null,
                                               ),
                                             ),
-                                            if (!_selectionMode)
-                                              PopupMenuButton<String>(
-                                                onSelected: (v) {
-                                                  if (v == 'edit') _editQuestion(q);
-                                                  if (v == 'variants') _generateVariants(q);
-                                                  if (v == 'approve') _approveQuestion(q);
-                                                  if (v == 'delete') _deleteQuestion(q);
-                                                },
-                                                itemBuilder: (_) => [
-                                                  PopupMenuItem(value: 'edit', child: Text(l10n.edit)),
-                                                  PopupMenuItem(
-                                                    value: 'variants',
-                                                    enabled: !isInFlight(_variantKey(q.id)),
-                                                    child: Text(l10n.generateVariants),
-                                                  ),
-                                                  if (q.validationStatus == ValidationStatus.pending ||
-                                                      q.validationStatus == ValidationStatus.needsReview)
-                                                    PopupMenuItem(
-                                                      value: 'approve',
-                                                      child: Text(l10n.approve),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  q.text,
+                                                  maxLines: 3,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: theme
+                                                      .textTheme
+                                                      .bodyMedium,
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Wrap(
+                                                  spacing: 8,
+                                                  runSpacing: 4,
+                                                  children: [
+                                                    _smallChip(
+                                                      questionTypeLabel(
+                                                        q.type,
+                                                        l10n,
+                                                      ),
+                                                      theme,
                                                     ),
-                                                  PopupMenuItem(
-                                                    value: 'delete',
-                                                    child: Text(l10n.delete, style: TextStyle(color: theme.colorScheme.error)),
+                                                    _smallChip(
+                                                      l10n.difficultyLabel(
+                                                        difficultyWord(
+                                                          q.difficulty,
+                                                          l10n,
+                                                        ),
+                                                      ),
+                                                      theme,
+                                                    ),
+                                                    if (subjectName != null)
+                                                      _smallChip(
+                                                        subjectName,
+                                                        theme,
+                                                      ),
+                                                    if (topicName != null)
+                                                      _smallChip(
+                                                        topicName,
+                                                        theme,
+                                                      ),
+                                                    if (q.sourceIds.isNotEmpty)
+                                                      _smallChip(
+                                                        l10n.sourcesCount(
+                                                          q.sourceIds.length,
+                                                        ),
+                                                        theme,
+                                                      ),
+                                                    if (q.variantIds.isNotEmpty)
+                                                      _smallChip(
+                                                        l10n.variantCount(
+                                                          q.variantIds.length,
+                                                        ),
+                                                        theme,
+                                                      ),
+                                                    _smallChip(
+                                                      _isAiGenerated(q)
+                                                          ? l10n.aiGenerated
+                                                          : l10n.manual,
+                                                      theme,
+                                                    ),
+                                                    if (q.validationStatus ==
+                                                            ValidationStatus
+                                                                .pending ||
+                                                        q.validationStatus ==
+                                                            ValidationStatus
+                                                                .needsReview)
+                                                      _smallChip(
+                                                        l10n.needsReview,
+                                                        theme,
+                                                        warning: true,
+                                                      ),
+                                                  ],
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          if (!_selectionMode)
+                                            PopupMenuButton<String>(
+                                              onSelected: (v) {
+                                                if (v == 'edit')
+                                                  _editQuestion(q);
+                                                if (v == 'variants')
+                                                  _generateVariants(q);
+                                                if (v == 'approve')
+                                                  _approveQuestion(q);
+                                                if (v == 'delete')
+                                                  _deleteQuestion(q);
+                                              },
+                                              itemBuilder: (_) => [
+                                                PopupMenuItem(
+                                                  value: 'edit',
+                                                  child: Text(l10n.edit),
+                                                ),
+                                                PopupMenuItem(
+                                                  value: 'variants',
+                                                  enabled:
+                                                      !inFlight
+                                                          .isInFlight(
+                                                            _variantKey(q.id),
+                                                          ),
+                                                  child: Text(
+                                                    l10n.generateVariants,
                                                   ),
-                                                ],
-                                              ),
-                                          ],
-                                        ),
+                                                ),
+                                                if (q.validationStatus ==
+                                                        ValidationStatus
+                                                            .pending ||
+                                                    q.validationStatus ==
+                                                        ValidationStatus
+                                                            .needsReview)
+                                                  PopupMenuItem(
+                                                    value: 'approve',
+                                                    child: Text(l10n.approve),
+                                                  ),
+                                                PopupMenuItem(
+                                                  value: 'delete',
+                                                  child: Text(
+                                                    l10n.delete,
+                                                    style: TextStyle(
+                                                      color: theme
+                                                          .colorScheme
+                                                          .error,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                        ],
                                       ),
                                     ),
                                   ),
-                                );
-                              },
-                              ),
-                            ),
-                    ),
-                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
                 ),
+              ],
+            ),
     );
   }
 
@@ -1765,13 +2453,21 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         color: background,
         borderRadius: BorderRadius.circular(4),
       ),
-      child: Text(label, style: theme.textTheme.labelSmall?.copyWith(color: foreground)),
+      child: Text(
+        label,
+        style: theme.textTheme.labelSmall?.copyWith(color: foreground),
+      ),
     );
   }
 
   Widget _buildSearchAndFilter(AppLocalizations l10n) {
     return Padding(
-      padding: const EdgeInsetsDirectional.only(start: 16, top: 8, end: 16, bottom: 4),
+      padding: const EdgeInsetsDirectional.only(
+        start: 16,
+        top: 8,
+        end: 16,
+        bottom: 4,
+      ),
       child: Column(
         children: [
           TextField(
@@ -1780,8 +2476,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               hintText: l10n.searchQuestions,
               prefixIcon: const Icon(Icons.search, size: 20),
               isDense: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 8,
+              ),
             ),
           ),
           const SizedBox(height: 8),
@@ -1791,33 +2492,45 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
             child: Row(
               children: [
                 _filterChip(
-                  label: _subjectFilter.isEmpty ? l10n.allSubjects : _subjectName(_subjectFilter) ?? _subjectFilter,
+                  label: _subjectFilter.isEmpty
+                      ? l10n.allSubjects
+                      : _subjectName(_subjectFilter) ?? _subjectFilter,
                   selected: _subjectFilter.isNotEmpty,
                   onTap: () => _showSubjectFilter(l10n),
-                  onClear: _subjectFilter.isNotEmpty ? () => setState(() => _subjectFilter = '') : null,
+                  onClear: _subjectFilter.isNotEmpty
+                      ? () => setState(() => _subjectFilter = '')
+                      : null,
                 ),
                 const SizedBox(width: 8),
                 _filterChip(
-                  label: _typeFilter.isEmpty
-                      ? l10n.allTypes
-                      : questionTypeLabel(QuestionType.values[int.parse(_typeFilter)], l10n),
+                  label: _typeFilterLabel(l10n),
                   selected: _typeFilter.isNotEmpty,
                   onTap: () => _showTypeFilter(l10n),
-                  onClear: _typeFilter.isNotEmpty ? () => setState(() => _typeFilter = '') : null,
+                  onClear: _typeFilter.isNotEmpty
+                      ? () => setState(() => _typeFilter = '')
+                      : null,
                 ),
                 const SizedBox(width: 8),
                 _filterChip(
-                  label: _sourceFilter.isEmpty ? l10n.allSources : (_sourceName(_sourceFilter) ?? _sourceFilter),
+                  label: _sourceFilter.isEmpty
+                      ? l10n.allSources
+                      : (_sourceName(_sourceFilter) ?? _sourceFilter),
                   selected: _sourceFilter.isNotEmpty,
                   onTap: () => _showSourceFilter(l10n),
-                  onClear: _sourceFilter.isNotEmpty ? () => setState(() => _sourceFilter = '') : null,
+                  onClear: _sourceFilter.isNotEmpty
+                      ? () => setState(() => _sourceFilter = '')
+                      : null,
                 ),
                 const SizedBox(width: 8),
                 _filterChip(
-                  label: _modelFilter == null ? l10n.allTypes : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
+                  label: _modelFilter == null
+                      ? l10n.allModels
+                      : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
                   selected: _modelFilter != null,
                   onTap: () => _showModelFilter(l10n),
-                  onClear: _modelFilter != null ? () => setState(() => _modelFilter = null) : null,
+                  onClear: _modelFilter != null
+                      ? () => setState(() => _modelFilter = null)
+                      : null,
                 ),
               ],
             ),
@@ -1867,11 +2580,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               setState(() => _subjectFilter = '');
             },
           ),
-          ..._subjects.map((s) => ListTile(
-            title: Text(s.name),
-            trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
-            onTap: () { Navigator.pop(ctx); setState(() => _subjectFilter = s.id); },
-          )),
+          ..._subjects.map(
+            (s) => ListTile(
+              title: Text(s.name),
+              trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() => _subjectFilter = s.id);
+              },
+            ),
+          ),
         ],
       ),
     );
@@ -1891,11 +2609,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               setState(() => _typeFilter = '');
             },
           ),
-          ...QuestionType.values.map((t) => ListTile(
-            title: Text(questionTypeLabel(t, l10n)),
-            trailing: _typeFilter == t.index.toString() ? const Icon(Icons.check) : null,
-            onTap: () { Navigator.pop(ctx); setState(() => _typeFilter = t.index.toString()); },
-          )),
+          ...QuestionType.values.map(
+            (t) => ListTile(
+              title: Text(questionTypeLabel(t, l10n)),
+              trailing: _typeFilter == t.index.toString()
+                  ? const Icon(Icons.check)
+                  : null,
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() => _typeFilter = t.index.toString());
+              },
+            ),
+          ),
         ],
       ),
     );
@@ -1908,7 +2633,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            title: Text(l10n.allTypes),
+            title: Text(l10n.allModels),
             trailing: _modelFilter == null ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
@@ -1950,15 +2675,18 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               setState(() => _sourceFilter = '');
             },
           ),
-          ..._allSources.map((s) => ListTile(
-            title: Text(s.title),
-            trailing: _sourceFilter == s.id ? const Icon(Icons.check) : null,
-            onTap: () { Navigator.pop(ctx); setState(() => _sourceFilter = s.id); },
-          )),
+          ..._allSources.map(
+            (s) => ListTile(
+              title: Text(s.title),
+              trailing: _sourceFilter == s.id ? const Icon(Icons.check) : null,
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() => _sourceFilter = s.id);
+              },
+            ),
+          ),
         ],
       ),
     );
   }
 }
-
-
