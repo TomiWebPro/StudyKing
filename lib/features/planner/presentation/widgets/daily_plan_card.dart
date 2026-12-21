@@ -100,8 +100,8 @@ class DailyPlanCard extends StatelessWidget {
               if (!day.isRestDay && day.priorityTopics.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 ...day.priorityTopics.map(
-                  (topic) => SizedBox(
-                    height: 48,
+                  (topic) => ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
                     child: ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(

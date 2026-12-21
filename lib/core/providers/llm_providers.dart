@@ -1,9 +1,7 @@
 import 'package:studyking/core/constants/app_api_config.dart';
-import 'package:studyking/core/constants/app_config.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/services/live_voice.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
-import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -198,31 +196,28 @@ final liveVoiceFactoryProvider = Provider<LiveVoice Function()?>((ref) {
 });
 
 
-final _ingestionProvidersLogger = const Logger('IngestionProviders');
-
+/// ASR engine for audio/video transcription.
+///
+/// The Whisper endpoint is OpenAI-compatible, so it reuses the credential
+/// and base URL configured for the active LLM provider (Settings → API
+/// configuration) instead of the never-populated build-time `ApiSecrets`
+/// (#829). Only providers that can expose such an endpoint enable it;
+/// otherwise the no-op engine keeps transcription on the text-LLM fallback.
 final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
-  final String? whisperApiKey;
-  try {
-    whisperApiKey = AppConstants.instance.secrets.whisperApiKey;
-  } catch (e) {
-    // Config is not initialized (e.g. providers exercised in
-    // isolation by tests). Degrade to the no-op engine — the same
-    // behavior as a missing API key — instead of breaking every
-    // provider that transitively depends on this one.
-    _ingestionProvidersLogger.w(
-      'AppConstants not initialized; ASR engine disabled',
-      e,
-    );
+  final provider = ref.watch(llmProviderProvider);
+  final apiKey = ref.watch(apiKeyProvider);
+  final baseUrl = ref.watch(apiBaseUrlProvider);
+  final hasOpenAiCompatibleEndpoint =
+      provider == LlmProvider.openAI ||
+      (provider == LlmProvider.custom && baseUrl.isNotEmpty);
+  if (!hasOpenAiCompatibleEndpoint || apiKey.isEmpty) {
     return NoopAsrEngine();
   }
-  if (whisperApiKey != null && whisperApiKey.isNotEmpty) {
-    final engine = WhisperApiAsrEngine(apiKey: whisperApiKey);
-    // The engine is shared by the pipeline, the standalone extractor and the
-    // document extractor; this provider is its single owner.
-    ref.onDispose(engine.dispose);
-    return engine;
-  }
-  return NoopAsrEngine();
+  final engine = WhisperApiAsrEngine(apiKey: apiKey.reveal(), baseUrl: baseUrl);
+  // The engine is shared by the pipeline, the standalone extractor and the
+  // document extractor; this provider is its single owner.
+  ref.onDispose(engine.dispose);
+  return engine;
 });
 
 final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {

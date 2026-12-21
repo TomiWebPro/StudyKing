@@ -402,6 +402,24 @@ void main() {
       expect(find.byIcon(Icons.help_outline), findsOneWidget);
     });
 
+    testWidgets('search matches accented questions (#3374)', (tester) async {
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo([
+          mockQuestions.first.copyWith(text: 'Álgebra'),
+          mockQuestions.last,
+        ]),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'algebra');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.text('Álgebra'), findsOneWidget);
+      expect(find.text(mockQuestions.last.text), findsNothing);
+    });
+
     testWidgets('filters questions by search query', (tester) async {
       await tester.pumpWidget(
         _buildWidget(

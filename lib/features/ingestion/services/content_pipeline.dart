@@ -599,11 +599,35 @@ class ContentPipeline {
           extractionMethod: updated.extractionMethod,
         );
       } else {
-        extractionResult = await _documentExtractor.extractText(
+        final extractionOutcome = await _documentExtractor.extractText(
           rawContent: content,
           sourceType: type,
           sourceUrl: sourceUrl,
         );
+        if (extractionOutcome.isFailure || extractionOutcome.data == null) {
+          final userMsg = userFriendlyError(
+              extractionOutcome.error ?? 'Extraction failed');
+          _logger.w(
+            'Extraction failed for source ${source.id}: ${extractionOutcome.error}',
+          );
+          final failed = updated.copyWith(
+            processingStatus: ProcessingStatus.failed.name,
+            errorMessage: userMsg,
+          );
+          final failedSave = await _saveSource(failed);
+          if (failedSave.isFailure) {
+            _logger.w(
+              'Failed to persist failed source ${source.id}',
+              failedSave.error,
+            );
+          }
+          return Result.failure(
+            userMsg,
+            errorKind: extractionOutcome.errorKind ??
+                errorKindFor(extractionOutcome.error ?? 'Extraction failed'),
+          );
+        }
+        extractionResult = extractionOutcome.data!;
       }
 
       // A cancel issued while extraction was awaited wins over whatever

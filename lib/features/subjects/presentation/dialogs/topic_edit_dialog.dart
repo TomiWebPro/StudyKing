@@ -7,7 +7,11 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class TopicEditDialog extends StatefulWidget {
   final String title;
   final Topic? topic;
+
+  /// Owning subject used for newly created topics. Edit mode keeps the
+  /// existing topic's subjectId. When null, new topics default to ''.
   final String? subjectId;
+
   final List<Topic> existingTopics;
   final List<TopicDependency> existingDependencies;
 
