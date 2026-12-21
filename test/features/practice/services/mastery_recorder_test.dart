@@ -1267,6 +1267,7 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
 class _FakeMasteryGraphSvc extends MasteryGraphService {
   bool shouldFail = false;
   bool? lastIsCorrect;
+  String? lastQuestionId;
   DateTime? lastSm2NextReview;
   DateTime? lastNow;
 
@@ -1286,6 +1287,7 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
     DateTime? now,
   }) async {
     lastIsCorrect = isCorrect;
+    lastQuestionId = questionId;
     lastSm2NextReview = sm2NextReview;
     lastNow = now;
     if (shouldFail) return Result.failure('Mastery graph failure');

@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -23,11 +25,13 @@ import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 
 /// Wraps a real [RestoreTarget] but throws on write, simulating a disk or
 /// Hive failure mid-restore.
@@ -726,6 +730,142 @@ void main() {
       });
     });
 
+    group('legacy CBC backups (#570)', () {
+      Future<File> writeSkbak(Uint8List bytes) async {
+        final file = File(
+          path.join(
+            Directory.systemTemp.path,
+            'legacy_cbc_${DateTime.now().microsecondsSinceEpoch}.skbak',
+          ),
+        );
+        addTearDown(() async {
+          if (await file.exists()) await file.delete();
+        });
+        await file.writeAsBytes(bytes);
+        return file;
+      }
+
+      Map<String, dynamic> envelope(Map<String, dynamic> boxes) => {
+        'version': 2,
+        'exportedAt': DateTime.now().toIso8601String(),
+        'boxes': boxes,
+      };
+
+      Uint8List gzipped(Map<String, dynamic> payload) => Uint8List.fromList(
+        GZipEncoder().encode(utf8.encode(jsonEncode(payload)))!,
+      );
+
+      /// The pre-SKB layout: AES-CBC over the gzipped payload, keyed by the
+      /// password hash and prefixed with a random IV.
+      Uint8List legacyCbc(
+        Map<String, dynamic> payload,
+        String password, {
+        List<int> ivPrefix = const [],
+      }) {
+        final ivBytes = Uint8List(16)..setRange(0, ivPrefix.length, ivPrefix);
+        final key = encrypt.Key.fromUtf8(
+          sha256.convert(utf8.encode(password)).toString().substring(0, 32),
+        );
+        final encrypted = encrypt.Encrypter(
+          encrypt.AES(key, mode: encrypt.AESMode.cbc),
+        ).encryptBytes(gzipped(payload), iv: encrypt.IV(ivBytes));
+        return Uint8List.fromList([...ivBytes, ...encrypted.bytes]);
+      }
+
+      test(
+        'restores a legacy CBC backup whose IV starts with the gzip magic',
+        () async {
+          final file = await writeSkbak(
+            legacyCbc(
+              envelope({
+                'attempts': [
+                  {'id': 'a1'},
+                ],
+              }),
+              'secret',
+              ivPrefix: [0x1f, 0x8b],
+            ),
+          );
+
+          // The IV must not decide that this is plain gzip.
+          expect(
+            (await service.restoreData(file.path)).error,
+            DataBackupService.passwordRequired,
+          );
+          final restored = await service.restoreData(
+            file.path,
+            encryptionPassword: 'secret',
+          );
+          expect(restored.error, isNull);
+          expect(restored.data!['attempts'], [
+            {'id': 'a1'},
+          ]);
+        },
+      );
+
+      test('still restores a plain gzip backup without a password', () async {
+        final file = await writeSkbak(
+          gzipped(
+            envelope({
+              'attempts': [
+                {'id': 'a1'},
+              ],
+            }),
+          ),
+        );
+
+        final restored = await service.restoreData(file.path);
+
+        expect(restored.error, isNull);
+        expect(restored.data!['attempts'], [
+          {'id': 'a1'},
+        ]);
+      });
+
+      test('asks for a password for gzip of non-envelope JSON', () async {
+        final file = await writeSkbak(gzipped({'hello': 'world'}));
+
+        expect(
+          (await service.restoreData(file.path)).error,
+          DataBackupService.passwordRequired,
+        );
+        expect(
+          (await service.restoreData(
+            file.path,
+            encryptionPassword: 'wrong',
+          )).error,
+          DataBackupService.decryptionFailed,
+        );
+      });
+
+      test('rejects a legacy CBC backup with a wrong password', () async {
+        final file = await writeSkbak(legacyCbc(envelope({}), 'secret'));
+
+        final restored = await service.restoreData(
+          file.path,
+          encryptionPassword: 'wrong',
+        );
+
+        expect(restored.error, DataBackupService.decryptionFailed);
+      });
+
+      test(
+        'rejects a decrypted payload that is not a legacy envelope',
+        () async {
+          final file = await writeSkbak(
+            legacyCbc({'version': 3, 'boxes': <String, dynamic>{}}, 'secret'),
+          );
+
+          final restored = await service.restoreData(
+            file.path,
+            encryptionPassword: 'secret',
+          );
+
+          expect(restored.error, DataBackupService.decryptionFailed);
+        },
+      );
+    });
+
     group('applying backup records', () {
       test('round trips typed Hive boxes with their original keys', () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
@@ -1037,6 +1177,34 @@ void main() {
         expect(planContext.get('old-student'), isNull);
       });
 
+      test('plan_context records for other students keep distinct keys on remap', () async {
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+
+        const remap = (
+          previousId: 'old-student',
+          currentId: 'current-student',
+        );
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'old-student', '_backupValue': 'plan-current'},
+              {'_backupKey': 'other-student', '_backupValue': 'plan-other'},
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => record,
+          studentIdRemap: remap,
+        );
+
+        expect(result.error, isNull);
+        expect(planContext.get('current-student'), 'plan-current');
+        expect(planContext.get('other-student'), 'plan-other');
+        expect(planContext.get('old-student'), isNull);
+        expect(planContext.length, 2);
+      });
+
       test(
         'remaps availability and mastery keys when record studentId is stale (#1609)',
         () async {
@@ -1280,6 +1448,153 @@ void main() {
         expect(typed.get('legacy-1')!.id, 'legacy-1');
         expect(legacy.containsKey('legacy-1'), isFalse);
         expect(versions.get(SessionMigrationService.flag), 1);
+      });
+
+      group('legacy backups without _backupKey (#3901)', () {
+        test('overwrite derives keys from identity fields instead of aborting',
+            () async {
+          HiveInitializer.registerAdapters();
+          final plans = await Hive.openBox<PersonalLearningPlan>(
+            HiveBoxNames.learningPlans,
+          );
+          final evaluations = await Hive.openBox<QuestionEvaluation>(
+            HiveBoxNames.questionEvaluations,
+          );
+          final dependencies = await Hive.openBox<TopicDependency>(
+            HiveBoxNames.topicDependencies,
+          );
+
+          final plan = PersonalLearningPlan(
+            studentId: 'stu1',
+            planId: 'plan-1',
+            generatedAt: DateTime.utc(2025, 1, 1),
+            dailyPlans: const [],
+            summary: PlanSummary(
+              totalQuestions: 0,
+              totalMinutes: 0,
+              newTopics: 0,
+              reviewTopics: 0,
+              estimatedCoverage: 0,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+          );
+          final evaluation = QuestionEvaluation(
+            questionId: 'q-1',
+            correctAnswer: 'Paris',
+          );
+          final dependency = TopicDependency(topicId: 't-1');
+          // A pre-57b72573 export carries no _backupKey and no 'id' entry.
+          expect(plan.toJson().containsKey('_backupKey'), isFalse);
+          expect(plan.toJson().containsKey('id'), isFalse);
+
+          final result = await service.applyRestore(
+            {
+              HiveBoxNames.learningPlans: [plan.toJson()],
+              HiveBoxNames.questionEvaluations: [evaluation.toJson()],
+              HiveBoxNames.topicDependencies: [dependency.toJson()],
+            },
+            merge: false,
+            deserialize: (boxName, record) => switch (boxName) {
+              HiveBoxNames.learningPlans =>
+                PersonalLearningPlan.fromJson(record),
+              HiveBoxNames.questionEvaluations =>
+                QuestionEvaluation.fromJson(record),
+              HiveBoxNames.topicDependencies => TopicDependency.fromJson(record),
+              _ => record,
+            },
+          );
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 3);
+          expect(result.data!.skippedRecords, 0);
+          expect(plans.get('plan-1')?.planId, 'plan-1');
+          expect(evaluations.get('q-1')?.correctAnswer, 'Paris');
+          expect(dependencies.get('t-1')?.topicId, 't-1');
+        });
+
+        test('merge restores legacy records once, then skips them', () async {
+          HiveInitializer.registerAdapters();
+          final evaluations = await Hive.openBox<QuestionEvaluation>(
+            HiveBoxNames.questionEvaluations,
+          );
+          final legacy = [
+            QuestionEvaluation(questionId: 'q-1', correctAnswer: 'Paris')
+                .toJson(),
+          ];
+
+          final first = await service.applyRestore(
+            {HiveBoxNames.questionEvaluations: legacy},
+            merge: true,
+            deserialize: (_, record) => QuestionEvaluation.fromJson(record),
+          );
+          expect(first.error, isNull);
+          expect(first.data!.appliedRecords, 1);
+          expect(first.data!.skippedRecords, 0);
+
+          final second = await service.applyRestore(
+            {HiveBoxNames.questionEvaluations: legacy},
+            merge: true,
+            deserialize: (_, record) => QuestionEvaluation.fromJson(record),
+          );
+          expect(second.error, isNull);
+          expect(second.data!.appliedRecords, 0);
+          expect(second.data!.skippedRecords, 1);
+          expect(evaluations.get('q-1')?.correctAnswer, 'Paris');
+        });
+
+        test('overwrite skips an unkeyable record and reports the count',
+            () async {
+          final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+          await sessions.put('keep', 'old');
+
+          final result = await service.applyRestore({
+            HiveBoxNames.sessions: [
+              {'_backupValue': 'keyless'},
+              {'_backupKey': 'a', '_backupValue': 'va'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 1);
+          expect(result.data!.skippedRecords, 1);
+          // Overwrite replaces the box; the keyless record is dropped but
+          // reported instead of aborting the restore.
+          expect(sessions.toMap(), {'a': 'va'});
+        });
+
+        test('legacy mastery metric rows restore under a composite key',
+            () async {
+          HiveInitializer.registerAdapters();
+          final metrics = await Hive.openBox<MasteryImprovementMetric>(
+            HiveBoxNames.masteryImprovementMetrics,
+          );
+          final metric = MasteryImprovementMetric(
+            date: DateTime.utc(2025, 1, 15, 12),
+            studentId: 'stu1',
+            topicId: 'topic1',
+            previousAccuracy: 0.5,
+            currentAccuracy: 0.8,
+            accuracyDelta: 0.3,
+            previousMasteryLevel: 0.4,
+            currentMasteryLevel: 0.7,
+            previousLevel: MasteryLevel.browsing,
+            currentLevel: MasteryLevel.proficient,
+          );
+
+          final result = await service.applyRestore(
+            {
+              HiveBoxNames.masteryImprovementMetrics: [metric.toJson()],
+            },
+            merge: false,
+            deserialize: (_, record) =>
+                MasteryImprovementMetric.fromJson(record),
+          );
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 1);
+          expect(metrics.values.single.studentId, 'stu1');
+        });
       });
     });
 
@@ -1905,6 +2220,84 @@ void main() {
         expect(restoreResult.isSuccess, isTrue);
         expect(restoreResult.data!['questions']!, equals(originalData['questions']));
         expect(restoreResult.data!['progress']!, equals(originalData['progress']));
+      });
+
+      test('rejects a backup whose declared size exceeds the compressed '
+          'limit before reading it, while the default service restores it',
+          () async {
+        final exportResult = await service.exportAllData(boxData: {
+          'attempts': [
+            {'id': 'a1', 'score': 85},
+          ],
+        });
+        expect(exportResult.isSuccess, isTrue);
+        final file = File(exportResult.data!);
+        final tinyLimit = DataBackupService(
+          maxCompressedBackupBytes: 10,
+          maxDecompressedBackupBytes: 1024 * 1024,
+        );
+
+        final rejected = await tinyLimit.restoreData(file.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
+        // The same file is a legitimate backup below the default limit.
+        final accepted = await service.restoreData(file.path);
+        expect(accepted.isSuccess, isTrue);
+      });
+
+      test('rejects a gzip bomb whose decompressed payload exceeds the '
+          'decompressed limit during decoding', () async {
+        final payload = jsonEncode({
+          'version': 2,
+          'exportedAt': DateTime.now().toIso8601String(),
+          'boxes': {
+            'attempts': [
+              {'blob': 'a' * 100000},
+            ],
+          },
+        });
+        final compressed = gzip.encode(utf8.encode(payload));
+        expect(compressed.length, lessThan(100000),
+            reason: 'fixture must be a small compressed file');
+        final tempDir = Directory.systemTemp.createTempSync('backup_bomb_');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final bombFile = File('${tempDir.path}/bomb.skbak');
+        await bombFile.writeAsBytes(compressed);
+        final limited = DataBackupService(
+          maxCompressedBackupBytes: 1024 * 1024,
+          maxDecompressedBackupBytes: 1024,
+        );
+
+        final rejected = await limited.restoreData(bombFile.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
+      });
+
+      test('rejects an oversized plain JSON backup by declared size',
+          () async {
+        final tempDir = Directory.systemTemp.createTempSync('backup_big_');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final bigFile = File('${tempDir.path}/big.json');
+        await bigFile.writeAsString(jsonEncode({
+          'version': 1,
+          'exportedAt': DateTime.now().toIso8601String(),
+          'boxes': {
+            'attempts': [
+              {'blob': 'a' * 5000},
+            ],
+          },
+        }));
+        final limited = DataBackupService(
+          maxCompressedBackupBytes: 1024 * 1024,
+          maxDecompressedBackupBytes: 1024,
+        );
+
+        final rejected = await limited.restoreData(bigFile.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
       });
 
       test('round-trip preserves data integrity', () async {
