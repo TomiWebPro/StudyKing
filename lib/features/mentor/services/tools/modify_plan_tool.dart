@@ -54,6 +54,9 @@ class ModifyPlanTool extends AgentTool {
   @override
   String get description =>
       'Modify an existing study plan: adjust daily pace, extend or shorten duration, redistribute missed workload, or change daily targets. '
+      'Call this only when the student explicitly asks to change their plan. '
+      'Do NOT call it for mere mentions of the plan, questions about it, '
+      'negations, or hypotheticals. '
       'IMPORTANT: the first call only creates a proposal and returns '
       'requiresConfirmation=true plus a confirmationToken; it does NOT change '
       'anything. Present the proposed change to the student and ask them to '
@@ -146,16 +149,25 @@ class ModifyPlanTool extends AgentTool {
     final activePlan = resolved.plan!;
 
     final token = args['confirmationToken']?.toString().trim() ?? '';
+    // Bind the confirmation to the plan the student was shown (#2120): the
+    // token fingerprint includes the planId, so a token proposed for one plan
+    // can never be matched while another plan is active. Args without a
+    // planId are normalised to the active one; the displayed proposal carries
+    // it too, so echoing the proposal back still confirms.
+    final boundArgs = Map<String, dynamic>.from(args)
+      ..remove('confirmationToken');
+    final requestedPlanId = boundArgs['planId']?.toString().trim() ?? '';
+    if (requestedPlanId.isEmpty) {
+      boundArgs['planId'] = activePlan.planId;
+    }
     if (token.isEmpty) {
-      final newToken = _gate.propose(args);
+      final newToken = _gate.propose(boundArgs);
       return {
         'success': false,
         'requiresConfirmation': true,
         'confirmationToken': newToken,
         'planId': activePlan.planId,
-        'proposal': Map<String, dynamic>.from(args)
-          ..remove('confirmationToken')
-          ..['planId'] = activePlan.planId,
+        'proposal': Map<String, dynamic>.from(boundArgs),
         // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
         // stay in `en`); the model paraphrases this for the student.
         'message':
@@ -168,7 +180,7 @@ class ModifyPlanTool extends AgentTool {
       };
     }
 
-    if (!_gate.consume(token, args)) {
+    if (!_gate.consume(token, boundArgs)) {
       return {
         'success': false,
         'requiresConfirmation': true,
@@ -185,6 +197,22 @@ class ModifyPlanTool extends AgentTool {
     final resolvedAfterConfirm = await _resolveActivePlan(args, l10n);
     if (resolvedAfterConfirm.failure != null) {
       return resolvedAfterConfirm.failure!;
+    }
+    final confirmedPlanId = boundArgs['planId'].toString();
+    final activePlanAfter = resolvedAfterConfirm.plan!;
+    if (activePlanAfter.planId != confirmedPlanId) {
+      final message =
+          'The active plan changed since this proposal was shown (proposed '
+          'for "$confirmedPlanId", now "$activePlanAfter.planId"). Nothing '
+          'was changed. Present the proposal again for the current plan and '
+          'ask the student to confirm.';
+      _logger.w(message);
+      return {
+        'success': false,
+        'requiresConfirmation': true,
+        'planId': activePlanAfter.planId,
+        'message': message,
+      };
     }
 
     try {
@@ -456,6 +484,19 @@ class ModifyPlanTool extends AgentTool {
     }
 
     final planResult = await _plannerService.loadExistingPlan();
+    // A failed load is NOT "no plan" (failure-as-empty): report the read
+    // failure instead of steering the caller into creating a fresh plan.
+    if (planResult.isFailure) {
+      _logger.w(
+        'modify_plan extend could not load the active plan: '
+        '${planResult.error}',
+      );
+      return {
+        'success': false,
+        'message': l10n.toolModifyPlanError,
+        'error': planResult.error ?? l10n.toolModifyPlanError,
+      };
+    }
     final plan = planResult.data;
     if (plan == null) {
       return {

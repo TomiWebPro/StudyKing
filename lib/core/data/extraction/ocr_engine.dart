@@ -13,17 +13,6 @@ enum OcrMode {
   accurate,
   hybrid;
 
-  String get label {
-    switch (this) {
-      case OcrMode.fast:
-        return 'Fast';
-      case OcrMode.accurate:
-        return 'Accurate';
-      case OcrMode.hybrid:
-        return 'Hybrid';
-    }
-  }
-
   /// Whether this mode prefers the on-device (offline) engine first.
   bool get prefersOnDeviceFirst => this != OcrMode.accurate;
 

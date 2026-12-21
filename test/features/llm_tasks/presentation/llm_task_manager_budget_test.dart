@@ -8,6 +8,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/errors/result.dart';
 
 class _FakeMeter extends LlmUsageMeter {
   final Map<String, int> _perTaskTypeTokens;
@@ -15,7 +16,7 @@ class _FakeMeter extends LlmUsageMeter {
   _FakeMeter(this._perTaskTypeTokens);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;
@@ -47,7 +48,7 @@ class _FakeTaskManager extends LlmTaskManager {
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   String createTask({
@@ -56,6 +57,7 @@ class _FakeTaskManager extends LlmTaskManager {
     String? description,
     String? sessionId,
     String? taskType,
+    String? sourceId,
   }) {
     final id = 'task_${_tasks.length + 1}';
     _tasks.add(LlmTask(
@@ -65,6 +67,7 @@ class _FakeTaskManager extends LlmTaskManager {
       startTime: DateTime.now(),
       description: description,
       taskType: taskType,
+      sourceId: sourceId,
     ));
     _notify();
     return id;

@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 
 class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
   @override
@@ -18,10 +19,11 @@ class BadgeModelAdapter extends TypeAdapter<BadgeModel> {
       description: fields[3] as String,
       iconName: fields[4] as String? ?? 'emoji_events',
       category: fields[5] as String? ?? 'general',
-      unlockedAt: fields[6] as DateTime?,
+      unlockedAt: DateTimeCodec.orUnknown(fields[6] as DateTime?, context: 'BadgeModel ${fields[0]} unlockedAt'),
       criteria: (fields[7] as Map?)?.map((k, v) => MapEntry(k as String, v)),
     );
   }
+
 
   @override
   void write(BinaryWriter writer, BadgeModel obj) {

@@ -386,7 +386,7 @@ void main() {
       final planSvc = PlannerService(
         planRepo: FakePlanRepository(),
         masteryService: MasteryGraphService(),
-        topicRepository: FakeTopicRepository(),
+        topicRepository: seededTopicRepository({'phys-atoms': 'physics'}),
         fixedStudentId: 'multi-student',
       );
 
@@ -423,7 +423,7 @@ void main() {
           'TOOL_CALL: switch_syllabus_focus\n'
               r'ARGUMENTS: {"subjectId": "math-hl", "subjectTitle": "Math AA HL", "days": 14}',
           'TOOL_CALL: schedule_lesson\n'
-              r'ARGUMENTS: {"topicId": "phys-atoms", "topicTitle": "Atomic Structure", "subjectId": "physics", "scheduledTime": "2026-02-01T10:00:00Z", "durationMinutes": 45}',
+              'ARGUMENTS: {"topicId": "phys-atoms", "topicTitle": "Atomic Structure", "subjectId": "physics", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 45}',
           'I switched your focus to Math AA HL for 14 days.',
         ],
         studentId: 'multi-student',
@@ -533,7 +533,7 @@ void main() {
       final planSvc = PlannerService(
         planRepo: FakePlanRepository(),
         masteryService: MasteryGraphService(),
-        topicRepository: FakeTopicRepository(),
+        topicRepository: seededTopicRepository({'fractions': 'math'}),
         fixedStudentId: 'review-student',
       );
 
@@ -563,7 +563,7 @@ void main() {
               r'ARGUMENTS: {"questionId": "q-mistake-1", "count": 2}',
           'TOOL_CALL: get_weak_topics\nARGUMENTS: {}',
           'TOOL_CALL: schedule_lesson\n'
-              r'ARGUMENTS: {"topicId": "fractions", "topicTitle": "Fractions", "subjectId": "math", "scheduledTime": "2026-02-10T14:00:00Z", "durationMinutes": 30}',
+              'ARGUMENTS: {"topicId": "fractions", "topicTitle": "Fractions", "subjectId": "math", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 30}',
           'TOOL_CALL: refresh_mastery\nARGUMENTS: {}',
           'I reviewed your mistakes and scheduled remediation.',
         ],

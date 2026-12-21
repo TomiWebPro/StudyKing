@@ -462,12 +462,16 @@ void main() {
       expect(cx.currentSyllabusContext, contains('Math'));
     });
 
-    // #2506: an unmatched focus must never be replaced by goals.first.
-    test('unmatched focus never presents an arbitrary syllabus as active', () {
-      focusService.setFocus('nonexistent');
+    test('focus matching an absent subjectId is cleared, not swapped for the first goal',
+        () {
+      // Focus on a subjectId that is not in goals → the stale focus must be
+      // cleared and never presented as the active syllabus (#1260).
+      focusService.setFocus('nonexistent', subjectTitle: 'History');
       cx.buildSyllabusContext(goals, [], l10n);
+      expect(cx.currentSyllabusContext, contains(l10n.mentorContextSyllabusGoals));
       expect(cx.currentSyllabusContext, isNot(contains('Active syllabus')));
-      expect(cx.currentSyllabusContext, contains('Syllabus goals'));
+      expect(cx.currentSyllabusContext, isNot(contains('History')));
+      expect(focusService.hasFocus, isFalse);
     });
 
     // #1048: expired focus days are no longer reported active — the
