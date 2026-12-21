@@ -98,6 +98,96 @@ abstract class AppLocalizations {
     Locale('es'),
   ];
 
+  /// No description provided for @lessonByCall.
+  ///
+  /// In en, this message translates to:
+  /// **'Lesson by call'**
+  String get lessonByCall;
+
+  /// No description provided for @callConsent.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.'**
+  String get callConsent;
+
+  /// No description provided for @liveMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get liveMute;
+
+  /// No description provided for @liveUnmute.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute'**
+  String get liveUnmute;
+
+  /// No description provided for @liveMuted.
+  ///
+  /// In en, this message translates to:
+  /// **'Muted · Call time is still billed.'**
+  String get liveMuted;
+
+  /// No description provided for @liveVoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Live voice'**
+  String get liveVoice;
+
+  /// No description provided for @liveUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.'**
+  String get liveUnavailable;
+
+  /// No description provided for @liveConsent.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.'**
+  String get liveConsent;
+
+  /// No description provided for @liveConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting microphone…'**
+  String get liveConnecting;
+
+  /// No description provided for @liveActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Microphone on · Speak whenever you’re ready.'**
+  String get liveActive;
+
+  /// No description provided for @liveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Live voice stopped. Check microphone permissions, connection and API limits.'**
+  String get liveFailed;
+
+  /// No description provided for @liveDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your API key and model access.'**
+  String get liveDenied;
+
+  /// No description provided for @liveEnd.
+  ///
+  /// In en, this message translates to:
+  /// **'End call'**
+  String get liveEnd;
+
+  /// No description provided for @liveEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'Call ended'**
+  String get liveEnded;
+
+  /// No description provided for @liveBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop recording before starting live voice.'**
+  String get liveBusy;
+
   /// Could not load lessons.
   ///
   /// In en, this message translates to:
@@ -11405,6 +11495,24 @@ abstract class AppLocalizations {
   /// **'Full screen'**
   String get fullScreenTooltip;
 
+  /// Explanation stored for a correct quiz/exercise answer submitted from the slides view
+  ///
+  /// In en, this message translates to:
+  /// **'Correct answer from the slide deck'**
+  String get slideAnswerCorrect;
+
+  /// Explanation stored for an incorrect quiz/exercise answer submitted from the slides view
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect answer from the slide deck'**
+  String get slideAnswerIncorrect;
+
+  /// Explanation stored when a quiz/exercise answer submitted from the slides view could not be graded
+  ///
+  /// In en, this message translates to:
+  /// **'The slide answer could not be graded'**
+  String get slideAnswerUngraded;
+
   /// Tooltip for toggling the slide thumbnail grid
   ///
   /// In en, this message translates to:
@@ -11939,6 +12047,36 @@ abstract class AppLocalizations {
   /// **'{provider} runs locally - no API key is needed.'**
   String localProviderNoKeyNeeded(String provider);
 
+  /// Provider picker label for a user-defined endpoint
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get providerLabelCustom;
+
+  /// API key field hint for the local Ollama provider
+  ///
+  /// In en, this message translates to:
+  /// **'Not required for local Ollama'**
+  String get localProviderNoKeyHint;
+
+  /// API key field hint for a custom provider
+  ///
+  /// In en, this message translates to:
+  /// **'your-api-key'**
+  String get apiKeyHintCustom;
+
+  /// Explains where the OpenAI API key is sent and where to get it
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys'**
+  String get openAiKeyDescription;
+
+  /// Explains how the API key is sent to a custom endpoint
+  ///
+  /// In en, this message translates to:
+  /// **'Sent as a Bearer token to your custom endpoint.'**
+  String get customEndpointKeyDescription;
+
   /// Tooltip for reloading the model list from the provider
   ///
   /// In en, this message translates to:
@@ -12124,6 +12262,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore backup'**
   String get restoreBackup;
+
+  /// Accessible label for a math toolbar button; {name} is the spoken name of the symbol
+  ///
+  /// In en, this message translates to:
+  /// **'Insert {name}'**
+  String insertMathSymbol(String name);
+
+  /// No description provided for @mathSymbolPower.
+  ///
+  /// In en, this message translates to:
+  /// **'power'**
+  String get mathSymbolPower;
+
+  /// No description provided for @mathSymbolSubscript.
+  ///
+  /// In en, this message translates to:
+  /// **'subscript'**
+  String get mathSymbolSubscript;
+
+  /// No description provided for @mathSymbolSquareRoot.
+  ///
+  /// In en, this message translates to:
+  /// **'square root'**
+  String get mathSymbolSquareRoot;
+
+  /// No description provided for @mathSymbolPi.
+  ///
+  /// In en, this message translates to:
+  /// **'pi'**
+  String get mathSymbolPi;
+
+  /// No description provided for @mathSymbolTheta.
+  ///
+  /// In en, this message translates to:
+  /// **'theta'**
+  String get mathSymbolTheta;
+
+  /// No description provided for @mathSymbolAlpha.
+  ///
+  /// In en, this message translates to:
+  /// **'alpha'**
+  String get mathSymbolAlpha;
+
+  /// No description provided for @mathSymbolBeta.
+  ///
+  /// In en, this message translates to:
+  /// **'beta'**
+  String get mathSymbolBeta;
+
+  /// No description provided for @mathSymbolInfinity.
+  ///
+  /// In en, this message translates to:
+  /// **'infinity'**
+  String get mathSymbolInfinity;
+
+  /// No description provided for @mathSymbolSum.
+  ///
+  /// In en, this message translates to:
+  /// **'sum'**
+  String get mathSymbolSum;
+
+  /// No description provided for @mathSymbolIntegral.
+  ///
+  /// In en, this message translates to:
+  /// **'integral'**
+  String get mathSymbolIntegral;
+
+  /// No description provided for @mathSymbolFraction.
+  ///
+  /// In en, this message translates to:
+  /// **'fraction'**
+  String get mathSymbolFraction;
+
+  /// No description provided for @mathSymbolPlusMinus.
+  ///
+  /// In en, this message translates to:
+  /// **'plus-minus'**
+  String get mathSymbolPlusMinus;
+
+  /// No description provided for @mathSymbolTimes.
+  ///
+  /// In en, this message translates to:
+  /// **'times'**
+  String get mathSymbolTimes;
+
+  /// No description provided for @mathSymbolRightArrow.
+  ///
+  /// In en, this message translates to:
+  /// **'right arrow'**
+  String get mathSymbolRightArrow;
+
+  /// No description provided for @mathSymbolGreaterOrEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'greater than or equal'**
+  String get mathSymbolGreaterOrEqual;
+
+  /// No description provided for @mathSymbolLessOrEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'less than or equal'**
+  String get mathSymbolLessOrEqual;
+
+  /// No description provided for @mathSymbolNotEqual.
+  ///
+  /// In en, this message translates to:
+  /// **'not equal'**
+  String get mathSymbolNotEqual;
 }
 
 class _AppLocalizationsDelegate

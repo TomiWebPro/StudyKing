@@ -9,6 +9,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 
 class FakeSubjectRepository extends SubjectRepository {
@@ -128,6 +129,9 @@ void main() {
     Hive.init(hivePath);
     if (!Hive.isAdapterRegistered(11)) {
       Hive.registerAdapter(TestSubjectAdapter());
+    }
+    if (!Hive.isAdapterRegistered(0)) {
+      Hive.registerAdapter(TopicAdapter());
     }
   });
 
