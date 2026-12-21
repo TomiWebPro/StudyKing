@@ -12,6 +12,19 @@ import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvalu
 import '../../../../core/widgets/rich_content_renderer.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 
+/// Reports one submitted quiz or exercise answer.
+///
+/// [isCorrect] is `null` when the answer could not be graded (free-text
+/// exercise without an answer key): the answer still happened, but it must
+/// not be counted as correct or incorrect downstream. [answer] is the
+/// student's submitted text, so a recorder can persist the attempt itself
+/// instead of losing what was typed.
+typedef LessonAnswerCallback = void Function(
+  LessonBlock block,
+  bool? isCorrect,
+  String answer,
+);
+
 class LessonBlockCard extends StatefulWidget {
   final LessonBlock block;
   final VoidCallback? onStartTutor;
@@ -19,11 +32,7 @@ class LessonBlockCard extends StatefulWidget {
   final int? blockIndex;
 
   /// Called once when a quiz or exercise answer is submitted.
-  ///
-  /// [isCorrect] is `null` when the answer could not be graded (free-text
-  /// exercise without an answer key): the answer still happened, but it must
-  /// not be counted as correct or incorrect downstream.
-  final void Function(LessonBlock block, bool? isCorrect)? onAnswered;
+  final LessonAnswerCallback? onAnswered;
 
   const LessonBlockCard({
     super.key,
@@ -38,8 +47,8 @@ class LessonBlockCard extends StatefulWidget {
   State<LessonBlockCard> createState() => _LessonBlockCardState();
 }
 
-/// Outcome of submitting a quiz answer.
-enum _QuizVerdict { correct, incorrect, manualReview }
+/// Outcome of submitting a quiz or exercise answer.
+enum _AnswerVerdict { correct, incorrect, manualReview }
 
 class _LessonBlockCardState extends State<LessonBlockCard>
     with AutomaticKeepAliveClientMixin<LessonBlockCard> {
@@ -54,9 +63,23 @@ class _LessonBlockCardState extends State<LessonBlockCard>
 
   String _quizAnswer = '';
   bool _quizSubmitted = false;
-  _QuizVerdict _quizVerdict = _QuizVerdict.manualReview;
+  _AnswerVerdict _quizVerdict = _AnswerVerdict.manualReview;
   String _exerciseAnswer = '';
   bool _exerciseSubmitted = false;
+  _AnswerVerdict _exerciseVerdict = _AnswerVerdict.manualReview;
+
+  /// Receives focus when a verdict appears so the submitted state is reached
+  /// by keyboard and screen-reader users too (#3673): the Submit button that
+  /// had focus is removed from the tree on submit.
+  final FocusNode _verdictFocusNode = FocusNode(
+    debugLabel: 'LessonBlockCard verdict',
+  );
+
+  @override
+  void dispose() {
+    _verdictFocusNode.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -167,17 +190,17 @@ class _LessonBlockCardState extends State<LessonBlockCard>
   }
 
   String _slideTypeLabel(SlideType? slideType) {
+    final l10n = AppLocalizations.of(context);
+    // The card only renders under MaterialApp with the app's localization
+    // delegates, so this never falls through in practice; the guard keeps
+    // the label free of hardcoded English without adding a forced unwrap
+    // (#514).
+    if (l10n == null) return '';
     return switch (slideType) {
-      SlideType.title => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.concept => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.definition => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.formula => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.example => AppLocalizations.of(context)?.blockTypeExample ?? 'Example',
-      SlideType.summary => AppLocalizations.of(context)?.blockTypeSummary ?? 'Summary',
-      SlideType.quiz => AppLocalizations.of(context)?.blockTypeQuiz ?? 'Quiz',
-      SlideType.reference => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      SlideType.tableOfContents => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
-      null => AppLocalizations.of(context)?.blockTypeSlide ?? 'Slide',
+      SlideType.example => l10n.blockTypeExample,
+      SlideType.summary => l10n.blockTypeSummary,
+      SlideType.quiz => l10n.blockTypeQuiz,
+      _ => l10n.blockTypeSlide,
     };
   }
 
@@ -265,7 +288,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
   ///
   /// Legacy `answer:` prose is deliberately not consulted: it is display
   /// content and must never act as a key (#2347).
-  String _expectedQuizAnswer() {
+  String _expectedAnswer() {
     for (final alternative in widget.block.answerKey.split('||')) {
       final trimmed = alternative.trim();
       if (trimmed.isNotEmpty) return trimmed;
@@ -317,12 +340,36 @@ class _LessonBlockCardState extends State<LessonBlockCard>
               else
                 ..._buildQuizOptions(context, options),
               const SizedBox(height: 12),
-              FilledButton(
-                onPressed: _grading || _quizAnswer.trim().isEmpty ? null : () => _submit(_quizAnswer),
-                child: Text(l10n.submitAnswer),
-              ),
+              if (_grading)
+                // The disabled button alone is silent; announce the wait and
+                // keep the visible progress text out of the semantics tree
+                // twice (#3673).
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  excludeSemantics: true,
+                  label: l10n.gradingAnswer,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox.square(
+                        dimension: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(l10n.gradingAnswer),
+                    ],
+                  ),
+                )
+              else
+                FilledButton(
+                  onPressed: _quizAnswer.trim().isEmpty
+                      ? null
+                      : () => _submit(_quizAnswer),
+                  child: Text(l10n.submitAnswer),
+                ),
             ] else ...[
-              _buildQuizVerdict(context, l10n),
+              _buildVerdict(context, l10n, _quizVerdict),
               const SizedBox(height: 8),
               if (widget.onStartTutor != null)
                 OutlinedButton.icon(
@@ -337,46 +384,63 @@ class _LessonBlockCardState extends State<LessonBlockCard>
     );
   }
 
-  /// Post-submit verdict.
+  /// Post-submit verdict shared by quiz and exercise blocks.
   ///
-  /// [_QuizVerdict.manualReview] is the fail-closed outcome when the block
+  /// [_AnswerVerdict.manualReview] is the fail-closed outcome when the block
   /// has no structured answer key: the answer is neither correct nor
-  /// incorrect, it is kept for a tutor to review (#2345, #2347).
-  Widget _buildQuizVerdict(BuildContext context, AppLocalizations l10n) {
+  /// incorrect, it is kept for a tutor to review (#2345, #2347, #3394).
+  Widget _buildVerdict(
+    BuildContext context,
+    AppLocalizations l10n,
+    _AnswerVerdict verdict,
+  ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final (IconData icon, Color color, String label) = switch (_quizVerdict) {
-      _QuizVerdict.correct => (Icons.check_circle, cs.primary, l10n.correct),
-      _QuizVerdict.incorrect => (Icons.cancel, cs.error, l10n.incorrectAnswer),
-      _QuizVerdict.manualReview => (
+    final (IconData icon, Color color, String label) = switch (verdict) {
+      _AnswerVerdict.correct => (Icons.check_circle, cs.primary, l10n.correct),
+      _AnswerVerdict.incorrect => (Icons.cancel, cs.error, l10n.incorrectAnswer),
+      _AnswerVerdict.manualReview => (
           Icons.rate_review_outlined,
           cs.tertiary,
           l10n.answerSubmittedForReview,
         ),
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, color: color, size: AppIconSize.large),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                label,
-                style: theme.textTheme.titleMedium?.copyWith(color: color),
+    // One merged live region: the verdict and the correct-answer line are
+    // announced once as a whole instead of once per inner Text, and the
+    // focused node carries the same label (#3673).
+    return MergeSemantics(
+      key: const Key('lesson-block-verdict'),
+      child: Semantics(
+        liveRegion: true,
+        child: Focus(
+          key: const Key('lesson-block-verdict-focus'),
+          focusNode: _verdictFocusNode,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, color: color, size: AppIconSize.large),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: theme.textTheme.titleMedium?.copyWith(color: color),
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
-        if (_expectedQuizAnswer().isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(
-            l10n.correctAnswerIs(_expectedQuizAnswer()),
-            style: theme.textTheme.bodyMedium,
+              if (_expectedAnswer().isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  l10n.correctAnswerIs(_expectedAnswer()),
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ],
+            ],
           ),
-        ],
-      ],
+        ),
+      ),
     );
   }
 
@@ -427,21 +491,33 @@ class _LessonBlockCardState extends State<LessonBlockCard>
         return;
       }
     }
+    final verdict = _verdictFor(correct);
     setState(() {
       _grading = false;
       if (block.type == LessonBlockType.quiz) {
         _quizSubmitted = true;
-        _quizVerdict = switch (correct) {
-          true => _QuizVerdict.correct,
-          false => _QuizVerdict.incorrect,
-          null => _QuizVerdict.manualReview,
-        };
+        _quizVerdict = verdict;
       } else {
         _exerciseSubmitted = true;
+        _exerciseVerdict = verdict;
       }
     });
-    widget.onAnswered?.call(block, correct);
+    widget.onAnswered?.call(block, correct, answer);
+    // The focused Submit button is gone; move focus to the verdict once it
+    // is mounted so assistive-technology users land on the outcome (#3673).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _verdictFocusNode.requestFocus();
+    });
   }
+
+  /// Single mapping from the reported correctness to the displayed verdict,
+  /// shared by quiz and exercise so the UI can never drift from
+  /// [LessonBlockCard.onAnswered].
+  _AnswerVerdict _verdictFor(bool? correct) => switch (correct) {
+    true => _AnswerVerdict.correct,
+    false => _AnswerVerdict.incorrect,
+    null => _AnswerVerdict.manualReview,
+  };
 
   Widget _buildExerciseCard(BuildContext context) {
     final theme = Theme.of(context);
@@ -484,16 +560,30 @@ class _LessonBlockCardState extends State<LessonBlockCard>
               const SizedBox(height: 12),
               Row(
                 children: [
-                  FilledButton(
-                    onPressed: _grading || _exerciseAnswer.trim().isEmpty ? null : () => _submit(_exerciseAnswer),
-                    child: Text(l10n.submitAnswer),
-                  ),
-                  const SizedBox(width: 12),
-                  if (widget.onStartTutor != null)
-                    OutlinedButton.icon(
-                      onPressed: widget.onStartTutor,
-                      icon: const Icon(Icons.smart_toy, size: AppIconSize.small),
-                      label: Text(l10n.aiTutor),
+                  if (_grading)
+                    Semantics(
+                      container: true,
+                      liveRegion: true,
+                      excludeSemantics: true,
+                      label: l10n.gradingAnswer,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox.square(
+                            dimension: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(l10n.gradingAnswer),
+                        ],
+                      ),
+                    )
+                  else
+                    FilledButton(
+                      onPressed: _exerciseAnswer.trim().isEmpty
+                          ? null
+                          : () => _submit(_exerciseAnswer),
+                      child: Text(l10n.submitAnswer),
                     ),
                 ],
               ),
@@ -513,6 +603,16 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                   ],
                 ),
               ),
+              const SizedBox(height: 12),
+              _buildVerdict(context, l10n, _exerciseVerdict),
+              if (widget.onStartTutor != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: widget.onStartTutor,
+                  icon: const Icon(Icons.smart_toy, size: AppIconSize.small),
+                  label: Text(l10n.aiTutor),
+                ),
+              ],
             ],
           ],
         ),
