@@ -100,8 +100,15 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
     }, context: 'getAverageAdherence');
   }
 
+  /// Consecutive low-adherence days ending today (or yesterday).
+  ///
+  /// [restDays] are the plan's rest days: they are neutral for the run
+  /// (#520/#3372) - a rest day without a record neither breaks it nor is
+  /// counted, and a record written on one is ignored. The caller owns the
+  /// plan read; without it the walk is rest-unaware.
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = lowAdherenceThreshold}) async {
+      {double threshold = lowAdherenceThreshold,
+      Set<DateTime> restDays = const {}}) async {
     try {
       final metricsResult = await getByStudent(studentId);
       if (metricsResult.isFailure) {
@@ -115,14 +122,18 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       }
       final metrics = metricsResult.data ?? [];
       if (metrics.isEmpty) return Result.success(0);
+      final rest = restDays.map((d) => d.dateOnly).toSet();
 
       // Adherence records are written per finished session (several per
       // day), so collapse to one mean score per calendar day first:
       // three bad sessions on one day must count as a single low day.
+      // Rest-day records are dropped for the same reason a rest day is
+      // neutral in the streak walk (#520/#3372).
       final dayTotals = <DateTime, double>{};
       final dayCounts = <DateTime, int>{};
       for (final metric in metrics) {
         final day = metric.date.dateOnly;
+        if (rest.contains(day)) continue;
         dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
         dayCounts[day] = (dayCounts[day] ?? 0) + 1;
       }
@@ -146,6 +157,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         lowDays,
         _clock.now(),
         evaluatedDays: dayScores.keys.toSet(),
+        restDays: rest,
       ));
     } catch (e) {
       _logger.w(
