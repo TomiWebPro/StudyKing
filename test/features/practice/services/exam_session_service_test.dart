@@ -1364,6 +1364,63 @@ void main() {
       service.dispose();
     });
   });
+
+  group('resumed exam start cap (#3707)', () {
+    test('a draft older than the exam duration is capped to that duration',
+        () async {
+      final repo = _FakeSessionRepo();
+      final now = DateTime(2024, 6, 15, 12, 0);
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(now),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+
+      service.startExam(
+        config,
+        startedAt: now.subtract(const Duration(days: 2)),
+      );
+
+      expect(
+        service.examStartTime,
+        now.subtract(const Duration(minutes: 30)),
+        reason: 'days of downtime must not be credited to the countdown',
+      );
+
+      final result =
+          await service.finishExam(config: config, questionResults: []);
+
+      expect(result.isSuccess, isTrue);
+      expect(repo.sessions, hasLength(1));
+      expect(
+        repo.sessions.single.actualDurationMs,
+        const Duration(minutes: 30).inMilliseconds,
+        reason: 'the saved session is bounded by the exam duration',
+      );
+      service.dispose();
+    });
+
+    test('a draft still inside the duration keeps its original start', () {
+      final now = DateTime(2024, 6, 15, 12, 0);
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(now),
+      );
+      final startedAt = now.subtract(const Duration(minutes: 10));
+
+      service.startExam(
+        const ExamConfig(
+            durationMinutes: 30, questionCount: 1, subjectId: 'sub1'),
+        startedAt: startedAt,
+      );
+
+      expect(service.examStartTime, startedAt);
+      service.dispose();
+    });
+  });
 }
 
 class _UnavailableStudentIdService extends FakeStudentIdService {

@@ -184,6 +184,10 @@ class ExamSessionService {
   bool get isActive => _isActive;
   DateTime get examStartTime => _examStartTime;
 
+  /// The current time on the same clock the countdown uses, so callers
+  /// deciding whether a resumed exam is still live agree with the timer.
+  DateTime get now => _clock.now();
+
   List<Question> selectQuestions({
     required List<Question> pool,
     required ExamConfig config,
@@ -301,7 +305,14 @@ class ExamSessionService {
   void startExam(ExamConfig config, {DateTime? startedAt}) {
     // A resumed exam keeps its original start so the countdown reflects the
     // time already spent instead of restarting the full duration (#3482).
-    _examStartTime = startedAt ?? _clock.now();
+    // It is capped at the exam's own duration: a draft older than the time
+    // limit is already over, and the downtime between launches must never
+    // be credited to the saved session or its countdown (#3707).
+    final now = _clock.now();
+    final duration = Duration(minutes: config.durationMinutes);
+    final start = startedAt ?? now;
+    _examStartTime =
+        now.difference(start) > duration ? now.subtract(duration) : start;
     // A resumed exam is a new exam as far as adherence is concerned: the
     // once-per-exam guard must not leak from the previous exam (singleton).
     _hasRecordedAdherence = false;
