@@ -9160,6 +9160,14 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
+  "pipelineErrorEncryptedFile": "Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.",
+  "@pipelineErrorEncryptedFile": {
+    "description": "Content pipeline error: encrypted source file"
+  },
+  "pipelineErrorNoTextFound": "No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.",
+  "@pipelineErrorNoTextFound": {
+    "description": "Content pipeline error: file has no extractable text"
+  },
   "pipelineErrorDuplicate": "Este contenido ya se había subido. No se volvió a subir.",
   "@pipelineErrorDuplicate": {
     "description": "Content pipeline error: duplicate upload with no known title"
