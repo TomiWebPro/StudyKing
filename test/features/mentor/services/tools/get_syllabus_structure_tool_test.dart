@@ -54,6 +54,23 @@ void main() {
       expect(first['overallProgress'], equals(0.5));
     });
 
+    test('empty ids behave like omitted ones (#2140)', () async {
+      subjectRepo = FakeSubjectRepository([Subject(id: 's1', name: 'Math')]);
+      topicRepo = FakeTopicRepository();
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: FakeTopicDependencyRepository(),
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'subjectId': '', 'topicId': ''});
+
+      expect(result['error'], isNull);
+      expect(result['subjectCount'], 1);
+    });
+
     test('returns topic details with mastery and prerequisites', () async {
       final subject = Subject(id: 's1', name: 'Math', topicIds: ['t1', 't2']);
       final topic = Topic(
