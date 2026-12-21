@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -174,20 +175,25 @@ class ReviewMistakesTool extends AgentTool {
     String studentId,
   ) {
     final question = mistake.question;
+    final topic = question.topic;
+    final markschemePoints = question.markscheme?.markschemePoints;
+    final userAnswer = mistake.attempt?.userAnswer ?? '';
     return {
       'questionId': question.id,
       'questionText': question.text,
       'concept': question.topicId,
-      if (question.topic != null && question.topic!.isNotEmpty)
-        'topic': question.topic,
+      if (topic != null && topic.isNotEmpty) 'topic': topic,
       'subjectId': question.subjectId,
-      'userAnswer': mistake.attempt?.userAnswer ?? '',
+      // Binary answers (drawings/images) are never replayed into the model
+      // context: they are persisted as a descriptor, and legacy raw payloads
+      // are dropped here too (#3798).
+      if (userAnswer.isNotEmpty && !isBinaryAnswer(userAnswer))
+        'userAnswer': userAnswer,
       'correctAnswer': mistake.correctAnswer,
       'explanation': mistake.explanation,
       'markschemeExplanation': mistake.explanation,
       'difficulty': question.difficulty,
-      if (question.markscheme?.markschemePoints != null)
-        'points': question.markscheme!.markschemePoints,
+      if (markschemePoints != null) 'points': markschemePoints,
     };
   }
 }

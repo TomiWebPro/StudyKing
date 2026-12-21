@@ -536,6 +536,22 @@ void main() {
       expect(find.textContaining('Last Updated'), findsOneWidget);
     });
 
+    testWidgets('hides last attempted for a never-attempted topic (#2450)',
+        (tester) async {
+      final service = _FakeMasteryGraphService(allMastery: [
+        _state(topicId: 'topic-1', totalAttempts: 0),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        const TopicDetailScreen(topicId: 'topic-1', studentId: 'student-1'),
+        masteryService: service,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Last Attempted'), findsNothing);
+      expect(find.textContaining('Last Updated'), findsOneWidget);
+    });
+
     testWidgets('practice button shows snackbar when no questions available', (tester) async {
       final service = _FakeMasteryGraphService(allMastery: [
         _state(topicId: 'topic-1'),
