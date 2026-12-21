@@ -168,6 +168,10 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         return;
       }
 
+      // topicTitlesProvider is session-cached: invalidate it so every
+      // surface reading topic id -> title (Dashboard, Focus) sees the
+      // new topic without an app restart.
+      ref.invalidate(topicTitlesProvider);
       await _loadTopics();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -213,6 +217,8 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         }
         return;
       }
+      // A rename must not leave the old title cached for the session.
+      ref.invalidate(topicTitlesProvider);
       await _loadTopics();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -441,6 +447,10 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         }
         return;
       }
+
+      // The topic is gone even if the dependency cleanup below fails and
+      // early-returns, so drop its cached title first.
+      ref.invalidate(topicTitlesProvider);
 
       final depRepo = ref.read(topicDependencyRepositoryProvider);
 

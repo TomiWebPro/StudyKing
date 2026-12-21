@@ -197,12 +197,27 @@ class _FakeTopicDependencyRepository extends TopicDependencyRepository {
   }
 }
 
+/// Renders the session-cached title map so a test can observe what
+/// consumers of [topicTitlesProvider] would see.
+class _TopicTitlesProbe extends ConsumerWidget {
+  const _TopicTitlesProbe();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final titles =
+        ref.watch(topicTitlesProvider).valueOrNull ?? const <String, String>{};
+    return Text('probe:${titles['t-1'] ?? 'none'}');
+  }
+}
+
 Widget _buildTestApp({
   required _FakeTopicRepository topicRepo,
   required _FakeSubjectRepository subjectRepo,
   _FakeTopicDependencyRepository? depRepo,
   NavigatorObserver? observer,
+  bool showTitlesProbe = false,
 }) {
+  final tab = SubjectTopicsTab(subjectId: 'sub-1');
   return ProviderScope(
     overrides: [
       topicRepositoryProvider.overrideWithValue(topicRepo),
@@ -216,7 +231,14 @@ Widget _buildTestApp({
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
-        body: SubjectTopicsTab(subjectId: 'sub-1'),
+        body: showTitlesProbe
+            ? Column(
+                children: [
+                  const _TopicTitlesProbe(),
+                  Expanded(child: tab),
+                ],
+              )
+            : tab,
       ),
       navigatorObservers: observer != null ? [observer] : [],
     ),
@@ -709,6 +731,53 @@ void main() {
       final subject = await fakeSubjectRepo.get('sub-1');
       expect(subject.data?.topicIds, contains('t-1'));
       expect(fakeSubjectRepo.removeTopicCalls, ['t-1']);
+    });
+
+    testWidgets(
+        'renaming and deleting a topic refreshes the session-cached title map (#3396)',
+        (tester) async {
+      fakeTopicRepo.seed(Topic(
+        id: 't-1',
+        subjectId: 'sub-1',
+        title: 'Algebra',
+        description: 'Desc',
+        syllabusText: 'Syllabus',
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+        showTitlesProbe: true,
+      ));
+      await tester.pumpAndSettle();
+
+      // The probe reads topicTitlesProvider exactly like the Dashboard
+      // and Focus cards do.
+      expect(find.text('probe:Algebra'), findsOneWidget);
+
+      // Rename through the topics tab.
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit Topic'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Algebra II');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('probe:Algebra II'), findsOneWidget);
+      expect(find.text('probe:Algebra'), findsNothing);
+
+      // Delete through the topics tab: the title must leave the map.
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('probe:none'), findsOneWidget);
     });
 
     testWidgets('edit topic opens TopicEditDialog with pre-filled data',

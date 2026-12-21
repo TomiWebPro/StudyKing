@@ -424,6 +424,49 @@ void main() {
       },
     );
 
+    testWidgets(
+      'weak topic picker re-reads topic titles after the cache is invalidated',
+      (tester) async {
+        final titles = <String, String>{'t1': 'Algebra', 't2': 'Cells'};
+        await tester.pumpWidget(
+          _buildTestApp(
+            subjects: [
+              Subject(id: 's1', name: 'Math', topicIds: []),
+              Subject(id: 's2', name: 'Science', topicIds: []),
+            ],
+            weakTopics: [
+              _weakTopic(topicId: 't1', subjectId: 's1'),
+              _weakTopic(topicId: 't2', subjectId: 's2', accuracy: 0.3),
+            ],
+            topicTitles: titles,
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        await tester.tap(find.text('2 weak topics'));
+        await tester.pumpAndSettle();
+        expect(find.text('Algebra'), findsOneWidget);
+
+        // Close the picker, rename the topic elsewhere and invalidate the
+        // session cache: the card must hand the fresh map to the next
+        // picker instead of keeping the stale title.
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+        titles['t1'] = 'Algebra II';
+        ProviderScope.containerOf(
+          tester.element(find.byType(NextUpCard)),
+          listen: false,
+        ).invalidate(topicTitlesProvider);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('2 weak topics'));
+        await tester.pumpAndSettle();
+        expect(find.text('Algebra II'), findsOneWidget);
+        expect(find.text('Algebra'), findsNothing);
+      },
+    );
+
     testWidgets('a single weak subject navigates with its only weak topic', (
       tester,
     ) async {
