@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -479,6 +481,90 @@ class _FakeLlmService extends LlmService {
 /// MentorService stub that overrides checkWellbeingAndGenerateNudges() to
 /// return canned messages, so the scheduler's _sendMentorNudges path can be
 /// tested without LLM or Hive involvement.
+/// Scheduler whose morning batch blocks until the test releases it and
+/// counts how many batches were started, so two catch-up calls can be held
+/// inside the same batch window.
+class _GatedMorningScheduler extends EngagementScheduler {
+  _GatedMorningScheduler({
+    required NotificationService notificationService,
+    required Clock clock,
+  }) : super(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _TodayDurationSessionRepo(0),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+
+  final Completer<void> _entered = Completer<void>();
+  final Completer<void> _release = Completer<void>();
+  int morningCalls = 0;
+
+  Future<void> get entered => _entered.future;
+
+  void release() {
+    if (!_release.isCompleted) _release.complete();
+  }
+
+  @override
+  Future<Result<void>> runMorningChecksNow() async {
+    morningCalls++;
+    if (!_entered.isCompleted) _entered.complete();
+    await _release.future;
+    return super.runMorningChecksNow();
+  }
+}
+
+/// Scheduler whose morning batch fails while [failNext] is set, used to
+/// verify that a failed batch neither persists the per-day marker nor caches
+/// its in-flight future.
+class _FlakyMorningScheduler extends EngagementScheduler {
+  _FlakyMorningScheduler({
+    required NotificationService notificationService,
+    required Clock clock,
+    required MentorService mentorService,
+  }) : super(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _TodayDurationSessionRepo(0),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+          mentorService: mentorService,
+        );
+
+  int morningCalls = 0;
+  bool failNext = true;
+
+  @override
+  Future<Result<void>> runMorningChecksNow() async {
+    morningCalls++;
+    if (failNext) return Result.failure('simulated morning batch failure');
+    return super.runMorningChecksNow();
+  }
+}
+
 class _FakeMentorService extends MentorService {
   final List<String> nudges;
   int checkCount = 0;
@@ -2747,6 +2833,51 @@ void main() {
 
         expect(result.isSuccess, true);
         expect(notif.overworkHoursStudied, hasLength(1));
+      });
+
+      test('concurrent catch-up calls share one morning batch', () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 10, 15));
+        final catchUp = _GatedMorningScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        // The init path and the app-resume hook can both pass the
+        // "not run today" check before either persists the per-day marker.
+        final first = catchUp.runDailyCheckCatchUpIfDue();
+        final second = catchUp.runDailyCheckCatchUpIfDue();
+        await catchUp.entered.timeout(const Duration(seconds: 10));
+        // Give the second call time to reach the same batch window.
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        catchUp.release();
+        await Future.wait([first, second]);
+        catchUp.dispose();
+
+        expect(catchUp.morningCalls, 1);
+      });
+
+      test(
+          'a failed morning batch leaves the marker unset and the next call retries',
+          () async {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        final flaky = _FlakyMorningScheduler(
+          notificationService: _FakeNotificationService(),
+          clock: _MutableClock(DateTime(2026, 9, 15, 10, 15)),
+          mentorService: _FakeMentorService(),
+        );
+
+        await flaky.runDailyCheckCatchUpIfDue();
+        expect(flaky.morningCalls, 1);
+        expect(box.get(dailyKey), isNull);
+
+        flaky.failNext = false;
+        await flaky.runDailyCheckCatchUpIfDue();
+        expect(flaky.morningCalls, 2);
+        expect(box.get(dailyKey), isNotNull);
+        flaky.dispose();
       });
     });
 
