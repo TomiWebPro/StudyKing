@@ -526,12 +526,11 @@ class LlmService {
   }
 
   String _baseUrl(String defaultUrl) {
-    if (_missingCustomBaseUrl) {
-      throw const FormatException(_customBaseUrlRequired);
-    }
     final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
-    if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
-      throw const FormatException('Insecure or invalid provider endpoint');
+    // One choke point, one throw: a missing custom host fails closed here
+    // too (#1893), with its own message so callers can tell the two apart.
+    if(_missingCustomBaseUrl || !isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
+      throw FormatException(_missingCustomBaseUrl ? _customBaseUrlRequired : 'Insecure or invalid provider endpoint');
     }
     return url.replaceFirst(RegExp(r'/+$'),'');
   }
