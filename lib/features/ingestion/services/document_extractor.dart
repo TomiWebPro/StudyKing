@@ -947,6 +947,24 @@ class DocumentExtractor {
                     'The PDF is password-protected and cannot be read.',
               );
             }
+            if (pdfErrorKind == ResultErrorKind.noTextFound) {
+              final figures = figuresFromPdfImages(
+                  _pdfExtractor.extractImages(bytes));
+              if (figures.isNotEmpty) {
+                // As for office files (#3712): not a successful extraction,
+                // but the page images are kept (#3926).
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: 'pdf_figures_only',
+                  errorKind: pdfErrorKind,
+                  figures: figures,
+                  errorMessage: 'No readable text could be extracted from '
+                      'this pdf file. It may be a scanned or image-only '
+                      'document. Its page images were kept. Try a text-based '
+                      'file or paste the text directly.',
+                );
+              }
+            }
           }
 
           // Structured extraction (PDF text layer) yielded nothing. Never

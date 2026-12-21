@@ -660,8 +660,10 @@ class ContentPipeline {
           chunks: updated.chunks,
           // #1898: a failed reprocess must not wipe figures from the
           // stored source; they are only replaced when a run regenerates
-          // them (fresh sources have '' here anyway).
-          figuresJson: updated.figuresJson,
+          // them, as a figures-only file does (#3712, #3926).
+          figuresJson: extractionResult.figures.isNotEmpty
+              ? extractionResult.figuresToJson()
+              : updated.figuresJson,
           extractionMeta: jsonEncode(extractionResult.toMetaJson()),
           errorMessage: extractionResult.errorMessage ?? 'Extraction failed',
         );
