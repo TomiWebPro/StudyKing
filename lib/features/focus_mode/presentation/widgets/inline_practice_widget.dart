@@ -164,6 +164,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
   Future<void> _submitAnswer() async {
     if (_isSubmitting || _isSubmitted || _currentAnswer == null || _currentAnswer!.trim().isEmpty) return;
+    // Capture how long the question was on screen before grading: the
+    // LLM round-trip is not answer time and must not inflate the value
+    // shared by the answer record and the mastery write (#854).
+    _currentTimeSpentMs = _elapsedMs();
     setState(() => _isSubmitting = true);
     final question = _questions[_currentIndex];
     final userAnswer = _currentAnswer!;
@@ -189,11 +193,9 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     _perTopicCorrect[topicId] = (_perTopicCorrect[topicId] ?? 0) + (isCorrect ? 1 : 0);
     _perTopicTotal[topicId] = (_perTopicTotal[topicId] ?? 0) + 1;
 
-    // Measure how long this question was on screen and share the value
-    // with both the answer record and the mastery write in
+    // _currentTimeSpentMs was captured before grading; the same value is
+    // used by the answer record here and the mastery write in
     // _nextQuestion, instead of recording zero time (#854).
-    _currentTimeSpentMs = _elapsedMs();
-
     _answerRecords.add(PracticeAnswerRecord(
       questionId: question.id,
       questionType: question.type,

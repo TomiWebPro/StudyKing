@@ -8,6 +8,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
@@ -89,6 +90,24 @@ class _MutableClock implements Clock {
   void advance(Duration d) => current = current.add(d);
 }
 
+/// Grader whose text-answer verdict stays in flight until the test
+/// completes [gate], so grading latency can be simulated (#854).
+class _GatedGrader extends WidgetTestGrader {
+  final Completer<Result<EvaluationResult>> gate =
+      Completer<Result<EvaluationResult>>();
+
+  @override
+  Future<Result<EvaluationResult>> evaluateTextAnswer({
+    required String question,
+    required String answer,
+    required Markscheme markscheme,
+    List<String> options = const [],
+    String kind = 'written answer',
+  }) {
+    return gate.future;
+  }
+}
+
 class _FakeMasteryRecorder extends MasteryRecorder {
   int recordAttemptCallCount = 0;
   bool? lastIsCorrect;
@@ -133,13 +152,14 @@ Widget _buildTestApp(
   Widget child, {
   QuestionRepository? questionRepo,
   MasteryRecorder? masteryRecorder,
+  LlmAnswerEvaluator? evaluator,
 }) {
   final fakeQRepo = questionRepo ?? _FakeQuestionRepository([]);
   final srService = _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
   final mgService = InMemoryMasteryGraphService();
   return ProviderScope(
     overrides: [
-      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
+      llmAnswerEvaluatorProvider.overrideWithValue(evaluator ?? WidgetTestGrader()),
       questionRepositoryProvider.overrideWithValue(fakeQRepo),
       masteryRecorderProvider.overrideWithValue(
         masteryRecorder ?? _FakeMasteryRecorder(),
@@ -519,6 +539,67 @@ void main() {
 
       expect(recorder.recordAttemptCallCount, 2);
       expect(recorder.lastTimeSpentMs, 2000);
+    });
+
+    testWidgets('answer time excludes LLM grading latency (#854)', (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+      final grader = _GatedGrader();
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          clock: clock,
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+        ),
+        questionRepo: _FakeQuestionRepository([typedQuestion(id: 'q1')]),
+        masteryRecorder: recorder,
+        evaluator: grader,
+      ));
+      await tester.pumpAndSettle();
+
+      // 5 s of student time, then submit; the verdict stays in flight.
+      clock.advance(const Duration(seconds: 5));
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+
+      // 10 s of grading latency must not be counted as answer time.
+      clock.advance(const Duration(seconds: 10));
+      grader.gate.complete(Result.success(
+        const EvaluationResult(isCorrect: true, score: 1, feedback: 'gated'),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.lastTimeSpentMs, 5000);
+    });
+
+    testWidgets('backwards clock clamps recorded time to 1 ms (#854)', (tester) async {
+      final recorder = _FakeMasteryRecorder();
+      final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          clock: clock,
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+        ),
+        questionRepo: _FakeQuestionRepository([typedQuestion(id: 'q1')]),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      // Clock jumps backwards: elapsed is negative, record the 1 ms floor.
+      clock.advance(const Duration(seconds: -5));
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.lastTimeSpentMs, 1);
     });
 
     testWidgets('confidence rating resets to 3 for the next question (#990)', (tester) async {
