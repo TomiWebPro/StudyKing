@@ -7,6 +7,7 @@ import 'package:studyking/core/services/lesson_pace_estimator.dart';
 import 'package:studyking/core/services/remaining_workload_estimator.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -197,7 +198,7 @@ final dashboardFocusStatsProvider =
     final todayResult = await sessionRepo.getByDate(studentId, clock.now());
     if (todayResult.isFailure) {
       _dashboardLogger.w(
-        'Failed to get focus sessions for $studentId: ${todayResult.error}',
+        'Failed to get focus sessions for ${redactIdentifier(studentId)}: ${todayResult.error}',
       );
       return null;
     }

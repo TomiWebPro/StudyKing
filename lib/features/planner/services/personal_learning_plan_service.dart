@@ -941,9 +941,10 @@ class PersonalLearningPlanService {
         questionsReported: reportedToday.contains(AdherenceDimension.questions),
         minutesReported: reportedToday.contains(AdherenceDimension.minutes),
       );
-      // No planned workload for today (outside the plan's dates or a rest
-      // day): the row is recorded explicitly as off-plan with no score
-      // instead of being persisted as a perfect 1.0 day.
+      // Targets above are positive, so the score is never null here: new
+      // rows are never off-plan. Legacy off-plan rows (written before rest
+      // days were skipped) are still excluded by consumers through
+      // countsTowardAdherence.
       final isOffPlan = adherenceScore == null;
 
       final model = PlanAdherenceModel(

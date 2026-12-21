@@ -300,6 +300,9 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (_throwOnGetByDate) throw Exception('getByDate error');
+    if (_returnFailureOnGetByDate) {
+      return Result.failure('getByDate failure');
+    }
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
     return Result.success(_sessions.where((s) =>
@@ -307,22 +310,6 @@ class _FakeSessionRepo extends SessionRepository {
         s.startTime.isBefore(end)).toList());
   }
 
-  @override
-  Future<Result<List<Session>>> getByStudentAndDate(
-      String studentId, DateTime date) async {
-    if (_throwOnGetByDate) throw Exception('getByStudentAndDate error');
-    if (_returnFailureOnGetByDate) {
-      return Result.failure('getByStudentAndDate failure');
-    }
-    final start = DateTime(date.year, date.month, date.day);
-    final end = DateTime(start.year, start.month, start.day + 1);
-    return Result.success(_sessions
-        .where((s) =>
-            s.studentId == studentId &&
-            !s.startTime.isBefore(start) &&
-            s.startTime.isBefore(end))
-        .toList());
-  }
 
   @override
   Future<Result<List<Session>>> getAll() async {
