@@ -69,6 +69,38 @@ class ConfigurablePdfExtractor extends PdfExtractor {
       Result.success(result);
 }
 
+/// PDF extractor that always reports an encrypted document (#1087), as
+/// the real [PdfExtractor] now does for `/Encrypt`-bearing files.
+class EncryptedPdfExtractor extends PdfExtractor {
+  @override
+  Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async =>
+      Result.failure(
+        'PDF is encrypted and cannot be extracted without the document '
+        'password',
+        errorKind: ResultErrorKind.encryptedFile,
+      );
+}
+
+/// PDF extractor whose failure message is unrelated but whose typed kind is
+/// [ResultErrorKind.encryptedFile]: proves callers branch on the kind, not
+/// on the message text (#1087).
+class MisleadingMessageEncryptedPdfExtractor extends PdfExtractor {
+  @override
+  Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async =>
+      Result.failure(
+        'unrelated human-readable text',
+        errorKind: ResultErrorKind.encryptedFile,
+      );
+}
+
+/// PDF extractor that still emits the legacy `pdf_encrypted:` message prefix
+/// without a typed kind: the prefix alone is not a protocol (#1087).
+class LegacyPrefixOnlyPdfExtractor extends PdfExtractor {
+  @override
+  Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async =>
+      Result.failure('pdf_encrypted: legacy message-prefix protocol');
+}
+
 class FakeTranscriptionExtractor extends TranscriptionExtractor {
   FakeTranscriptionExtractor() : super(modelId: 'm', localeName: 'en');
 
@@ -834,6 +866,55 @@ void main() {
         expect(text, contains('42'));
       },
     );
+
+    test('stripHtmlToText keeps words joined inside inline wrappers', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div>Hello <b>bold</b> <span>note</span>!</div>'
+        '</body></html>',
+      );
+
+      expect(text, contains('Hello'));
+      expect(text, contains('bold'));
+      expect(text, contains('note'));
+    });
+
+    test('stripHtmlToText separates blocks wrapped in an inline <a>', () {
+      // HTML5 allows <a> to wrap flow content; its blocks must not be glued
+      // into the surrounding run as one paragraph.
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><a href="#"><h2>Title</h2><p>Link body</p></a>'
+        '</div></body></html>',
+      );
+
+      expect(text, isNot(contains('TitleLink body')));
+      expect(text, contains('Title'));
+      expect(text, contains('Link body'));
+      expect(text.indexOf('Title'), lessThan(text.indexOf('Link body')));
+    });
+
+    test('stripHtmlToText separates blocks wrapped in a <span>', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><span>before<p>inside</p>after</span></div>'
+        '</body></html>',
+      );
+
+      expect(text, isNot(contains('beforeinsideafter')));
+      expect(text, contains('before'));
+      expect(text, contains('inside'));
+      expect(text, contains('after'));
+      expect(text.indexOf('before'), lessThan(text.indexOf('inside')));
+      expect(text.indexOf('inside'), lessThan(text.indexOf('after')));
+    });
+
+    test('stripHtmlToText keeps <br> as a break in mixed content', () {
+      // In the recursive path (a container with block siblings) a <br> still
+      // separates the surrounding loose text into its own paragraph.
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><p>head</p>alpha<br>beta</div></body></html>',
+      );
+
+      expect(text, 'head\n\nalpha\n\nbeta');
+    });
 
     test('extractPageMetadata parses head metadata', () {
       final meta = DocumentExtractor.extractPageMetadata(
@@ -1945,7 +2026,7 @@ void main() {
   });
 
   group('DocumentExtractor ODT text completeness (#686, #687)', () {
-    Future<String> extractOdt(String officeBodyXml) async {
+    Future<ExtractionResult> extractOdtResult(String officeBodyXml) async {
       final contentXml =
           '<office:document-content xmlns:office="urn:o" '
           'xmlns:text="urn:t" xmlns:table="urn:tbl" xmlns:xlink="urn:x">'
@@ -1975,12 +2056,15 @@ void main() {
         );
         expect(resultOutcome.isSuccess, isTrue);
         final result = resultOutcome.data!;
-        expect(result.isError, isFalse);
-        return result.text;
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result;
       } finally {
         await dir.delete(recursive: true);
       }
     }
+
+    Future<String> extractOdt(String officeBodyXml) async =>
+        (await extractOdtResult(officeBodyXml)).text;
 
     test('keeps bare text around a span (#686)', () async {
       final text = await extractOdt(
@@ -2024,6 +2108,162 @@ void main() {
       );
 
       expect('Alpha'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('bounds huge text:s space runs and truncates (#1098)', () async {
+      final result = await extractOdtResult(
+        '<text:p>Before<text:s text:c="100000000"/>After</text:p>',
+      );
+
+      expect(result.isError, isFalse);
+      expect(result.truncated, isTrue);
+      expect(result.truncationNote, contains('truncated'));
+      expect(result.text.length,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+      expect(result.text, startsWith('Before'));
+    });
+
+    test('bounds huge repeated table cells and truncates (#1098)', () async {
+      final result = await extractOdtResult(
+        '<table:table>'
+        '<table:table-row>'
+        '<table:table-cell table:number-columns-repeated="100000000">'
+        '<text:p>x</text:p>'
+        '</table:table-cell>'
+        '</table:table-row>'
+        '</table:table>',
+      );
+
+      expect(result.isError, isFalse);
+      expect(result.truncated, isTrue);
+      expect(result.truncationNote, contains('truncated'));
+      expect(result.text.length,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+      expect(result.text, contains('x'));
+    });
+
+    test('keeps modest space runs and repeated cells (#1098)', () async {
+      final text = await extractOdt(
+        '<text:p>a<text:s text:c="3"/>b</text:p>'
+        '<table:table>'
+        '<table:table-row>'
+        '<table:table-cell table:number-columns-repeated="3">'
+        '<text:p>A</text:p></table:table-cell>'
+        '<table:table-cell><text:p>B</text:p></table:table-cell>'
+        '</table:table-row>'
+        '</table:table>',
+      );
+
+      expect(text, contains('a   b'));
+      expect(text, contains('| A | A | A | B |'));
+    });
+  });
+
+  group('DocumentExtractor PDF page spans (#1097)', () {
+    Future<ExtractionResult> extractPdf(PdfExtractionResult pdfResult) async {
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(pdfResult),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+
+      // The ConfigurablePdfExtractor is only reached through the file://
+      // path, so create a dummy file whose existence gates entry to it.
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_pages');
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+      try {
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        return outcome.data!;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('PDF chunks carry the page span of their source pages', () async {
+      final page1 = 'Alpha page one.\n\nAlpha continued.';
+      final page3 = 'Gamma page three.';
+      final result = await extractPdf(
+        PdfExtractionResult(
+          text: '$page1\n\n$page3',
+          extractionMethod: 'pdf_parsed',
+          pageCount: 3,
+          pages: [
+            PdfPageText(pageNumber: 1, text: page1, charCount: page1.length),
+            const PdfPageText(pageNumber: 2, text: '', charCount: 0),
+            PdfPageText(pageNumber: 3, text: page3, charCount: page3.length),
+          ],
+        ),
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.pageCount, 3);
+      expect(result.chunks.length, 3);
+      expect(result.chunks.map((c) => c.chunkIndex), [0, 1, 2]);
+      expect(result.chunks[0].text, 'Alpha page one.');
+      expect(result.chunks[0].pageStart, 1);
+      expect(result.chunks[0].pageEnd, 1);
+      expect(result.chunks[1].text, 'Alpha continued.');
+      expect(result.chunks[1].pageStart, 1);
+      expect(result.chunks[1].pageEnd, 1);
+      // The blank page 2 yields no chunk, but page 3 keeps its true number
+      // instead of collapsing to chunk-index-derived page 3-by-position.
+      expect(result.chunks[2].text, page3);
+      expect(result.chunks[2].pageStart, 3);
+      expect(result.chunks[2].pageEnd, 3);
+
+      // A page-range read selects by page span, not chunk index: pages
+      // 3-3 must select only the Gamma chunk (chunk index 2), and pages
+      // 1-1 must select both Alpha chunks.
+      (bool, int) overlaps(SourceChunk c, int start, int end) {
+        final lo = c.pageStart ?? c.chunkIndex + 1;
+        final hi = c.pageEnd ?? c.pageStart ?? lo;
+        return (lo <= end && hi >= start, c.chunkIndex);
+      }
+
+      final page3Only = result.chunks
+          .where((c) => overlaps(c, 3, 3).$1)
+          .map((c) => c.text)
+          .toList();
+      expect(page3Only, [page3]);
+      final page1Only = result.chunks
+          .where((c) => overlaps(c, 1, 1).$1)
+          .map((c) => c.text)
+          .toList();
+      expect(page1Only, ['Alpha page one.', 'Alpha continued.']);
+    });
+
+    test('oversized page paragraph slices keep the page span', () async {
+      final longPara = 'a' * (DocumentExtractor.maxCharsPerChunk + 10);
+      final result = await extractPdf(
+        PdfExtractionResult(
+          text: longPara,
+          extractionMethod: 'pdf_parsed',
+          pageCount: 5,
+          pages: [
+            PdfPageText(
+              pageNumber: 5,
+              text: longPara,
+              charCount: longPara.length,
+            ),
+          ],
+        ),
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.chunks.length, 2);
+      expect(result.chunks.every((c) => c.pageStart == 5 && c.pageEnd == 5),
+          isTrue);
+      expect(result.chunks[0].text.length,
+          DocumentExtractor.maxCharsPerChunk);
     });
   });
 
@@ -2870,6 +3110,133 @@ void main() {
         expect(result.text, contains(utf16Text));
       },
     );
+  });
+
+  // --- #954: a corrupt embedded figure must not discard the extracted text
+  // (the #822 per-item isolation invariant applies to image entries too). ---
+  group('DocumentExtractor corrupt archive figure isolation (#954)', () {
+    Future<ExtractionResult> extractEpubBytes(List<int> zipBytes) async {
+      final dir = await Directory.systemTemp.createTemp('sk_epub_954');
+      try {
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return (await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        )).data!;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    int u16(List<int> bytes, int offset) =>
+        bytes[offset] | (bytes[offset + 1] << 8);
+    int u32(List<int> bytes, int offset) =>
+        u16(bytes, offset) | (u16(bytes, offset + 2) << 16);
+
+    /// Overwrites the compressed payload of [entryName] with bytes that are
+    /// not a valid DEFLATE stream, leaving the central directory intact so
+    /// the entry still lists with its declared name and size.
+    List<int> corruptEntryPayload(List<int> zipBytes, String entryName) {
+      final nameBytes = utf8.encode(entryName);
+      final corrupted = List<int>.from(zipBytes);
+      var offset = 0;
+      while (offset + 4 <= corrupted.length &&
+          corrupted[offset] == 0x50 &&
+          corrupted[offset + 1] == 0x4B &&
+          corrupted[offset + 2] == 0x03 &&
+          corrupted[offset + 3] == 0x04) {
+        final nameLength = u16(corrupted, offset + 26);
+        final extraLength = u16(corrupted, offset + 28);
+        final compressedSize = u32(corrupted, offset + 18);
+        final nameStart = offset + 30;
+        final dataStart = nameStart + nameLength + extraLength;
+        final matches =
+            nameLength == nameBytes.length &&
+            List.generate(
+              nameBytes.length,
+              (i) => corrupted[nameStart + i] == nameBytes[i],
+            ).every((same) => same);
+        if (matches) {
+          for (var i = 0; i < compressedSize; i++) {
+            corrupted[dataStart + i] = 0xFF;
+          }
+          return corrupted;
+        }
+        offset = dataStart + compressedSize;
+      }
+      fail('entry $entryName not found in the ZIP bytes');
+    }
+
+    Archive buildEpubWithImage(List<int> imageBytes) {
+      final archive = Archive();
+      void addText(String name, String content) {
+        final bytes = utf8.encode(content);
+        archive.addFile(ArchiveFile(name, bytes.length, bytes));
+      }
+
+      addText(
+        'META-INF/container.xml',
+        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+            'version="1.0"><rootfiles>'
+            '<rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/>'
+            '</rootfiles></container>',
+      );
+      addText(
+        'OEBPS/content.opf',
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            '<manifest>'
+            '<item id="c1" href="chapter1.xhtml" '
+            'media-type="application/xhtml+xml"/>'
+            '<item id="i1" href="images/pic.png" media-type="image/png"/>'
+            '</manifest>'
+            '<spine><itemref idref="c1"/></spine></package>',
+      );
+      addText(
+        'OEBPS/chapter1.xhtml',
+        '<html><body><p>Chapter one survives</p></body></html>',
+      );
+      archive.addFile(
+        ArchiveFile('OEBPS/images/pic.png', imageBytes.length, imageBytes),
+      );
+      return archive;
+    }
+
+    // Compressible bytes so the encoder DEFLATEs the image entry (a stored
+    // entry would not inflate and could not be corrupted this way).
+    final imageBytes = utf8.encode('figure-bytes ' * 200);
+
+    test(
+      'a corrupt embedded image keeps the book text and is skipped',
+      () async {
+        final zipBytes = ZipEncoder().encode(buildEpubWithImage(imageBytes))!;
+        final corrupted = corruptEntryPayload(zipBytes, 'OEBPS/images/pic.png');
+        expect(corrupted, isNot(equals(zipBytes)));
+
+        final result = await extractEpubBytes(corrupted);
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.extractionMethod, 'epub_parsed');
+        expect(result.text, contains('Chapter one survives'));
+        expect(result.figures, isEmpty);
+      },
+    );
+
+    test('an intact embedded image is still collected', () async {
+      final zipBytes = ZipEncoder().encode(buildEpubWithImage(imageBytes))!;
+
+      final result = await extractEpubBytes(zipBytes);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Chapter one survives'));
+      expect(result.figures, hasLength(1));
+      expect(result.figures.single.source, 'epub');
+    });
   });
 
   // --- #1907: inline-string cells (t="inlineStr") carry text in <is><t>.
@@ -3889,6 +4256,203 @@ void main() {
 
         expect(result.isError, isTrue);
         expect(result.errorMessage, contains('too large'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    DocumentExtractor extractorWithPdf(PdfExtractor pdfExtractor) =>
+        DocumentExtractor(
+          modelId: 'm',
+          localeName: 'en',
+          ocrExtractor: FakeOcrExtractor(
+            const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          ),
+          pdfExtractor: pdfExtractor,
+          transcriptionExtractor: FakeTranscriptionExtractor(),
+        );
+
+    test('encrypted PDF surfaces typed error, never raw ciphertext (#1087)',
+        () async {
+      final extractor = extractorWithPdf(EncryptedPdfExtractor());
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_encrypted');
+      final filePath = '${dir.path}/secret.pdf';
+      await File(filePath).writeAsString(
+        '%PDF-1.4 RAWSECRET-CIPHERTEXT-MARKER-0123456789 trailing padding',
+      );
+      try {
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+        final result = outcome.data!;
+        expect(result.errorKind, ResultErrorKind.encryptedFile);
+        expect(result.errorMessage, contains('encrypted'));
+        expect(result.extractionMethod, isNot(contains('encrypted')));
+        expect(result.text, isNot(contains('RAWSECRET')));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('encrypted handling keys on errorKind, not on the message text',
+        () async {
+      final extractor = extractorWithPdf(MisleadingMessageEncryptedPdfExtractor());
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_encrypted_kind');
+      final filePath = '${dir.path}/secret.pdf';
+      await File(filePath).writeAsString(
+        '%PDF-1.4 RAWSECRET-CIPHERTEXT-MARKER-0123456789 trailing padding',
+      );
+      try {
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+        final result = outcome.data!;
+        expect(result.errorKind, ResultErrorKind.encryptedFile);
+        expect(result.text, isNot(contains('RAWSECRET')));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('legacy pdf_encrypted message prefix alone is not a protocol',
+        () async {
+      final extractor = extractorWithPdf(LegacyPrefixOnlyPdfExtractor());
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_encrypted_msg');
+      final filePath = '${dir.path}/secret.pdf';
+      await File(filePath).writeAsString(
+        '%PDF-1.4 RAWSECRET-CIPHERTEXT-MARKER-0123456789 trailing padding',
+      );
+      try {
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+        final result = outcome.data!;
+        expect(result.errorKind, isNot(ResultErrorKind.encryptedFile));
+        expect(result.extractionMethod, 'pdf_no_text');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('extracts DOCX image embedded in a table cell as a figure (#1100)',
+        () async {
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+      final documentXml =
+          '<w:document xmlns:w="w" xmlns:r="r" xmlns:a="a" xmlns:wp="wp">'
+          '<w:body>'
+          '<w:tbl><w:tr>'
+          '<w:tc><w:p><w:r><w:t>CellHeader</w:t></w:r></w:p></w:tc>'
+          '<w:tc>'
+          '<w:p><w:r><w:t>ChartCell</w:t></w:r></w:p>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId1"/>'
+          '</wp:inline></w:drawing></w:r></w:p>'
+          '</w:tc>'
+          '</w:tr></w:tbl>'
+          '</w:body></w:document>';
+      final relsXml = '<Relationships xmlns="r">'
+          '<Relationship Id="rId1" Type="image" Target="media/image1.png"/>'
+          '</Relationships>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'word/document.xml',
+          utf8.encode(documentXml).length,
+          utf8.encode(documentXml),
+        ))
+        ..addFile(ArchiveFile(
+          'word/_rels/document.xml.rels',
+          utf8.encode(relsXml).length,
+          utf8.encode(relsXml),
+        ))
+        ..addFile(ArchiveFile(
+          'word/media/image1.png',
+          pngBytes.length,
+          pngBytes,
+        ));
+
+      final dir = await Directory.systemTemp.createTemp('sk_docx_table_fig');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/table.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        final result = outcome.data!;
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, contains('ChartCell'));
+        expect(result.figures.length, 1);
+        expect(result.figures.single.bytes, pngBytes);
+        expect(result.figures.single.mimeType, 'image/png');
+        expect(result.figures.single.source, 'office');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test(
+        'same DOCX image in two table cells yields exactly one figure '
+        '(#1100)', () async {
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+      final cellWithImage = '<w:tc>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId1"/>'
+          '</wp:inline></w:drawing></w:r></w:p>'
+          '</w:tc>';
+      final documentXml =
+          '<w:document xmlns:w="w" xmlns:r="r" xmlns:a="a" xmlns:wp="wp">'
+          '<w:body><w:tbl><w:tr>'
+          '$cellWithImage$cellWithImage'
+          '</w:tr></w:tbl></w:body></w:document>';
+      final relsXml = '<Relationships xmlns="r">'
+          '<Relationship Id="rId1" Type="image" Target="media/image1.png"/>'
+          '</Relationships>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+          'word/document.xml',
+          utf8.encode(documentXml).length,
+          utf8.encode(documentXml),
+        ))
+        ..addFile(ArchiveFile(
+          'word/_rels/document.xml.rels',
+          utf8.encode(relsXml).length,
+          utf8.encode(relsXml),
+        ))
+        ..addFile(ArchiveFile(
+          'word/media/image1.png',
+          pngBytes.length,
+          pngBytes,
+        ));
+
+      final dir = await Directory.systemTemp.createTemp('sk_docx_table_dup');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/table-dup.docx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        final result = outcome.data!;
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.figures.length, 1);
+        expect(result.figures.single.bytes, pngBytes);
       } finally {
         await dir.delete(recursive: true);
       }
