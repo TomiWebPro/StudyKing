@@ -36,28 +36,69 @@ class SourceChunk {
   );
 
   /// Parses the persisted `chunks` JSON string of a [Source] back into
-  /// [SourceChunk] objects. Returns an empty list for absent/empty/malformed
-  /// JSON rather than throwing, so a corrupted source never blocks the UI or
-  /// the agent.
-  static List<SourceChunk> parse(String json) {
-    if (json.isEmpty) return const [];
+  /// [SourceChunk] objects, one entry at a time.
+  ///
+  /// A single malformed entry no longer discards every valid chunk: each
+  /// rejected entry is logged with its index and counted in
+  /// [SourceChunkParseResult.corruptCount] while the readable chunks are
+  /// kept. The result never pretends corruption is an empty success, so
+  /// callers can surface "N chunks unreadable" and offer a re-parse instead
+  /// of showing a silently empty source (#1964).
+  static SourceChunkParseResult parse(String json) {
+    if (json.isEmpty) return const SourceChunkParseResult(chunks: []);
+
+    Object? decoded;
     try {
-      final decoded = jsonDecode(json);
-      if (decoded is List) {
-        return decoded
-            .whereType<Map<String, dynamic>>()
-            .map((m) => SourceChunk.fromJson(m))
-            .toList(growable: false);
-      }
+      decoded = jsonDecode(json);
     } catch (e, stack) {
-      _logger.w('Failed to parse chunks JSON', e, stack);
+      _logger.w('Unreadable chunks JSON', e, stack);
+      return SourceChunkParseResult(
+        chunks: const [],
+        corruptCount: 1,
+        firstError: 'unreadable chunks JSON: $e',
+      );
     }
-    return const [];
+    if (decoded is! List) {
+      final type = decoded.runtimeType;
+      _logger.w('Chunks JSON is not a list (got $type)');
+      return SourceChunkParseResult(
+        chunks: const [],
+        corruptCount: 1,
+        firstError: 'chunks JSON is not a list (got $type)',
+      );
+    }
+
+    final chunks = <SourceChunk>[];
+    var corruptCount = 0;
+    String? firstError;
+    for (var i = 0; i < decoded.length; i++) {
+      final entry = decoded[i];
+      if (entry is! Map<String, dynamic>) {
+        corruptCount++;
+        firstError ??= 'entry $i: expected an object, got ${entry.runtimeType}';
+        _logger.w(
+          'Rejected chunk entry $i: expected an object, got ${entry.runtimeType}',
+        );
+        continue;
+      }
+      try {
+        chunks.add(SourceChunk.fromJson(entry));
+      } catch (e, stack) {
+        corruptCount++;
+        firstError ??= 'entry $i: $e';
+        _logger.w('Rejected chunk entry $i', e, stack);
+      }
+    }
+    return SourceChunkParseResult(
+      chunks: chunks,
+      corruptCount: corruptCount,
+      firstError: firstError,
+    );
   }
 
   /// Parses a source's persisted chunk index ([json]), falling back to a
   /// single synthetic chunk carrying [fallbackText] (the source's
-  /// `extractedText`) when the chunk index is empty or unparseable but the
+  /// `extractedText`) when the chunk index yielded no chunks but the
   /// fallback text is non-empty.
   ///
   /// Sources persisted before effective chunks were written back (#827) may
@@ -66,12 +107,44 @@ class SourceChunk {
   /// (`SourceRepository.searchChunks` and `read_source_content`), so search
   /// can find such a source and the read tool can actually return its
   /// material instead of an empty successful read (#2026). When real chunks
-  /// are present they always win and the fallback is ignored.
-  static List<SourceChunk> parseWithFallback(String json, String fallbackText) {
-    final chunks = parse(json);
-    if (chunks.isNotEmpty || fallbackText.isEmpty) return chunks;
-    return [SourceChunk(chunkIndex: 0, text: fallbackText)];
+  /// are present they always win and the fallback is ignored. Corruption
+  /// counts are preserved so callers can still warn (#1964).
+  static SourceChunkParseResult parseWithFallback(String json, String fallbackText) {
+    final parsed = parse(json);
+    if (parsed.chunks.isNotEmpty || fallbackText.isEmpty) return parsed;
+    return SourceChunkParseResult(
+      chunks: [SourceChunk(chunkIndex: 0, text: fallbackText)],
+      corruptCount: parsed.corruptCount,
+      firstError: parsed.firstError,
+    );
   }
+}
+
+/// Outcome of decoding a source's persisted chunk JSON.
+///
+/// A plain chunk list cannot distinguish "nothing stored" from "entries were
+/// unreadable and got dropped", so this carries both the readable [chunks]
+/// and the [corruptCount] (plus the [firstError]) of entries that were
+/// rejected. Callers decide explicitly how to surface partial corruption
+/// instead of treating it as an empty successful source (#1964).
+class SourceChunkParseResult {
+  const SourceChunkParseResult({
+    required this.chunks,
+    this.corruptCount = 0,
+    this.firstError,
+  });
+
+  final List<SourceChunk> chunks;
+
+  /// Number of entries (or one unreadable payload) that could not be decoded.
+  final int corruptCount;
+
+  /// Human-readable description of the first rejected entry, if any.
+  final String? firstError;
+
+  bool get hasCorruption => corruptCount > 0;
+
+  bool get isComplete => corruptCount == 0;
 }
 
 /// A single chunk-level search match returned by [SourceRepository.searchChunks].

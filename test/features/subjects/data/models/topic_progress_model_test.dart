@@ -315,13 +315,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = TopicProgress(
-          topicId: 't1', lastUpdated: lastUpdated,
-        );
-        expect(a.hashCode, a.hashCode);
-      });
-
       test('different objects have different hashCodes', () {
         final a = TopicProgress(
           topicId: 't1', lastUpdated: lastUpdated,

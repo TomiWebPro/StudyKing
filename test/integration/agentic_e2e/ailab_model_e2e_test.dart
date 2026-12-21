@@ -227,7 +227,7 @@ void main() {
         return PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'bio-1': 'bio'}),
           fixedStudentId: studentId,
         );
       }
@@ -524,7 +524,7 @@ void main() {
         return PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'bio-1': 'bio'}),
           fixedStudentId: studentId,
         );
       }
