@@ -1,9 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_rest_day_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/l10n/generated/app_localizations_en.dart';
+import 'package:studyking/l10n/generated/app_localizations_es.dart';
 import 'test_helpers.dart';
 
 class _AdvancingClock implements Clock {
@@ -24,6 +28,9 @@ void main() {
     late FakePlannerService planner;
 
     setUpAll(() async {
+      // DateFormat needs locale date symbols outside a MaterialApp.
+      await initializeDateFormatting('en');
+      await initializeDateFormatting('es');
       await AppLocalizations.delegate.load(const Locale('en'));
     });
 
@@ -227,10 +234,37 @@ void main() {
       // marked and reported back to the student.
       expect(planner.lastMarkRestDayDate, expectedDay);
       expect(confirmed['date'], expectedDay.toIso8601String());
+      final message = confirmed['message'] as String;
       expect(
-        confirmed['message'] as String,
-        contains(expectedDay.toIso8601String()),
+        message,
+        contains(formatDate(expectedDay, l10n: AppLocalizationsEn())),
       );
+      expect(message, isNot(contains(expectedDay.toIso8601String())));
+    });
+
+    test('reports the rest day with a localized date in the Spanish locale',
+        () async {
+      planner.markRestDayResult = true;
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'es',
+      );
+
+      final date = DateTime(2026, 2, 3);
+      final proposal = await tool.execute({'date': date.toIso8601String()});
+      final confirmed = await tool.execute({
+        'date': date.toIso8601String(),
+        'confirmationToken': proposal['confirmationToken'] as String,
+      });
+
+      expect(confirmed['success'], isTrue);
+      expect(
+        confirmed['message'],
+        AppLocalizationsEs().toolScheduleRestDayResult(
+          formatDate(date, l10n: AppLocalizationsEs()),
+        ),
+      );
+      expect(confirmed['message'] as String, isNot(contains('2026-')));
     });
 
     test('localCalendarDay converts a UTC instant to the local day', () {

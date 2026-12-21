@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/utils/json_decode.dart';
 
 void main() {
   group('LlmTaskManager.init without usable storage', () {
@@ -271,6 +272,59 @@ void main() {
       final updated = task.copyWith(status: LlmTaskStatus.done);
       expect(updated.sessionId, equals('sess_001'));
     });
+
+    test('fromJson tolerates numeric strings and missing legacy fields', () {
+      final restored = LlmTask.fromJson({
+        'id': 'task_1',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        'tokensUsed': '500',
+        'estimatedCost': '0.01',
+      });
+      expect(restored.tokensUsed, equals(500));
+      expect(restored.estimatedCost, closeTo(0.01, 1e-9));
+      // Missing status keeps the legacy default instead of throwing.
+      expect(restored.status, equals(LlmTaskStatus.queued));
+      expect(restored.endTime, isNull);
+      expect(restored.isAggregatedParent, isFalse);
+    });
+
+    test('fromJson throws for an unknown status instead of resetting', () {
+      expect(
+        () => LlmTask.fromJson({
+          'id': 'task_1',
+          'feature': 'chat',
+          'modelId': 'gpt-4',
+          'status': 'no-such-status',
+          'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        }),
+        throwsA(isA<JsonDecodeException>()),
+      );
+    });
+
+    test('fromJson throws for a malformed optional endTime', () {
+      expect(
+        () => LlmTask.fromJson({
+          'id': 'task_1',
+          'feature': 'chat',
+          'modelId': 'gpt-4',
+          'startTime': DateTime(2026, 5, 19).toIso8601String(),
+          'endTime': 'not-a-timestamp',
+        }),
+        throwsA(isA<JsonDecodeException>()),
+      );
+    });
+
+    test('fromJson throws for a missing required field', () {
+      expect(
+        () => LlmTask.fromJson({
+          'id': 'task_1',
+          'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        }),
+        throwsA(isA<JsonDecodeException>()),
+      );
+    });
   });
 
   group('LlmTaskManager', () {
@@ -286,6 +340,53 @@ void main() {
     test('starts with empty task list', () {
       expect(manager.tasks, isEmpty);
       expect(manager.activeTasks, isEmpty);
+    });
+
+    test('init skips a malformed task and loads the valid one', () async {
+      final box = Hive.box(HiveBoxNames.llmTasks);
+      await box.put('task_good', {
+        'id': 'task_good',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'done',
+        'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        'tokensUsed': 10,
+        'estimatedCost': 0.001,
+      });
+      // Missing modelId plus malformed timestamp: must not abort loading
+      // of the valid task above.
+      await box.put('task_bad', {
+        'id': 'task_bad',
+        'feature': 'chat',
+        'startTime': 'not-a-timestamp',
+      });
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      final ids = reloaded.tasks.map((t) => t.id);
+      expect(ids, contains('task_good'));
+      expect(ids, isNot(contains('task_bad')));
+    });
+
+    test('init skips a non-map entry and loads the valid task', () async {
+      final box = Hive.box(HiveBoxNames.llmTasks);
+      await box.put('task_good', {
+        'id': 'task_good',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'done',
+        'startTime': DateTime(2026, 5, 19).toIso8601String(),
+        'tokensUsed': 10,
+        'estimatedCost': 0.001,
+      });
+      await box.put('task_not_a_map', 'garbage');
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+
+      expect(reloaded.tasks.map((t) => t.id), contains('task_good'));
+      expect(reloaded.tasks, hasLength(1));
     });
 
     test('creates a task and adds to list', () {
@@ -333,6 +434,34 @@ void main() {
       expect(task.tokensUsed, 500);
       expect(task.estimatedCost, 0.01);
       expect(task.endTime, isNotNull);
+    });
+
+    test('completeTaskWithTokenSplit stores the real input/output split (#1289)',
+        () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      manager.completeTaskWithTokenSplit(
+        taskId,
+        tokensUsed: 500,
+        inputTokens: 300,
+        outputTokens: 200,
+        estimatedCost: 0.01,
+      );
+
+      final task = manager.tasks.first;
+      expect(task.status, LlmTaskStatus.done);
+      expect(task.tokensUsed, 500);
+      expect(task.inputTokens, 300);
+      expect(task.outputTokens, 200);
+      expect(task.estimatedCost, 0.01);
+    });
+
+    test('completeTaskWithTokenSplit on an unknown task does not throw', () {
+      expect(
+        () => manager.completeTaskWithTokenSplit('missing',
+            tokensUsed: 1, inputTokens: 1),
+        returnsNormally,
+      );
     });
 
     test('activeTasks returns only queued and running tasks', () {
@@ -772,6 +901,38 @@ void main() {
       expect(reloaded.tasks, isEmpty);
     });
 
+    // #2282: a task created while init is in flight (the provider
+    // hands the instance out before init completes) must survive the
+    // box load — merge, not clear — and must persist for reload.
+    test('task created before init completes survives load and persists',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+      final seed = LlmTask(
+        id: 'task_9_111',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 10,
+      );
+      await box.put(seed.id, seed.toJson());
+
+      final pending = LlmTaskManager();
+      final initFuture = pending.init();
+      final newId = pending.createTask(feature: 'chat', modelId: 'gpt-4');
+      await initFuture;
+      await pending.persistenceComplete;
+
+      expect(pending.tasks.map((t) => t.id),
+          containsAll([seed.id, newId]));
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+      expect(reloaded.tasks.map((t) => t.id),
+          containsAll([seed.id, newId]));
+    });
+
     // #1039: the 1000-task cap must prune only terminal tasks. An
     // uninitialized manager has no box, so _persist is a no-op and
     // creating >1000 tasks stays cheap (no full-list Hive writes).
@@ -1052,6 +1213,109 @@ void main() {
               'by the in-progress save',
         );
       }
+    });
+  });
+
+  group('terminal status guards', () {
+    late LlmTaskManager guardManager;
+
+    setUp(() async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      guardManager = LlmTaskManager();
+      await guardManager.init();
+    });
+
+    test('completeTask on a cancelled task keeps it cancelled', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.cancelTask(taskId);
+      guardManager.completeTask(taskId, tokensUsed: 500, estimatedCost: 0.01);
+
+      final task = guardManager.tasks.first;
+      // Master's #728 behaviour: the row stays cancelled, but the usage
+      // actually spent is still metered onto it.
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(task.tokensUsed, 500);
+      expect(task.endTime, isNotNull);
+    });
+
+    test('failTask on a cancelled task keeps it cancelled', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.cancelTask(taskId);
+      guardManager.failTask(taskId, 'late failure');
+
+      final task = guardManager.tasks.first;
+      // Master's #728 behaviour: never flips to failed; the abort reason is
+      // retained for diagnostics.
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(task.error, 'late failure');
+    });
+
+    test('completeTask on a done task is a no-op', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.completeTask(taskId, tokensUsed: 100);
+
+      guardManager.completeTask(taskId, tokensUsed: 999);
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.done);
+      expect(task.tokensUsed, 100);
+    });
+
+    test('failTask after a metered completion still marks the stream failed',
+        () {
+      // The streaming catch meters partial usage (which completes the row)
+      // and only then reports the failure; this pins that order.
+      var failedCallbackCount = 0;
+      guardManager.onTaskFailed = (_, _) {
+        failedCallbackCount++;
+      };
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.completeTask(taskId, tokensUsed: 100);
+
+      guardManager.failTask(taskId, 'late failure');
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, 'late failure');
+      expect(failedCallbackCount, 1);
+    });
+
+    test('failTask on a failed task keeps the original error', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.failTask(taskId, 'first failure');
+
+      guardManager.failTask(taskId, 'second failure');
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.failed);
+      expect(task.error, 'first failure');
+    });
+
+    test('cancelTask on a failed task keeps it failed', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      guardManager.failTask(taskId, 'boom');
+
+      guardManager.cancelTask(taskId);
+
+      final task = guardManager.tasks.first;
+      expect(task.status, LlmTaskStatus.failed);
+    });
+
+    test('cancelTask with an already-completed completer still cancels', () {
+      final taskId = guardManager.createTask(feature: 'chat', modelId: 'gpt-4');
+      guardManager.startTask(taskId);
+      final completer = guardManager.registerCancelCompleter(taskId)!;
+      completer.complete();
+
+      expect(() => guardManager.cancelTask(taskId), returnsNormally);
+      expect(guardManager.tasks.first.status, LlmTaskStatus.cancelled);
     });
   });
 }

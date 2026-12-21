@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -331,6 +332,47 @@ void main() {
       expect(find.text('Weak Areas'), findsNothing);
       expect(find.text('Badges'), findsNothing);
       expect(find.text('Recommendations'), findsNothing);
+    });
+
+    testWidgets('report section headings are exposed once at h2', (tester) async {
+      final handle = tester.ensureSemantics();
+      final masteryGraph = FakeMasteryGraphService();
+      final now = DateTime.now();
+      masteryGraph.setWeakTopics([
+        MasteryState(studentId: 'test', topicId: 'algebra', accuracy: 0.35, lastAttempt: now, lastUpdated: now),
+      ]);
+      final progressTracker = FakeProgressTracker();
+      progressTracker.setBadges([
+        {'name': 'First Steps', 'description': 'Completed first session', 'id': 'first_steps', 'unlockedAt': now.toIso8601String()},
+      ]);
+      progressTracker.setRecommendations([
+        {'type': 'review', 'priority': 'high', 'message': 'Review algebra.'},
+      ]);
+
+      await tester.pumpWidget(buildMentorTestApp(masteryGraph: masteryGraph, progressTracker: progressTracker));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pumpAndSettle();
+
+      final headings = <(int, String)>[];
+      void visit(SemanticsNode node) {
+        final data = node.getSemanticsData();
+        if (data.headingLevel > 0) headings.add((data.headingLevel, data.label));
+        node.visitChildren((child) {
+          visit(child);
+          return true;
+        });
+      }
+
+      visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+
+      for (final label in ['Accuracy', 'Weak Areas', 'Badges', 'Recommendations']) {
+        final matches = headings.where((h) => h.$2 == label).toList();
+        expect(matches, hasLength(1), reason: '$label heading exposed exactly once');
+        expect(matches.single.$1, 2, reason: '$label is a top-level report section');
+      }
+      handle.dispose();
     });
 
     testWidgets('progress report accuracy displays correct format for low accuracy', (tester) async {

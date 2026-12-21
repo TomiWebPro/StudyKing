@@ -419,6 +419,33 @@ void main() {
       });
     });
 
+    group('malformed string arguments (#1552)', () {
+      final routes = <String>[
+        AppRoutes.contentLibrary,
+        AppRoutes.sourceDetail,
+        AppRoutes.questionBank,
+        AppRoutes.flashcards,
+      ];
+      final malformed = <Object>[
+        42,
+        <String, dynamic>{'id': 'x'},
+      ];
+
+      for (final routeName in routes) {
+        for (final argument in malformed) {
+          test("$routeName with ${argument.runtimeType} does not throw", () {
+            expect(
+              () => onGenerateRoute(RouteSettings(
+                name: routeName,
+                arguments: argument,
+              )),
+              returnsNormally,
+            );
+          });
+        }
+      }
+    });
+
     group('unknown route (default case)', () {
       test('returns error route for unknown route name', () {
         final route = onGenerateRoute(const RouteSettings(name: '/unknown'));

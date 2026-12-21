@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'package:meta/meta.dart' show protected;
+
 import '../../errors/result.dart';
 import '../../utils/logger.dart';
+import '../../utils/token_estimator.dart';
+import '../llm_task_manager.dart';
 import '../prep_budget.dart';
 
 abstract class AgentTool {
@@ -87,36 +91,114 @@ abstract class AgentTool {
 
   /// Tolerantly parse an integer tool argument.
   ///
-  /// LLMs routinely emit JSON strings for numeric parameters despite the
-  /// `"type": "integer"` schema (e.g. `{"days": "30"}`). Accept a `num`
-  /// or a numeric string; return null when the argument is absent or
-  /// unparseable. Untrusted LLM input must never be downcast with
-  /// `as num?` — that throws on a string.
-  static int? intArg(Map<String, dynamic> args, String key) {
-    final value = args[key];
-    if (value == null) return null;
-    if (value is num) return value.toInt();
-    return int.tryParse(value.toString());
-  }
+  /// Thin front door for [LlmNum.intOrNull]; see the shared codec for the
+  /// accepted spellings and the logging of rejected values.
+  static int? intArg(Map<String, dynamic> args, String key) =>
+      LlmNum.intOrNull(args[key], field: key);
 
   /// Parse an integer tool argument and clamp it to [[min], [max]].
   ///
-  /// LLM-emitted numbers are untrusted: a negative `limit` makes
-  /// `Iterable.take` throw `RangeError`, and a huge one bypasses the
-  /// intended cap. Returns [fallback] (also clamped) when the argument
-  /// is absent or unparseable, so defaults are unchanged.
+  /// Thin front door for [LlmNum.boundedInt]; the codec logs any raw value
+  /// it replaces with [fallback] instead of silently using the default.
   static int boundedIntArg(
     Map<String, dynamic> args,
     String key, {
     required int fallback,
     required int min,
     required int max,
-  }) {
-    final value = intArg(args, key) ?? fallback;
-    if (value < min) return min;
-    if (value > max) return max;
-    return value;
+  }) =>
+      LlmNum.boundedInt(
+        args[key],
+        fallback: fallback,
+        min: min,
+        max: max,
+        field: key,
+      );
+}
+
+/// The single decoder for LLM-emitted numeric values.
+///
+/// Models routinely emit numbers as strings (`"30"`), as integral doubles
+/// (`30.0`), with stray whitespace (`" 5 "`) or even `NaN`. Every layer that
+/// reads them (tool arguments, `ConfirmationGate` fingerprints, model JSON
+/// decoders such as `LessonSection.fromJson`) must agree on what counts as a
+/// number, otherwise the same value is a number in one layer and a missing
+/// value in another (silently replaced by a local default). Do not add local
+/// re-implementations; extend this codec instead.
+abstract final class LlmNum {
+  static final Logger _logger = const Logger('LlmNum');
+
+  /// Decodes [value] to a finite [num], or null.
+  ///
+  /// Accepts a [num] or a numeric string after trimming. Rejects NaN and
+  /// Infinity: they cannot be encoded as JSON and poison arithmetic.
+  static num? tryNum(Object? value) {
+    if (value == null) return null;
+    final num? parsed;
+    if (value is num) {
+      parsed = value;
+    } else {
+      parsed = num.tryParse(value.toString().trim());
+    }
+    if (parsed == null || !parsed.isFinite) return null;
+    return parsed;
   }
+
+  /// Decodes an integer argument, or null when it is absent/unparseable.
+  ///
+  /// A finite number is truncated toward zero (`30.7` -> 30), matching the
+  /// historical `num.toInt()` behaviour for JSON numbers. A raw value that
+  /// is present but rejected is logged instead of silently becoming null.
+  static int? intOrNull(Object? value, {String? field}) {
+    final parsed = tryNum(value);
+    if (parsed == null) {
+      if (value != null) {
+        _logger.w('${_label(field)}ignored non-numeric value "$value"');
+      }
+      return null;
+    }
+    return parsed.toInt();
+  }
+
+  /// Decodes an integer argument and clamps it to [[min], [max]].
+  ///
+  /// LLM-emitted numbers are untrusted: a negative `limit` makes
+  /// `Iterable.take` throw `RangeError`, and a huge one bypasses the intended
+  /// cap. Returns [fallback] (also clamped) when the argument is absent or
+  /// unparseable; a rejected raw value is logged with the default it was
+  /// replaced by, never dropped silently.
+  static int boundedInt(
+    Object? value, {
+    required int fallback,
+    required int min,
+    required int max,
+    String? field,
+  }) {
+    final clampedFallback =
+        fallback < min ? min : (fallback > max ? max : fallback);
+    final parsed = tryNum(value);
+    if (parsed == null) {
+      if (value != null) {
+        _logger.w(
+          '${_label(field)}ignored non-numeric value "$value"; '
+          'using default $clampedFallback',
+        );
+      }
+      return clampedFallback;
+    }
+    final intValue = parsed.toInt();
+    if (intValue < min) {
+      _logger.d('${_label(field)}clamped $intValue to minimum $min');
+      return min;
+    }
+    if (intValue > max) {
+      _logger.d('${_label(field)}clamped $intValue to maximum $max');
+      return max;
+    }
+    return intValue;
+  }
+
+  static String _label(String? field) => field == null ? '' : '$field: ';
 }
 
 class ToolRegistry {
@@ -152,14 +234,18 @@ enum PrepCpuClass { light, medium, heavy }
 /// carries a [PrepCategory] so spend can be attributed to the right
 /// budget bucket via [PrepBudgetService].
 abstract class PrepTool extends AgentTool {
-  /// Estimated input tokens this prep task will consume.
-  int get estimatedInputTokens;
-
-  /// Estimated output tokens this prep task will produce.
-  int get estimatedOutputTokens;
-
-  /// Total estimated tokens (input + output).
-  int get estimatedTotalTokens => estimatedInputTokens + estimatedOutputTokens;
+  /// Prices one invocation with [args] through the shared [TokenEstimator].
+  ///
+  /// This is the only estimate a prep tool exposes: the scheduler stamp,
+  /// the in-execute budget reservation and the task accounting all consume
+  /// it, so the same payload is never priced two ways. [context] carries
+  /// material the tool already holds at execution time (a fetched source
+  /// question, the document text) so the estimate describes the real
+  /// payload instead of a fixed per-feature constant.
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  });
 
   /// CPU and network intensity class for the prep scheduler.
   PrepCpuClass get cpuClass;
@@ -169,4 +255,107 @@ abstract class PrepTool extends AgentTool {
 
   /// The [PrepCategory] this tool belongs to, for budget tracking.
   PrepCategory get prepCategory;
+
+  /// Runs one prep-tool body under a single [LlmTask] lifecycle.
+  ///
+  /// The shared contract (#405) every prep tool follows:
+  /// 1. snapshot the pre-run task ids;
+  /// 2. run [body] and settle the task from its outcome: a failure marks the
+  ///    task failed with the body's error and is never reported as done; a
+  ///    success completes it with the *actual* tokens (and input/output
+  ///    split) of the LLM tasks created during the run, not the pre-run
+  ///    estimate;
+  /// 3. a thrown exception fails the task and is returned as a failure
+  ///    [Result] (never rethrown), so the tool translates it like any other
+  ///    failure.
+  ///
+  /// Children are matched by the run's attribution session id when the
+  /// idle executor stamped one ([prepAttributionKey], #575), so concurrent
+  /// foreground work is never charged to this task. The estimate remains
+  /// the scheduler stamp and the pre-run budget reservation only.
+  @protected
+  Future<Result<T>> runPrepTask<T>({
+    required LlmTaskManager? taskManager,
+    required String feature,
+    required String modelId,
+    required Future<Result<T>> Function() body,
+  }) async {
+    final preRunIds = taskManager != null
+        ? Set<String>.from(taskManager.tasks.map((t) => t.id))
+        : const <String>{};
+    final taskId =
+        taskManager?.createTask(
+          feature: feature,
+          modelId: modelId,
+          taskType: prepCategory.taskTypeKey,
+        ) ??
+        '';
+    if (taskId.isNotEmpty) taskManager?.startTask(taskId);
+
+    try {
+      final result = await body();
+      final manager = taskManager;
+      if (taskId.isNotEmpty && manager != null) {
+        if (result.isFailure) {
+          manager.failTask(taskId, result.error ?? 'Prep task failed');
+        } else {
+          final settlement = _settleActualUsage(manager, taskId, preRunIds);
+          manager.completeTaskWithTokenSplit(
+            taskId,
+            tokensUsed: settlement.tokens,
+            inputTokens: settlement.input,
+            outputTokens: settlement.output,
+            estimatedCost: settlement.cost,
+          );
+          // The parent's totals are the sum of the per-call children that
+          // remain on the manager, so flag it aggregated (#889) exactly like
+          // the idle executor and agent loop do: portal totals then count
+          // the children once instead of parent + children (double spend).
+          manager.markAggregatedParent(taskId);
+        }
+      }
+      return result;
+    } catch (e, st) {
+      if (taskId.isNotEmpty) taskManager?.failTask(taskId, e.toString());
+      AgentTool._logger.w(
+        'Prep task $feature threw; reporting it as a failure',
+        e,
+        st,
+      );
+      return Result.failure(e.toString(), errorKind: classifyResultError(e));
+    }
+  }
+
+  /// Sums the tokens, input/output split and cost of the tasks created during
+  /// this run, excluding the run's own task and everything that pre-dates it.
+  ({int tokens, int input, int output, double cost}) _settleActualUsage(
+    LlmTaskManager taskManager,
+    String taskId,
+    Set<String> preRunIds,
+  ) {
+    String? sessionId;
+    for (final task in taskManager.tasks) {
+      if (task.id == taskId) {
+        sessionId = task.sessionId;
+        break;
+      }
+    }
+
+    var tokens = 0;
+    var input = 0;
+    var output = 0;
+    var cost = 0.0;
+    for (final task in taskManager.tasks) {
+      if (task.id == taskId || preRunIds.contains(task.id)) continue;
+      // Only this run's own children when the executor stamped an
+      // attribution id; direct invocations have no session and keep the
+      // window-based sum (documented tradeoff in #405).
+      if (sessionId != null && task.sessionId != sessionId) continue;
+      tokens += task.tokensUsed;
+      input += task.inputTokens;
+      output += task.outputTokens;
+      cost += task.estimatedCost;
+    }
+    return (tokens: tokens, input: input, output: output, cost: cost);
+  }
 }
