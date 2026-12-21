@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -163,6 +164,13 @@ void main() {
     test('returns Unknown for null date with l10n', () {
       final l10n = AppLocalizationsEn();
       expect(formatDate(null, l10n: l10n), l10n.unknown);
+    });
+
+    test('returns Unknown for the restored-timestamp sentinel, never 1970', () {
+      final l10n = AppLocalizationsEn();
+      final sentinel = DateTimeCodec.unknown;
+      expect(formatDate(sentinel, l10n: l10n), l10n.unknown);
+      expect(formatDate(sentinel), 'Unknown');
     });
 
     test('returns formatted date for future date (tomorrow)', () {
