@@ -463,9 +463,10 @@ class DataBackupService {
   /// so the key cannot be trusted to have been reconciled by the caller.
   ///
   /// Keys that do not carry the previous id are left untouched, so records
-  /// that already belong to another student are not rewritten; `planContext`
-  /// is the exception, since its single record is always re-keyed to the
-  /// current student.
+  /// that already belong to another student are not rewritten; for
+  /// `planContext` only the record stored under the previous id is re-keyed
+  /// to the current student, other students' records keep their distinct
+  /// keys.
   static Object? _reconciledRestoreKey({
     required String boxName,
     required Object? storedKey,
@@ -473,7 +474,12 @@ class DataBackupService {
   }) {
     final (:previousId, :currentId) = remap;
     if (previousId == currentId) return storedKey;
-    if (boxName == HiveBoxNames.planContext) return currentId;
+    if (boxName == HiveBoxNames.planContext) {
+      // Only the backup student's own record remaps to the current id;
+      // records stored under other student ids keep their distinct keys
+      // instead of collapsing onto currentId.
+      return storedKey == previousId ? currentId : storedKey;
+    }
     if (boxName == HiveBoxNames.agentMemory && storedKey is String) {
       return _remapAgentMemoryKey(storedKey, previousId, currentId);
     }
@@ -1005,6 +1011,20 @@ class DataBackupService {
     );
   }
 
+  /// Shape of every backup this app accepts: a known format version, an
+  /// export timestamp and a boxes map.
+  static bool _isBackupEnvelope(Map<String, dynamic> data) =>
+      const [1, 2, 3].contains(data['version']) &&
+      data['exportedAt'] is String &&
+      data['boxes'] is Map<String, dynamic>;
+
+  /// Shape of legacy exports written before the SKB magic existed: version 1
+  /// (plain) or 2 (compressed) with a boxes map. Anything else after a CBC
+  /// decrypt means the password was wrong or the ciphertext is corrupt.
+  static bool _isLegacyBackupEnvelope(Map<String, dynamic> data) =>
+      const [1, 2].contains(data['version']) &&
+      data['boxes'] is Map<String, dynamic>;
+
   Future<Result<String>> exportSingleBox({
     required String boxName,
     required List<Map<String, dynamic>> records,
@@ -1050,10 +1070,7 @@ class DataBackupService {
       late Map<String, dynamic> data;
       if (isSkbak) {
         var bytes = await file.readAsBytes();
-        final isGzip =
-            bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
-        final Uint8List decompressed;
-        if (_isEncryptedBackup(bytes) || !isGzip) {
+        if (_isEncryptedBackup(bytes)) {
           final password = encryptionPassword;
           if (password == null || password.isEmpty) {
             return Result.failure(passwordRequired);
@@ -1080,28 +1097,71 @@ class DataBackupService {
             );
             return Result.failure(backupTooLarge);
           }
-          decompressed = decoded;
+          data = jsonDecode(utf8.decode(decoded)) as Map<String, dynamic>;
         } else {
-          final decoded = await _decodeGzipWithLimit(file.openRead());
-          if (decoded == null) {
-            _logger.w(
-              'Backup decompressed payload exceeds '
-              '$maxDecompressedBackupBytes byte limit',
-            );
-            return Result.failure(backupTooLarge);
+          // No declared magic: either a plain gzip backup or a legacy CBC
+          // ciphertext. The legacy IV is random, so its first bytes can
+          // coincide with the gzip magic; only accept the gzip reading when
+          // it really decodes to a backup envelope (#570).
+          Map<String, dynamic>? plain;
+          try {
+            final plainBytes =
+                await _decodeGzipWithLimit(Stream<List<int>>.value(bytes));
+            if (plainBytes == null) {
+              _logger.w(
+                'Backup decompressed payload exceeds '
+                '$maxDecompressedBackupBytes byte limit',
+              );
+              return Result.failure(backupTooLarge);
+            }
+            final decoded = jsonDecode(utf8.decode(plainBytes));
+            if (decoded is Map<String, dynamic>) plain = decoded;
+          } catch (e) {
+            _logger.w('Backup payload is not gzip-compressed JSON', e);
           }
-          decompressed = decoded;
+          if (plain != null && _isBackupEnvelope(plain)) {
+            data = plain;
+          } else {
+            final password = encryptionPassword;
+            if (password == null || password.isEmpty) {
+              return Result.failure(passwordRequired);
+            }
+            final Uint8List decrypted;
+            try {
+              decrypted = await compute(_decryptData, (bytes, password));
+            } catch (e, stackTrace) {
+              _logger.w('Failed to decrypt legacy backup data', e, stackTrace);
+              return Result.failure(decryptionFailed);
+            }
+            Map<String, dynamic>? legacy;
+            try {
+              final decoded = await _decodeGzipWithLimit(
+                Stream<List<int>>.value(decrypted),
+              );
+              if (decoded == null) {
+                _logger.w(
+                  'Backup decompressed payload exceeds '
+                  '$maxDecompressedBackupBytes byte limit',
+                );
+                return Result.failure(backupTooLarge);
+              }
+              final json = jsonDecode(utf8.decode(decoded));
+              if (json is Map<String, dynamic>) legacy = json;
+            } catch (e) {
+              _logger.w('Failed to decode legacy backup payload', e);
+            }
+            if (legacy == null || !_isLegacyBackupEnvelope(legacy)) {
+              return Result.failure(decryptionFailed);
+            }
+            data = legacy;
+          }
         }
-        final jsonStr = utf8.decode(decompressed);
-        data = jsonDecode(jsonStr) as Map<String, dynamic>;
       } else {
         final json = await file.readAsString();
         data = jsonDecode(json) as Map<String, dynamic>;
       }
 
-      if (!const [1, 2, 3].contains(data['version']) ||
-          data['exportedAt'] is! String ||
-          data['boxes'] is! Map<String, dynamic>) {
+      if (!_isBackupEnvelope(data)) {
         return Result.failure('Invalid_backup_format');
       }
 

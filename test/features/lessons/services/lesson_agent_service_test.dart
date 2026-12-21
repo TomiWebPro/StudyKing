@@ -478,6 +478,21 @@ void main() {
         expect(result.data, isNull);
         expect(fakeLessonRepo.lastCreatedId, isNull);
       });
+      test('returns failure when LLM chat throws for source', () async {
+        fakeLlm.setFailNext();
+
+        final lessonResult = await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Throwing Source',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+
+        expect(lessonResult.isFailure, isTrue);
+        expect(lessonResult.error, contains('LLM API error'));
+        expect(lessonResult.data, isNull);
+      });
     });
 
     group('validationStatus', () {
