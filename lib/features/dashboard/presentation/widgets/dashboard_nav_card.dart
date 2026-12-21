@@ -65,10 +65,6 @@ class DashboardNavCard extends StatelessWidget {
                       ),
                       RowLeading.navChevron(
                         enabled: enabled,
-                        size: ResponsiveUtils.iconSize(
-                          context,
-                          AppIconSize.action,
-                        ),
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ],

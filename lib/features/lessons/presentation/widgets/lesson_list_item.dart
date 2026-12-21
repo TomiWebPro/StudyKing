@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import '../../../../l10n/generated/app_localizations.dart';
@@ -38,6 +39,9 @@ class LessonListItem extends StatelessWidget {
     final firstLineHeight =
         MediaQuery.textScalerOf(context).scale(titleStyle.fontSize!) *
         (titleStyle.height ?? 1.3);
+    // The row icons follow the shared clamped text-scale rule, so the meta
+    // line indent below must follow the same size instead of a fixed 40dp.
+    final rowIconSize = ResponsiveUtils.iconSize(context, AppIconSize.action);
     Widget alignedIcon(Widget icon) => SizedBox(
       height: firstLineHeight,
       child: Center(child: icon),
@@ -77,7 +81,10 @@ class LessonListItem extends StatelessWidget {
               ],
             ),
             Padding(
-              padding: const EdgeInsetsDirectional.only(start: 40, end: 40),
+              padding: EdgeInsetsDirectional.only(
+                start: rowIconSize + 16,
+                end: rowIconSize + 16,
+              ),
               child: Wrap(
                 spacing: 8,
                 runSpacing: 4,
