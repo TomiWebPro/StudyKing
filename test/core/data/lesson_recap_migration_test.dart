@@ -107,9 +107,10 @@ void main() {
         completes,
       );
 
-      // The unreadable frame keeps the migration unverified, so it is retried
-      // instead of being marked done.
-      expect(versions.get('recaps45'), isNull);
+      // An unreadable frame is permanent: it is skipped and does not keep the
+      // migration pending on every launch (#564). Only a failed round-trip of
+      // a written entry leaves the flag unset for retry.
+      expect(versions.get('recaps45'), 1);
       expect(recaps.get('recap')!.id, 'r1');
     });
   });

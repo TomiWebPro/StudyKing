@@ -757,13 +757,22 @@ class HiveInitializer {
       }
     }
 
-    if (unverified > 0 || unreadableKeys.isNotEmpty) {
+    if (unverified > 0) {
       _logger.w(
-        'Lesson recap migration incomplete ($unverified unverified, '
-        '${unreadableKeys.length} unreadable frame(s): $unreadableKeys); '
+        'Lesson recap migration incomplete ($unverified unverified); '
         'version flag left unset for retry',
       );
       return;
+    }
+    if (unreadableKeys.isNotEmpty) {
+      // A frame that cannot be read will not become readable by retrying, so
+      // it must not keep the migration pending on every launch (#564). It is
+      // skipped and the flag is still set; only a failed round-trip of a
+      // written entry (possibly transient I/O) is retried.
+      _logger.w(
+        'Skipped ${unreadableKeys.length} unreadable lesson recap frame(s): '
+        '$unreadableKeys',
+      );
     }
 
     await recaps.flush();
