@@ -203,6 +203,28 @@ void main() {
       });
     });
 
+    test('an unusable stored key is a permanent failure (#3981)', () async {
+      await withTempHive((dir) async {
+        final box = await HiveInitializer.box<dynamic>('settings');
+        await box.put('sentinel', 'encrypted');
+        await HiveInitializer.closeAll();
+
+        for (final mangled in ['not base64!', base64Encode([1, 2, 3])]) {
+          await storage.write(key: keyName, value: mangled);
+          await expectLater(
+            HiveInitializer.box<dynamic>('settings'),
+            throwsA(
+              isA<HiveKeyUnavailableException>().having(
+                (e) => e.kind,
+                'kind',
+                HiveKeyFailureKind.keyMismatch,
+              ),
+            ),
+          );
+        }
+      });
+    });
+
     test('closeAll closes Hive and surfaces the startup error', () async {
       await withTempHive((dir) async {
         final box = await HiveInitializer.box<dynamic>('settings');
