@@ -310,6 +310,41 @@ void main() {
       });
 
       test(
+        'settled session counts its aggregated parent once, not each sibling',
+        () {
+          final parent = service.createTask(
+            feature: 'test_prep',
+            modelId: 'm1',
+            taskType: 'lesson_prep',
+            sessionId: 'prep-run-1',
+          );
+          service.startTask(parent);
+          // Same attribution session, but no explicit parent link: a direct
+          // runPrepTask call outside the idle/agent zone.
+          final child = service.createTask(
+            feature: 'llm_call',
+            modelId: 'gpt-4o',
+            sessionId: 'prep-run-1',
+          );
+          service.startTask(child);
+          service.completeTask(child, tokensUsed: 42, estimatedCost: 0.5);
+          // Concurrent foreground work keeps its own session and spend.
+          final foreground = service.createTask(
+            feature: 'tutor',
+            modelId: 'gpt-4o',
+            sessionId: 'lesson-9',
+          );
+          service.startTask(foreground);
+          service.completeTask(foreground, tokensUsed: 90, estimatedCost: 0.9);
+          service.completeTask(parent, tokensUsed: 42, estimatedCost: 0.5);
+          service.completeAggregatedTask(parent);
+
+          expect(service.totalTokenUsage, 132);
+          expect(service.totalEstimatedCost, closeTo(1.4, 1e-9));
+        },
+      );
+
+      test(
           'totals are invariant when the cap evicts a completed child mid-run (#2780)',
           () {
         // Uninitialized manager: no box, so cap-filling stays cheap.

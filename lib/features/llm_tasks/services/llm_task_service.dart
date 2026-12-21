@@ -58,10 +58,25 @@ class LlmTaskService {
         if (t.parentTaskId != null && ids.contains(t.parentTaskId))
           t.parentTaskId!,
     };
+    // A settled prep run stamps its attribution id as the session on the
+    // parent and on every child it settled. A child created outside the
+    // idle/agent zone carries no explicit parent link, so the shared
+    // session is the only ownership evidence left: the aggregated parent
+    // already holds that spend (its total is the settled children sum),
+    // and counting the siblings again would double it (#2780).
+    final aggregatedSessions = <String>{
+      for (final t in tasks)
+        if (t.isAggregatedParent && t.sessionId != null) t.sessionId!,
+    };
     return tasks.where((t) {
       final parentId = t.parentTaskId;
       if (parentId != null && explicitParentIds.contains(parentId)) {
         return false; // owned by a live parent
+      }
+      if (!t.isAggregatedParent &&
+          t.sessionId != null &&
+          aggregatedSessions.contains(t.sessionId)) {
+        return false; // settled into the aggregated parent of its session
       }
       // Legacy parents (persisted before parent links existed) are still
       // recognised by the heuristic: their unlinked children are counted
