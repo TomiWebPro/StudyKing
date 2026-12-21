@@ -22,6 +22,8 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart' show studyCapGuardProvider;
+import 'package:studyking/features/sessions/presentation/study_cap_enforcement.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/widgets/widgets.dart';
@@ -545,8 +547,17 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         hardCount: _hardCount > 0 ? _hardCount : null,
       );
 
-  void _startExam() {
+  Future<void> _startExam() async {
     if (_pool.isEmpty) return;
+    // The Daily Study Cap also covers exams (#3945): check before the timer
+    // starts so an exhausted cap is surfaced instead of silently ignored.
+    final capAllowsStart = await enforceStudyCapBeforeStart(
+      context,
+      guard: ref.read(studyCapGuardProvider),
+      additionalMinutes: _durationMinutes,
+      plannedMinutes: _durationMinutes,
+    );
+    if (!capAllowsStart || !mounted) return;
     // Rebuild from the live fields: duration chips and difficulty sliders
     // only mutate the fields, so reusing the load-time snapshot would run
     // the exam with stale duration/questions.

@@ -34,6 +34,10 @@ import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgent
 import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart' show studyCapGuardProvider;
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
+import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -764,12 +768,35 @@ class _CountingFeedbackRepository extends LessonFeedbackRepository {
   }
 }
 
+/// The repository is never touched: every cap method is overridden.
+class _StubTimerService extends StudyTimerService {
+  _StubTimerService() : super(repository: SessionRepository());
+}
+
+class _FakeCapGuard extends StudyCapGuard {
+  _FakeCapGuard({Result<StudyCapStartDecision>? start})
+      : startResult = start ?? Result.success(StudyCapStartDecision.disabled),
+        super(timerService: _StubTimerService());
+
+  final Result<StudyCapStartDecision> startResult;
+  int startChecks = 0;
+
+  @override
+  Future<Result<StudyCapStartDecision>> checkBeforeStart({
+    int additionalMinutes = 0,
+  }) async {
+    startChecks++;
+    return startResult;
+  }
+}
+
 Widget _wrapApp(
   Widget child, {
   TestNavigatorObserver? navigatorObserver,
   Locale? locale,
   double textScale = 1,
   List<Override> extraOverrides = const [],
+  StudyCapGuard? capGuard,
 }) {
   return ProviderScope(
     overrides: [
@@ -778,6 +805,7 @@ Widget _wrapApp(
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
       voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
       llmAgentProvider.overrideWith((ref, studentId) => null),
+      studyCapGuardProvider.overrideWithValue(capGuard ?? _FakeCapGuard()),
       ...extraOverrides,
     ],
     child: MaterialApp(
@@ -847,6 +875,68 @@ void main() {
         );
       }
     }
+
+    testWidgets('an exhausted daily cap warns before the lesson starts', (tester) async {
+      final guard = _FakeCapGuard(
+        start: Result.success(
+          const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+        ),
+      );
+      final l10n = lookupAppLocalizations(const Locale('en'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        capGuard: guard,
+      ));
+      // The cap dialog leaves the tutor's loading indicator animating, so
+      // settle only for bounded frames instead of pumpAndSettle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text(l10n.dailyCapWarningTitle), findsOneWidget);
+      expect(guard.startChecks, 1);
+      expect(find.textContaining('Mock tutor response'), findsNothing,
+          reason: 'the lesson must not start while the cap dialog is up');
+    });
+
+    testWidgets('declining the cap warning leaves the tutor screen', (tester) async {
+      final observer = TestNavigatorObserver();
+      final guard = _FakeCapGuard(
+        start: Result.success(
+          const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+        ),
+      );
+      final l10n = lookupAppLocalizations(const Locale('en'));
+
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(),
+        ),
+        navigatorObserver: observer,
+        capGuard: guard,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(l10n.cancel),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(observer.poppedRoutes, isNotEmpty,
+          reason: 'declining the cap must not keep the lesson open');
+      expect(find.byType(TutorScreen), findsNothing);
+    });
 
     testWidgets('empty conversation action focuses the composer', (tester) async {
       final focus = FocusNode();

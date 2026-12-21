@@ -25,6 +25,8 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/sessions/presentation/study_cap_enforcement.dart';
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
 import 'package:studyking/features/practice/services/practice_session_service.dart';
 import 'package:studyking/features/practice/services/practice_session_sizer.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
@@ -140,6 +142,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
   Timer? _voiceTimeout;
   String? _voiceTranscriptionPreview;
   int _voiceCaptureGeneration = 0;
+  late final StudyCapGuard _capGuard;
+  /// Guards the mid-session cap check so a dialog (or its in-flight read)
+  /// never stacks on the elapsed tick.
+  bool _capDialogOpen = false;
+  int _lastMidCapCheckSeconds = 0;
 
   @override
   void initState() {
@@ -155,6 +162,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     _sourceRepo = ref.read(sourceRepositoryProvider);
     _clock = ref.read(practiceClockProvider);
     _voiceService = ref.read(voiceServiceProvider);
+    _capGuard = ref.read(studyCapGuardProvider);
     _draftRepo = ref.read(sessionDraftRepositoryProvider);
     WidgetsBinding.instance.addObserver(this);
     final sessionRepo = ref.read(sessionRepositoryProvider);
@@ -169,6 +177,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     _loadTopicsAndSources();
     _sessionService.startTimer();
     _sessionService.elapsedNotifier.addListener(_onElapsedChanged);
+    // The overwork guard covers practice too (#3945): check after the first
+    // frame so a dialog can be shown before any answer is written.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_enforceStartCap());
+    });
   }
 
   void _onElapsedChanged() {
@@ -176,6 +189,42 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     setState(() {
       _elapsedTimeFormatted = formatDurationFromContext(context, _sessionService.elapsedNotifier.value);
     });
+    _maybeCheckMidSessionCap();
+  }
+
+  /// Pre-session Daily Study Cap gate (#3945). Declining leaves the session
+  /// instead of silently studying past the overwork limit.
+  Future<void> _enforceStartCap() async {
+    final allowed = await enforceStudyCapBeforeStart(context, guard: _capGuard);
+    if (allowed || !mounted) return;
+    Navigator.pop(context);
+  }
+
+  /// Checks the cap at most once a minute while the practice session runs.
+  void _maybeCheckMidSessionCap() {
+    if (_capDialogOpen || _isSessionComplete) return;
+    final elapsed = _sessionService.elapsedNotifier.value;
+    if (elapsed.inSeconds - _lastMidCapCheckSeconds < 60) return;
+    _lastMidCapCheckSeconds = elapsed.inSeconds;
+    unawaited(_checkMidSessionCap(elapsed));
+  }
+
+  Future<void> _checkMidSessionCap(Duration elapsed) async {
+    _capDialogOpen = true;
+    try {
+      final keepStudying = await enforceStudyCapMidSession(
+        context,
+        guard: _capGuard,
+        elapsed: elapsed,
+      );
+      if (!keepStudying && mounted) {
+        // Standard exit path: the PopScope confirmation finalizes (saves)
+        // the session before leaving.
+        Navigator.maybePop(context);
+      }
+    } finally {
+      _capDialogOpen = false;
+    }
   }
 
   @override

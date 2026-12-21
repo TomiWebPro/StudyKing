@@ -676,6 +676,36 @@ void main() {
         // 100 min persisted + 25 min in progress = 125 min > 120 min cap
         expect((await service.isDailyCapExceededMidSession()).data, isTrue);
       });
+
+      test('counts an explicit elapsed from another study surface (#3945)',
+          () async {
+        service.setDailyCapMinutes(30);
+        final existing = Session(
+          id: 'existing',
+          studentId: 'student-1',
+          startTime: _todayAgo(const Duration(minutes: 20)),
+          actualDurationMs: 1200000, // 20 minutes already studied today
+          completed: true,
+          type: SessionType.focus,
+        );
+        await repository.save(existing.id, existing);
+        // A practice/exam/tutor surface is not the focus session: its
+        // elapsed time is passed explicitly.
+        expect(
+          (await service.isDailyCapExceeded(
+            currentSessionElapsed: const Duration(minutes: 5),
+          ))
+              .data,
+          isFalse,
+        );
+        expect(
+          (await service.isDailyCapExceeded(
+            currentSessionElapsed: const Duration(minutes: 10),
+          ))
+              .data,
+          isTrue,
+        );
+      });
     });
 
     group('getRemainingDailyCapMinutes', () {

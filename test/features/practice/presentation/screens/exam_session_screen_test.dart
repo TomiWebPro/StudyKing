@@ -22,7 +22,9 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/data/repositories/session_repository.dart';
-import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider, studyCapGuardProvider;
+import 'package:studyking/features/sessions/services/study_cap_guard.dart';
+import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/practice/data/models/session_draft.dart';
 import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -35,6 +37,28 @@ class _FakeClock implements Clock {
   _FakeClock(this.fixed);
   @override
   DateTime now() => fixed;
+}
+
+/// The repository is never touched: every cap method is overridden.
+class _StubTimerService extends StudyTimerService {
+  _StubTimerService() : super(repository: _FakeSessionRepository());
+}
+
+class _FakeCapGuard extends StudyCapGuard {
+  _FakeCapGuard({Result<StudyCapStartDecision>? start})
+      : startResult = start ?? Result.success(StudyCapStartDecision.disabled),
+        super(timerService: _StubTimerService());
+
+  final Result<StudyCapStartDecision> startResult;
+  int startChecks = 0;
+
+  @override
+  Future<Result<StudyCapStartDecision>> checkBeforeStart({
+    int additionalMinutes = 0,
+  }) async {
+    startChecks++;
+    return startResult;
+  }
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -449,6 +473,7 @@ class _StartCapturingExamSessionService extends _DeterministicExamSessionService
 Widget _buildStartCaptureApp({
   required List<Question> questions,
   required _StartCapturingExamSessionService examService,
+  StudyCapGuard? capGuard,
 }) {
   final fakeQuestionRepo = _FakeQuestionRepository(questions);
   final fakeSessionRepo = _FakeSessionRepository();
@@ -459,6 +484,7 @@ Widget _buildStartCaptureApp({
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
+      studyCapGuardProvider.overrideWithValue(capGuard ?? _FakeCapGuard()),
       masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
       studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
     ],
@@ -488,6 +514,7 @@ Widget _buildTestApp({
   MasteryRecorder? masteryRecorder,
   SessionDraftRepository? draftRepo,
   _FakeSessionRepository? sessionRepository,
+  StudyCapGuard? capGuard,
 }) {
   final fakeQuestionRepo = questionRepository ?? _FakeQuestionRepository(questions);
   final fakeSessionRepo = sessionRepository ?? _FakeSessionRepository();
@@ -505,6 +532,7 @@ Widget _buildTestApp({
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
+      studyCapGuardProvider.overrideWithValue(capGuard ?? _FakeCapGuard()),
       masteryRecorderProvider.overrideWith((ref) => masteryRecorder ?? _FakeMasteryRecorder()),
       studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
       sessionDraftRepositoryProvider
@@ -590,6 +618,27 @@ void main() {
       expect(find.text('30m'), findsOneWidget);
       expect(find.text('15m'), findsOneWidget);
       expect(find.text('Start Exam'), findsOneWidget);
+    });
+
+    testWidgets('an exhausted daily cap warns before the exam starts',
+        (tester) async {
+      final guard = _FakeCapGuard(
+        start: Result.success(
+          const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+        ),
+      );
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_createQuestion(id: 'q1')],
+        capGuard: guard,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Start Exam'));
+      await tester.tap(find.text('Start Exam'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Daily Cap Warning'), findsOneWidget);
+      expect(guard.startChecks, 1);
     });
 
     testWidgets('config screen shows subject name', (tester) async {
