@@ -1969,6 +1969,72 @@ void main() {
 
     });
 
+    group('Save rollback and discard restore (#1605)', () {
+      testWidgets(
+          'discard restores every mutated provider to the loaded values',
+          (tester) async {
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-primary-loaded',
+          initialBaseUrl: 'https://primary.example/v1',
+          initialSelectedModel: 'primary-model',
+          initialBackupApiKey: 'sk-backup-loaded',
+          initialBackupBaseUrl: 'https://backup.example/v1',
+          initialBackupModel: 'backup-model',
+        );
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)),
+        );
+
+        // The form keeps edits in its controllers; the eight providers are
+        // only written by a save. Inject the diverged state a partially
+        // applied save would leave behind, then discard it.
+        container.read(apiKeyProvider.notifier).state =
+            const ApiCredential('sk-primary-edited');
+        container.read(apiBaseUrlProvider.notifier).state =
+            'https://primary-edited.example/v1';
+        container.read(llmProviderProvider.notifier).state = LlmProvider.ollama;
+        container.read(selectedModelProvider.notifier).state =
+            'primary-model-edited';
+        container.read(backupLlmProviderProvider.notifier).state =
+            LlmProvider.openAI;
+        container.read(backupApiKeyProvider.notifier).state =
+            const ApiCredential('sk-backup-edited');
+        container.read(backupBaseUrlProvider.notifier).state =
+            'https://backup-edited.example/v1';
+        container.read(backupModelProvider.notifier).state =
+            'backup-model-edited';
+
+        // A real unsaved edit makes the discard dialog the user's exit path.
+        await tester.enterText(
+            find.byType(TextField).at(0), 'sk-primary-edited');
+        await tester.pumpAndSettle();
+
+        // The screen is the root route, so simulate the system back gesture
+        // instead of tapping an AppBar button that does not exist.
+        await tester
+            .state<NavigatorState>(find.byType(Navigator).first)
+            .maybePop();
+        await tester.pumpAndSettle();
+        expect(find.text('Unsaved Changes'), findsOneWidget);
+        await tester.tap(find.text('Discard'));
+        await tester.pumpAndSettle();
+
+        expect(container.read(apiKeyProvider).reveal(), 'sk-primary-loaded');
+        expect(container.read(apiBaseUrlProvider),
+            'https://primary.example/v1');
+        expect(container.read(llmProviderProvider), LlmProvider.openRouter);
+        expect(container.read(selectedModelProvider), 'primary-model');
+        expect(
+            container.read(backupLlmProviderProvider), LlmProvider.openRouter);
+        expect(container.read(backupApiKeyProvider).reveal(),
+            'sk-backup-loaded');
+        expect(container.read(backupBaseUrlProvider),
+            'https://backup.example/v1');
+        expect(container.read(backupModelProvider), 'backup-model');
+      });
+    });
+
     group('Provider Description', () {
       testWidgets('shows AI model description text', (tester) async {
         await tester.pumpWidget(buildApiConfigScreen());

@@ -245,27 +245,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
-    // Snapshot live providers so a failed persistence step can restore
-    // them (#1605): in-memory config must match persisted state.
-    final previousApiKey = ref.read(apiKeyProvider);
-    final previousBaseUrl = ref.read(apiBaseUrlProvider);
-    final previousProvider = ref.read(llmProviderProvider);
-    final previousModel = ref.read(selectedModelProvider);
-    final previousBackupProvider = ref.read(backupLlmProviderProvider);
-    final previousBackupApiKey = ref.read(backupApiKeyProvider);
-    final previousBackupBaseUrl = ref.read(backupBaseUrlProvider);
-    final previousBackupModel = ref.read(backupModelProvider);
-    void rollbackProviders() {
-      ref.read(apiKeyProvider.notifier).state = previousApiKey;
-      ref.read(apiBaseUrlProvider.notifier).state = previousBaseUrl;
-      ref.read(llmProviderProvider.notifier).state = previousProvider;
-      ref.read(selectedModelProvider.notifier).state = previousModel;
-      ref.read(backupLlmProviderProvider.notifier).state = previousBackupProvider;
-      ref.read(backupApiKeyProvider.notifier).state = previousBackupApiKey;
-      ref.read(backupBaseUrlProvider.notifier).state = previousBackupBaseUrl;
-      ref.read(backupModelProvider.notifier).state = previousBackupModel;
-    }
-
     setState(() => _isSaving = true);
     try {
       final apiKey = _apiKeyController.text.trim();
@@ -384,7 +363,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       });
       Navigator.pop(context);
     } catch (e) {
-      rollbackProviders();
       _logger.w('Failed to save API config', e);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
