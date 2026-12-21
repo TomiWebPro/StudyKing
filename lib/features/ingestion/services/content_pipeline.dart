@@ -359,6 +359,10 @@ class ContentPipeline {
         return l10n.pipelineErrorMalformedResponse;
       case ResultErrorKind.unreadableFile:
         return l10n.pipelineErrorUnreadableFile;
+      case ResultErrorKind.encryptedFile:
+        return l10n.pipelineErrorEncryptedFile;
+      case ResultErrorKind.noTextFound:
+        return l10n.pipelineErrorNoTextFound;
       case ResultErrorKind.network:
       case ResultErrorKind.unknown:
         return msg;
@@ -676,7 +680,8 @@ class ContentPipeline {
             extractionResult.errorMessage ?? 'Extraction failed';
         return Result.failure(
           userFriendlyError(rawExtractionError),
-          errorKind: errorKindFor(rawExtractionError),
+          errorKind:
+              extractionResult.errorKind ?? errorKindFor(rawExtractionError),
         );
       }
 
