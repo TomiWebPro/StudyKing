@@ -7,11 +7,16 @@ Widget buildWidget({
   required String expression,
   bool isSolution = false,
   bool showPrefix = false,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+      child: child!,
+    ),
     home: Scaffold(
       body: MathExpressionWidget(
         expression: expression,
@@ -68,6 +73,28 @@ void main() {
       expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2265'), isTrue);
       expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2264'), isTrue);
       expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2260'), isTrue);
+    });
+
+    testWidgets('parses comparison aliases geq and leq', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'x \geq 5 \leq 10'));
+
+      final spans = _getSpans(tester);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2265'), isTrue);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2264'), isTrue);
+    });
+
+    testWidgets('parses sum command into sigma', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'\sum{x}'));
+
+      final spans = _getSpans(tester);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u03A3'), isTrue);
+    });
+
+    testWidgets('parses int command into integral sign', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'\int{x}'));
+
+      final spans = _getSpans(tester);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u222B'), isTrue);
     });
 
     testWidgets('renders integer numbers with secondary color', (tester) async {
@@ -639,6 +666,25 @@ void main() {
       expect(text, contains('÷'));
       expect(text, contains('√'));
       expect(text, contains('π'));
+    });
+
+    testWidgets('honours the user text-size setting for math and scripts (#2469)',
+        (tester) async {
+      await tester.pumpWidget(buildWidget(
+        expression: 'x^2',
+        textScaler: const TextScaler.linear(2),
+      ));
+
+      final richText = tester.widget<RichText>(find.byType(RichText).first);
+      expect(richText.textScaler.scale(16), 32);
+
+      // Superscript renders at 75% of the base size, relative to the
+      // user's scale: 0.75 × scale(11) = 16.5 at 2×.
+      final superscript = tester.widget<Text>(
+        find.byWidgetPredicate((w) => w is Text && w.data == '2'),
+      );
+      expect(superscript.textScaler, isNotNull);
+      expect(superscript.textScaler!.scale(11), closeTo(16.5, 0.001));
     });
 
     testWidgets('renders decimal point and unsupported characters', (tester) async {

@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/services/lesson_pace_estimator.dart';
 import 'package:studyking/core/services/remaining_workload_estimator.dart';
+import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -14,14 +17,13 @@ import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dar
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
+    show attemptRepositoryProvider, masteryGraphServiceProvider, spacedRepetitionServiceProvider;
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal;
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
-import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/providers/service_providers.dart' show learningMethodAnalyticsServiceProvider;
 
 final _dashboardLogger = const Logger('DashboardDataProviders');
@@ -50,19 +52,22 @@ final dashboardAllMasteryProvider =
   await ref.watch(dashboardInitProvider.future);
   final masteryService = ref.watch(masteryGraphServiceProvider);
   final result = await masteryService.getAllTopicMastery(studentId);
-  if (result.isFailure) {
-    _dashboardLogger.w('Failed to load dashboard mastery data: ${result.error}');
-  }
-  return result.isSuccess ? (result.data ?? []) : [];
+  return result.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load dashboard mastery data',
+  );
 });
 
 final dashboardMasterySnapshotProvider =
     FutureProvider.family<MasterySnapshot?, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
   final masteryService = ref.watch(masteryGraphServiceProvider);
-  final result = await masteryService.getMasterySnapshot(studentId);
-  final snapshot = result.data;
-  return result.isSuccess && snapshot != null ? MasterySnapshot.fromMap(snapshot) : null;
+  final snapshot = (await masteryService.getMasterySnapshot(studentId))
+      .requireData(
+        logger: _dashboardLogger,
+        context: 'Failed to load mastery snapshot',
+      );
+  return MasterySnapshot.fromMap(snapshot);
 });
 
 final dashboardOverallStatsProvider =
@@ -135,6 +140,35 @@ final dashboardFocusStatsProvider =
   }
 });
 
+/// Weekly focus time for the dashboard "This week" tile (#375).
+///
+/// Deliberately separate from [dashboardFocusStatsProvider]: the today card
+/// is null when no focus session happened today, but the week tile must still
+/// show time from earlier this week. Delegates to the repository so the tile
+/// shares the canonical calendar week (Monday to Monday) with the digest,
+/// adherence and focus-screen summaries instead of a rolling 7x24h window.
+final dashboardWeeklyFocusMsProvider =
+    FutureProvider.family<int, String>((ref, studentId) async {
+  await ref.watch(dashboardInitProvider.future);
+  try {
+    final sessionRepo = ref.watch(sessionRepositoryProvider);
+    final result = await sessionRepo.getWeeklyDurationMs(
+      studentId: studentId,
+      type: SessionType.focus,
+    );
+    return result.fold<int>(
+      (ms) => ms,
+      (error) {
+        _dashboardLogger.w('Failed to get weekly focus duration', error);
+        return 0;
+      },
+    );
+  } catch (e, st) {
+    _dashboardLogger.w('Failed to get weekly focus duration', e, st);
+    return 0;
+  }
+});
+
 final dashboardAdherenceDataProvider =
     FutureProvider.family<AdherenceData, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
@@ -161,23 +195,20 @@ final dashboardAdherenceDataProvider =
 final dashboardTopicNamesProvider =
     FutureProvider.family<Map<String, String>, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    final topicRepo = ref.watch(topicRepositoryProvider);
-    final allMastery = await ref.watch(dashboardAllMasteryProvider(studentId).future);
-    final allTopicsResult = await topicRepo.getAll();
-    final allTopics = allTopicsResult.data ?? [];
-    final topicMap = <String, String>{};
-    for (final topic in allTopics) {
-      topicMap[topic.id] = topic.title;
-    }
-    for (final state in allMastery) {
-      topicMap.putIfAbsent(state.topicId, () => state.topicId);
-    }
-    return topicMap;
-  } catch (e) {
-    _dashboardLogger.w('Failed to get topic names', e);
-    return {};
+  final topicRepo = ref.watch(topicRepositoryProvider);
+  final allMastery = await ref.watch(dashboardAllMasteryProvider(studentId).future);
+  final allTopics = (await topicRepo.getAll()).requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load topic names',
+  );
+  final topicMap = <String, String>{};
+  for (final topic in allTopics) {
+    topicMap[topic.id] = topic.title;
   }
+  for (final state in allMastery) {
+    topicMap.putIfAbsent(state.topicId, () => state.topicId);
+  }
+  return topicMap;
 });
 
 final dashboardBadgesProvider =
@@ -204,38 +235,60 @@ final dashboardBadgesProvider =
 final dashboardWorkloadProvider =
     FutureProvider.family<SubjectWorkload?, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    final allMastery =
-        await ref.watch(dashboardAllMasteryProvider(studentId).future);
-    final topicNames =
-        await ref.watch(dashboardTopicNamesProvider(studentId).future);
-    final questionRepo = ref.watch(questionRepositoryProvider);
+  final allMastery =
+      await ref.watch(dashboardAllMasteryProvider(studentId).future);
+  final topicNames =
+      await ref.watch(dashboardTopicNamesProvider(studentId).future);
+  final questionRepo = ref.watch(questionRepositoryProvider);
 
-    final allQuestionsResult = await questionRepo.getAll();
-    final allQuestions = allQuestionsResult.data ?? [];
-    final questionsPerTopic = <String, int>{};
-    for (final q in allQuestions) {
-      questionsPerTopic[q.topicId] =
-          (questionsPerTopic[q.topicId] ?? 0) + 1;
-    }
-
-    final topicMasteryLevels = <String, double>{};
-    for (final state in allMastery) {
-      topicMasteryLevels[state.topicId] = state.accuracy;
-    }
-
-    final estimator = RemainingWorkloadEstimator();
-    return estimator.estimateSubjectWorkload(
-      subjectId: 'all',
-      subjectTitle: 'all',
-      topicTitles: topicNames,
-      questionsPerTopic: questionsPerTopic,
-      topicMasteryLevels: topicMasteryLevels,
-    );
-  } catch (e) {
-    _dashboardLogger.w('Failed to estimate workload', e);
-    return null;
+  final allQuestions = (await questionRepo.getAll()).requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load questions for workload',
+  );
+  final questionsPerTopic = <String, int>{};
+  for (final q in allQuestions) {
+    questionsPerTopic[q.topicId] =
+        (questionsPerTopic[q.topicId] ?? 0) + 1;
   }
+
+  final topicMasteryLevels = <String, double>{};
+  for (final state in allMastery) {
+    topicMasteryLevels[state.topicId] = state.accuracy;
+  }
+
+  final paces = await ref.watch(dashboardQuestionPaceProvider(studentId).future);
+  final estimator = RemainingWorkloadEstimator(
+    pace: paces[LessonPaceEstimator.allSubjectsKey] ??
+        const QuestionPace.fallback(),
+    lessonDurationMinutes: ref.watch(dashboardLessonDurationProvider),
+  );
+  return estimator.estimateSubjectWorkload(
+    subjectId: 'all',
+    subjectTitle: 'all',
+    topicTitles: topicNames,
+    questionsPerTopic: questionsPerTopic,
+    topicMasteryLevels: topicMasteryLevels,
+  );
+});
+
+/// Lesson duration the student asked for (Settings > Session Duration).
+final dashboardLessonDurationProvider =
+    Provider<int>((ref) => SettingsService.getScheduleDurationMinutes());
+
+/// Observed per-question pace per subject (plus the aggregate under
+/// [LessonPaceEstimator.allSubjectsKey]) from the student's real attempts.
+/// Read failures fall back to the documented assumption and are logged.
+final dashboardQuestionPaceProvider =
+    FutureProvider.family<Map<String, QuestionPace>, String>((ref, studentId) async {
+  await ref.watch(dashboardInitProvider.future);
+  final attemptRepo = ref.watch(attemptRepositoryProvider);
+  final attemptsResult = await attemptRepo.getByStudent(studentId);
+  if (attemptsResult.isFailure) {
+    _dashboardLogger
+        .w('Failed to load attempts for pace estimate: ${attemptsResult.error}');
+    return const LessonPaceEstimator().estimatePaces(const []);
+  }
+  return const LessonPaceEstimator().estimatePaces(attemptsResult.data ?? const []);
 });
 
 final dashboardDueReviewsProvider =
@@ -339,7 +392,16 @@ final dashboardLastFocusSessionProvider =
   try {
     final repo = await ref.watch(focusSessionRepositoryProvider.future);
     final result = await repo.getLatest(studentId);
-    return result.data;
+    if (result.isFailure) return null;
+    final latest = result.data!;
+    if (latest.isPartial) {
+      // The latest session may be among the undecoded records (#2622).
+      _dashboardLogger.w(
+        'Some focus sessions could not be decoded; the latest focus session '
+        'may be missing: ${latest.failedKeys.join(', ')}',
+      );
+    }
+    return latest.data;
   } catch (e) {
     _dashboardLogger.w('Failed to load last focus session', e);
     return null;
@@ -369,55 +431,57 @@ final dashboardLearningInsightsProvider =
 final dashboardMasteryRemainingLessonsProvider =
     FutureProvider.family<RemainingLessonsEstimate, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    final masteryService = ref.watch(masteryGraphServiceProvider);
-    final srService = ref.watch(spacedRepetitionServiceProvider);
-    final topicRepo = ref.watch(topicRepositoryProvider);
+  final masteryService = ref.watch(masteryGraphServiceProvider);
+  final srService = ref.watch(spacedRepetitionServiceProvider);
+  final topicRepo = ref.watch(topicRepositoryProvider);
 
-    final masteryResult = await masteryService.getAllTopicMastery(studentId);
-    final states =
-        masteryResult.isSuccess ? (masteryResult.data ?? []) : <MasteryState>[];
+  final masteryResult = await masteryService.getAllTopicMastery(studentId);
+  final states = masteryResult.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load mastery for remaining lessons',
+  );
 
-    final dueResult = await srService.getQuestionsDueForReview();
-    final dueQuestions =
-        dueResult.isSuccess ? (dueResult.data ?? []) : <Question>[];
-    final duePerTopic = <String, int>{};
-    for (final question in dueQuestions) {
-      duePerTopic[question.topicId] =
-          (duePerTopic[question.topicId] ?? 0) + 1;
-    }
-
-    final inputs = states
-        .map((s) => RemainingLessonsTopicInput.fromMasteryState(
-              s,
-              dueQuestionCount: duePerTopic[s.topicId] ?? 0,
-            ))
-        .toList();
-
-    int totalTopics = 0;
-    try {
-      await topicRepo.init();
-      final allTopics = await topicRepo.getAll();
-      totalTopics = allTopics.data?.length ?? 0;
-    } catch (e) {
-      _dashboardLogger.w('Failed to load topic count for coverage', e);
-    }
-
-    final estimateResult = MasteryRemainingLessonsEstimator.estimateForSubject(
-      inputs,
-      syllabusTopicCount: totalTopics,
-    );
-    if (estimateResult.isFailure) {
-      _dashboardLogger.w(
-        'Failed to estimate remaining lessons to mastery: ${estimateResult.error}',
-      );
-      return RemainingLessonsEstimate(0, 0);
-    }
-    return estimateResult.data!;
-  } catch (e) {
-    _dashboardLogger.w('Failed to compute remaining lessons to mastery', e);
-    return RemainingLessonsEstimate(0, 0);
+  final dueResult = await srService.getQuestionsDueForReview();
+  final dueQuestions = dueResult.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load due questions for remaining lessons',
+  );
+  final duePerTopic = <String, int>{};
+  for (final question in dueQuestions) {
+    duePerTopic[question.topicId] =
+        (duePerTopic[question.topicId] ?? 0) + 1;
   }
+
+  final inputs = states
+      .map((s) => RemainingLessonsTopicInput.fromMasteryState(
+            s,
+            dueQuestionCount: duePerTopic[s.topicId] ?? 0,
+          ))
+      .toList();
+
+  final initResult = await topicRepo.init();
+  initResult.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to init topic repository for coverage',
+  );
+  final allTopics = await topicRepo.getAll();
+  final totalTopics = allTopics.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load topic count for coverage',
+  ).length;
+
+  final paces = await ref.watch(dashboardQuestionPaceProvider(studentId).future);
+  final estimateResult = MasteryRemainingLessonsEstimator.estimateForSubject(
+    inputs,
+    syllabusTopicCount: totalTopics,
+    lessonDurationMinutes: ref.watch(dashboardLessonDurationProvider),
+    pace: paces[LessonPaceEstimator.allSubjectsKey] ??
+        const QuestionPace.fallback(),
+  );
+  return estimateResult.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to estimate remaining lessons to mastery',
+  );
 });
 
 /// Holds the currently selected syllabus (subject id) used to scope the
