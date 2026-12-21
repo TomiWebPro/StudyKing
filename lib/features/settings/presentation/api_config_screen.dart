@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -66,7 +67,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   bool _isLoadingModels = false;
   String? _modelLoadError;
 
-  static String _providerLabel(LlmProvider provider) {
+  /// Monotonic id of the latest model listing request: a completion from an
+  /// older request must not touch state owned by a newer one.
+  int _modelRequestId = 0;
+
+  static String _providerLabel(LlmProvider provider, AppLocalizations l10n) {
     switch (provider) {
       case LlmProvider.openRouter:
         return 'OpenRouter';
@@ -75,7 +80,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       case LlmProvider.ollama:
         return 'Ollama';
       case LlmProvider.custom:
-        return 'Custom';
+        return l10n.providerLabelCustom;
     }
   }
 
@@ -92,16 +97,16 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
-  static String _keyHintFor(LlmProvider provider) {
+  static String _keyHintFor(LlmProvider provider, AppLocalizations l10n) {
     switch (provider) {
       case LlmProvider.openRouter:
         return 'sk-or-v1-...';
       case LlmProvider.openAI:
         return 'sk-...';
       case LlmProvider.ollama:
-        return 'Not required for local Ollama';
+        return l10n.localProviderNoKeyHint;
       case LlmProvider.custom:
-        return 'your-api-key';
+        return l10n.apiKeyHintCustom;
     }
   }
 
@@ -110,11 +115,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       case LlmProvider.openRouter:
         return l10n.apiKeyDescription;
       case LlmProvider.openAI:
-        return 'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
+        return l10n.openAiKeyDescription;
       case LlmProvider.ollama:
         return l10n.localProviderNoKeyNeeded('Ollama');
       case LlmProvider.custom:
-        return 'Sent as a Bearer token to your custom endpoint.';
+        return l10n.customEndpointKeyDescription;
     }
   }
 
@@ -260,9 +265,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         );
       }
 
-      // Capture each Result: a failure does not throw, so ignoring them made
-      // the screen report success and pop even though nothing was persisted
-      // (#1373).
+      // Persist first: the repository writes keys to secure storage and the
+      // rest to Hive. Capture the Result: a failure does not throw, so
+      // ignoring it made the screen report success and pop even though
+      // nothing was persisted (#1373). Only mutate the in-memory providers
+      // after every write succeeds, so a persistence failure never leaves
+      // providers showing unsaved values.
       final settingsSaved =
           await ref.read(settingsProvider.notifier).updateSettings(
                 SettingsUpdate(
@@ -282,6 +290,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
 
+      // updateSettings persisted the primary and backup keys to secure
+      // storage (Hive record + default service), but the per-provider
+      // service-scoped keys are written by the switch controller, and the
+      // Jev classifier key lives outside the repository, so both are saved
+      // here - still before any in-memory provider is mutated.
       final secureService = ref.read(secureApiKeyServiceProvider);
       final switchController = ref.read(providerSwitchControllerProvider);
       final apiKeySaved = await switchController.persistKey(
@@ -489,19 +502,30 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
   Future<void> _loadModels() async {
     final l10n = AppLocalizations.of(context)!;
+    // Snapshot the request identity: a slow listing must not be applied to a
+    // provider/URL/key the user has since changed.
+    final requestProvider = _selectedProvider;
+    final requestBaseUrl = _baseUrlController.text.trim();
+    final requestApiKey = _apiKeyController.text.trim();
+    final requestId = ++_modelRequestId;
+    bool isCurrentRequest() =>
+        requestId == _modelRequestId &&
+        _selectedProvider == requestProvider &&
+        _baseUrlController.text.trim() == requestBaseUrl &&
+        _apiKeyController.text.trim() == requestApiKey;
     setState(() {
       _isLoadingModels = true;
       _modelLoadError = null;
     });
     try {
       final service = ModelListingService(
-        apiKey: _apiKeyController.text.trim(),
-        baseUrl: _baseUrlController.text.trim(),
-        provider: _selectedProvider,
+        apiKey: requestApiKey,
+        baseUrl: requestBaseUrl,
+        provider: requestProvider,
       );
       final result =
           await service.fetchAvailableModels().timeout(Timeouts.apiCall);
-      if (!mounted) return;
+      if (!mounted || !isCurrentRequest()) return;
       if (result.isFailure) {
         setState(() => _modelLoadError = l10n.somethingWentWrong);
         return;
@@ -511,9 +535,15 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       setState(() => _availableModels = models);
     } catch (e) {
       _logger.w('Failed to load models', e);
-      if (mounted) setState(() => _modelLoadError = l10n.somethingWentWrong);
+      if (mounted && isCurrentRequest()) {
+        setState(() => _modelLoadError = l10n.somethingWentWrong);
+      }
     } finally {
-      if (mounted) setState(() => _isLoadingModels = false);
+      // Only the latest request owns the spinner: clearing it from a stale
+      // completion would hide a newer in-flight load.
+      if (mounted && requestId == _modelRequestId) {
+        setState(() => _isLoadingModels = false);
+      }
     }
   }
 
@@ -616,9 +646,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildProviderSection(),
             const SizedBox(height: 16),
             _buildApiSection(
-              title: l10n.apiKeyForProvider(_providerLabel(_selectedProvider)),
+              title: l10n.apiKeyForProvider(_providerLabel(_selectedProvider, l10n)),
               controller: _apiKeyController,
-              hint: _keyHintFor(_selectedProvider),
+              hint: _keyHintFor(_selectedProvider, l10n),
               description: _keyDescriptionFor(_selectedProvider, l10n),
               obscureText: _obscureApiKey,
               onToggleVisibility: () => setState(() {
@@ -654,7 +684,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildApiSection(
               title: l10n.backupApiKey,
               controller: _backupApiKeyController,
-              hint: _keyHintFor(_selectedBackupProvider),
+              hint: _keyHintFor(_selectedBackupProvider, l10n),
               description: l10n.backupApiKeyDescription,
               obscureText: _obscureBackupApiKey,
               onToggleVisibility: () => setState(() {
@@ -788,7 +818,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final theme = Theme.of(context);
     final providerDropdown = safeDropdown<LlmProvider>(
       items: LlmProvider.values.map((provider) {
-        final label = _providerLabel(provider);
+        final label = _providerLabel(provider, l10n);
         return DropdownMenuItem(
           value: provider,
           child: Row(
@@ -946,7 +976,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_providerLabel(_selectedProvider)),
+                  l10n.providerSetupGuide(_providerLabel(_selectedProvider, l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),
@@ -1058,7 +1088,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final theme = Theme.of(context);
     final backupProviderDropdown = safeDropdown<LlmProvider>(
       items: LlmProvider.values.map((provider) {
-        final label = _providerLabel(provider);
+        final label = _providerLabel(provider, l10n);
         return DropdownMenuItem(
           value: provider,
           child: Text(label),
@@ -1072,7 +1102,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         Semantics(
           header: true,
           child: Text(
-            l10n.aiModel,
+            l10n.backupProvider,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: AppWeight.emphasis,
             ),
@@ -1087,6 +1117,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           items: backupProviderDropdown.items,
           onChanged: (value) async {
             if (value == null || value == _selectedBackupProvider) return;
+
+            // One controller owns the provider-scoped state (#417): the
+            // outgoing provider's key is remembered and the incoming one is
+            // restored; the model and endpoint reset with the switch.
+            final hadModelOrKey = _backupModelController.text.isNotEmpty ||
+                _backupApiKeyController.text.trim().isNotEmpty;
             final switched = await ref
                 .read(providerSwitchControllerProvider)
                 .switchProvider(
@@ -1121,6 +1157,24 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               _backupBaseUrlController.text = resolved.baseUrl;
             });
             _updateUnsavedChanges();
+
+            // Mirror the primary section (#439): warn when a previously
+            // entered model or key was replaced by the switch.
+            if (hadModelOrKey) {
+              unawaited(showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(l10n.providerChangedTitle),
+                  content: Text(l10n.providerChangedBody),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(l10n.ok),
+                    ),
+                  ],
+                ),
+              ));
+            }
           },
         ),
         const SizedBox(height: 8),
@@ -1153,7 +1207,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_providerLabel(_selectedBackupProvider)),
+                  l10n.providerSetupGuide(_providerLabel(_selectedBackupProvider, l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),

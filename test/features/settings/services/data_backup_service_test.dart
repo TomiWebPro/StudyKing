@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -376,6 +378,7 @@ void main() {
         expect(snapshot.skippedBoxes, contains(HiveBoxNames.attempts));
         expect(snapshot.skippedBoxes, isNot(contains(HiveBoxNames.sessions)));
         expect(snapshot.isComplete, isFalse);
+        expect(snapshot.hasUnreadableRecords, isFalse);
       });
 
       test('is complete when every backup box is open', () async {
@@ -393,9 +396,112 @@ void main() {
         );
         expect(snapshot.data!.recordCount, 0);
       });
+
+      test('keeps every readable box when one record cannot be converted',
+          () async {
+        final sessions = await Hive.openBox(HiveBoxNames.sessions);
+        final attempts = await Hive.openBox(HiveBoxNames.attempts);
+        await sessions.put('good', 'value');
+        // A Map with a non-String key cannot be converted to a backup record.
+        await sessions.put('bad', {1: 'non-string key'});
+        await attempts.put('a1', {'id': 'a1'});
+
+        final result = service.collectAllBoxData();
+
+        expect(result.isSuccess, isTrue);
+        final snapshot = result.data!;
+        expect(snapshot.boxData[HiveBoxNames.sessions], hasLength(1));
+        expect(
+          snapshot.boxData[HiveBoxNames.sessions]!.single['_backupKey'],
+          'good',
+        );
+        expect(snapshot.boxData[HiveBoxNames.attempts], hasLength(1));
+        expect(snapshot.unreadableRecords[HiveBoxNames.sessions], ['bad']);
+        expect(snapshot.hasUnreadableRecords, isTrue);
+        // Only the unopened boxes are skipped; the unreadable record does not
+        // turn its readable box into a skipped one.
+        expect(
+          snapshot.skippedBoxes,
+          isNot(contains(HiveBoxNames.sessions)),
+        );
+      });
+
+      test('skips a record whose stored value cannot be read as the box type',
+          () async {
+        final raw = await Hive.openBox(HiveBoxNames.sessions);
+        await raw.put('good', 'value');
+        await raw.put('bad', 123);
+        await raw.close();
+        // Reopening typed makes reading the int record throw, like a corrupt
+        // record in a real typed box would.
+        await Hive.openBox<String>(HiveBoxNames.sessions);
+
+        final result = service.collectAllBoxData();
+
+        expect(result.isSuccess, isTrue);
+        final snapshot = result.data!;
+        expect(snapshot.boxData[HiveBoxNames.sessions], hasLength(1));
+        expect(
+          snapshot.boxData[HiveBoxNames.sessions]!.single['_backupKey'],
+          'good',
+        );
+        expect(snapshot.unreadableRecords[HiveBoxNames.sessions], ['bad']);
+      });
     });
 
     group('shareBackupFileAndCleanup (#921)', () {
+      Future<File> exportHistory(BackupDirectory outputDir) async {
+        late File newest;
+        for (var i = 0; i < DataBackupService.backupRetentionCount; i++) {
+          final exported = await service.exportAllData(
+            outputDir: outputDir,
+            boxData: {'attempts': [{'id': 'attempt-$i'}]},
+          );
+          expect(exported.isSuccess, isTrue, reason: exported.error);
+          newest = File(exported.data!);
+        }
+        return newest;
+      }
+
+      test('failed share preserves history until a successful retry (#3518)',
+          () async {
+        final file = await exportHistory(BackupDirectory.temporary);
+        final failed = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.failure('share unavailable'),
+        );
+        expect(failed.isFailure, isTrue);
+        expect(readBackupFile(file.path), contains('attempt-2'));
+        for (final i in [1, 2]) {
+          final older = path.join(tempDir.path, 'studyking_backup.$i.skbak');
+          expect(readBackupFile(older), contains('attempt-${2 - i}'));
+        }
+
+        final retry = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.success(ShareOutcome.shared),
+        );
+        expect(retry.isSuccess, isTrue);
+        expect(await tempDir.list().where((entry) =>
+            path.basename(entry.path).startsWith('studyking_backup')).toList(),
+            isEmpty);
+      });
+
+      test('sharing a persistent backup preserves the rotation (#3518)',
+          () async {
+        final file = await exportHistory(BackupDirectory.persistent);
+        final result = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.success(ShareOutcome.shared),
+        );
+        expect(result.isSuccess, isTrue);
+        expect(readBackupFile(file.path), contains('attempt-2'));
+        for (final i in [1, 2]) {
+          final older = path.join(file.parent.path, 'studyking_backup.$i.skbak');
+          expect(readBackupFile(older), contains('attempt-${2 - i}'));
+        }
+      });
+
       test('deletes the temp backup file after a successful share', () async {
         final exported = await service.exportAllData(boxData: {
           'attempts': [
@@ -620,6 +726,142 @@ void main() {
 
         expect(restored.error, DataBackupService.decryptionFailed);
       });
+    });
+
+    group('legacy CBC backups (#570)', () {
+      Future<File> writeSkbak(Uint8List bytes) async {
+        final file = File(
+          path.join(
+            Directory.systemTemp.path,
+            'legacy_cbc_${DateTime.now().microsecondsSinceEpoch}.skbak',
+          ),
+        );
+        addTearDown(() async {
+          if (await file.exists()) await file.delete();
+        });
+        await file.writeAsBytes(bytes);
+        return file;
+      }
+
+      Map<String, dynamic> envelope(Map<String, dynamic> boxes) => {
+        'version': 2,
+        'exportedAt': DateTime.now().toIso8601String(),
+        'boxes': boxes,
+      };
+
+      Uint8List gzipped(Map<String, dynamic> payload) => Uint8List.fromList(
+        GZipEncoder().encode(utf8.encode(jsonEncode(payload)))!,
+      );
+
+      /// The pre-SKB layout: AES-CBC over the gzipped payload, keyed by the
+      /// password hash and prefixed with a random IV.
+      Uint8List legacyCbc(
+        Map<String, dynamic> payload,
+        String password, {
+        List<int> ivPrefix = const [],
+      }) {
+        final ivBytes = Uint8List(16)..setRange(0, ivPrefix.length, ivPrefix);
+        final key = encrypt.Key.fromUtf8(
+          sha256.convert(utf8.encode(password)).toString().substring(0, 32),
+        );
+        final encrypted = encrypt.Encrypter(
+          encrypt.AES(key, mode: encrypt.AESMode.cbc),
+        ).encryptBytes(gzipped(payload), iv: encrypt.IV(ivBytes));
+        return Uint8List.fromList([...ivBytes, ...encrypted.bytes]);
+      }
+
+      test(
+        'restores a legacy CBC backup whose IV starts with the gzip magic',
+        () async {
+          final file = await writeSkbak(
+            legacyCbc(
+              envelope({
+                'attempts': [
+                  {'id': 'a1'},
+                ],
+              }),
+              'secret',
+              ivPrefix: [0x1f, 0x8b],
+            ),
+          );
+
+          // The IV must not decide that this is plain gzip.
+          expect(
+            (await service.restoreData(file.path)).error,
+            DataBackupService.passwordRequired,
+          );
+          final restored = await service.restoreData(
+            file.path,
+            encryptionPassword: 'secret',
+          );
+          expect(restored.error, isNull);
+          expect(restored.data!['attempts'], [
+            {'id': 'a1'},
+          ]);
+        },
+      );
+
+      test('still restores a plain gzip backup without a password', () async {
+        final file = await writeSkbak(
+          gzipped(
+            envelope({
+              'attempts': [
+                {'id': 'a1'},
+              ],
+            }),
+          ),
+        );
+
+        final restored = await service.restoreData(file.path);
+
+        expect(restored.error, isNull);
+        expect(restored.data!['attempts'], [
+          {'id': 'a1'},
+        ]);
+      });
+
+      test('asks for a password for gzip of non-envelope JSON', () async {
+        final file = await writeSkbak(gzipped({'hello': 'world'}));
+
+        expect(
+          (await service.restoreData(file.path)).error,
+          DataBackupService.passwordRequired,
+        );
+        expect(
+          (await service.restoreData(
+            file.path,
+            encryptionPassword: 'wrong',
+          )).error,
+          DataBackupService.decryptionFailed,
+        );
+      });
+
+      test('rejects a legacy CBC backup with a wrong password', () async {
+        final file = await writeSkbak(legacyCbc(envelope({}), 'secret'));
+
+        final restored = await service.restoreData(
+          file.path,
+          encryptionPassword: 'wrong',
+        );
+
+        expect(restored.error, DataBackupService.decryptionFailed);
+      });
+
+      test(
+        'rejects a decrypted payload that is not a legacy envelope',
+        () async {
+          final file = await writeSkbak(
+            legacyCbc({'version': 3, 'boxes': <String, dynamic>{}}, 'secret'),
+          );
+
+          final restored = await service.restoreData(
+            file.path,
+            encryptionPassword: 'secret',
+          );
+
+          expect(restored.error, DataBackupService.decryptionFailed);
+        },
+      );
     });
 
     group('applying backup records', () {
@@ -1801,6 +2043,84 @@ void main() {
         expect(restoreResult.isSuccess, isTrue);
         expect(restoreResult.data!['questions']!, equals(originalData['questions']));
         expect(restoreResult.data!['progress']!, equals(originalData['progress']));
+      });
+
+      test('rejects a backup whose declared size exceeds the compressed '
+          'limit before reading it, while the default service restores it',
+          () async {
+        final exportResult = await service.exportAllData(boxData: {
+          'attempts': [
+            {'id': 'a1', 'score': 85},
+          ],
+        });
+        expect(exportResult.isSuccess, isTrue);
+        final file = File(exportResult.data!);
+        final tinyLimit = DataBackupService(
+          maxCompressedBackupBytes: 10,
+          maxDecompressedBackupBytes: 1024 * 1024,
+        );
+
+        final rejected = await tinyLimit.restoreData(file.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
+        // The same file is a legitimate backup below the default limit.
+        final accepted = await service.restoreData(file.path);
+        expect(accepted.isSuccess, isTrue);
+      });
+
+      test('rejects a gzip bomb whose decompressed payload exceeds the '
+          'decompressed limit during decoding', () async {
+        final payload = jsonEncode({
+          'version': 2,
+          'exportedAt': DateTime.now().toIso8601String(),
+          'boxes': {
+            'attempts': [
+              {'blob': 'a' * 100000},
+            ],
+          },
+        });
+        final compressed = gzip.encode(utf8.encode(payload));
+        expect(compressed.length, lessThan(100000),
+            reason: 'fixture must be a small compressed file');
+        final tempDir = Directory.systemTemp.createTempSync('backup_bomb_');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final bombFile = File('${tempDir.path}/bomb.skbak');
+        await bombFile.writeAsBytes(compressed);
+        final limited = DataBackupService(
+          maxCompressedBackupBytes: 1024 * 1024,
+          maxDecompressedBackupBytes: 1024,
+        );
+
+        final rejected = await limited.restoreData(bombFile.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
+      });
+
+      test('rejects an oversized plain JSON backup by declared size',
+          () async {
+        final tempDir = Directory.systemTemp.createTempSync('backup_big_');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final bigFile = File('${tempDir.path}/big.json');
+        await bigFile.writeAsString(jsonEncode({
+          'version': 1,
+          'exportedAt': DateTime.now().toIso8601String(),
+          'boxes': {
+            'attempts': [
+              {'blob': 'a' * 5000},
+            ],
+          },
+        }));
+        final limited = DataBackupService(
+          maxCompressedBackupBytes: 1024 * 1024,
+          maxDecompressedBackupBytes: 1024,
+        );
+
+        final rejected = await limited.restoreData(bigFile.path);
+
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.error, DataBackupService.backupTooLarge);
       });
 
       test('round-trip preserves data integrity', () async {

@@ -2,6 +2,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -17,6 +18,13 @@ import '../data/repositories/question_lookup.dart';
 
 class StudyProgressTracker {
   static final Logger _logger = const Logger('StudyProgressTracker');
+
+  // The combined study-time projection is window-based; the lifetime figure
+  // uses the full representable range so it is simply the de-duplicated
+  // history total.
+  static final DateTime _lifetimeStart = DateTime.utc(1970);
+  static final DateTime _lifetimeEnd = DateTime.utc(2100);
+
   final AttemptRepository _attemptRepo;
   final MasteryGraphService _masteryService;
   final SessionRepository? _sessionRepo;
@@ -82,8 +90,6 @@ class StudyProgressTracker {
       final weeklyAccuracy = weeklyAttempts > 0
           ? (weeklyCorrect / weeklyAttempts * 100).round()
           : 0;
-      final weeklyAttemptTimeMs = weeklyAttemptModels.fold<int>(
-          0, (sum, a) => sum + a.timeSpentMs);
 
       final today = now.dateOnly;
       final dailyAttempts = attempts.where((a) {
@@ -91,16 +97,15 @@ class StudyProgressTracker {
         return date == today;
       }).length;
 
-      var sessionTimeMs = 0;
-      var weeklySessionTimeMs = 0;
       var sessionCount = 0;
       var tutorSessionCount = 0;
       var focusSessionCount = 0;
+      var sessions = <Session>[];
 
       if (_sessionRepo != null) {
         final sessionsResult = await _sessionRepo.getByStudent(studentId);
         if (sessionsResult.isSuccess) {
-          final sessions = sessionsResult.data!;
+          sessions = sessionsResult.data!;
           sessionCount = sessions.length;
           for (final s in sessions) {
             if (s.type == SessionType.tutoring) {
@@ -108,14 +113,29 @@ class StudyProgressTracker {
             } else if (s.type == SessionType.focus) {
               focusSessionCount++;
             }
-            sessionTimeMs += s.actualDurationMs;
-            if (inWeek(s.startTime)) weeklySessionTimeMs += s.actualDurationMs;
           }
         }
       }
 
-      final totalStudyTimeMs = totalTimeMs + sessionTimeMs;
-      final weeklyStudyTimeMs = weeklyAttemptTimeMs + weeklySessionTimeMs;
+      // One projection for session and attempt time: session credit comes
+      // from the canonical window rule and attempt time is only added
+      // outside the sessions that already measured it (#530). The previous
+      // arithmetic added raw session duration on top of every attempt, so
+      // practice/exam/tutor/lesson sessions were counted twice.
+      final totalStudyTimeMs = combinedStudyMs(
+        sessions: sessions,
+        attempts: attempts,
+        windowStart: _lifetimeStart,
+        windowEnd: _lifetimeEnd,
+        now: now,
+      );
+      final weeklyStudyTimeMs = combinedStudyMs(
+        sessions: sessions,
+        attempts: attempts,
+        windowStart: weekStart,
+        windowEnd: weekEnd,
+        now: now,
+      );
 
       return Result.success({
         'totalAttempts': totalAttempts,
@@ -654,7 +674,7 @@ class StudyProgressTracker {
 
       final csvLines = <String>[];
 
-      csvLines.add('"Date","Metric","Value"');
+      csvLines.add('"Student ID","Metric","Value"');
 
       csvLines.add('"$studentId","totalAttempts","${stats['totalAttempts']}"');
       csvLines.add('"$studentId","correctAttempts","${stats['correctAttempts']}"');
@@ -664,12 +684,12 @@ class StudyProgressTracker {
       csvLines.add('"$studentId","weeklyActivity","${stats['weeklyActivity']}"');
       csvLines.add('"$studentId","dailyActivity","${stats['dailyActivity']}"');
 
-      csvLines.add('"Weekly Trend","Week","Attempts","Accuracy"');
+      csvLines.add('"Student ID","Week","Attempts","Accuracy"');
       for (var item in trend) {
         csvLines.add('"$studentId",${item['week']}-W${'${item['weekNumber']}'.padLeft(2, '0')},"${item['attempts']}","${item['accuracy']}"');
       }
 
-      csvLines.add('"Badges","Badge Name","Date Unlocked"');
+      csvLines.add('"Student ID","Badge Name","Date Unlocked"');
       for (var badge in badges) {
         csvLines.add('"$studentId","${badge['name']}","${badge['unlockedAt']}"');
       }

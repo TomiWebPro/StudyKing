@@ -483,6 +483,77 @@ void main() {
         expect(stats.data!['tutorSessionCount'], equals(1));
       });
 
+      test('counts a practice session and its attempts once (#530)', () async {
+        // The #530 parity fixture: 1 practice session (10 min) + 3 attempts
+        // inside it (6 min) + 1 booked lesson (planned 60 min, actual 0) +
+        // 1 focus session (30 min) -> 40 min. The old arithmetic (raw
+        // session durations + every attempt) reported 46 min.
+        tracker = StudyProgressTracker(
+          attemptRepo: mockRepo,
+          sessionRepo: mockSessionRepo,
+          masteryService: mockMasteryService,
+          clock: _FixedClock(DateTime(2026, 6, 3, 12)),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        final day = DateTime(2026, 6, 3);
+        mockSessionRepo.setSessions([
+          Session(
+            id: 'practice',
+            studentId: 'student1',
+            type: SessionType.practice,
+            startTime: day.add(const Duration(hours: 9)),
+            endTime: day.add(const Duration(hours: 9, minutes: 10)),
+            actualDurationMs: const Duration(minutes: 10).inMilliseconds,
+            status: SessionStatus.completed,
+            completed: true,
+          ),
+          Session(
+            id: 'booked',
+            studentId: 'student1',
+            type: SessionType.tutoring,
+            startTime: day.add(const Duration(hours: 10)),
+            plannedDurationMinutes: 60,
+            status: SessionStatus.planned,
+          ),
+          Session(
+            id: 'focus',
+            studentId: 'student1',
+            type: SessionType.focus,
+            startTime: day.add(const Duration(hours: 8)),
+            endTime: day.add(const Duration(hours: 8, minutes: 30)),
+            actualDurationMs: const Duration(minutes: 30).inMilliseconds,
+            status: SessionStatus.completed,
+            completed: true,
+          ),
+        ]);
+        mockRepo.setAttempts([
+          for (var i = 0; i < 3; i++)
+            StudentAttempt(
+              id: 'a$i',
+              studentId: 'student1',
+              questionId: 'q$i',
+              isCorrect: true,
+              subjectId: 'math',
+              timeSpentMs: const Duration(minutes: 2).inMilliseconds,
+              timestamp: day.add(Duration(hours: 9, minutes: 2 + i * 3)),
+            ),
+        ]);
+
+        final stats = await tracker.getOverallStats('student1');
+
+        expect(
+          stats.data!['totalStudyTimeHours'],
+          closeTo(40 / 60, 1e-9),
+        );
+        expect(
+          stats.data!['weeklyStudyTimeHours'],
+          closeTo(40 / 60, 1e-9),
+        );
+        expect(stats.data!['sessionCount'], equals(3));
+        expect(stats.data!['focusSessionCount'], equals(1));
+        expect(stats.data!['tutorSessionCount'], equals(1));
+      });
+
       test('counts unique topics studied', () async {
         final now = DateTime.now();
         final questionRepo = FakeQuestionRepository();
@@ -1165,6 +1236,44 @@ void main() {
         final fields = _parseCsvRow(accuracyLine);
         expect(fields[2], '100');
         expect(fields[2], isNot(contains('%')));
+      });
+
+      test('section headers are exact and every row matches its section width', () async {
+        final now = DateTime.now();
+        mockRepo.setAttempts([
+          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
+        ]);
+
+        final csv = await tracker.exportProgressCSV('student1');
+        final rows = csv.data!
+            .split('\n')
+            .where((line) => line.isNotEmpty)
+            .map(_parseCsvRow)
+            .toList();
+
+        // A section header is the row whose second field names the section.
+        final headerIndices = <int>[
+          for (var i = 0; i < rows.length; i++)
+            if (rows[i].length >= 2 && const {'Metric', 'Week', 'Badge Name'}.contains(rows[i][1])) i,
+        ];
+        expect(headerIndices, hasLength(3), reason: 'stats, trend and badges sections expected');
+
+        // Regression (#832): the first column is the student id, and the
+        // header must name it like its rows do. On merge-base b8d7b2a1 these
+        // were "Date", "Weekly Trend" and "Badges".
+        expect(rows[headerIndices[0]], <String>['Student ID', 'Metric', 'Value']);
+        expect(rows[headerIndices[1]], <String>['Student ID', 'Week', 'Attempts', 'Accuracy']);
+        expect(rows[headerIndices[2]], <String>['Student ID', 'Badge Name', 'Date Unlocked']);
+
+        for (var s = 0; s < headerIndices.length; s++) {
+          final start = headerIndices[s];
+          final end = s + 1 < headerIndices.length ? headerIndices[s + 1] : rows.length;
+          final width = rows[start].length;
+          for (var i = start + 1; i < end; i++) {
+            expect(rows[i], hasLength(width),
+                reason: 'row $i ${rows[i]} must have its section header\'s $width columns');
+          }
+        }
       });
     });
 

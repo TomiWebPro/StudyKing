@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -149,7 +150,7 @@ class FakeStudyTimerService extends StudyTimerService {
   Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async => Result.success(0);
 
   @override
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async => Result.success([]);
+  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async => Result.success([]);
 
   @override
   Future<Result<Session>> startSession({
@@ -505,6 +506,9 @@ class _FakeStartErrorService extends FakeStudyTimerService {
 }
 
 class _FakeStatsService extends FakeStudyTimerService {
+  SessionType? lastRecentType;
+  bool failRecent = false;
+
   @override
   Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async {
     return Result.success({
@@ -524,7 +528,9 @@ class _FakeStatsService extends FakeStudyTimerService {
   Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async => Result.success(9000000);
 
   @override
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async {
+  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async {
+    lastRecentType = type;
+    if (failRecent) return Result.failure('recent sessions failed');
     return Result.success([
       Session(
         id: 's1',
@@ -1248,6 +1254,52 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       final after = tester.widget<Text>(timerFinder).data!;
       expect(after, isNot(equals(before)));
+    });
+
+    testWidgets('break countdown is not a live region; break time announces once (#3349)', (tester) async {
+      final handle = tester.ensureSemantics();
+
+      List<String> liveLabels() {
+        final labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.flagsCollection.isLiveRegion) labels.add(node.label);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+        visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+        return labels;
+      }
+
+      await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+
+      expect(find.text('Break Time!'), findsOneWidget);
+      final initialLive = liveLabels().where((l) => l.isNotEmpty).toList();
+      expect(initialLive, ['Break Time!'], reason: 'exactly the static break announcement');
+
+      final countdownFinder = find.bySemanticsLabel(RegExp('Break remaining'));
+      expect(countdownFinder, findsOneWidget);
+      expect(tester.getSemantics(countdownFinder).flagsCollection.isLiveRegion, isFalse);
+      final before = tester.getSemantics(countdownFinder).label;
+
+      await tester.pump(const Duration(seconds: 2));
+
+      final after = tester.getSemantics(find.bySemanticsLabel(RegExp('Break remaining')));
+      expect(after.label, isNot(before), reason: 'the readable countdown still updates');
+      expect(after.label, contains('04 58'), reason: 'two fake ticks decrement the readable value');
+      expect(after.flagsCollection.isLiveRegion, isFalse);
+      expect(liveLabels().where((l) => l.isNotEmpty), initialLive,
+          reason: 'the live label stays constant while the countdown ticks');
+
+      handle.dispose();
     });
 
     testWidgets('break ends and returns to setup after timer expires', (tester) async {
@@ -2108,6 +2160,46 @@ void main() {
       expect(find.text('2h 0m 0s'), findsNothing);
       expect(find.text('2/3'), findsOneWidget);
       expect(find.text('Recent Sessions'), findsOneWidget);
+    });
+
+    testWidgets('asks the service for focus sessions and renders the newest',
+        (tester) async {
+      final statsService = _FakeStatsService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: statsService,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The type filter must happen in the service, before its row limit
+      // (#3395); filtering in the screen after the limit hid older focus
+      // sessions behind newer non-focus ones.
+      expect(statsService.lastRecentType, SessionType.focus);
+      // Newest focus row (14:00) is rendered on the tab.
+      expect(find.textContaining('2:00'), findsOneWidget);
+    });
+
+    testWidgets('failed recent-sessions read shows the error card, not []',
+        (tester) async {
+      final statsService = _FakeStatsService()..failRecent = true;
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: statsService,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.widgetWithText(TextButton, 'Retry'), findsOneWidget);
+      expect(find.text('Recent Sessions'), findsNothing);
     });
 
     testWidgets(
