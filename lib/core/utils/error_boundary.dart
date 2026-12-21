@@ -57,8 +57,35 @@ class _ErrorBoundaryState extends State<ErrorBoundary> {
 }
 
 class AppErrorWidgetBuilder {
+  static final Logger _logger = const Logger('ErrorBoundary');
+
   static Widget build(FlutterErrorDetails details) {
+    // Keep the full exception + stack in the log (#2284); the widget
+    // itself only shows [sanitizedSummary].
+    _logger.w(
+      'Displaying error widget',
+      details.exception,
+      details.stack,
+    );
     return _BoundaryErrorWidget(details: details);
+  }
+
+  /// One-line, length-capped summary of [exception] that is safe and
+  /// short enough to show to the user (#2284). Only the first line is
+  /// used, whitespace runs are collapsed, and the result is truncated
+  /// so multi-line framework errors and stray secrets in later lines
+  /// never reach the UI. The full exception/stack stays in the log.
+  static String sanitizedSummary(Object? exception) {
+    const unknown = 'Unknown error';
+    if (exception == null) return unknown;
+    final raw = exception.toString().trim();
+    if (raw.isEmpty) return unknown;
+    final collapsed =
+        raw.split('\n').first.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (collapsed.isEmpty) return unknown;
+    const maxLength = 120;
+    if (collapsed.length <= maxLength) return collapsed;
+    return '${collapsed.substring(0, maxLength - 1).trimRight()}…';
   }
 }
 
@@ -104,17 +131,17 @@ class _AppErrorWidget extends StatelessWidget {
   /// raw exception text could leak internals. Without localizations the
   /// English fallback is used (#1625).
   String _errorDescription(AppLocalizations? l10n) {
-    final exception = details.exceptionAsString();
-    final generic = l10n?.errorUnexpected ?? 'An unexpected error occurred.';
-    if (kDebugMode && exception.isNotEmpty && l10n != null) {
-      return l10n.errorWithMessage(exception);
-    }
-    return generic;
+    final summary = AppErrorWidgetBuilder.sanitizedSummary(details.exception);
+    if (l10n == null) return 'An unexpected error occurred: $summary';
+    if (kDebugMode) return l10n.errorWithMessage(summary);
+    return l10n.errorUnexpected;
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    // #2284: never render `errorWithMessage('')` ("Error: " with no
+    // detail) — the description is a sanitized, non-empty summary.
     final theme = Theme.of(context);
     // This widget can be inflated above MaterialApp (#2702), where no
     // Directionality ancestor exists; Icon/Text assert in that case.
