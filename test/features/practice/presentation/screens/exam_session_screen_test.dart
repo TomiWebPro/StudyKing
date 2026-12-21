@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -746,6 +747,44 @@ void main() {
       // Continuing at the second question, not from zero.
       expect(find.bySemanticsLabel('Exam progress: 2 of 3'), findsOneWidget);
       expect(find.text('Submit Answer'), findsOneWidget);
+    });
+
+    testWidgets('a resumed, answered question keeps its verdict (#3902)',
+        (tester) async {
+      final draftRepo = FakeSessionDraftRepository();
+      final startedAt = DateTime(2024, 6, 15, 11, 50);
+      draftRepo.drafts.add(SessionDraft(
+        id: 'exam_${startedAt.millisecondsSinceEpoch}',
+        studentId: 'test-student-id',
+        subjectId: 'sub1',
+        kind: SessionDraftKind.exam,
+        startedAt: startedAt,
+        updatedAt: DateTime(2024, 6, 15, 11, 55),
+        currentIndex: 0,
+        questionIds: const ['q1'],
+        answers: const [
+          SessionDraftAnswer(
+            questionId: 'q1',
+            isCorrect: true,
+            userAnswer: 'Answer q1',
+            timeSpentMs: 1000,
+          ),
+        ],
+        examConfig: const {'durationMinutes': 30, 'questionCount': 1},
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1')],
+        draftRepo: draftRepo,
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Resume'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final feedback = tester.widget<PracticeFeedbackWidget>(
+          find.byType(PracticeFeedbackWidget));
+      expect(feedback.isCorrect, isTrue);
     });
 
     testWidgets(

@@ -396,6 +396,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
           ? (currentResult.isNotEmpty ? currentResult.last.userAnswer : null)
           : draft.pendingAnswers[current.id];
       _isSubmitted = alreadySubmitted;
+      _isCorrect = alreadySubmitted &&
+          currentResult.isNotEmpty &&
+          currentResult.last.isCorrect;
       _isFeedbackVisible = alreadySubmitted;
       _isSubmitting = false;
       _isFinishingExam = false;
