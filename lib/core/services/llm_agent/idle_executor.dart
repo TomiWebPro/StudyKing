@@ -522,9 +522,10 @@ class IdleExecutor with InitGate {
       List.unmodifiable(_queue.where((t) => !t.isCompleted && !t.isRunning));
 
   /// Removes a waiting task from the queue, e.g. when the student cancels it
-  /// from the task portal. Running tasks cannot be cancelled this way (their
-  /// [IdleTask.taskFn] is already executing and has no cancellation channel);
-  /// returns `false` for a running or unknown id.
+  /// from the task portal. A running task is not removed here: its
+  /// [IdleTask.taskFn] is already executing, so the portal cancel is delivered
+  /// through the parent [LlmTask]'s cancel completer instead (see
+  /// [_executeTask], #3846); returns `false` for a running or unknown id.
   ///
   /// Registered [addTaskCancellationHandler] callbacks fire first, while the
   /// task is still in the queue, so owners can cancel their durable entity
@@ -533,17 +534,7 @@ class IdleExecutor with InitGate {
     final index = _queue.indexWhere((t) => t.id == taskId);
     if (index == -1 || _queue[index].isRunning) return false;
     final task = _queue[index];
-    for (final handler in _taskCancellationHandlers) {
-      try {
-        handler(task);
-      } catch (e, stackTrace) {
-        _logger.w(
-          'Task cancellation handler failed for "${task.description}"',
-          e,
-          stackTrace,
-        );
-      }
-    }
+    _notifyOwnersOfCancellation(task);
     // Remove by identity instead of the stale index: a handler may have
     // mutated the queue, and IdleTask has no equality override.
     _queue.remove(task);
@@ -939,7 +930,19 @@ class IdleExecutor with InitGate {
           sourceId: next.id,
         ) ??
         '';
-    if (taskId.isNotEmpty) manager?.startTask(taskId);
+    // Portal-cancel channel for the running prep task (#3846): the portal's
+    // Cancel button calls LlmTaskManager.cancelTask, which can only signal a
+    // registered completer. Without one the LlmTask row flipped to cancelled
+    // while this closure kept running and spending tokens. Registered before
+    // startTask: an already-cancelled task yields an already-completed
+    // completer (registerCancelCompleter handles that), so the run bails
+    // below instead of starting work nobody waits for.
+    final cancelCompleter = taskId.isNotEmpty
+        ? manager?.registerCancelCompleter(taskId)
+        : null;
+    if (taskId.isNotEmpty && !(cancelCompleter?.isCompleted ?? false)) {
+      manager?.startTask(taskId);
+    }
 
     // Ownership correlation (issue #575): the prep closure runs inside a zone
     // carrying [attributionId], which LlmTaskManager.createTask stamps as the
@@ -950,11 +953,45 @@ class IdleExecutor with InitGate {
     final attributionId = taskId.isNotEmpty ? taskId : 'idle_${next.id}';
 
     try {
+      if (cancelCompleter != null && cancelCompleter.isCompleted) {
+        // Cancelled between task creation and registration: never start the
+        // work (startTask already refused the cancelled row).
+        _logger.d('Idle task cancelled before start: ${next.description}');
+        _abortCancelledRun(manager, attributionId, taskId, next);
+        return;
+      }
       _logger.d('Executing idle task: ${next.description}');
-      final result = await runZoned(
+      final work = runZoned(
         () => next.taskFn!(),
         zoneValues: {prepAttributionKey: attributionId},
       );
+      // Race the closure against a portal cancel so the cancel stops this run
+      // at the next await. Dart cannot kill the closure, but aborting its
+      // in-flight child LLM tasks makes their raced calls throw, which unwinds
+      // it instead of running to completion and spending more tokens.
+      Result<void>? result;
+      if (cancelCompleter != null) {
+        final outcome = await Future.any<Object?>([
+          work,
+          cancelCompleter.future.then<Object?>((_) => _runCancelled),
+        ]);
+        if (identical(outcome, _runCancelled)) {
+          _logger.d('Idle task cancelled while running: ${next.description}');
+          _abortCancelledRun(manager, attributionId, taskId, next);
+          return;
+        }
+        result = outcome as Result<void>;
+      } else {
+        result = await work;
+      }
+      // The portal may have cancelled the parent between the closure finishing
+      // and this continuation resuming (#3846): treat it like the raced
+      // cancel, for every result kind, instead of completing/failing a
+      // cancelled row (which the manager refuses and logs as an error).
+      if (taskId.isNotEmpty && manager != null && manager.isCancelled(taskId)) {
+        _abortCancelledRun(manager, attributionId, taskId, next);
+        return;
+      }
       if (result.isFailure) {
         final reason = result.error ?? 'Idle task failed';
         if (reason.startsWith(IdleTask.deferrableMarker)) {
@@ -990,17 +1027,11 @@ class IdleExecutor with InitGate {
       // foreground work that merely overlapped the run (issue #575).
       var totalTokens = 0;
       var totalCost = 0.0;
-      var childInputTokens = 0;
-      var childOutputTokens = 0;
-      final childTaskIds = <String>[];
       if (manager != null) {
         for (final t in manager.tasks) {
           if (t.id == taskId || t.sessionId != attributionId) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
-          childInputTokens += t.inputTokens;
-          childOutputTokens += t.outputTokens;
-          childTaskIds.add(t.id);
         }
       }
       if (taskId.isNotEmpty) {
@@ -1012,46 +1043,14 @@ class IdleExecutor with InitGate {
           tokensUsed: totalTokens,
           estimatedCost: totalCost,
         );
-        final meter = _usageMeter;
-        if (meter != null && totalTokens > 0) {
-          final prepTaskType = next.taskType ?? LlmTaskType.background.name;
-          // Bridge the parent task's category onto the LlmUsageMeter so
-          // PrepBudgetService attributes the spend to the correct prep
-          // category (Vision Next-Term §4.2) by CORRECTING the already
-          // recorded physical entries - never by recording the same tokens a
-          // second time, which inflated totalPrepTokens() and burned
-          // per-category caps at 2x the real rate (#1289). Entries are
-          // matched by the id they share with their LlmTask (or by the run's
-          // attribution session); entries that already landed in a prep
-          // category keep their more specific attribution.
-          final meteredTokens = meter.reattributeUsageTaskType(
-            taskType: prepTaskType,
-            ids: childTaskIds,
-            sessionId: attributionId,
-            keepTaskTypes: {
-              for (final category in PrepCategory.values)
-                category.taskTypeKey,
-            },
+        if (manager != null) {
+          _reattributeRunUsage(
+            manager,
+            attributionId: attributionId,
+            parentTaskId: taskId,
+            next: next,
+            recordUnmetered: true,
           );
-          final unmeteredTokens = totalTokens - meteredTokens;
-          if (unmeteredTokens > 0) {
-            // Tokens that never reached the meter at all are recorded
-            // exactly once, with the real input/output split summed from
-            // this run's per-call LlmTasks when they carry one - never the
-            // fabricated 50/50 split (#1289).
-            final splitTotal = childInputTokens + childOutputTokens;
-            final inputTokens = splitTotal > 0
-                ? (childInputTokens * unmeteredTokens / splitTotal).round()
-                : unmeteredTokens;
-            meter.recordUsage(
-              id: '${taskId}_aggregate_${DateTime.now().millisecondsSinceEpoch}',
-              feature: next.feature ?? 'idle_executor',
-              modelId: 'background',
-              inputTokens: inputTokens,
-              outputTokens: unmeteredTokens - inputTokens,
-              taskType: prepTaskType,
-            );
-          }
         }
       }
       _persist();
@@ -1075,6 +1074,142 @@ class IdleExecutor with InitGate {
   }
 
   final List<VoidCallback> _listeners = [];
+
+  /// Sentinel that identifies the portal-cancel branch of the race in
+  /// [_executeTask] (#3846); a completed [Result] is never this object.
+  static final Object _runCancelled = Object();
+
+  /// Error recorded on an [IdleTask] whose run was cancelled from the portal
+  /// (#3846).
+  static const String _cancelledFromPortal = 'Cancelled from the task portal';
+
+  /// Marks [next] as terminally cancelled from the task portal: notifies the
+  /// durable owners registered via [addTaskCancellationHandler], aborts this
+  /// run's in-flight child LLM tasks and, when a meter is attached, only
+  /// re-attributes spend that was already recorded - never records new usage
+  /// (#3846). The parent [LlmTask] is left in the cancelled state the portal
+  /// set, so no completion is attempted on it.
+  void _abortCancelledRun(
+    LlmTaskManager? manager,
+    String attributionId,
+    String taskId,
+    IdleTask next,
+  ) {
+    next.error = _cancelledFromPortal;
+    next.isCompleted = true;
+    _notifyOwnersOfCancellation(next);
+    if (manager != null && taskId.isNotEmpty) {
+      _abortRunChildren(manager, attributionId, taskId);
+      _reattributeRunUsage(
+        manager,
+        attributionId: attributionId,
+        parentTaskId: taskId,
+        next: next,
+        recordUnmetered: false,
+      );
+    }
+    _persist();
+  }
+
+  /// Invokes the [addTaskCancellationHandler] callbacks for [task], so the
+  /// durable owner (e.g. an ingestion job) can mirror a portal cancel onto its
+  /// entity. A throwing handler is logged and never blocks the others.
+  void _notifyOwnersOfCancellation(IdleTask task) {
+    for (final handler in _taskCancellationHandlers) {
+      try {
+        handler(task);
+      } catch (e, stackTrace) {
+        _logger.w(
+          'Task cancellation handler failed for "${task.description}"',
+          e,
+          stackTrace,
+        );
+      }
+    }
+  }
+
+  /// Cancels the child [LlmTask]s created by this run (matched by the
+  /// attribution sessionId), so their in-flight requests throw through the
+  /// cancel completers LlmService registered instead of running to completion
+  /// (#3846). The parent and already-terminal tasks are skipped.
+  void _abortRunChildren(
+    LlmTaskManager manager,
+    String attributionId,
+    String parentTaskId,
+  ) {
+    for (final child in List<LlmTask>.of(manager.tasks)) {
+      if (child.id == parentTaskId) continue;
+      if (child.sessionId != attributionId) continue;
+      if (child.status != LlmTaskStatus.queued &&
+          child.status != LlmTaskStatus.running) {
+        continue;
+      }
+      manager.cancelTask(child.id);
+    }
+  }
+
+  /// Bridges this run's per-call meter entries onto the prep category's task
+  /// type (Vision Next-Term §4.2), by CORRECTING the already recorded physical
+  /// entries - never by recording the same tokens a second time, which
+  /// inflated totalPrepTokens() and burned per-category caps at 2x the real
+  /// rate (#1289). Entries are matched by the id they share with their
+  /// LlmTask (or by the run's attribution session); entries that already
+  /// landed in a prep category keep their more specific attribution.
+  ///
+  /// [recordUnmetered] is false for a cancelled run: tokens that never
+  /// reached the meter are deliberately left unrecorded, because a cancel
+  /// must not keep accruing usage (#3846).
+  void _reattributeRunUsage(
+    LlmTaskManager manager, {
+    required String attributionId,
+    required String parentTaskId,
+    required IdleTask next,
+    required bool recordUnmetered,
+  }) {
+    final meter = _usageMeter;
+    if (meter == null) return;
+    var totalTokens = 0;
+    var childInputTokens = 0;
+    var childOutputTokens = 0;
+    final childTaskIds = <String>[];
+    for (final t in manager.tasks) {
+      if (t.id == parentTaskId || t.sessionId != attributionId) continue;
+      totalTokens += t.tokensUsed;
+      childInputTokens += t.inputTokens;
+      childOutputTokens += t.outputTokens;
+      childTaskIds.add(t.id);
+    }
+    if (totalTokens <= 0) return;
+    final prepTaskType = next.taskType ?? LlmTaskType.background.name;
+    final meteredTokens = meter.reattributeUsageTaskType(
+      taskType: prepTaskType,
+      ids: childTaskIds,
+      sessionId: attributionId,
+      keepTaskTypes: {
+        for (final category in PrepCategory.values) category.taskTypeKey,
+      },
+    );
+    final unmeteredTokens = totalTokens - meteredTokens;
+    if (recordUnmetered && unmeteredTokens > 0) {
+      // Tokens that never reached the meter at all are recorded exactly once,
+      // with the real input/output split summed from this run's per-call
+      // LlmTasks when they carry one - never the fabricated 50/50 split
+      // (#1289).
+      final splitTotal = childInputTokens + childOutputTokens;
+      final inputTokens = splitTotal > 0
+          ? (childInputTokens * unmeteredTokens / splitTotal).round()
+          : unmeteredTokens;
+      meter.recordUsage(
+        id: '${parentTaskId}_aggregate_${DateTime.now().millisecondsSinceEpoch}',
+        feature: next.feature ?? 'idle_executor',
+        modelId: 'background',
+        inputTokens: inputTokens,
+        outputTokens: unmeteredTokens - inputTokens,
+        taskType: prepTaskType,
+      );
+    }
+  }
+
   void addListener(VoidCallback listener) => _listeners.add(listener);
   void removeListener(VoidCallback listener) => _listeners.remove(listener);
   void _notify() {

@@ -3251,6 +3251,273 @@ void main() {
       executor.dispose();
     });
   });
+
+  group('IdleExecutor portal cancellation of running prep (#3846)', () {
+    test(
+      'cancel ends the run, keeps the parent cancelled and frees the executor',
+      () async {
+        final manager = LlmTaskManager();
+        final executor = IdleExecutor(llmTaskManager: manager);
+        final workStarted = Completer<void>();
+        final gate = Completer<void>();
+
+        await executor.enqueuePrepTool(
+          'long prep cancelled from the portal',
+          () async {
+            workStarted.complete();
+            await gate.future;
+            return {'success': true};
+          },
+          requiresHeavy: false,
+          feature: 'pdf_ingestion',
+          taskType: 'pdf_ingestion',
+        );
+        await workStarted.future;
+        final parent = manager.tasks.single;
+        expect(parent.status, LlmTaskStatus.running);
+
+        manager.cancelTask(parent.id);
+        await pumpEventQueue();
+
+        // The cancelled run is terminal and its row was never flipped to done.
+        expect(executor.queue.single.isCompleted, isTrue);
+        expect(manager.tasks.single.status, LlmTaskStatus.cancelled);
+        expect(manager.tasks.single.tokensUsed, 0);
+
+        // The executor no longer waits on the abandoned closure: the next prep
+        // task runs while the first one is still blocked on its gate.
+        var secondRan = false;
+        await executor.enqueue('next prep', () async {
+          secondRan = true;
+        });
+        expect(secondRan, isTrue);
+        expect(gate.isCompleted, isFalse);
+
+        gate.complete();
+        await pumpEventQueue();
+        executor.dispose();
+      },
+    );
+
+    test('cancel aborts this run\'s in-flight child LLM task', () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      final childReady = Completer<Completer<void>>();
+
+      await executor.enqueuePrepTool(
+        'prep with an in-flight child call',
+        () async {
+          final childId = manager.createTask(
+            feature: 'tutor_chat',
+            modelId: 'gpt-4o',
+            taskType: 'tutor_chat',
+          );
+          final childCancel = manager.registerCancelCompleter(childId)!;
+          manager.startTask(childId);
+          childReady.complete(childCancel);
+          // Simulates LlmService._withCancellation: the call aborts when the
+          // child's cancel completer completes.
+          await childCancel.future;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      final childCancel = await childReady.future;
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      manager.cancelTask(parent.id);
+      await pumpEventQueue();
+
+      expect(
+        childCancel.isCompleted,
+        isTrue,
+        reason: 'child calls must abort through their registered completer',
+      );
+      expect(
+        manager.tasks.where((t) => t.id != parent.id).single.status,
+        LlmTaskStatus.cancelled,
+      );
+      executor.dispose();
+    });
+
+    test(
+      'a run cancelled just before aggregation records no new usage',
+      () async {
+        final meter = LlmUsageMeter();
+        final manager = LlmTaskManager();
+        final executor = IdleExecutor(
+          llmTaskManager: manager,
+          usageMeter: meter,
+        );
+        late String parentId;
+
+        await executor.enqueuePrepTool(
+          'prep cancelled at its last await',
+          () async {
+            parentId = manager.tasks
+                .firstWhere((t) => t.status == LlmTaskStatus.running)
+                .id;
+            // A child call that spent tokens but never reached the meter.
+            final childId = manager.createTask(
+              feature: 'pdf_ingestion',
+              modelId: 'gpt-4o-mini',
+              taskType: 'classification',
+            );
+            manager.startTask(childId);
+            manager.completeTask(
+              childId,
+              tokensUsed: 600,
+              estimatedCost: 0.001,
+            );
+            // The student cancels right as the closure returns.
+            manager.cancelTask(parentId);
+            return {'success': true};
+          },
+          requiresHeavy: false,
+          feature: 'pdf_ingestion',
+          taskType: 'pdf_ingestion',
+        );
+        await pumpEventQueue();
+
+        final parent = manager.tasks.firstWhere((t) => t.id == parentId);
+        expect(parent.status, LlmTaskStatus.cancelled);
+        expect(
+          parent.tokensUsed,
+          0,
+          reason: 'no completion may run on a cancelled parent',
+        );
+        expect(
+          meter.getTotalTokensPerTaskType(),
+          isEmpty,
+          reason: 'a cancelled run must not keep accruing usage',
+        );
+        executor.dispose();
+      },
+    );
+
+    test('a task cancelled before it starts never runs the closure', () async {
+      final manager = _CancelOnCreateTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      var ran = false;
+
+      await executor.enqueue('prep cancelled at creation', () async {
+        ran = true;
+      });
+      await pumpEventQueue();
+
+      expect(ran, isFalse);
+      expect(executor.queue.single.isCompleted, isTrue);
+      expect(manager.tasks.single.status, LlmTaskStatus.cancelled);
+      executor.dispose();
+    });
+
+    test('cancel aborts only this run\'s children, not foreground work', () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      final childReady = Completer<String>();
+      final gate = Completer<void>();
+
+      await executor.enqueuePrepTool(
+        'prep with a concurrent foreground call',
+        () async {
+          final childId = manager.createTask(
+            feature: 'pdf_ingestion',
+            modelId: 'gpt-4o-mini',
+            taskType: 'background',
+          );
+          manager.startTask(childId);
+          childReady.complete(childId);
+          await gate.future;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      final childId = await childReady.future;
+      // Foreground tutor call: its own session, created outside the prep zone.
+      final foregroundId = manager.createTask(
+        feature: 'tutor_chat',
+        modelId: 'gpt-4o',
+        taskType: 'tutor_chat',
+        sessionId: 'lesson_456',
+      );
+      manager.startTask(foregroundId);
+
+      final parent = manager.tasks.firstWhere((t) => t.modelId == 'background');
+      manager.cancelTask(parent.id);
+      await pumpEventQueue();
+
+      expect(manager.isCancelled(childId), isTrue);
+      expect(
+        manager.isCancelled(foregroundId),
+        isFalse,
+        reason: 'concurrent foreground calls must not be aborted',
+      );
+      expect(
+        manager.tasks.firstWhere((t) => t.id == foregroundId).status,
+        LlmTaskStatus.running,
+      );
+
+      gate.complete();
+      await pumpEventQueue();
+      executor.dispose();
+    });
+
+    test('cancel of a running task notifies durable-owner handlers', () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      final handled = <IdleTask>[];
+      executor.addTaskCancellationHandler(handled.add);
+      final started = Completer<void>();
+      final gate = Completer<void>();
+
+      await executor.enqueue('running owned prep', () async {
+        started.complete();
+        await gate.future;
+      });
+      await started.future;
+      manager.cancelTask(manager.tasks.single.id);
+      await pumpEventQueue();
+
+      expect(handled.map((t) => t.description), [
+        'running owned prep',
+      ], reason: 'the durable owner must learn about the cancel');
+
+      gate.complete();
+      await pumpEventQueue();
+      executor.dispose();
+    });
+  });
+}
+
+/// Hand-written [LlmTaskManager] fake that cancels every task it creates,
+/// reproducing the portal-cancel race between task creation and cancel
+/// completer registration (#3846).
+class _CancelOnCreateTaskManager extends LlmTaskManager {
+  @override
+  String createTask({
+    required String feature,
+    required String modelId,
+    String? description,
+    String? taskType,
+    String? sessionId,
+    String? sourceId,
+  }) {
+    final id = super.createTask(
+      feature: feature,
+      modelId: modelId,
+      description: description,
+      taskType: taskType,
+      sessionId: sessionId,
+      sourceId: sourceId,
+    );
+    cancelTask(id);
+    return id;
+  }
 }
 
 /// Hand-written, mutable fake [SystemMonitorService] for deterministic testing
