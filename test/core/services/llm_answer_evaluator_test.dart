@@ -8,6 +8,8 @@ import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/l10n/generated/app_localizations_en.dart';
+import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 class _StubLlmClient extends MultimodalLlmClient {
   Result<LlmEvaluation>? nextResult;
@@ -793,6 +795,37 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(engine.callCount, 0);
+    });
+  });
+
+  group('ValidationMessagesForEvaluator.fromLocalizations (#408)', () {
+    test('maps every evaluator message from English localizations', () {
+      final l10n = AppLocalizationsEn();
+      final messages = ValidationMessagesForEvaluator.fromLocalizations(l10n);
+
+      expect(messages.noDrawingDetected, l10n.noDrawingDetected);
+      expect(messages.pleaseProvideAnswer, l10n.pleaseProvideAnswer);
+      expect(messages.specialHandlingRequired, l10n.specialHandlingRequired);
+      expect(messages.markschemeUnavailable, l10n.markschemeUnavailable);
+      expect(messages.correct, l10n.correctFeedback);
+      expect(messages.incorrect, l10n.incorrectFeedback);
+    });
+
+    test('Spanish localizations replace the English defaults', () async {
+      final l10n = AppLocalizationsEs();
+      final evaluator = LlmAnswerEvaluator(
+        llmClient: _StubLlmClient(),
+        transcriptionService: _StubTranscription(),
+        messages: ValidationMessagesForEvaluator.fromLocalizations(l10n),
+      );
+
+      final result = await evaluator.evaluateGraphDrawing('', _markscheme('y=2x'));
+
+      expect(result.data!.feedback, l10n.noDrawingDetected);
+      expect(
+        result.data!.feedback,
+        isNot(ValidationMessagesForEvaluator.english.noDrawingDetected),
+      );
     });
   });
 }

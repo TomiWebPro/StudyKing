@@ -10,15 +10,18 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdProvider, studentIdValueProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 /// Hand-written fake: counts [close] calls so provider-lifecycle tests can
 /// prove the previous service's client is closed on rebuild (#769).
@@ -598,6 +601,41 @@ void main() {
       await reloaded.init();
       expect(reloaded.getRecords().map((r) => r.id),
           contains('provider-window-1'));
+    });
+  });
+
+  group('llmAnswerEvaluatorProvider localization (#408)', () {
+    test('uses the active locale validation messages', () async {
+      final container = ProviderContainer(
+        overrides: [
+          l10nProvider.overrideWith((ref) => AppLocalizationsEs()),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final evaluator = container.read(llmAnswerEvaluatorProvider);
+      final result = await evaluator.evaluateGraphDrawing(
+        '',
+        Markscheme(questionId: 'q1', correctAnswer: 'y=2x'),
+      );
+
+      expect(result.data!.feedback, AppLocalizationsEs().noDrawingDetected);
+    });
+
+    test('falls back to English before a locale is published', () async {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+
+      final evaluator = container.read(llmAnswerEvaluatorProvider);
+      final result = await evaluator.evaluateGraphDrawing(
+        '',
+        Markscheme(questionId: 'q1', correctAnswer: 'y=2x'),
+      );
+
+      expect(
+        result.data!.feedback,
+        ValidationMessagesForEvaluator.english.noDrawingDetected,
+      );
     });
   });
 

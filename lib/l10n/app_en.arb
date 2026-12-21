@@ -9779,5 +9779,46 @@
   "mathSymbolRightArrow": "right arrow",
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
-  "mathSymbolNotEqual": "not equal"
+  "mathSymbolNotEqual": "not equal",
+  "pleaseProvideAnswer": "Please provide an answer",
+  "@pleaseProvideAnswer": {
+    "description": "Evaluator message when a written answer is empty"
+  },
+  "agentErrorProcessingRequest": "I encountered an error processing your request.",
+  "@agentErrorProcessingRequest": {
+    "description": "Agent chat fallback when the LLM call fails"
+  },
+  "agentToolNotAvailable": "I tried to use a tool \"{toolName}\" but it is not available.",
+  "@agentToolNotAvailable": {
+    "description": "Agent chat fallback when the model invokes an unregistered tool",
+    "placeholders": {
+      "toolName": {
+        "type": "String"
+      }
+    }
+  },
+  "agentActionsCompleted": "I completed the required actions. Is there anything else you need help with?",
+  "@agentActionsCompleted": {
+    "description": "Agent chat fallback after the iteration limit with no final text"
+  },
+  "agentErrorDuringProcessing": "An error occurred during processing.",
+  "@agentErrorDuringProcessing": {
+    "description": "Agent chat fallback when the loop throws"
+  },
+  "agentEmptyReply": "I didn't receive a response. Please try again.",
+  "@agentEmptyReply": {
+    "description": "Agent chat fallback when the model returns only empty replies"
+  },
+  "agentPrepDeferred": "I'll prepare this while you're away and have it ready before your next lesson.",
+  "@agentPrepDeferred": {
+    "description": "Agent chat reply when a preparation tool is deferred to off-period execution"
+  },
+  "agentMalformedReply": "I could not complete your request because my reply was malformed. Please try again.",
+  "@agentMalformedReply": {
+    "description": "Agent chat fallback when the model reply is malformed or unsafe to surface"
+  },
+  "conversationHistoryTrimmed": "Conversation history trimmed. Older messages are no longer visible to the AI.",
+  "@conversationHistoryTrimmed": {
+    "description": "System notice inserted into a conversation after old messages were dropped"
+  }
 }

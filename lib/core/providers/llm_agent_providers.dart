@@ -750,6 +750,7 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
     usageMeter: usageMeter,
     prepBudgetService: ref.watch(prepBudgetServiceProvider),
     idleExecutor: ref.watch(idleExecutorProvider),
+    l10n: ref.watch(l10nProvider),
   );
 
   return agent;

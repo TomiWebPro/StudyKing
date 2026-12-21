@@ -7636,4 +7636,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'not equal';
+
+  @override
+  String get pleaseProvideAnswer => 'Please provide an answer';
+
+  @override
+  String get agentErrorProcessingRequest =>
+      'I encountered an error processing your request.';
+
+  @override
+  String agentToolNotAvailable(String toolName) {
+    return 'I tried to use a tool \"$toolName\" but it is not available.';
+  }
+
+  @override
+  String get agentActionsCompleted =>
+      'I completed the required actions. Is there anything else you need help with?';
+
+  @override
+  String get agentErrorDuringProcessing =>
+      'An error occurred during processing.';
+
+  @override
+  String get agentEmptyReply =>
+      'I didn\'t receive a response. Please try again.';
+
+  @override
+  String get agentPrepDeferred =>
+      'I\'ll prepare this while you\'re away and have it ready before your next lesson.';
+
+  @override
+  String get agentMalformedReply =>
+      'I could not complete your request because my reply was malformed. Please try again.';
+
+  @override
+  String get conversationHistoryTrimmed =>
+      'Conversation history trimmed. Older messages are no longer visible to the AI.';
 }

@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -12370,6 +12367,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'not equal'**
   String get mathSymbolNotEqual;
+
+  /// Evaluator message when a written answer is empty
+  ///
+  /// In en, this message translates to:
+  /// **'Please provide an answer'**
+  String get pleaseProvideAnswer;
+
+  /// Agent chat fallback when the LLM call fails
+  ///
+  /// In en, this message translates to:
+  /// **'I encountered an error processing your request.'**
+  String get agentErrorProcessingRequest;
+
+  /// Agent chat fallback when the model invokes an unregistered tool
+  ///
+  /// In en, this message translates to:
+  /// **'I tried to use a tool \"{toolName}\" but it is not available.'**
+  String agentToolNotAvailable(String toolName);
+
+  /// Agent chat fallback after the iteration limit with no final text
+  ///
+  /// In en, this message translates to:
+  /// **'I completed the required actions. Is there anything else you need help with?'**
+  String get agentActionsCompleted;
+
+  /// Agent chat fallback when the loop throws
+  ///
+  /// In en, this message translates to:
+  /// **'An error occurred during processing.'**
+  String get agentErrorDuringProcessing;
+
+  /// Agent chat fallback when the model returns only empty replies
+  ///
+  /// In en, this message translates to:
+  /// **'I didn\'t receive a response. Please try again.'**
+  String get agentEmptyReply;
+
+  /// Agent chat reply when a preparation tool is deferred to off-period execution
+  ///
+  /// In en, this message translates to:
+  /// **'I\'ll prepare this while you\'re away and have it ready before your next lesson.'**
+  String get agentPrepDeferred;
+
+  /// Agent chat fallback when the model reply is malformed or unsafe to surface
+  ///
+  /// In en, this message translates to:
+  /// **'I could not complete your request because my reply was malformed. Please try again.'**
+  String get agentMalformedReply;
+
+  /// System notice inserted into a conversation after old messages were dropped
+  ///
+  /// In en, this message translates to:
+  /// **'Conversation history trimmed. Older messages are no longer visible to the AI.'**
+  String get conversationHistoryTrimmed;
 }
 
 class _AppLocalizationsDelegate
