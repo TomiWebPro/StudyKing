@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -47,18 +48,11 @@ final syllabusProgressProvider =
     final adherenceResult = await service.getAdherenceRecords();
     final adherenceRecords = adherenceResult.data ?? [];
     // Adherence records are written per finished session, so a day can hold
-    // several records: aggregate to one mean score per calendar day (as in
-    // plan_providers.dart and adherence_providers.dart) before deciding
+    // several records: aggregate to one mean score per calendar day (the
+    // shared rule PlanAdherenceRepository.meanAdherenceByDay) before deciding
     // completion, so a single good record cannot mask several bad ones.
-    final recordsByDay = <DateTime, List<double>>{};
-    for (final r in adherenceRecords) {
-      recordsByDay.putIfAbsent(r.date.dateOnly, () => []).add(r.adherenceScore);
-    }
-    final scoresByDay = <DateTime, double>{
-      for (final entry in recordsByDay.entries)
-        entry.key: entry.value.fold<double>(0, (sum, s) => sum + s) /
-            entry.value.length,
-    };
+    final scoresByDay =
+        PlanAdherenceRepository.meanAdherenceByDay(adherenceRecords);
     // A day-mean score cannot say which priority topic the questions belonged
     // to, so a topic only counts as completed when that day has an attempt on
     // one of its questions (#3480). Attempts keep a timestamp per attempt,
@@ -94,7 +88,7 @@ final syllabusProgressProvider =
     final completedTopicIds = <String>{};
     for (final day in plan.dailyPlans) {
       final dayScore = scoresByDay[day.date.dateOnly];
-      if (dayScore != null && dayScore >= 0.5) {
+      if (PlanAdherenceRepository.isDayCompleted(dayScore)) {
         final attemptedThatDay =
             attemptedTopicsByDay[day.date.dateOnly] ?? const <String>{};
         completedTopicIds.addAll(day.priorityTopics

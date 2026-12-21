@@ -3121,6 +3121,18 @@ abstract class AppLocalizations {
   /// **'This Week'**
   String get thisWeek;
 
+  /// Label for days with adherence below the low threshold on the plan adherence card
+  ///
+  /// In en, this message translates to:
+  /// **'Low Days'**
+  String get lowAdherenceDays;
+
+  /// Heading for the last-7-days adherence trend on the plan adherence card
+  ///
+  /// In en, this message translates to:
+  /// **'7-Day Trend'**
+  String get adherenceWeeklyTrend;
+
   /// Label for total topics stat
   ///
   /// In en, this message translates to:
