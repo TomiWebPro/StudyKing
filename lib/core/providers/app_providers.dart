@@ -105,6 +105,12 @@ final displayNameResolverProvider = Provider<DisplayNameResolver>((ref) {
   );
 });
 
+/// The single EngagementScheduler owned by this provider.
+///
+/// The widget tree must use this configured instance for manual
+/// "check nudges now" runs: a second, lazily-created scheduler never receives
+/// settings or `init()`, so it would ignore the notification toggles and
+/// reuse notification ids / timestamp nudge ids owned by the real scheduler.
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
