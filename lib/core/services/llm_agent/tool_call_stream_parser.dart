@@ -416,15 +416,17 @@ class ToolCallStreamParser {
   }
 
   /// Legacy inline-JSON fallback, attempted only at [finish] when the text
-  /// protocol never started. Behaviour matches the old `_parseResponse`
-  /// fallback: a fenced JSON block wins over the whole reply, and only an
+  /// protocol never started. The whole reply must be the object, bare or in
+  /// one fence: JSON quoted inside prose is an illustration (#1826). Only an
   /// object with a non-empty `tool`/`tool_call` name counts.
   ParsedToolCall? _decodeInlineJsonCall() {
+    final reply = _buf.trim();
+    if (!reply.startsWith('{') && !reply.startsWith('```')) return null;
     try {
-      final jsonMatch =
-          RegExp(r'```(?:json)?\s*(\{.*?\})\s*```', dotAll: true).firstMatch(_buf);
-      final jsonStr = jsonMatch != null ? jsonMatch.group(1)!.trim() : _buf.trim();
-      final decoded = jsonDecode(jsonStr);
+      final fenced =
+          RegExp(r'^```(?:json)?\s*(\{.*\})\s*```$', dotAll: true)
+              .firstMatch(reply);
+      final decoded = jsonDecode(fenced?.group(1) ?? reply);
       if (decoded is Map<String, dynamic>) {
         // LLM output is untrusted: coerce instead of downcasting, a numeric
         // or boolean tool name must not throw and abort the turn (#398).

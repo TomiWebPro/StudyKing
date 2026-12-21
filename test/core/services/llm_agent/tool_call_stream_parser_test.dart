@@ -304,7 +304,16 @@ void main() {
       expect(parser.pendingToolName, 'echo');
     });
 
-    test('collectAllCalls keeps the inline-JSON fallback in calls', () {
+    test('fenced JSON quoted inside prose is not a call (#1826)', () {
+    final parser = ToolCallStreamParser(allowInlineJson: true);
+    parser.add('The old format was:\n```json\n'
+        '{"tool": "switch_provider", "arguments": {}}\n```\nDo not use it.');
+    parser.finish();
+
+    expect(parser.calls, isEmpty);
+  });
+
+  test('collectAllCalls keeps the inline-JSON fallback in calls', () {
       final parser = ToolCallStreamParser(
         allowInlineJson: true,
         collectAllCalls: true,
