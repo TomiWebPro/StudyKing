@@ -37,8 +37,9 @@ class _FakeEvaluator extends LlmAnswerEvaluator {
   @override
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
     String drawingBase64,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? questionText,
+  }) async {
     graphCalls++;
     lastDrawing = drawingBase64;
     return Result.success(nextResult);
