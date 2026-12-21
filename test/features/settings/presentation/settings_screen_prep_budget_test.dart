@@ -463,6 +463,37 @@ void main() {
       expect(find.text('Clear quiet hours'), findsOneWidget);
     });
 
+    testWidgets('a late hour can be picked on a phone screen (#3367)',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+      await scrollToWidget(tester, find.text('Set quiet hours'));
+      await tester.tap(find.text('Set quiet hours'));
+      await tester.pumpAndSettle();
+
+      for (final hour in ['23:00', '07:00']) {
+        await tester.scrollUntilVisible(
+          find.text(hour),
+          200,
+          scrollable: find
+              .descendant(
+                of: find.byType(BottomSheet),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.tap(find.text(hour));
+        await tester.pumpAndSettle();
+      }
+
+      expect(tester.takeException(), isNull);
+      expect(fakePrepRepo.current.quietHoursStart, 23);
+      expect(fakePrepRepo.current.quietHoursEnd, 7);
+    });
+
     testWidgets('clears quiet hours via clear button', (tester) async {
       final fakePrepRepo = FakePrepBudgetRepository();
       fakePrepRepo.setQuietHours(22, 8);

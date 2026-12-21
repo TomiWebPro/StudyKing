@@ -3055,7 +3055,7 @@ class _QuietHoursSection extends ConsumerWidget {
                   icon: const Icon(Icons.schedule),
                   label: Text(l10n.setQuietHours),
                   onPressed: enabled
-                      ? () => _showStartHourPicker(context)
+                      ? () => _pickQuietHours(context)
                       : null,
                 ),
               ),
@@ -3070,42 +3070,27 @@ class _QuietHoursSection extends ConsumerWidget {
           value: h, child: Text('${h.toString().padLeft(2, '0')}:00')))
       .toList();
 
-  void _showStartHourPicker(BuildContext context) {
-    showModalBottomSheet<int?>(
-      context: context,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _hours
-            .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
-                  onTap: () => Navigator.pop(context, h),
-                ))
-            .toList(),
-      ),
-    ).then((start) {
-      if (start == null) return;
-      if (!context.mounted) return;
-      _showEndHourPicker(context, start);
-    });
+  Future<void> _pickQuietHours(BuildContext context) async {
+    final start = await _pickHour(context);
+    if (start == null || !context.mounted) return;
+    final end = await _pickHour(context);
+    if (end == null) return;
+    onQuietHoursChanged(start, end);
   }
 
-  void _showEndHourPicker(BuildContext context, int startHour) {
-    showModalBottomSheet<int?>(
-      context: context,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _hours
-            .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
-                  onTap: () => Navigator.pop(context, h),
-                ))
-            .toList(),
-      ),
-    ).then((end) {
-      if (end == null) return;
-      onQuietHoursChanged(startHour, end);
-    });
-  }
+  /// A scrolling list: 24 rows do not fit a bottom sheet on a phone (#3367).
+  Future<int?> _pickHour(BuildContext context) => showModalBottomSheet<int>(
+        context: context,
+        builder: (sheetContext) => ListView(
+          shrinkWrap: true,
+          children: _hours
+              .map((h) => ListTile(
+                    title: Text('${h.toString().padLeft(2, '0')}:00'),
+                    onTap: () => Navigator.pop(sheetContext, h),
+                  ))
+              .toList(),
+        ),
+      );
 }
 
 /// Per-subject preparation opt-in section (vision §4.2 "per-syllabus opt-in").
