@@ -2,6 +2,7 @@ import 'dart:async' show Completer, TimeoutException;
 import 'dart:convert' show utf8, jsonDecode, jsonEncode;
 import 'dart:io' show Directory, File;
 import 'dart:typed_data' show Uint8List;
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 
 import 'package:flutter/material.dart';
@@ -204,13 +205,13 @@ class FakeDocumentExtractor extends DocumentExtractor {
         );
 
   @override
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async {
     extractTextCalled = true;
-    return resultToReturn;
+    return Result.success(resultToReturn);
   }
 
   @override
@@ -228,12 +229,12 @@ class ThrowingDocumentExtractor extends DocumentExtractor {
         );
 
   @override
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async {
-    throw TimeoutException('timed out');
+    return Result.failure('timed out');
   }
 
   @override
@@ -258,17 +259,17 @@ class BlockingDocumentExtractor extends DocumentExtractor {
         );
 
   @override
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async {
     calls++;
     await gate.future;
-    return ExtractionResult(
+    return Result.success(ExtractionResult(
       text: 'extracted content',
       extractionMethod: 'fake',
-    );
+    ));
   }
 
   @override
@@ -457,6 +458,18 @@ class FailingSaveSourceRepository extends FakeSourceRepository {
       Result.failure('simulated save failure');
 }
 
+/// Fails only saves of sources already marked "failed", so the
+/// extraction-failure persistence branch can be exercised in isolation.
+class FailFailedStatusSaveSourceRepository extends FakeSourceRepository {
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    if (item.processingStatus == ProcessingStatus.failed.name) {
+      return Result.failure('simulated failed-status save failure');
+    }
+    return super.save(key, item);
+  }
+}
+
 /// Source repository whose read fails, to verify the duplicate check surfaces
 /// the failure instead of treating it as "no duplicate" (#1313).
 class FailingGetAllSourceRepository extends FakeSourceRepository {
@@ -568,6 +581,19 @@ class RecordingLinkSubjectRepository extends SubjectRepository {
 /// not link or return topic ids that were never persisted.
 class FailingCreateTopicRepository extends FakeTopicRepository {
   FailingCreateTopicRepository() : super([]);
+
+  @override
+  Future<Result<void>> create(Topic topic) async =>
+      Result.failure('simulated topic create failure');
+}
+
+/// Failing topic store that needs no Hive box, for the syllabus extraction
+/// tests: every create fails, so a listed topic can never be persisted.
+class FailingSyllabusTopicRepository extends FakeTopicRepository {
+  FailingSyllabusTopicRepository() : super([]);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Topic topic) async =>
@@ -1340,6 +1366,79 @@ void main() {
       expect(parsed[0].pageNumber, 1);
       expect(parsed[0].caption, 'Revenue chart');
       expect(parsed[0].mimeType, 'image/jpeg');
+    });
+
+    test('image-only DOCX fails the pipeline and never stores the file URI',
+        () async {
+      // #3712: a figures-only office document used to "succeed" with empty
+      // text, so the pipeline fell back to the `file://` URI as content for
+      // classification and chunking. It must now fail before those stages.
+      final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+      final documentXml =
+          '<w:document xmlns:w="w" xmlns:r="r" xmlns:a="a" xmlns:wp="wp">'
+          '<w:body>'
+          '<w:p><w:r><w:drawing><wp:inline>'
+          '<a:blip r:embed="rId1"/>'
+          '</wp:inline></w:drawing></w:r></w:p>'
+          '</w:body>'
+          '</w:document>';
+      final relsXml = '<Relationships xmlns="r">'
+          '<Relationship Id="rId1" Type="image" Target="media/image1.png"/>'
+          '</Relationships>';
+      final archive = Archive()
+        ..addFile(ArchiveFile(
+            'word/document.xml', documentXml.length, utf8.encode(documentXml)))
+        ..addFile(ArchiveFile('word/_rels/document.xml.rels',
+            relsXml.length, utf8.encode(relsXml)))
+        ..addFile(ArchiveFile(
+            'word/media/image1.png', pngBytes.length, pngBytes));
+
+      final dir = await Directory.systemTemp.createTemp('sk_pipeline_img_only');
+      try {
+        final path = '${dir.path}/image_only.docx';
+        await File(path).writeAsBytes(ZipEncoder().encode(archive)!);
+        final sourceRepo = FakeSourceRepository();
+        final pipeline = buildPipeline(
+          docExtractor: DocumentExtractor(
+            modelId: 'm',
+            localeName: 'en',
+            ocrExtractor: FakeOcrExtractor(),
+            pdfExtractor: FakePdfExtractor(),
+            transcriptionExtractor: FakeTranscriptionExtractor(),
+          ),
+          chunked: FakeChunkedContentProcessor(
+            ClassificationResult(topicId: '', confidence: 0),
+          ),
+          sourceRepo: sourceRepo,
+          topicRepo: FakeTopicRepository([]),
+          webScraper: FakeWebScraper(
+            Result.success(ScrapedPage(
+              content: '',
+              metadata: const PageMetadata(),
+            )),
+          ),
+        );
+
+        final result = await pipeline.processFullPipeline(
+          title: 'Image only',
+          content: 'file://$path',
+          type: SourceType.document,
+          studentId: 's1',
+          classificationModelId: 'm',
+          summarizationModelId: 'm',
+          generationModelId: 'm',
+        );
+
+        expect(result.isFailure, isTrue);
+        final storedSources = (await sourceRepo.getAll()).data ?? [];
+        expect(storedSources, isNotEmpty);
+        for (final source in storedSources) {
+          expect(source.extractedText, isNot(contains('file://')));
+          expect(source.chunks, isNot(contains('file://')));
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
     });
 
     for (final mode in ['mixed', 'all', 'partial index', 'no topics']) {
@@ -2120,8 +2219,61 @@ void main() {
       expect(result.isSuccess, isTrue);
       final stored = sourceRepo.getStored(result.data!.id)!;
       expect(stored.errorMessage, isNot(contains('Lesson generation failed')));
+      expect(stored.generatedLessonIds, ['lesson-1'],
+          reason: 'the created lesson must be linked back to its source (#3479)');
       final meta = jsonDecode(stored.extractionMeta);
       expect(meta.containsKey('lessonGenerationFailed'), isFalse);
+    });
+
+    test('reprocessing replaces the lesson backlink instead of accumulating it (#3479)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final lesson = Lesson(
+        id: 'lesson-new',
+        subjectId: '',
+        title: 'T',
+        topicId: 'topic-1',
+        generatedBy: GeneratedBy.ai,
+        createdAt: DateTime(2024, 1, 1),
+      );
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Biology', confidence: 1.0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([biologyTopic()]),
+        webScraper: webScraper(),
+        lessonAgentService: FakeLessonAgentService(lesson),
+      );
+      final existing = Source(
+        id: 'src-1',
+        title: 'T',
+        type: SourceType.pdf,
+        content: 'original content',
+        studentId: 's1',
+        extractedText: 'extracted text here',
+        generatedLessonIds: ['lesson-old'],
+      );
+      await sourceRepo.create(existing);
+
+      final result = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateLessons: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored('src-1')!;
+      expect(stored.generatedLessonIds, ['lesson-new']);
+      expect(stored.generatedLessonIds, isNot(contains('lesson-old')));
     });
 
     test('all question saves failing surfaces a failure, not silent completion (#826)',
@@ -3303,7 +3455,7 @@ void main() {
   group('ContentPipeline syllabus topic extraction (#2234)', () {
     Future<Result<Source>> runSyllabusPipeline(
       String llmReply, {
-      required StoringTopicRepository topicRepo,
+      required TopicRepository topicRepo,
     }) {
       final pipeline = ContentPipeline(
         llmService: FakeLlmService(llmReply),
@@ -3390,6 +3542,29 @@ void main() {
 
       expect(topicRepo.stored, isEmpty);
       expectSurfacedExtractionFailure(result);
+    });
+
+    test('a listed topic that cannot be persisted records a stage problem',
+        () async {
+      // #3714: valid names were listed, but every create failed - the
+      // source must not finish as a clean success with zero topics.
+      final topicRepo = FailingSyllabusTopicRepository();
+      final result = await runSyllabusPipeline(
+        '["Algebra", "Geometry"]',
+        topicRepo: topicRepo,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, isEmpty);
+      expect(
+        result.data!.extractionMeta,
+        contains('syllabusTopicExtractionFailed'),
+      );
+      expect(
+        result.data!.errorMessage,
+        contains(lookupAppLocalizations(const Locale('en'))
+            .pipelineErrorSyllabusTopicExtractionFailed),
+      );
     });
 
     test('an empty JSON array is a clean no-topics result', () async {
@@ -3636,6 +3811,47 @@ void main() {
       expect(stored, isNotNull);
       expect(stored!.processingStatus, ProcessingStatus.failed.name);
       expect(stored.errorMessage, l10n.pipelineErrorTimeout);
+    });
+
+    test(
+        'extraction failure is still returned when persisting the '
+        'failed source fails', () async {
+      final sourceRepo = FailFailedStatusSaveSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: ThrowingDocumentExtractor(),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        localeName: 'es',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      final l10n = lookupAppLocalizations(const Locale('es'));
+      expect(result.isFailure, isTrue);
+      expect(result.error, l10n.pipelineErrorTimeout);
+      // The failed-status save was rejected, so the stored source never
+      // reached the failed state — but the caller still gets the failure.
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
+      expect(stored, isNotNull);
+      expect(stored!.processingStatus,
+          isNot(ProcessingStatus.failed.name));
     });
 
     test('extraction failure stamps rateLimited kind before localization (#1099)',

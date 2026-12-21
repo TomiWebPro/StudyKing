@@ -695,6 +695,13 @@ Future<void> f() async {
       // practice_session_screen 5->6 (:218 logs the failure then falls back
       // to shuffle), dashboard_data_providers 15->16 (:286 returns early
       // for the pace estimate).
+      //
+      // Re-measured again after merging master afc1fe63 (2026-12-21): master
+      // advanced the debt since ea4ddf62, raising eight entries and adding
+      // two files. These are master's own counts - this branch's net diff vs
+      // master touches only progress_export_service.dart and this test - so
+      // the raises record master-side debt, not new masking in the PR.
+      // progress_export_service.dart remains absent (drained by #536).
       final dataFallbackBaseline = <String, int>{
         'lib/core/data/repositories/plan_adherence_repository.dart': 2,
         'lib/core/data/repositories/topic_repository.dart': 1,
@@ -703,12 +710,13 @@ Future<void> f() async {
         'lib/core/routes/app_router.dart': 2,
         'lib/core/services/badge_service.dart': 1,
         'lib/core/services/conversation_memory.dart': 2,
-        'lib/core/services/engagement_scheduler.dart': 12,
+        'lib/core/services/engagement_scheduler.dart': 16,
         'lib/core/services/instrumentation_service.dart': 5,
         'lib/core/services/learning_method_analytics_service.dart': 1,
         'lib/core/services/llm_agent/agent_tool.dart': 1,
         'lib/core/services/long_term_memory.dart': 1,
         'lib/core/services/plan_adherence_orchestrator.dart': 8,
+        'lib/core/services/proactive_engagement_triggers.dart': 6,
         'lib/core/services/study_progress_tracker.dart': 16,
         'lib/core/utils/result_ui_state.dart': 1,
         'lib/core/widgets/result_state_view.dart': 1,
@@ -733,7 +741,7 @@ Future<void> f() async {
         'lib/features/lessons/presentation/lesson_list_screen.dart': 2,
         'lib/features/lessons/services/lesson_agent_service.dart': 1,
         'lib/features/mentor/presentation/mentor_screen.dart': 5,
-        'lib/features/mentor/services/mentor_context_builder.dart': 9,
+        'lib/features/mentor/services/mentor_context_builder.dart': 11,
         'lib/features/mentor/services/mentor_planning_intent_resolver.dart': 1,
         'lib/features/mentor/services/mentor_schedule_handler.dart': 5,
         'lib/features/mentor/services/mentor_service.dart': 14,
@@ -755,6 +763,7 @@ Future<void> f() async {
         'lib/features/mentor/services/tools/search_questions_tool.dart': 1,
         'lib/features/mentor/services/tools/search_sources_tool.dart': 2,
         'lib/features/onboarding/providers/onboarding_providers.dart': 2,
+        'lib/features/onboarding/services/onboarding_service.dart': 3,
         'lib/features/planner/presentation/planner_screen.dart': 1,
         'lib/features/planner/presentation/widgets/lesson_booking_sheet.dart': 1,
         'lib/features/planner/presentation/widgets/multi_syllabus_input.dart': 1,
@@ -763,15 +772,15 @@ Future<void> f() async {
         'lib/features/planner/presentation/widgets/syllabus_progress_card.dart': 2,
         'lib/features/planner/providers/adherence_providers.dart': 2,
         'lib/features/planner/providers/plan_providers.dart': 2,
-        'lib/features/planner/providers/planner_providers.dart': 12,
+        'lib/features/planner/providers/planner_providers.dart': 13,
         'lib/features/planner/providers/syllabus_providers.dart': 4,
         'lib/features/planner/services/action_executor.dart': 3,
         'lib/features/planner/services/personal_learning_plan_service.dart': 16,
         'lib/features/planner/services/planner_service.dart': 15,
         'lib/features/planner/services/syllabus_resolver.dart': 3,
-        'lib/features/practice/presentation/screens/exam_session_screen.dart': 1,
+        'lib/features/practice/presentation/screens/exam_session_screen.dart': 3,
         'lib/features/practice/presentation/screens/practice_screen.dart': 20,
-        'lib/features/practice/presentation/screens/practice_session_screen.dart': 6,
+        'lib/features/practice/presentation/screens/practice_session_screen.dart': 8,
         'lib/features/practice/presentation/widgets/weak_areas_sheet.dart': 2,
         'lib/features/practice/services/exam_session_service.dart': 2,
         'lib/features/practice/services/mistake_review_service.dart': 3,
@@ -779,7 +788,7 @@ Future<void> f() async {
         'lib/features/practice/services/practice_session_service.dart': 1,
         'lib/features/practice/services/readiness_scorer.dart': 1,
         'lib/features/practice/services/spaced_repetition_service.dart': 1,
-        'lib/features/questions/presentation/question_bank_screen.dart': 4,
+        'lib/features/questions/presentation/question_bank_screen.dart': 5,
         'lib/features/sessions/presentation/session_history_screen.dart': 3,
         'lib/features/sessions/presentation/session_tracker_screen.dart': 4,
         'lib/features/sessions/services/study_timer_service.dart': 10,

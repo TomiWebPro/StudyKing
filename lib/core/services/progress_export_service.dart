@@ -11,6 +11,7 @@ import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/csv_utils.dart';
 import 'package:studyking/core/utils/pdf_fonts.dart';
 import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/utils/share_origin.dart';
@@ -144,7 +145,7 @@ class ProgressExportService {
     final data = dataResult.data!;
     return Result.capture(() async {
       return jsonEncode({
-        'exportDate': DateTime.now().toUtc().toIso8601String(),
+        'exportDate': formatExportTimestamp(DateTime.now()),
         'overallStats': data.overallStats,
         'topicMastery': data.masteryStates.map((ms) => ms.toJson()).toList(),
         'attempts': data.attempts.map((a) => {
@@ -152,7 +153,7 @@ class ProgressExportService {
           'subjectId': a.subjectId,
           'isCorrect': a.isCorrect,
           'timeSpentMs': a.timeSpentMs,
-          'timestamp': a.timestamp.toUtc().toIso8601String(),
+          'timestamp': formatExportTimestamp(a.timestamp),
         }).toList(),
         'badges': data.badges,
       });
@@ -190,7 +191,7 @@ class ProgressExportService {
       for (final ms in masteryStates) {
         final level = _masteryLevelLabelEn(ms.masteryLevel);
         buffer.writeln(
-            '${ms.topicId},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toUtc().toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
+            '${csvCell(ms.topicId)},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${formatExportTimestamp(ms.lastAttempt)},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
       }
 
       buffer.writeln();
@@ -199,7 +200,7 @@ class ProgressExportService {
           'Question ID,Subject ID,Correct,Time (s),Timestamp');
       for (final a in attempts) {
         buffer.writeln(
-            '${a.questionId},${a.subjectId},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toUtc().toIso8601String()}');
+            '${csvCell(a.questionId)},${csvCell(a.subjectId)},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${formatExportTimestamp(a.timestamp)}');
       }
 
       buffer.writeln();
@@ -212,7 +213,7 @@ class ProgressExportService {
         // tracker's own week-year/week-number fields.
         final isoWeek = isoWeekYearAndNumber(t['weekStart'] as DateTime);
         buffer.writeln(
-            '${isoWeek.year}-W${isoWeek.week.toString().padLeft(2, '0')},${t['attempts']},${t['accuracy']},${t['improvement']}');
+            '${csvCell('${isoWeek.year}-W${isoWeek.week.toString().padLeft(2, '0')}')},${t['attempts']},${t['accuracy']},${t['improvement']}');
       }
 
       buffer.writeln();
@@ -221,11 +222,19 @@ class ProgressExportService {
           'Badge Name,Description,Date Unlocked');
       for (final b in badges) {
         buffer.writeln(
-            '"${b['name']}","${b['description']}","${_utcIsoString(b['unlockedAt'])}"');
+            '${_quotedCsvCell(b['name'])},${_quotedCsvCell(b['description'])},${_quotedCsvCell(_utcIsoString(b['unlockedAt']))}');
       }
 
       return buffer.toString();
     }, context: 'exportComprehensiveCSV');
+  }
+
+  /// RFC-4180 field for the badge row, which has always been quoted:
+  /// formula neutralization first ([csvCell]), then quote unless already
+  /// quoted so the historic always-quoted shape is preserved.
+  static String _quotedCsvCell(Object? value) {
+    final encoded = csvCell(value);
+    return encoded.startsWith('"') ? encoded : '"$encoded"';
   }
 
   /// Invariant English mastery-level labels for CSV exports.
@@ -329,8 +338,9 @@ class ProgressExportService {
       String s => DateTime.tryParse(s),
       _ => null,
     };
-    return parsed?.toUtc().toIso8601String() ??
-        (value == null ? '' : '$value');
+    return parsed == null
+        ? (value == null ? '' : '$value')
+        : formatExportTimestamp(parsed);
   }
 
   /// Renders the "Recent Activity" date range for the comprehensive PDF,
@@ -340,6 +350,7 @@ class ProgressExportService {
     List<StudentAttempt> attempts,
     AppLocalizations l10n,
   ) {
+    if (attempts.isEmpty) return '-';
     final sorted = List<StudentAttempt>.of(attempts)
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
     return l10n.pdfDateRange(
