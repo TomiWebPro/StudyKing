@@ -1,0 +1,92 @@
+# Dated shrink-only baseline for the future lints enabled in
+# analysis_options.yaml (#2688), enforced by scripts/check_lint_baseline.sh.
+#
+# Every listed file carries exactly one
+#   // ignore_for_file: discarded_futures, unawaited_futures
+# line. The counts document the debt at baseline time: fixing sites must lower
+# or delete entries - this baseline may only shrink. Any new
+# discarded/unawaited Future (outside the baseline) fails the gate.
+#
+# Format: <path> <known-sites>
+# expires: 2027-06-30
+lib/core/data/hive_initializer.dart 2
+lib/core/errors/handlers.dart 1
+lib/core/providers/app_providers.dart 2
+lib/core/providers/idle_executor_providers.dart 1
+lib/core/providers/prep_budget_providers.dart 1
+lib/core/providers/shared_providers.dart 1
+lib/core/services/engagement_scheduler.dart 2
+lib/core/services/handwriting_recognition_service.dart 2
+lib/core/services/llm_agent/idle_executor.dart 2
+lib/core/services/llm_agent/llm_agent.dart 1
+lib/core/services/student_id_service.dart 2
+lib/core/services/voice_service.dart 5
+lib/features/flashcards/presentation/flashcard_review_screen.dart 1
+lib/features/focus_mode/presentation/focus_timer_screen.dart 14
+lib/features/focus_mode/presentation/widgets/inline_practice_widget.dart 1
+lib/features/ingestion/presentation/content_library_screen.dart 4
+lib/features/ingestion/presentation/source_detail_screen.dart 5
+lib/features/ingestion/presentation/upload_screen.dart 4
+lib/features/ingestion/providers/ingestion_providers.dart 1
+lib/features/lessons/presentation/lesson_detail_screen.dart 4
+lib/features/lessons/presentation/lesson_list_screen.dart 2
+lib/features/lessons/presentation/topic_list_screen.dart 1
+lib/features/mentor/presentation/mentor_screen.dart 17
+lib/features/planner/presentation/planner_screen.dart 1
+lib/features/planner/presentation/widgets/catch_up_sheet.dart 1
+lib/features/planner/presentation/widgets/lesson_booking_sheet.dart 5
+lib/features/planner/presentation/widgets/missed_lessons_section.dart 1
+lib/features/planner/presentation/widgets/pace_adjustment_card.dart 3
+lib/features/planner/presentation/widgets/roadmaps_tab.dart 1
+lib/features/planner/presentation/widgets/scheduled_lessons_section.dart 2
+lib/features/practice/presentation/screens/exam_session_screen.dart 6
+lib/features/practice/presentation/screens/practice_results_screen.dart 1
+lib/features/practice/presentation/screens/practice_screen.dart 22
+lib/features/practice/presentation/screens/practice_session_screen.dart 13
+lib/features/practice/presentation/widgets/practice_mode_grid.dart 1
+lib/features/practice/presentation/widgets/source_practice_sheet.dart 1
+lib/features/practice/presentation/widgets/spaced_repetition_sheet.dart 1
+lib/features/questions/presentation/question_bank_screen.dart 13
+lib/features/questions/presentation/widgets/audio_recording_widget.dart 3
+lib/features/quickguide/presentation/quick_guide_screen.dart 1
+lib/features/quickguide/presentation/widgets/help_dialog.dart 1
+lib/features/quickguide/presentation/widgets/mode_navigation_widget.dart 2
+lib/features/sessions/presentation/session_history_screen.dart 4
+lib/features/sessions/presentation/session_tracker_screen.dart 2
+lib/features/settings/presentation/api_config_screen.dart 2
+lib/features/settings/presentation/profile_screen.dart 3
+lib/features/settings/presentation/settings_screen.dart 21
+lib/features/subjects/presentation/subject_detail_screen.dart 6
+lib/features/subjects/presentation/widgets/subject_topics_tab.dart 4
+lib/features/teaching/presentation/tutor_screen.dart 13
+lib/features/teaching/presentation/widgets/voice_bar.dart 4
+lib/features/teaching/services/conversation_manager.dart 3
+lib/features/teaching/services/tutor_service.dart 3
+lib/main.dart 6
+packages/flutter_to_image/lib/src/golden_matrix.dart 1
+test/core/services/engagement_scheduler_test.dart 3
+test/core/services/llm/llm_chat_service_test.dart 5
+test/core/services/llm_agent/agent_loop_test.dart 4
+test/core/services/llm_agent/llm_agent_test.dart 4
+test/core/services/llm_service_test.dart 5
+test/core/theme/app_theme_ui_test.dart 1
+test/core/widgets/shared_widgets_golden_test.dart 1
+test/features/ingestion/data/adapters/adapters_test.dart 1
+test/features/mentor/services/tools/switch_syllabus_focus_tool_test.dart 1
+test/features/practice/presentation/widgets/mistake_review_widget_test.dart 2
+test/features/practice/presentation/widgets/practice_mode_sheet_test.dart 1
+test/features/practice/presentation/widgets/practice_sheet_template_test.dart 3
+test/features/practice/presentation/widgets/spaced_repetition_sheet_test.dart 1
+test/features/practice/presentation/widgets/subject_selection_sheet_test.dart 1
+test/features/practice/presentation/widgets/topic_selection_sheet_test.dart 2
+test/features/practice/presentation/widgets/weak_areas_sheet_test.dart 1
+test/features/practice/services/additional_practice_service_coverage_test.dart 2
+test/features/sessions/data/adapters/adapters_test.dart 1
+test/features/sessions/providers/session_providers_test.dart 1
+test/features/sessions/services/study_timer_service_test.dart 2
+test/features/settings/presentation/settings_screen_test_helpers.dart 1
+test/features/teaching/presentation/widgets/voice_bar_test.dart 1
+test/features/teaching/services/tutor_service_test.dart 3
+test/features/visual_states_golden_test.dart 2
+test/helpers/visual_goldens.dart 1
+test/integration/mentor_sessions_integration_test.dart 1
