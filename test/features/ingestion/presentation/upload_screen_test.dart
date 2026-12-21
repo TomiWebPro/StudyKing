@@ -602,6 +602,9 @@ class _FakeMultiFilePicker extends FilePickerPlatform {
   }
 }
 
+_Subjects _oneSubject() => _Subjects()
+  ..response.complete(Result.success([Subject(id: 's1', name: 'Math')]));
+
 /// Builds a widget with a [BulkIngestionService] wired in. The service uses
 /// a fake pipeline and a synchronous idle executor so all processing happens
 /// immediately during `pumpAndSettle`.
@@ -609,9 +612,12 @@ Widget _buildWidgetWithBulkService({
   required BulkIngestionService bulkService,
   ContentPipeline? pipeline,
   TestNavigatorObserver? navigatorObserver,
+  _Subjects? subjects,
+  String? preselectedSubjectId,
 }) {
   return ProviderScope(
     overrides: [
+      if (subjects != null) subjectRepositoryProvider.overrideWithValue(subjects),
       whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
       ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
       bulkIngestionServiceProvider.overrideWith((ref) => bulkService),
@@ -624,6 +630,7 @@ Widget _buildWidgetWithBulkService({
       home: UploadScreen(
         pipeline: pipeline,
         bulkIngestionService: bulkService,
+        preselectedSubjectId: preselectedSubjectId,
         fixedModelId: 'test-model',
         fixedStudentId: 'test-student',
       ),
@@ -2083,6 +2090,40 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
+      testWidgets('a syllabus upload without a subject is rejected',
+          (tester) async {
+        final bulkService = BulkIngestionService(
+          pipeline: _FakeContentPipeline(),
+          idleExecutor: _SyncIdleExecutor(),
+        );
+        await tester.pumpWidget(_buildWidgetWithBulkService(
+          bulkService: bulkService,
+          subjects: _oneSubject(),
+        ));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, 'Syllabus');
+        await tester.pump();
+        // File mode needs no pasted text, so only the subject is missing.
+        await tester.tap(find.text('File'));
+        await tester.pump();
+
+        final syllabusTile =
+            find.widgetWithText(CheckboxListTile, 'Upload as syllabus');
+        await tester.ensureVisible(syllabusTile);
+        await tester.pump();
+        await tester.tap(syllabusTile);
+        await tester.pump();
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Select Subject'), findsOneWidget);
+        expect(bulkService.jobs, isEmpty);
+      });
+
       testWidgets('syllabus toggle marks bulk jobs as syllabus',
           (tester) async {
         final pipeline = _FakeContentPipeline();
@@ -2096,8 +2137,10 @@ void main() {
         try {
           await tester.pumpWidget(_buildWidgetWithBulkService(
             bulkService: bulkService,
+            subjects: _oneSubject(),
+            preselectedSubjectId: 's1',
           ));
-          await tester.pump();
+          await tester.pumpAndSettle();
 
           await tester.enterText(find.byType(TextField).first, 'Syllabus');
           await tester.pump();
@@ -2256,8 +2299,10 @@ void main() {
       try {
         await tester.pumpWidget(_buildWidgetWithBulkService(
           bulkService: bulkService,
+          subjects: _oneSubject(),
+          preselectedSubjectId: 's1',
         ));
-        await tester.pump();
+        await tester.pumpAndSettle();
 
         await tester.enterText(find.byType(TextField).first, 'Syllabus media');
         await tester.pump();
@@ -2302,8 +2347,10 @@ void main() {
         await tester.pumpWidget(_buildWidget(
           pipeline: pipeline,
           bulkServiceUnavailable: true,
+          subjects: _oneSubject(),
+          preselectedSubjectId: 's1',
         ));
-        await tester.pump();
+        await tester.pumpAndSettle();
 
         await tester.enterText(find.byType(TextField).first, 'Lecture');
         await tester.pump();

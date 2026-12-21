@@ -179,6 +179,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     switch (_error) {
       case _UploadError.fillRequiredFields:
         return l10n.fillRequiredFields;
+      case _UploadError.selectSubject:
+        return l10n.selectSubject;
       case _UploadError.modelNotConfigured:
         return l10n.modelNotConfigured;
       case _UploadError.uploadFailed:
@@ -375,7 +377,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         fixedModelId ?? router.resolve(LlmTaskType.generation);
 
     List<String> possibleTopics = [];
-    if (_selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
+    // As on the single-file path (#935), a syllabus extracts its own topics.
+    if (!_isSyllabus &&
+        _selectedSubjectId != null &&
+        _selectedSubjectId!.isNotEmpty) {
       try {
         final topicRepo = TopicRepository();
         await topicRepo.init();
@@ -519,6 +524,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     // which returns before the legacy required-fields guard below.
     if (title.normalized.isEmpty) {
       setState(() => _error = _UploadError.fillRequiredFields);
+      return;
+    }
+
+    // Without a subject there is nowhere to put the syllabus topics and the
+    // pipeline would skip extraction without saying so.
+    if (_isSyllabus && (_selectedSubjectId ?? '').isEmpty) {
+      setState(() => _error = _UploadError.selectSubject);
       return;
     }
 
@@ -1490,4 +1502,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 }
 
-enum _UploadError { fillRequiredFields, modelNotConfigured, uploadFailed }
+enum _UploadError {
+  fillRequiredFields,
+  selectSubject,
+  modelNotConfigured,
+  uploadFailed,
+}
