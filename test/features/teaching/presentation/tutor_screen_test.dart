@@ -1265,6 +1265,47 @@ void main() {
       expect(find.textContaining('now complete'), findsOneWidget);
     });
 
+    testWidgets('ending the lesson stops a reply still streaming (#3474)',
+        (tester) async {
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: _FakeTutorService(llmService: _SlowStreamLlmService()),
+        ),
+      ));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      await tester.enterText(find.byType(TextField), 'Explain this');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      // Past the point where the stream would have sent its second chunk.
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      expect(find.byIcon(Icons.stop_rounded), findsNothing);
+      // Only the greeting was ever completed.
+      expect(
+        find.textContaining('now complete', skipOffstage: false),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('end lesson button shows confirmation then summary dialog', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
