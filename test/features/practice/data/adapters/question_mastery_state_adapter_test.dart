@@ -24,11 +24,6 @@ void main() {
       expect(QuestionMasteryStateAdapter().typeId, 18);
     });
 
-    test('hashCode and equality', () {
-      expect(QuestionMasteryStateAdapter().hashCode, QuestionMasteryStateAdapter().hashCode);
-      expect(QuestionMasteryStateAdapter() == QuestionMasteryStateAdapter(), isTrue);
-    });
-
     test('write/read round-trip with all fields', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)

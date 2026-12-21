@@ -56,8 +56,35 @@ class _ErrorBoundaryState extends State<ErrorBoundary> {
 }
 
 class AppErrorWidgetBuilder {
+  static final Logger _logger = const Logger('ErrorBoundary');
+
   static Widget build(FlutterErrorDetails details) {
+    // Keep the full exception + stack in the log (#2284); the widget
+    // itself only shows [sanitizedSummary].
+    _logger.w(
+      'Displaying error widget',
+      details.exception,
+      details.stack,
+    );
     return _BoundaryErrorWidget(details: details);
+  }
+
+  /// One-line, length-capped summary of [exception] that is safe and
+  /// short enough to show to the user (#2284). Only the first line is
+  /// used, whitespace runs are collapsed, and the result is truncated
+  /// so multi-line framework errors and stray secrets in later lines
+  /// never reach the UI. The full exception/stack stays in the log.
+  static String sanitizedSummary(Object? exception) {
+    const unknown = 'Unknown error';
+    if (exception == null) return unknown;
+    final raw = exception.toString().trim();
+    if (raw.isEmpty) return unknown;
+    final collapsed =
+        raw.split('\n').first.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (collapsed.isEmpty) return unknown;
+    const maxLength = 120;
+    if (collapsed.length <= maxLength) return collapsed;
+    return '${collapsed.substring(0, maxLength - 1).trimRight()}…';
   }
 }
 
@@ -101,41 +128,58 @@ class _AppErrorWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    return Material(
-      color: Theme.of(context).colorScheme.surface,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.error_outline,
-                size: 64,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                l10n?.somethingWentWrong ?? 'Something went wrong',
-                style: Theme.of(context).textTheme.titleLarge,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                l10n?.errorWithMessage('') ?? 'An unexpected error occurred.',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+    // #2284: never render `errorWithMessage('')` ("Error: " with no
+    // detail) — show a sanitized, non-empty summary instead.
+    final summary = AppErrorWidgetBuilder.sanitizedSummary(details.exception);
+    final theme = Theme.of(context);
+    // This widget can be inflated above MaterialApp (#2702), where no
+    // Directionality ancestor exists; Icon/Text assert in that case.
+    // Preserve an ambient direction when present, otherwise fall back
+    // to LTR so the last-resort error UI renders standalone.
+    final textDirection =
+        Directionality.maybeOf(context) ?? TextDirection.ltr;
+    return Directionality(
+      textDirection: textDirection,
+      child: Material(
+        color: theme.colorScheme.surface,
+        child: Center(
+          // Scrollable so large text on short viewports overflows into
+          // a scroll instead of painting RenderFlex overflow (#2675),
+          // matching ErrorRetryWidget.
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  size: 64,
+                  color: theme.colorScheme.error,
                 ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              if (onRetry != null)
-                FilledButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh),
-                  label: Text(l10n?.retry ?? 'Retry'),
+                const SizedBox(height: 16),
+                Text(
+                  l10n?.somethingWentWrong ?? 'Something went wrong',
+                  style: theme.textTheme.titleLarge,
+                  textAlign: TextAlign.center,
                 ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  l10n?.errorWithMessage(summary) ??
+                      'An unexpected error occurred: $summary',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                if (onRetry != null)
+                  FilledButton.icon(
+                    onPressed: onRetry,
+                    icon: const Icon(Icons.refresh),
+                    label: Text(l10n?.retry ?? 'Retry'),
+                  ),
+              ],
+            ),
           ),
         ),
       ),

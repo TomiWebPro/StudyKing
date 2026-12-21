@@ -35,5 +35,37 @@ void main() {
       // Only the CircularProgressIndicator is rendered, no Text widget
       expect(find.byType(Text), findsNothing);
     });
+
+    testWidgets('hairline default stays 12dp without an explicit size', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: LoadingIndicator(strokeWidth: 2))),
+      );
+
+      final spinner = tester.getSize(
+        find.descendant(
+          of: find.byType(FittedBox),
+          matching: find.byType(SizedBox),
+        ),
+      );
+      expect(spinner, const Size.square(12));
+    });
+
+    testWidgets('explicit size overrides the hairline default', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: LoadingIndicator(strokeWidth: 2, size: 24)),
+        ),
+      );
+
+      final spinner = tester.getSize(
+        find.descendant(
+          of: find.byType(FittedBox),
+          matching: find.byType(SizedBox),
+        ),
+      );
+      expect(spinner, const Size.square(24));
+    });
   });
 }
