@@ -1,10 +1,8 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -249,23 +247,6 @@ Future<void> _submit(WidgetTester tester) async {
 }
 
 void main() {
-  late Directory tempDir;
-  setUpAll(() async {
-    tempDir = Directory.systemTemp.createTempSync('exam_rich_widget_test_');
-    try {
-      Hive.init(tempDir.path);
-    } catch (_) {}
-    try {
-      await Hive.openBox('exam_results');
-    } catch (_) {}
-  });
-  tearDownAll(() async {
-    await Hive.deleteFromDisk();
-    try {
-      tempDir.deleteSync(recursive: true);
-    } catch (_) {}
-  });
-
   group('ExamSessionScreen rich grading (#2420)', () {
     testWidgets('drawing is correct only when the evaluator says so',
         (tester) async {

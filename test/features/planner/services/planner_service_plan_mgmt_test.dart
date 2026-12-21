@@ -78,7 +78,10 @@ void main() {
     await Hive.close();
     try {
       await Directory(hivePath).delete(recursive: true);
-    } catch (_) {}
+    } catch (e) {
+      // Best-effort temp-dir cleanup; never mask it silently.
+      stderr.writeln('Could not delete temp Hive dir $hivePath: $e');
+    }
   });
 
   late PlannerService service;

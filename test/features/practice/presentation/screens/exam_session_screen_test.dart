@@ -344,22 +344,20 @@ class _DeterministicExamSessionService extends ExamSessionService {
       endTime: endTime,
       wasAutoSubmitted: autoSubmitted,
     );
-    try {
-      final session = Session(
-        id: 'exam_${startTime.millisecondsSinceEpoch}',
-        studentId: 'test-student-id',
-        subjectId: config.subjectId,
-        type: SessionType.practice,
-        startTime: startTime,
-        endTime: endTime,
-        actualDurationMs: endTime.difference(startTime).inMilliseconds,
-        questionsAnswered: questionResults.length,
-        correctAnswers: result.totalCorrect,
-        completed: true,
-        tags: ['exam', 'auto_submit:${autoSubmitted ? 'true' : 'false'}'],
-      );
-      await _repo.save(session.id, session);
-    } catch (_) {}
+    final session = Session(
+      id: 'exam_${startTime.millisecondsSinceEpoch}',
+      studentId: 'test-student-id',
+      subjectId: config.subjectId,
+      type: SessionType.practice,
+      startTime: startTime,
+      endTime: endTime,
+      actualDurationMs: endTime.difference(startTime).inMilliseconds,
+      questionsAnswered: questionResults.length,
+      correctAnswers: result.totalCorrect,
+      completed: true,
+      tags: ['exam', 'auto_submit:${autoSubmitted ? 'true' : 'false'}'],
+    );
+    await _repo.save(session.id, session);
     return Result.success(result);
   }
 }

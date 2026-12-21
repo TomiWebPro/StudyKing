@@ -13,6 +13,8 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/errors/result.dart';
 
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -34,9 +36,6 @@ import 'package:studyking/features/subjects/providers/subject_repository_provide
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
-import 'dart:io';
-import 'package:hive/hive.dart';
-import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -425,6 +424,15 @@ class _FakeSourceRepository extends SourceRepository {
   Future<Result<List<Source>>> getAll() async => Result.success(_sources);
 }
 
+class _FakeTopicRepository extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.success(const []);
+}
+
 Topic _topic(String id, {String subjectId = '1', String? title}) {
   return Topic(
     id: id,
@@ -456,6 +464,7 @@ Widget _buildTestApp({
   Locale? locale,
   TextScaler? textScaler,
   SessionRepository? sessionRepo,
+  TopicRepository? topicRepo,
 }) {
   final dueCounts = srDueCounts ?? <String, int>{};
   final effectiveSrService = srService ?? _FakeSpacedRepetitionService(dueCounts);
@@ -485,6 +494,7 @@ Widget _buildTestApp({
       if (scorer != null) readinessScorerProvider.overrideWithValue(scorer),
       masteryGraphServiceProvider.overrideWithValue(masteryService ?? _FakeMasteryGraphService()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? _FakeSessionRepository()),
+      topicRepositoryProvider.overrideWithValue(topicRepo ?? _FakeTopicRepository()),
       studyProgressTrackerProvider.overrideWithValue(tracker ?? _FakeStudyProgressTracker()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
     ],
@@ -524,24 +534,6 @@ Widget _buildTestApp({
 }
 
 void main() {
-  late Directory tempDir;
-  setUpAll(() async {
-    tempDir = Directory.systemTemp.createTempSync('practice_screen_test_');
-    try { Hive.init(tempDir.path); } catch (_) {}
-    try { HiveInitializer.registerAdapters(); } catch (_) {}
-    try { await Hive.openBox('sessions_typed'); } catch (_) {}
-    try { await Hive.openBox('mastery_states'); } catch (_) {}
-    try { await Hive.openBox('questions'); } catch (_) {}
-    try { await Hive.openBox('attempts'); } catch (_) {}
-    try { await Hive.openBox('topics'); } catch (_) {}
-    try { await Hive.openBox('sources'); } catch (_) {}
-    try { await Hive.openBox('subjects'); } catch (_) {}
-  });
-  tearDownAll(() async {
-    try { await Hive.deleteFromDisk(); } catch (_) {}
-    try { tempDir.deleteSync(recursive: true); } catch (_) {}
-  });
-
   group('PracticeScreen', () {
     testWidgets('shows loading indicator initially', (tester) async {
       final box = _FakeSubjectBox();

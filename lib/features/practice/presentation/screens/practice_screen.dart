@@ -30,8 +30,8 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
-import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/practice/services/exam_session_service.dart';
@@ -418,8 +418,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
   Future<List<String>> _getSubjectTopicIds(String subjectId) async {
     try {
-      final repo = TopicRepository();
-      await repo.init();
+      final repo = ref.read(topicRepositoryProvider);
       final result = await repo.getBySubject(subjectId);
       return (result.data ?? []).map((t) => t.id).toList();
     } catch (e) {
