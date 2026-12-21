@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/no_redirect_http_client.dart';
 import 'llm_chat_service.dart';
 
 /// Canonical identity of a model id in `<vendor>/<model>` form.
@@ -153,7 +154,7 @@ class ModelListingService {
     LlmProvider? provider,
   })  : _apiKey = apiKey,
         _baseUrl = baseUrl,
-        _httpClient = httpClient ?? http.Client(),
+        _httpClient = NoRedirectHttpClient(httpClient ?? http.Client()),
         _provider = provider;
 
   /// The single base URL used for both validation and the actual request
