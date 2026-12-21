@@ -8,8 +8,8 @@ import 'package:studyking/features/flashcards/services/study_guide_generator.dar
 import 'package:studyking/features/flashcards/services/concept_map_generator.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmServiceProvider;
-import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show spacedRepetitionEngineProvider;
+import 'package:studyking/core/providers/shared_providers.dart'
+    show settingsProvider;
 
 final flashcardRepoProvider = Provider<FlashcardRepository>((ref) {
   return FlashcardRepository();
@@ -34,12 +34,16 @@ final flashcardGeneratorProvider = Provider<FlashcardGenerator>((ref) {
 
 final flashcardReviewServiceProvider = Provider<FlashcardReviewService>((ref) {
   final flashcardRepo = ref.watch(flashcardRepoProvider);
-  // Share the settings-configured engine so flashcard intervals honour
-  // the same min/max/ease settings as question reviews (#2773).
-  final srEngine = ref.watch(spacedRepetitionEngineProvider);
-  return FlashcardReviewService(
+  // Share the settings-configured bounds so flashcard intervals honour the
+  // same min/max/ease settings as question reviews (#2773). The service owns
+  // the engine construction so this provider does not import another
+  // feature's engine or providers (architecture boundary).
+  final settings = ref.watch(settingsProvider);
+  return FlashcardReviewService.withSrSettings(
     flashcardRepository: flashcardRepo,
-    srEngine: srEngine,
+    minIntervalDays: settings.srMinIntervalDays,
+    maxIntervalDays: settings.srMaxIntervalDays,
+    minEaseFactor: settings.srMinEaseFactor,
   );
 });
 

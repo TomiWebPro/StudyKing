@@ -1,8 +1,4 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import 'package:studyking/core/constants/spaced_repetition_config.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
-import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
@@ -17,6 +13,7 @@ import 'package:studyking/features/practice/services/mistake_review_service.dart
 import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
+import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmAnswerEvaluatorProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart';
@@ -50,74 +47,31 @@ final questionEvaluationRepositoryProvider = Provider<QuestionEvaluationReposito
   return QuestionEvaluationRepository();
 });
 
-final _srSettingsLogger = const Logger('SrSettings');
-
-/// Reads one integer SR setting from the settings box the Settings
-/// screen writes (#2773). Falls back to [defaultValue] when the box is
-/// not open yet (startup/tests) or the stored value is not an int.
-int _readSrSettingInt(String key, int defaultValue) {
-  try {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return defaultValue;
-    final value = Hive.box(HiveBoxNames.settings).get(key);
-    return value is int ? value : defaultValue;
-  } catch (e) {
-    _srSettingsLogger.w('Failed to read SR setting "$key"', e);
-    return defaultValue;
-  }
-}
-
-/// Reads the SR min-ease setting; same fallback rules as
-/// [_readSrSettingInt].
-double _readSrMinEaseFactor() {
-  try {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
-      return SrConfig.defaultMinEaseFactor;
-    }
-    final value =
-        Hive.box(HiveBoxNames.settings).get(SrConfig.keyMinEaseFactor);
-    return value is num
-        ? value.toDouble()
-        : SrConfig.defaultMinEaseFactor;
-  } catch (e) {
-    _srSettingsLogger.w('Failed to read SR setting min ease factor', e);
-    return SrConfig.defaultMinEaseFactor;
-  }
-}
-
 final spacedRepetitionServiceProvider = Provider<SpacedRepetitionService>((ref) {
   final questionRepo = ref.watch(questionRepositoryProvider);
   final attemptRepo = ref.watch(attemptRepositoryProvider);
   final srEngine = ref.watch(spacedRepetitionEngineProvider);
+  // One source of truth for SR settings (#2773): the settings record,
+  // exposed through settingsProvider (never the Hive box directly).
+  final settings = ref.watch(settingsProvider);
   return SpacedRepetitionService(
     questionRepo: questionRepo,
     attemptRepo: attemptRepo,
     srEngine: srEngine,
-    dailyReviewLimit: _readSrSettingInt(
-      SrConfig.keyDailyReviewLimit,
-      SrConfig.defaultDailyReviewLimit,
-    ),
+    dailyReviewLimit: settings.srDailyReviewLimit,
   );
 });
 
 final spacedRepetitionEngineProvider = Provider<SpacedRepetitionEngine>((ref) {
   // Wire the Settings-screen SR values into the engine (#2773): before
   // this the engine always used its built-in 200-day/1.3 defaults and
-  // the settings UI was dead. Invalidated from the settings screen so
-  // a change applies to the next scheduling decision.
+  // the settings UI was dead. Watching settingsProvider rebuilds the
+  // engine as soon as the settings record changes, no restart needed.
+  final settings = ref.watch(settingsProvider);
   return SpacedRepetitionEngine(
-    minInterval: Duration(
-      days: _readSrSettingInt(
-        SrConfig.keyMinIntervalDays,
-        SrConfig.defaultMinIntervalDays,
-      ),
-    ),
-    maxInterval: Duration(
-      days: _readSrSettingInt(
-        SrConfig.keyMaxIntervalDays,
-        SrConfig.defaultMaxIntervalDays,
-      ),
-    ),
-    minEaseFactor: _readSrMinEaseFactor(),
+    minInterval: Duration(days: settings.srMinIntervalDays),
+    maxInterval: Duration(days: settings.srMaxIntervalDays),
+    minEaseFactor: settings.srMinEaseFactor,
   );
 });
 

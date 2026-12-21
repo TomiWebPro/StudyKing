@@ -115,13 +115,6 @@ class ReadinessScorer {
 
   Future<Result<void>>? _loadingFuture;
 
-  /// True once a full snapshot (topic + question mastery) loaded
-  /// successfully. A *reload* failure after this point keeps serving the
-  /// last good snapshot (logged); a *first-load* failure is surfaced as a
-  /// failure [Result] so callers do not silently score with neutral
-  /// priors indistinguishable from a brand-new student (#2774).
-  bool _hasLoadedSnapshot = false;
-
   /// Loads the current mastery snapshot from the service. Called on every
   /// [scoreQuestions] invocation so that mastery updates recorded during the
   /// app run (via MasteryGraphService.recordAttempt) are reflected without
@@ -130,9 +123,7 @@ class ReadinessScorer {
   /// Returns a failure when the snapshot could not be read (student id,
   /// mastery init or either mastery read) so callers can distinguish "no
   /// mastery data" from "could not load". The previously loaded maps are kept
-  /// on failure - a later successful reload replaces them. A failure after
-  /// the first successful snapshot is logged and served from the last good
-  /// snapshot instead (#2774).
+  /// on failure - a later successful reload replaces them.
   Future<Result<void>> _ensureDataLoaded() {
     if (_mapsInjected ||
         _masteryService == null ||
@@ -141,20 +132,9 @@ class ReadinessScorer {
     }
     // Concurrent callers share one in-flight load instead of being told
     // "success" while the snapshot is still empty.
-    return _loadingFuture ??= _loadMasteryData()
-        .then((result) {
-          if (result.isFailure && _hasLoadedSnapshot) {
-            _logger.w(
-              'Mastery refresh failed; serving last good snapshot: '
-              '${result.error}',
-            );
-            return Result<void>.success(null);
-          }
-          return result;
-        })
-        .whenComplete(() {
-          _loadingFuture = null;
-        });
+    return _loadingFuture ??= _loadMasteryData().whenComplete(() {
+      _loadingFuture = null;
+    });
   }
 
   Future<Result<void>> _loadMasteryData() async {
@@ -207,7 +187,6 @@ class ReadinessScorer {
         };
       }
 
-      _hasLoadedSnapshot = true;
       return Result<void>.success(null);
     } catch (e) {
       _logger.w('Error loading mastery data', e);

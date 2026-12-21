@@ -91,6 +91,13 @@ class FakeSettingsRepository implements SettingsRepository {
       lastConnectionTestMs: update.lastConnectionTestMs ?? settings.lastConnectionTestMs,
       lastLlmError: update.lastLlmError ?? settings.lastLlmError,
       ocrMode: update.ocrMode ?? settings.ocrMode,
+      srMinIntervalDays:
+          update.srMinIntervalDays ?? settings.srMinIntervalDays,
+      srMaxIntervalDays:
+          update.srMaxIntervalDays ?? settings.srMaxIntervalDays,
+      srDailyReviewLimit:
+          update.srDailyReviewLimit ?? settings.srDailyReviewLimit,
+      srMinEaseFactor: update.srMinEaseFactor ?? settings.srMinEaseFactor,
     );
     return Result.success(null);
   }

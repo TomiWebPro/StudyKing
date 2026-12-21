@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -1149,6 +1150,47 @@ void main() {
         expect(settings.apiKey, isEmpty);
         expect((await repository.getApiKey(service:'default')).data,'sk-profile-cross');
         expect(settings.fontSize, equals(24.0));
+      });
+    });
+
+    group('SR settings (#2773)', () {
+      setUp(() async {
+        await repository.init();
+      });
+
+      test('persists SR values through the settings record', () async {
+        final update = await repository.updateSettings(const SettingsUpdate(
+          srMinIntervalDays: 7,
+          srMaxIntervalDays: 30,
+          srDailyReviewLimit: 10,
+          srMinEaseFactor: 1.5,
+        ));
+        expect(update.isSuccess, isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.srMinIntervalDays, 7);
+        expect(settings.srMaxIntervalDays, 30);
+        expect(settings.srDailyReviewLimit, 10);
+        expect(settings.srMinEaseFactor, 1.5);
+      });
+
+      test('migrates raw-box SR values into the record and drops them',
+          () async {
+        final box = Hive.box<dynamic>(HiveBoxNames.settings);
+        await box.put(SrConfig.keyMinIntervalDays, 3);
+        await box.put(SrConfig.keyMaxIntervalDays, 90);
+        await box.put(SrConfig.keyDailyReviewLimit, 15);
+        await box.put(SrConfig.keyMinEaseFactor, 1.6);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.srMinIntervalDays, 3);
+        expect(settings.srMaxIntervalDays, 90);
+        expect(settings.srDailyReviewLimit, 15);
+        expect(settings.srMinEaseFactor, 1.6);
+        expect(box.containsKey(SrConfig.keyMinIntervalDays), isFalse);
+        expect(box.containsKey(SrConfig.keyMaxIntervalDays), isFalse);
+        expect(box.containsKey(SrConfig.keyDailyReviewLimit), isFalse);
+        expect(box.containsKey(SrConfig.keyMinEaseFactor), isFalse);
       });
     });
   });

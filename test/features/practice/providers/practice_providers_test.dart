@@ -23,12 +23,15 @@ import 'package:studyking/features/questions/providers/question_providers.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/providers/shared_providers.dart'
+    show SettingsController, settingsProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
+import '../../settings/presentation/settings_screen_test_helpers.dart'
+    show FakeSettingsRepository;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
-import 'package:studyking/core/constants/spaced_repetition_config.dart';
 import 'package:studyking/core/data/enums.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
@@ -554,27 +557,23 @@ void main() {
       } catch (_) {}
     });
 
-    // Placed after the Hive-initialising exam test above: this suite runs
-    // tests concurrently, so a Hive.init/deleteFromDisk here must not
-    // close boxes other tests are still using (#2773).
     test('spacedRepetitionEngineProvider applies Settings SR bounds (#2773)',
-        () async {
-      final tempDir = Directory.systemTemp.createTempSync('sr_settings_test_');
-      Hive.init(tempDir.path);
-      final box = await Hive.openBox<dynamic>(HiveBoxNames.settings);
-      await box.put(SrConfig.keyMaxIntervalDays, 30);
-      await box.put(SrConfig.keyMinIntervalDays, 7);
-
-      addTearDown(() async {
-        await box.delete(SrConfig.keyMaxIntervalDays);
-        await box.delete(SrConfig.keyMinIntervalDays);
-        await box.close();
-        if (tempDir.existsSync()) {
-          tempDir.deleteSync(recursive: true);
-        }
-      });
-
-      final container = ProviderContainer();
+        () {
+      // The engine reads the settings record through settingsProvider;
+      // no Hive box is involved (settings-box-bypass rework).
+      final container = ProviderContainer(
+        overrides: [
+          settingsProvider.overrideWith(
+            (ref) => SettingsController(
+              FakeSettingsRepository(),
+              initialSettings: SettingsBox(
+                srMinIntervalDays: 7,
+                srMaxIntervalDays: 30,
+              ),
+            ),
+          ),
+        ],
+      );
       addTearDown(container.dispose);
       final engine = container.read(spacedRepetitionEngineProvider);
       final now = DateTime(2026, 5, 1);

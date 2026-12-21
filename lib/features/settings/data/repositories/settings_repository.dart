@@ -8,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../../core/constants/app_api_config.dart';
+import '../../../../core/constants/spaced_repetition_config.dart';
 import '../models/settings_box.dart';
 import '../models/settings_update.dart';
 import '../models/user_profile_model.dart';
@@ -63,6 +64,32 @@ class SettingsRepository {
       return Result.failure('Failed to initialize settings repository: $e');
     }
   }
+
+  /// Raw settings-box SR values written by builds that predate the SR
+  /// fields of the settings record (#2773). Empty when none are present.
+  Map<String, dynamic> _readLegacySrSettings(Box<dynamic> box) {
+    final values = <String, dynamic>{};
+    for (final key in _legacySrKeys) {
+      final value = box.get(key);
+      if (value != null) values[key] = value;
+    }
+    return values;
+  }
+
+  /// Removes the pre-record raw SR keys once they are part of the settings
+  /// record, so the record stays the single source of truth (#2773).
+  Future<void> _deleteLegacySrSettings(Box<dynamic> box) async {
+    for (final key in _legacySrKeys) {
+      if (box.containsKey(key)) await box.delete(key);
+    }
+  }
+
+  static const List<String> _legacySrKeys = [
+    SrConfig.keyMinIntervalDays,
+    SrConfig.keyMaxIntervalDays,
+    SrConfig.keyDailyReviewLimit,
+    SrConfig.keyMinEaseFactor,
+  ];
 
   /// Removes the legacy `llmProvider` key once the settings record exists.
   ///
@@ -237,7 +264,21 @@ class SettingsRepository {
 
       final stored = box.get(_settingsKey);
       if (stored is Map) {
-        return Result.success(SettingsBox.fromJson(stored.cast<String, dynamic>()));
+        final json = stored.cast<String, dynamic>();
+        final legacySr = _readLegacySrSettings(box);
+        if (legacySr.isEmpty) {
+          return Result.success(SettingsBox.fromJson(json));
+        }
+        // Fold raw-box SR values written by older builds into the record,
+        // then drop them so the record stays the single source (#2773).
+        final merged = {...json};
+        for (final entry in legacySr.entries) {
+          merged.putIfAbsent(entry.key, () => entry.value);
+        }
+        final settings = SettingsBox.fromJson(merged);
+        await box.put(_settingsKey, settings.toJson());
+        await _deleteLegacySrSettings(box);
+        return Result.success(settings);
       }
 
       final legacy = SettingsBox(
@@ -271,9 +312,18 @@ class SettingsRepository {
         // legacy key so the record stays the single source (#977).
         llmProviderName: box.get('llmProviderName', defaultValue: box.get('llmProvider', defaultValue: 'openRouter')).toString(),
         ocrMode: OcrMode.fromString(box.get('ocrMode', defaultValue: SettingsBox.defaultOcrMode)?.toString()).name,
+        srMinIntervalDays: (box.get(SrConfig.keyMinIntervalDays) as num?)?.toInt() ??
+            SrConfig.defaultMinIntervalDays,
+        srMaxIntervalDays: (box.get(SrConfig.keyMaxIntervalDays) as num?)?.toInt() ??
+            SrConfig.defaultMaxIntervalDays,
+        srDailyReviewLimit: (box.get(SrConfig.keyDailyReviewLimit) as num?)?.toInt() ??
+            SrConfig.defaultDailyReviewLimit,
+        srMinEaseFactor: (box.get(SrConfig.keyMinEaseFactor) as num?)?.toDouble() ??
+            SrConfig.defaultMinEaseFactor,
       );
       await box.put(_settingsKey, legacy.toJson());
       await box.delete('llmProvider');
+      await _deleteLegacySrSettings(box);
       return Result.success(legacy);
     } catch (e) {
       _logger.w('Failed to get settings', e);
@@ -327,6 +377,10 @@ class SettingsRepository {
         firstFocusVisit: update.firstFocusVisit,
         dailyReminderEnabled: update.dailyReminderEnabled,
         ocrMode: update.ocrMode,
+        srMinIntervalDays: update.srMinIntervalDays,
+        srMaxIntervalDays: update.srMaxIntervalDays,
+        srDailyReviewLimit: update.srDailyReviewLimit,
+        srMinEaseFactor: update.srMinEaseFactor,
       );
 
       // Write the settings record first and the API keys afterwards (#1489):

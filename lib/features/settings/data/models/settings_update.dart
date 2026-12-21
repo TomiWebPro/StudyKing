@@ -31,6 +31,10 @@ class SettingsUpdate {
   final String? backupBaseUrl;
   final String? backupModel;
   final String? ocrMode;
+  final int? srMinIntervalDays;
+  final int? srMaxIntervalDays;
+  final int? srDailyReviewLimit;
+  final double? srMinEaseFactor;
 
   const SettingsUpdate({
     this.apiKey,
@@ -63,6 +67,10 @@ class SettingsUpdate {
     this.backupBaseUrl,
     this.backupModel,
     this.ocrMode,
+    this.srMinIntervalDays,
+    this.srMaxIntervalDays,
+    this.srDailyReviewLimit,
+    this.srMinEaseFactor,
   });
 
   SettingsUpdate copyWith({
@@ -96,6 +104,10 @@ class SettingsUpdate {
     String? backupBaseUrl,
     String? backupModel,
     String? ocrMode,
+    int? srMinIntervalDays,
+    int? srMaxIntervalDays,
+    int? srDailyReviewLimit,
+    double? srMinEaseFactor,
   }) {
     return SettingsUpdate(
       apiKey: apiKey ?? this.apiKey,
@@ -128,6 +140,10 @@ class SettingsUpdate {
       backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
       backupModel: backupModel ?? this.backupModel,
       ocrMode: ocrMode ?? this.ocrMode,
+      srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
+      srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
+      srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,
+      srMinEaseFactor: srMinEaseFactor ?? this.srMinEaseFactor,
     );
   }
 
@@ -167,6 +183,10 @@ class SettingsUpdate {
     if (backupBaseUrl != null) map['backupBaseUrl'] = backupBaseUrl;
     if (backupModel != null) map['backupModel'] = backupModel;
     if (ocrMode != null) map['ocrMode'] = ocrMode;
+    if (srMinIntervalDays != null) map['srMinIntervalDays'] = srMinIntervalDays;
+    if (srMaxIntervalDays != null) map['srMaxIntervalDays'] = srMaxIntervalDays;
+    if (srDailyReviewLimit != null) map['srDailyReviewLimit'] = srDailyReviewLimit;
+    if (srMinEaseFactor != null) map['srMinEaseFactor'] = srMinEaseFactor;
     return map;
   }
 }

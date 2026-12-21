@@ -838,7 +838,7 @@ void main() {
       final mastery = _FakeMasteryGraphService(allMastery: const []);
       final scorer = ReadinessScorer(
         masteryService: mastery,
-        studentIdService: _FakeFailingStudentIdService(),
+        studentIdService: _FailingStudentIdService(),
       );
 
       final result = await scorer.scoreQuestions(questions);

@@ -50,13 +50,17 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       backupModel: fields[30] as String,
       weeklyDigestEnabled: fields[31] as bool? ?? true,
       ocrMode: fields[32] as String? ?? 'hybrid',
+      srMinIntervalDays: fields[33] as int? ?? 1,
+      srMaxIntervalDays: fields[34] as int? ?? 200,
+      srDailyReviewLimit: fields[35] as int? ?? 0,
+      srMinEaseFactor: fields[36] as double? ?? 1.3,
     );
   }
 
   @override
   void write(BinaryWriter writer, SettingsBox obj) {
     writer
-      ..writeByte(31)
+      ..writeByte(35)
       ..writeByte(1)
       ..write(obj.apiBaseUrl)
       ..writeByte(2)
@@ -118,7 +122,15 @@ class SettingsBoxAdapter extends TypeAdapter<SettingsBox> {
       ..writeByte(31)
       ..write(obj.weeklyDigestEnabled)
       ..writeByte(32)
-      ..write(obj.ocrMode);
+      ..write(obj.ocrMode)
+      ..writeByte(33)
+      ..write(obj.srMinIntervalDays)
+      ..writeByte(34)
+      ..write(obj.srMaxIntervalDays)
+      ..writeByte(35)
+      ..write(obj.srDailyReviewLimit)
+      ..writeByte(36)
+      ..write(obj.srMinEaseFactor);
   }
 
   @override
