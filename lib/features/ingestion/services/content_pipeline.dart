@@ -15,6 +15,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
@@ -1053,7 +1054,8 @@ class ContentPipeline {
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
       final sourceText = updated.extractedText.isNotEmpty ? updated.extractedText : content;
-      final studyText = _studyText(sourceText, chunks, studyChunks);
+      final studyText = _withFigureList(
+          _studyText(sourceText, chunks, studyChunks), updated.figuresJson);
       if (generateLessons) {
         if (_lessonAgentService != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
@@ -1504,6 +1506,23 @@ class ContentPipeline {
     if (original.substring(offset).trim().isNotEmpty) return original;
     final text = retained.map((c) => c.text).join('\n\n');
     return text.trim().isEmpty ? original : text;
+  }
+
+  /// Lists the source's figures ahead of [text], so generated material can
+  /// point the student to them instead of silently losing them (#3987).
+  /// First, so a length-bounded prompt keeps it.
+  static String _withFigureList(String text, String figuresJson) {
+    final figures = SourceFigure.parse(figuresJson);
+    if (figures.isEmpty) return text;
+    final labels = [
+      for (final (i, figure) in figures.indexed)
+        '[Figure ${i + 1}'
+            '${figure.pageNumber > 0 ? ', page ${figure.pageNumber}' : ''}'
+            '${figure.caption.isEmpty ? '' : ': ${figure.caption}'}]',
+    ];
+    return 'This material has figures whose images are not included here. '
+        'Where one matters, refer the student to it by its label:\n'
+        '${labels.join('\n')}\n\n$text';
   }
 
   /// Serialises the effective chunk list for persistence (#827). Empty lists
