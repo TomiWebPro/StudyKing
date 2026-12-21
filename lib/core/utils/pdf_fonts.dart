@@ -3,6 +3,8 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:pdf/widgets.dart' as pw;
 
+import 'logger.dart';
+
 /// Unicode fallback fonts for every exported PDF (#2000).
 ///
 /// The pdf package's default Helvetica is a Type1 font limited to
@@ -15,20 +17,38 @@ class PdfFonts {
   static const arabicAsset = 'assets/fonts/NotoSansArabic-Regular.ttf';
   static const cjkAsset = 'assets/fonts/DroidSansFallbackFull.ttf';
 
+  static final Logger _logger = const Logger('PdfFonts');
+
   static pw.ThemeData? _theme;
   static Future<pw.ThemeData>? _loading;
 
-  /// Loads the fallback fonts once and returns the PDF document theme.
+  /// Loads the fallback fonts once successfully and returns the PDF
+  /// document theme. A failed load is not cached: the next call retries.
   static Future<pw.ThemeData> theme() {
     final cached = _theme;
     // SynchronousFuture: awaiting it schedules no microtask, so a theme
     // loaded outside the caller's zone (e.g. in a test's setUpAll) is
     // still usable inside testWidgets' fake-async zone.
     if (cached != null) return SynchronousFuture(cached);
-    return _loading ??= _load().then((value) {
+    return _loading ??= _loadAndCache();
+  }
+
+  static Future<pw.ThemeData> _loadAndCache() async {
+    try {
+      final value = await _load();
       _theme = value;
       return value;
-    });
+    } catch (error, stack) {
+      // Do not memoize a failed load: a transient bundle error would
+      // otherwise fail every later PDF export for the rest of the process.
+      _loading = null;
+      _logger.w(
+        'Failed to load PDF fallback fonts; next call retries',
+        error,
+        stack,
+      );
+      rethrow;
+    }
   }
 
   static Future<pw.ThemeData> _load() async {
