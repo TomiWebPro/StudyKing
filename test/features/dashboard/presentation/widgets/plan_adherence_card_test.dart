@@ -5,6 +5,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/absence_banner.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/plan_adherence_card.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -32,6 +33,14 @@ class _FakePlannerService extends PlannerService {
   Future<Result<List<PlanAdherenceModel>>> getAdherenceRecordsFor(
           String studentId) async =>
       Result.success(_records);
+
+  // The summary provider reads the plan for rest days; without this the
+  // real Hive-backed repositories are hit in a widget test and the
+  // provider never leaves loading (#1801).
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlanFor(
+          String studentId) async =>
+      Result.success(null);
 }
 
 Widget _buildTestApp(Widget child, {TestNavigatorObserver? navigatorObserver}) {
