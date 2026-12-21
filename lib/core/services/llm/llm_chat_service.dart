@@ -224,6 +224,10 @@ class LlmRetryConfig {
   /// Default multiplier for exponential backoff.
   static const double defaultMultiplier = 2.0;
 
+  /// Longest server-provided `Retry-After` that is waited out. A provider may
+  /// ask for hours, which would stall the turn with no way to stop it.
+  static const Duration defaultMaxRetryAfter = Duration(seconds: 60);
+
   /// Maximum number of retry attempts on transient errors.
   final int maxAttempts;
 
@@ -233,10 +237,14 @@ class LlmRetryConfig {
   /// Multiplier applied to the delay after each retry.
   final double multiplier;
 
+  /// Cap on a server-provided `Retry-After`.
+  final Duration maxRetryAfter;
+
   const LlmRetryConfig({
     this.maxAttempts = defaultMaxAttempts,
     this.initialDelay = defaultInitialDelay,
     this.multiplier = defaultMultiplier,
+    this.maxRetryAfter = defaultMaxRetryAfter,
   });
 }
 
@@ -825,9 +833,13 @@ class LlmService {
   }
 
   /// Retry delay for a failed attempt: the server's `Retry-After` when it
-  /// provided one, otherwise exponential backoff (#1412).
-  Duration _retryDelay(int retryIndex, Duration? retryAfter) =>
-      retryAfter ?? _computeBackoffDelay(retryIndex);
+  /// provided one (capped at [LlmRetryConfig.maxRetryAfter]), otherwise
+  /// exponential backoff (#1412).
+  Duration _retryDelay(int retryIndex, Duration? retryAfter) {
+    if (retryAfter == null) return _computeBackoffDelay(retryIndex);
+    final cap = _retryConfig.maxRetryAfter;
+    return retryAfter > cap ? cap : retryAfter;
+  }
 
   /// Computes the exponential backoff delay for the [retryIndex]-th retry
   /// (0-based). With defaults [LlmRetryConfig.defaultInitialDelay] of 1s and
