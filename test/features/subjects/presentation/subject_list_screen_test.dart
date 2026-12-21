@@ -25,10 +25,14 @@ class _FakeSubjectBox {
 
 class _FakeSubjectRepository extends SubjectRepository {
   final _FakeSubjectBox _box;
+  int getAllCalls = 0;
   _FakeSubjectRepository(this._box);
 
   @override
-  Future<Result<List<Subject>>> getAll() async => Result.success(_box.values.toList());
+  Future<Result<List<Subject>>> getAll() async {
+    getAllCalls++;
+    return Result.success(_box.values.toList());
+  }
 
   @override
   Future<Result<Subject?>> get(String id) async => Result.success(_box.get(id));
@@ -78,6 +82,13 @@ class _ErrorSubjectRepository extends SubjectRepository {
   }
 }
 
+class _ResultFailureSubjectRepository extends SubjectRepository {
+  @override
+  Future<Result<List<Subject>>> getAll() async {
+    return Result.failure('box read failed');
+  }
+}
+
 class _FailingNotifier extends SubjectsRepositoryNotifier {
   @override
   Future<SubjectRepository> build() async {
@@ -103,6 +114,12 @@ Route<dynamic>? _testRoute(RouteSettings settings) {
   if (settings.name == AppRoutes.subjectDetail) {
     return MaterialPageRoute(
       builder: (_) => const Scaffold(body: Text('Detail Mock')),
+      settings: settings,
+    );
+  }
+  if (settings.name == AppRoutes.topicList) {
+    return MaterialPageRoute(
+      builder: (_) => const Scaffold(body: Text('Topic List Mock')),
       settings: settings,
     );
   }
@@ -172,6 +189,45 @@ void main() {
       expect(find.text('Physics'), findsOneWidget);
       expect(find.text('MATH101'), findsOneWidget);
       expect(find.text('PHY101'), findsOneWidget);
+    });
+
+    testWidgets('a rebuild does not re-read the subjects box (#2250)',
+        (tester) async {
+      final box = _FakeSubjectBox();
+      box.addSubject(_subject(id: '1', name: 'Mathematics'));
+      final repo = _FakeSubjectRepository(box);
+      late StateSetter rebuildHost;
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          onGenerateRoute: _testRoute,
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              rebuildHost = setState;
+              // Non-const on purpose: an identical const widget would let
+              // Flutter skip the child rebuild entirely.
+              // ignore: prefer_const_constructors
+              return SubjectListScreen();
+            },
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final callsAfterFirstBuild = repo.getAllCalls;
+      expect(callsAfterFirstBuild, greaterThan(0));
+
+      rebuildHost(() {});
+      await tester.pumpAndSettle();
+
+      expect(repo.getAllCalls, callsAfterFirstBuild);
+      expect(find.text('Mathematics'), findsOneWidget);
     });
 
     testWidgets('displays subject cards with icons', (tester) async {
@@ -244,6 +300,20 @@ void main() {
 
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       expect(find.text('Something went wrong'), findsOneWidget);
+    });
+
+    testWidgets('shows retry widget when repository returns Result.failure',
+        (tester) async {
+      final repo = _ResultFailureSubjectRepository();
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
     });
 
     testWidgets('shows subject name in card semantics', (tester) async {
@@ -415,6 +485,27 @@ void main() {
         observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.subjectSelection),
         isTrue,
       );
+    });
+
+    testWidgets('topics icon in app bar navigates to topic list (#1796)',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(repo, navigatorObserver: observer));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.topic), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.topic));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Topic List Mock'), findsOneWidget);
+      expect(
+        observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.topicList),
+        isTrue,
+      );
+      expect(AppRoutes.topicList, '/topic-list');
     });
 
     testWidgets('navigator pops subject selection on system back', (tester) async {
