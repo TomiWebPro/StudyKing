@@ -658,15 +658,12 @@ class TutorService {
       topicId: manager.effectiveTopicId,
     );
     final missedQuestionIds = <String>{};
-    final recordedPerExercise = await _persistAndRecordExerciseAttempts(
+    // Only graded exercises move mastery. An ungraded session records none:
+    // a verdict is never inferred from its accuracy (AGENTS.md, #3589).
+    await _persistAndRecordExerciseAttempts(
       attribution,
       missedQuestionIds: missedQuestionIds,
     );
-    if (!recordedPerExercise) {
-      // No per-exercise history (or no recorder wired): fall back to the
-      // coarse session-level attempt so topic mastery still moves.
-      await _recordMasteryAttempt(attribution);
-    }
     // Priority review runs for every topic this lesson wrote into, not only
     // the scope active at lesson end (#3307): an answer given before a
     // syllabus switch is persisted - and possibly missed - under its own
@@ -817,22 +814,6 @@ class TutorService {
       );
     }
     return Result.success(null);
-  }
-
-  Future<void> _recordMasteryAttempt(TutorSession session) async {
-    if (session.questionsAsked <= 0) return;
-    final result = await _masteryService.recordAttempt(
-      studentId: session.studentId,
-      topicId: session.topicId,
-      subjectId: session.subjectId,
-      questionId: 'tutor_${session.id}',
-      isCorrect: session.accuracy > 0.5,
-      confidence: session.confidenceRating.clamp(0, 5).round(),
-      timeSpentMs: _elapsedMinutes(session) * msPerMinute,
-    );
-    if (result.isFailure) {
-      _logger.w('Failed to record lesson mastery attempt', result.error);
-    }
   }
 
   /// Only questions that are actually due — plus the exercises missed in this
