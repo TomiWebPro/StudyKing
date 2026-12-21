@@ -91,6 +91,17 @@ void main() {
       );
     });
 
+    test('restore journal is internal recovery state, never user data', () {
+      expect(
+        HiveBoxNames.allBackupBoxes,
+        isNot(contains(HiveBoxNames.restoreJournal)),
+      );
+      expect(
+        HiveBoxNames.allStudyDataBoxes,
+        isNot(contains(HiveBoxNames.restoreJournal)),
+      );
+    });
+
     // The constructor is private (`HiveBoxNames._()`), which the compiler
     // enforces: no runtime assertion can prove it without mirrors.
   });
