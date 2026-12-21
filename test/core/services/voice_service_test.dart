@@ -267,5 +267,62 @@ void main() {
         expect(service.isListening, isFalse);
       });
     });
+    group('speak sanitizes markdown before TTS (#3438)', () {
+      const MethodChannel ttsChannel = MethodChannel('flutter_tts');
+      const MethodChannel sttChannel = MethodChannel(
+        'plugin.csdcorp.com/speech_to_text',
+      );
+      final spoken = <String>[];
+
+      setUp(() {
+        spoken.clear();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(sttChannel, (call) async {
+              return call.method == 'initialize' ? true : null;
+            });
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(ttsChannel, (call) async {
+              if (call.method == 'speak') {
+                final args = call.arguments;
+                spoken.add(
+                  args is Map ? args['text'] as String : args as String,
+                );
+              }
+              return 1;
+            });
+      });
+
+      tearDown(() {
+        // Dispose while the channel mocks are still installed; the outer
+        // tearDown then has nothing left to stop.
+        for (final service in createdServices) {
+          service.dispose();
+        }
+        createdServices.clear();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(ttsChannel, null);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(sttChannel, null);
+      });
+
+      test('TTS receives plain text, not markdown or LaTeX', () async {
+        final service = createVoiceService(platform: TargetPlatform.android);
+        await service.speak(
+          r'The answer is $x^2$.'
+          '\n```dart\nfinal x = 1;\n```',
+        );
+        expect(spoken, hasLength(1));
+        expect(spoken.single, contains('x squared'));
+        expect(spoken.single, isNot(contains(r'$')));
+        expect(spoken.single, isNot(contains('final x')));
+      });
+
+      test('pure markup is never sent to TTS', () async {
+        final service = createVoiceService(platform: TargetPlatform.android);
+        await service.speak('```\nonly code\n```');
+        expect(spoken, isEmpty);
+        expect(service.isSpeaking, isFalse);
+      });
+    });
   });
 }
