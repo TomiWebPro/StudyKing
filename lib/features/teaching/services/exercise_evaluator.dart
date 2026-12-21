@@ -81,15 +81,15 @@ class ExerciseEvaluator {
       }
 
       try {
-        final json = LlmJson.decodeObject(
+        final decoded = LlmJson.decodeObject(
           response,
           context: 'ExerciseEvaluator',
         );
-        if (json == null) {
+        if (decoded.isFailure) {
           final l10n = lookupAppLocalizations(Locale(_localeName));
           return Result.failure(l10n.couldNotEvaluateAnswer);
         }
-        return Result.success(EvaluationResult.fromJson(json));
+        return Result.success(EvaluationResult.fromJson(decoded.data!));
       } catch (e, st) {
         _logger.w('Failed to parse evaluation response', e, st);
         final l10n = lookupAppLocalizations(Locale(_localeName));

@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 
 class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
@@ -35,15 +36,11 @@ class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
       correctCount: fields[13] as int? ?? 0,
       confidenceRating: fields[14] as int? ?? 0,
       participationMessages: fields[15] as int? ?? 0,
-      // Preserve what the frame actually knows: a missing timestamp stays an
-      // identifiable sentinel (never `now`) and the UTC flag is persisted as
-      // field 18 so a UTC instant does not come back as local time (#2616).
-      generatedAt: fields[16] != null
-          ? DateTime.fromMillisecondsSinceEpoch(
-              fields[16] as int,
-              isUtc: fields[18] as bool? ?? false,
-            )
-          : LessonRecapModel.unknownGeneratedAt,
+      generatedAt: DateTimeCodec.decodeOrUnknown(
+        fields[16] as int?,
+        isUtc: fields[18] as bool? ?? false,
+        context: 'LessonRecapModel ${fields[0]} generatedAt',
+      ),
       providerName: fields[17] as String?,
     );
   }
@@ -85,10 +82,10 @@ class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
       ..writeByte(15)
       ..write(obj.participationMessages)
       ..writeByte(16)
-      ..write(obj.generatedAt.millisecondsSinceEpoch)
+      ..write(DateTimeCodec.encode(obj.generatedAt))
       ..writeByte(17)
       ..write(obj.providerName)
       ..writeByte(18)
-      ..write(obj.generatedAt.isUtc);
+      ..write(DateTimeCodec.encodeIsUtc(obj.generatedAt));
   }
 }

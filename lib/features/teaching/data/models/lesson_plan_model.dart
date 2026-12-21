@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/utils/llm_json.dart';
+import '../../../../core/services/llm_agent/agent_tool.dart';
+import '../../../../core/utils/llm_json.dart';
 import '../../../../core/utils/logger.dart';
 
 enum LessonSectionType { explanation, exercise, review, summary, quiz }
@@ -24,10 +24,15 @@ class LessonSection {
 
   factory LessonSection.fromJson(Map<String, dynamic> json) {
     return LessonSection(
-      title: json['title']?.toString() ?? '',
-      // LLMs emit integral durations as doubles (10.0) or numeric strings;
-      // the shared LLM numeric decoder accepts all of those (#2618, #2405).
-      durationMinutes: AgentTool.intArg(json, 'duration') ?? 10,
+      title: json['title'] as String? ?? '',
+      // LLMs emit durations as integral doubles (10.0) or numeric strings;
+      // the shared codec accepts every spelling the gate and tools accept,
+      // and logs a raw value it replaces with the default (#2405, #2618).
+      // `durationMinutes` is the legacy alias this PR's acceptance keeps.
+      durationMinutes:
+          LlmNum.intOrNull(json['duration'] ?? json['durationMinutes'],
+                  field: 'duration') ??
+              10,
       type: LessonSectionType.values.firstWhere(
         (t) => t.name == json['type'],
         orElse: () => LessonSectionType.explanation,
@@ -53,11 +58,14 @@ class LessonPlan {
   }) : totalDurationMinutes = sections.fold(0, (sum, s) => sum + s.durationMinutes);
 
   static LessonPlan? fromJson(String json) {
-    final data = LlmJson.decodeObject(json, context: 'LessonPlan.fromJson');
-    if (data == null) {
+    final decoded = LlmJson.decodeObject(json, context: 'LessonPlan.fromJson');
+    if (decoded.isFailure) {
+      // Explicit map-to-default with a log: the caller surfaces the fallback
+      // reason to the student, so a malformed reply is never a silent plan.
       _logger.w('Dropped lesson plan: reply is not a JSON object. Raw: $json');
       return null;
     }
+    final data = decoded.data!;
     try {
       final rawGoals = data['goals'];
       if (rawGoals is! List || rawGoals.isEmpty) {

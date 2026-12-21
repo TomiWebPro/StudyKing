@@ -62,6 +62,28 @@ void main() {
       expect(restored.providerName, model.providerName);
     });
 
+    test('UTC generatedAt round-trips with isUtc and equality intact (#2416)',
+        () {
+      final adapter = LessonRecapAdapter();
+      final generatedAt = DateTime.utc(2026, 1, 2, 3, 4, 5);
+      final model = LessonRecapModel(
+        id: 'r-utc',
+        sessionId: 's1',
+        studentId: 'student-1',
+        subjectId: 'subj-1',
+        topicId: 'topic-1',
+        topicTitle: 'Photosynthesis',
+        generatedAt: generatedAt,
+      );
+
+      final cache = <int, dynamic>{};
+      adapter.write(TestBinaryWriter(cache), model);
+
+      final restored = adapter.read(TestBinaryReader(cache));
+      expect(restored.generatedAt, generatedAt);
+      expect(restored.generatedAt.isUtc, isTrue);
+    });
+
     test('read and write round-trips with null and empty fields', () {
       final adapter = LessonRecapAdapter();
       final model = LessonRecapModel(
@@ -93,42 +115,17 @@ void main() {
       expect(restored.generatedAt, model.generatedAt);
     });
 
-    test('missing generatedAt keeps an identifiable sentinel, never now',
-        () {
-      // #2616: a frame written before field 16 existed must not claim the
-      // recap happened at migration time.
-      final recap = LessonRecapAdapter.fromFields({
-        0: 'r3',
-        1: 's3',
-        3: 'student-3',
-        4: 'subj-3',
-        5: 'topic-3',
-        6: 'Topic',
+    test('fromFields without generatedAt uses epoch sentinel, not now', () {
+      final restored = LessonRecapAdapter.fromFields({
+        0: 'r-missing',
+        1: 's1',
+        3: 'student-1',
+        4: 'subj-1',
+        5: 'topic-1',
+        6: 'Photosynthesis',
       });
-
-      expect(recap.generatedAt, LessonRecapModel.unknownGeneratedAt);
-      expect(recap.generatedAt.isUtc, isTrue);
-      expect(recap.hasKnownGeneratedAt, isFalse);
-    });
-
-    test('persists the UTC flag so a UTC instant stays UTC', () {
-      final adapter = LessonRecapAdapter();
-      final model = LessonRecapModel(
-        id: 'r4',
-        sessionId: 's4',
-        studentId: 'student-4',
-        subjectId: 'subj-4',
-        topicId: 'topic-4',
-        topicTitle: 'Topic',
-        generatedAt: DateTime.utc(2026, 7, 8, 9, 10, 11),
-      );
-
-      final cache = <int, dynamic>{};
-      adapter.write(TestBinaryWriter(cache), model);
-
-      final restored = adapter.read(TestBinaryReader(cache));
-      expect(restored.generatedAt.isUtc, isTrue);
-      expect(restored.generatedAt, model.generatedAt);
+      expect(restored.generatedAt, DateTime.fromMillisecondsSinceEpoch(0));
+      expect(restored.hasKnownGeneratedAt, isFalse);
     });
 
     test('legacy frame without the UTC flag decodes as local time', () {

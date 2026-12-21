@@ -88,7 +88,26 @@ class LessonRecapService {
   }
 
   Map<String, dynamic>? _parseRecapJson(String raw) {
-    return LlmJson.decodeObject(raw, context: 'LessonRecapService');
+    final decoded = LlmJson.decodeObject(raw, context: 'lesson recap');
+    return decoded.isSuccess ? decoded.data : null;
+  }
+
+  /// Whether a decoded LLM recap has anything worth keeping. A syntactically
+  /// valid object like `{}` or `{"error": "..."}` carries no recap content and
+  /// must fall back to the locally derived recap instead of being persisted as
+  /// an empty "success" (the method contract promises a recap).
+  bool _hasUsableRecapContent(Map<String, dynamic> json) {
+    final summary = json['summary'];
+    if (summary is String && summary.trim().isNotEmpty) return true;
+    for (final key in const ['topicsCovered', 'struggles', 'homework']) {
+      final value = json[key];
+      if (value is List &&
+          value.any((e) => e != null && e.toString().trim().isNotEmpty)) {
+        return true;
+      }
+      if (value is String && value.trim().isNotEmpty) return true;
+    }
+    return false;
   }
 
   LessonRecapModel _buildFromJson({
@@ -113,6 +132,8 @@ class LessonRecapService {
         ? session.questionsCorrect / session.questionsAsked
         : 0.0;
 
+    final topicsCovered = readList('topicsCovered');
+
     return LessonRecapModel(
       id: id,
       sessionId: session.id,
@@ -121,7 +142,13 @@ class LessonRecapService {
       subjectId: session.subjectId,
       topicId: session.topicId,
       topicTitle: session.topicTitle,
-      topicsCovered: readList('topicsCovered'),
+      // The LLM may omit topics even when the session recorded them; never
+      // store an empty list for a session that has topics.
+      topicsCovered: topicsCovered.isNotEmpty
+          ? topicsCovered
+          : (session.topicsCovered.isNotEmpty
+              ? session.topicsCovered
+              : [session.topicTitle]),
       struggles: readList('struggles'),
       homework: readList('homework'),
       summary: (json['summary'] as String?)?.trim() ?? '',
@@ -164,9 +191,17 @@ class LessonRecapService {
       LessonRecapModel recap;
       if (result.isSuccess) {
         final parsed = _parseRecapJson(result.data!);
-        recap = parsed != null
-            ? _buildFromJson(session: session, json: parsed, id: id)
-            : _deriveFallbackRecap(session: session, messages: messages, id: id);
+        if (parsed != null && _hasUsableRecapContent(parsed)) {
+          recap = _buildFromJson(session: session, json: parsed, id: id);
+        } else {
+          if (parsed != null) {
+            _logger.w(
+              'LLM recap JSON had no usable content, using derived recap',
+            );
+          }
+          recap =
+              _deriveFallbackRecap(session: session, messages: messages, id: id);
+        }
       } else {
         _logger.w('LLM recap generation failed, using derived recap',
             result.error);

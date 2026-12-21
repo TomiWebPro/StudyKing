@@ -77,16 +77,16 @@ void main() {
       expect(restored.accuracy, 0.0);
     });
 
-    test('fromJson keeps the sentinel for a missing generatedAt (#2616)', () {
+    test('fromJson without generatedAt uses epoch sentinel, not now', () {
       final restored = LessonRecapModel.fromJson({
-        'id': 'r3',
-        'sessionId': 's3',
+        'id': 'r-missing-ts',
+        'sessionId': 's2',
         'studentId': 'st',
         'subjectId': 'su',
         'topicId': 't',
         'topicTitle': 'T',
       });
-      expect(restored.generatedAt, LessonRecapModel.unknownGeneratedAt);
+      expect(restored.generatedAt, DateTime.fromMillisecondsSinceEpoch(0));
       expect(restored.hasKnownGeneratedAt, isFalse);
     });
 

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'dart:convert';
@@ -60,6 +61,98 @@ import 'database_migration.dart';
 import 'hive_box_names.dart';
 import 'hive_type_ids.dart';
 
+/// Why the Hive data key could not be used.
+///
+/// Only the permanent kinds justify offering an in-app data reset: for
+/// them the key cannot come back by retrying. [unreadable] and
+/// [unwritable] stay retry-only because a Keystore error is often
+/// transient (device still locked, key temporarily invalidated) and
+/// [docs/storage.md] says never to reset on a read failure (#1698,
+/// #3403).
+enum HiveKeyFailureKind {
+  /// No key is stored on this device although encrypted data exists.
+  missingKey,
+
+  /// Secure storage could not be read (often transient).
+  unreadable,
+
+  /// A freshly provisioned key could not be written back.
+  unwritable,
+
+  /// Encrypted boxes exist but the encryption manifest is gone.
+  manifestMissing,
+
+  /// The stored key does not decrypt the existing manifest/boxes.
+  keyMismatch;
+
+  /// Whether retrying can never succeed without external data (the
+  /// original device key or a backup): the data is unreadable with the
+  /// current key, so a confirmed reset is a legitimate exit.
+  bool get isPermanent =>
+      this == missingKey || this == manifestMissing || this == keyMismatch;
+}
+
+/// The Hive data key is missing, unreadable, or cannot decrypt the
+/// existing boxes.
+///
+/// [message] is user-facing: the startup error screen shows it next to a
+/// retry action, because a Keystore error is often transient (device still
+/// locked, key temporarily invalidated) and retrying after the device is
+/// unlocked can succeed. Encrypted boxes are never deleted in this state
+/// (#1698). [kind] lets the startup UI distinguish the permanent cases,
+/// where it may additionally offer a confirmed local-data reset (#3403).
+class HiveKeyUnavailableException implements Exception {
+  final String message;
+  final HiveKeyFailureKind kind;
+  final Object? cause;
+
+  const HiveKeyUnavailableException(this.message, this.kind, [this.cause]);
+
+  const HiveKeyUnavailableException.missingKey()
+    : this(
+        'Your encrypted study data cannot be opened because its storage '
+        'key is missing from this device. Retry after unlocking the '
+        'device. If the key was lost, restore the app data from a device '
+        'backup.',
+        HiveKeyFailureKind.missingKey,
+      );
+
+  HiveKeyUnavailableException.unreadable(Object cause)
+    : this(
+        'Your encrypted study data cannot be opened because its storage '
+        'key is unavailable. Retry after unlocking the device.',
+        HiveKeyFailureKind.unreadable,
+        cause,
+      );
+
+  const HiveKeyUnavailableException.unwritable()
+    : this(
+        'The storage key for your study data could not be saved on this '
+        'device. Retry after unlocking the device.',
+        HiveKeyFailureKind.unwritable,
+      );
+
+  const HiveKeyUnavailableException.manifestMissing()
+    : this(
+        'Encrypted study data exists on this device but its encryption '
+        'manifest is missing. Restore the original device key or the app '
+        'data from a backup. A new key will not be created over it.',
+        HiveKeyFailureKind.manifestMissing,
+      );
+
+  HiveKeyUnavailableException.keyMismatch(Object cause)
+    : this(
+        'Your encrypted study data cannot be opened because the storage '
+        'key on this device does not match the existing data. Restore the '
+        'original device key or the app data from a backup.',
+        HiveKeyFailureKind.keyMismatch,
+        cause,
+      );
+
+  @override
+  String toString() => '$message${cause == null ? '' : ' ($cause)'}';
+}
+
 class HiveInitializer {
   static final Logger _logger = const Logger('HiveInitializer');
   static final _opening = <String, Future<Box<dynamic>>>{};
@@ -91,6 +184,7 @@ class HiveInitializer {
     visit<RoadmapModel>(HiveBoxNames.roadmaps);
     visit<String>(HiveBoxNames.sessions);
     visit<Session>(HiveBoxNames.sessionsTyped);
+    visit<dynamic>(HiveBoxNames.sessionDrafts);
     visit<dynamic>(HiveBoxNames.settings);
     visit<dynamic>(HiveBoxNames.profile);
     visit<Source>(HiveBoxNames.sources);
@@ -147,14 +241,17 @@ class HiveInitializer {
   // an internal completer with no listeners. Forward the failure once.
   static Future<Box<T>> _open<T>(String name, HiveCipher? encryptionCipher) {
     final result = Completer<Box<T>>();
-    final parent = Zone.current;
     Object? reported;
     void fail(Object error, StackTrace stack) {
       if (!result.isCompleted) {
         reported = error;
         result.completeError(error, stack);
       } else if (!identical(error, reported)) {
-        parent.handleUncaughtError(error, stack);
+        // Hive reports a failed open twice (its Future and an internal
+        // completer). Anything else after the result settled is a
+        // secondary cleanup error, e.g. its unawaited close racing with an
+        // already-deleted lock file; log it instead of crashing the zone.
+        _logger.w('Secondary error while opening Hive box $name', error, stack);
       }
     }
 
@@ -178,30 +275,134 @@ class HiveInitializer {
   static const _keyName = 'studyking_data_key_v1';
   static Future<({Box<int> manifest, List<int> key})>? _unlocking;
 
+  /// Dedicated secure storage for the Hive data key.
+  ///
+  /// Deliberately isolated from the API-key storage: a Keystore
+  /// decryption error while reading a provider key must never be able to
+  /// delete the key that decrypts every Hive box (#1698). `resetOnError:
+  /// false` stops the Android plugin from wiping entries on a decryption
+  /// failure, and the separate storage namespace isolates this key from
+  /// any reset the API-key store may still perform in its own namespace.
+  @visibleForTesting
+  static const dataKeyStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      resetOnError: false,
+      storageNamespace: 'studyking_data_key',
+    ),
+  );
+
+  /// Where builds before the isolation stored the Hive key (next to the
+  /// API keys). Only read to migrate the key; `resetOnError` is disabled
+  /// so the migration read cannot wipe it either.
+  static const _legacyDataKeyStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false),
+  );
+
+  /// Reads the Hive data key, migrating the one written by older builds
+  /// into [dataKeyStorage] on first run after the update.
+  static Future<String?> _readDataKey() async {
+    try {
+      final current = await dataKeyStorage.read(key: _keyName);
+      if (current != null) return current;
+    } catch (e) {
+      _logger.w('Failed to read the Hive data key from secure storage', e);
+      throw HiveKeyUnavailableException.unreadable(e);
+    }
+    try {
+      final legacy = await _legacyDataKeyStorage.read(key: _keyName);
+      if (legacy == null) return null;
+      await dataKeyStorage.write(key: _keyName, value: legacy);
+      final migrated = await dataKeyStorage.read(key: _keyName);
+      if (migrated == legacy) {
+        // Verified copy: drop the unprotected original so an API-key
+        // storage reset can no longer take the data key with it.
+        await _legacyDataKeyStorage.delete(key: _keyName);
+      }
+      return migrated ?? legacy;
+    } catch (e) {
+      _logger.w('Failed to migrate the Hive data key to isolated storage', e);
+      throw HiveKeyUnavailableException.unreadable(e);
+    }
+  }
+
   static Future<({Box<int> manifest, List<int> key})> _unlock() async {
-    const storage = FlutterSecureStorage();
-    var encoded = await storage.read(key: _keyName);
+    final hasManifest = await Hive.boxExists(_manifestName);
+    var encoded = await _readDataKey();
     if (encoded == null) {
-      if (await Hive.boxExists(_manifestName)) {
-        throw StateError(
-          'Storage key unavailable. Restore the original device key.',
-        );
+      if (hasManifest) {
+        throw const HiveKeyUnavailableException.missingKey();
+      }
+      // Without a manifest, existing boxes are only legacy plaintext on a
+      // genuine pre-encryption upgrade. If they cannot be opened without
+      // a cipher they are encrypted data whose manifest/key was lost:
+      // provisioning a fresh key would make them unreadable (#337).
+      if (!await _allExistingBoxesArePlaintext()) {
+        throw const HiveKeyUnavailableException.manifestMissing();
       }
       encoded = base64Encode(Hive.generateSecureKey());
-      await storage.write(key: _keyName, value: encoded);
-      if (await storage.read(key: _keyName) != encoded) {
-        throw StateError('Failed to provision storage key');
+      try {
+        await dataKeyStorage.write(key: _keyName, value: encoded);
+        if (await dataKeyStorage.read(key: _keyName) != encoded) {
+          throw const HiveKeyUnavailableException.unwritable();
+        }
+      } on HiveKeyUnavailableException {
+        rethrow;
+      } catch (e) {
+        _logger.w('Failed to provision the Hive data key', e);
+        throw HiveKeyUnavailableException.unreadable(e);
       }
+    } else if (!hasManifest && !await _allExistingBoxesArePlaintext()) {
+      // The key survived but the manifest did not; the boxes are still
+      // encrypted and must not be opened as plaintext.
+      throw const HiveKeyUnavailableException.manifestMissing();
     }
     final key = base64Decode(encoded);
     // Hive recovery can truncate undecodable frames on a key mismatch.
-    final manifest = await _open<int>(_manifestName, HiveAesCipher(key));
-    return (manifest: manifest, key: key);
+    try {
+      final manifest = await _open<int>(_manifestName, HiveAesCipher(key));
+      return (manifest: manifest, key: key);
+    } catch (e) {
+      _logger.w('Failed to open the encrypted Hive manifest', e);
+      if (e is HiveError) {
+        throw HiveKeyUnavailableException.keyMismatch(e);
+      }
+      throw HiveKeyUnavailableException.unreadable(e);
+    }
   }
+
+  /// True when every existing data box can be opened without a cipher,
+  /// i.e. this is a genuine pre-encryption install.
+  ///
+  /// A box that exists but cannot be opened as plaintext means encrypted
+  /// data remains while the manifest is gone; callers must abort instead
+  /// of treating it as legacy plaintext (#337).
+  static Future<bool> _allExistingBoxesArePlaintext() async {
+    for (final name in _types.keys) {
+      if (Hive.isBoxOpen(name) || !await Hive.boxExists(name)) continue;
+      Box<dynamic>? opened;
+      try {
+        opened = await _open<dynamic>(name, null);
+      } catch (e) {
+        _logger.w('Existing box $name cannot be opened as plaintext', e);
+        return false;
+      } finally {
+        await opened?.close();
+      }
+    }
+    return true;
+  }
+
+  // Per-box phases stored in the manifest box.
+  static const _phaseStaged = 1;
+  static const _phaseEncrypted = 2;
+
+  // Migration gave up; the legacy plaintext box is kept and not retried.
+  static const _phaseMigrationFailed = 3;
 
   static Future<Box<T>> _openEncrypted<T>(String name) async {
     if (!Hive.isBoxOpen(_manifestName) && _opening.isEmpty) _unlocking = null;
-    final vault = await (_unlocking ??= _unlock());
+    final unlocking = _unlocking ??= _unlock();
+    final vault = await _awaitUnlock(unlocking);
     final manifest = vault.manifest;
     final cipher = HiveAesCipher(vault.key);
     final staging = '${name}_sk_staging';
@@ -210,85 +411,304 @@ class HiveInitializer {
       if (await Hive.boxExists(name)) {
         // Only the pre-encryption upgrade reads plaintext. Never open a
         // failed encrypted box as plaintext, or allow recovery to truncate it.
-        final old = await _open<T>(name, null);
-        try {
-          if (await Hive.boxExists(staging)) {
-            await Hive.deleteBoxFromDisk(staging);
-          }
-          final copy = await _open<List>(staging, cipher);
-          try {
-            // Wrapping each value lets HiveObject instances be rehydrated
-            // without attaching them to a second box.
-            await copy.putAll({
-              for (final e in old.toMap().entries)
-                e.key: [
-                  if (e.value case final SettingsBox settings)
-                    {
-                      ...settings.toJson(),
-                      'apiKey': settings.apiKey,
-                      'backupApiKey': settings.backupApiKey,
-                    }
-                  else
-                    e.value,
-                ],
-            });
-            await copy.flush();
-          } finally {
-            await copy.close();
-          }
-          await manifest.put(name, 1);
-          await manifest.flush();
-          phase = 1;
-        } finally {
-          await old.close();
-        }
+        phase = await _migratePlaintextBox<T>(name, staging, manifest, cipher);
       } else {
-        await manifest.put(name, 2);
+        await manifest.put(name, _phaseEncrypted);
         await manifest.flush();
+        phase = _phaseEncrypted;
       }
     }
-    if (phase == 1) {
-      if (!await Hive.boxExists(staging)) {
-        throw StateError('Missing storage migration data');
+    if (phase == _phaseStaged) {
+      phase = await _finishMigration<T>(name, staging, manifest, cipher);
+    }
+    if (await Hive.boxExists(staging)) {
+      await Hive.deleteBoxFromDisk(staging);
+    }
+    if (phase == _phaseMigrationFailed) return _open<T>(name, null);
+    return _open<T>(name, cipher);
+  }
+
+  /// Waits for the shared unlock, dropping it from the cache on failure so
+  /// a corrected key can be retried without restarting the process (#796).
+  static Future<({Box<int> manifest, List<int> key})> _awaitUnlock(
+    Future<({Box<int> manifest, List<int> key})> unlocking,
+  ) async {
+    try {
+      return await unlocking;
+    } catch (_) {
+      if (identical(_unlocking, unlocking)) _unlocking = null;
+      rethrow;
+    }
+  }
+
+  /// Encrypts a legacy plaintext box into [staging].
+  ///
+  /// One unreadable record must not abort startup: the original box is kept
+  /// intact and the failure is recorded in the manifest so the migration is
+  /// not retried on every launch (#786).
+  static Future<int> _migratePlaintextBox<T>(
+    String name,
+    String staging,
+    Box<int> manifest,
+    HiveCipher cipher,
+  ) async {
+    final old = await _open<T>(name, null);
+    try {
+      if (await Hive.boxExists(staging)) {
+        await Hive.deleteBoxFromDisk(staging);
       }
       final copy = await _open<List>(staging, cipher);
+      var failed = 0;
       try {
-        final data = {
-          for (final e in copy.toMap().entries) e.key: e.value.single as T,
-        };
-        await Hive.deleteBoxFromDisk(name);
-        final target = await _open<T>(name, cipher);
-        try {
-          await target.putAll(data);
-          await target.flush();
-          await manifest.put(name, 2);
-          await manifest.flush();
-        } finally {
-          await target.close();
+        for (final key in old.keys) {
+          try {
+            await copy.put(key, [_wrapForMigration(old.get(key))]);
+          } catch (e) {
+            failed++;
+            _logger.w(
+              'Skipping unreadable record "$key" of box $name while '
+              'encrypting it',
+              e,
+            );
+          }
         }
+        await copy.flush();
       } finally {
         await copy.close();
       }
+      if (failed > 0) {
+        _logger.w(
+          'Encryption migration of box $name failed for $failed record(s); '
+          'keeping the original plaintext box',
+        );
+        await manifest.put(name, _phaseMigrationFailed);
+        await manifest.flush();
+        return _phaseMigrationFailed;
+      }
+      await manifest.put(name, _phaseStaged);
+      await manifest.flush();
+      return _phaseStaged;
+    } finally {
+      await old.close();
     }
-    if (await Hive.boxExists(staging)) await Hive.deleteBoxFromDisk(staging);
-    return _open<T>(name, cipher);
+  }
+
+  /// Wrapping each value lets HiveObject instances be rehydrated without
+  /// attaching them to a second box.
+  static dynamic _wrapForMigration(dynamic value) {
+    if (value case final SettingsBox settings) {
+      return {
+        ...settings.toJson(),
+        'apiKey': settings.apiKey,
+        'backupApiKey': settings.backupApiKey,
+      };
+    }
+    return value;
+  }
+
+  /// Swaps a fully staged encrypted box into place.
+  ///
+  /// Unreadable staging values are skipped instead of aborting startup, and
+  /// the original box is only deleted once every value could be unwrapped
+  /// (#786).
+  static Future<int> _finishMigration<T>(
+    String name,
+    String staging,
+    Box<int> manifest,
+    HiveCipher cipher,
+  ) async {
+    if (!await Hive.boxExists(staging)) {
+      if (!await Hive.boxExists(name)) {
+        throw StateError('Missing storage migration data');
+      }
+      _logger.w(
+        'Missing migration staging for box $name; keeping the original box',
+      );
+      await manifest.put(name, _phaseMigrationFailed);
+      await manifest.flush();
+      return _phaseMigrationFailed;
+    }
+    final copy = await _open<List>(staging, cipher);
+    final data = <dynamic, T>{};
+    var failed = 0;
+    try {
+      for (final key in copy.keys) {
+        try {
+          final wrapped = copy.get(key);
+          final value = wrapped is List && wrapped.length == 1
+              ? wrapped.first
+              : wrapped;
+          if (value is T) {
+            data[key] = value;
+          } else {
+            failed++;
+            _logger.w(
+              'Skipping unreadable record "$key" of staging box $staging',
+            );
+          }
+        } catch (e) {
+          failed++;
+          _logger.w(
+            'Skipping unreadable record "$key" of staging box $staging',
+            e,
+          );
+        }
+      }
+    } finally {
+      await copy.close();
+    }
+    if (failed > 0 && await Hive.boxExists(name)) {
+      _logger.w(
+        'Migration of box $name failed for $failed record(s); keeping the '
+        'original box',
+      );
+      await manifest.put(name, _phaseMigrationFailed);
+      await manifest.flush();
+      return _phaseMigrationFailed;
+    }
+    if (failed > 0) {
+      _logger.w(
+        'Migration of box $name dropped $failed unreadable record(s) '
+        'because the original box is already gone',
+      );
+    }
+    await Hive.deleteBoxFromDisk(name);
+    final target = await _open<T>(name, cipher);
+    try {
+      await target.putAll(data);
+      await target.flush();
+      await manifest.put(name, _phaseEncrypted);
+      await manifest.flush();
+    } finally {
+      await target.close();
+    }
+    return _phaseEncrypted;
   }
 
   static Future<void> initialize() =>
       _starting ??= _initialize().whenComplete(() => _starting = null);
 
+  /// Opens every box in [opens] independently so one unopenable box cannot
+  /// abort the remaining opens, then runs [migrate] with the set of boxes
+  /// that failed (so it can run only the migrations whose boxes are
+  /// healthy). Throws a combined [StateError] afterwards if any open or
+  /// the migration itself failed.
+  @visibleForTesting
+  static Future<void> openIsolatedlyAndMigrate(
+    Map<String, Future<dynamic> Function()> opens, {
+    required Future<void> Function(Set<String> failedBoxes) migrate,
+  }) async {
+    final failed = <String>{};
+    Object? keyVaultError;
+    StackTrace? keyVaultStack;
+    await Future.wait(opens.entries.map((entry) async {
+      try {
+        await entry.value();
+      } catch (error, stack) {
+        failed.add(entry.key);
+        _logger.w('Failed to open box "${entry.key}"', error, stack);
+        if (error is HiveKeyUnavailableException) {
+          keyVaultError = error;
+          keyVaultStack = stack;
+        }
+      }
+    }));
+    var migrationFailed = false;
+    Object? migrationError;
+    StackTrace? migrationStack;
+    try {
+      await migrate(failed);
+    } catch (error, stack) {
+      migrationFailed = true;
+      migrationError = error;
+      migrationStack = stack;
+      _logger.w('Database migration failed', error, stack);
+    }
+    if (keyVaultError != null) {
+      // The storage key itself is unusable: keep the user-facing key-vault
+      // error (the startup error screen offers retry for it, #1698/#787)
+      // instead of burying it in the aggregated StateError.
+      Error.throwWithStackTrace(
+        keyVaultError!,
+        keyVaultStack ?? StackTrace.current,
+      );
+    }
+    if (migrationError is UnsupportedDatabaseVersionException) {
+      // A downgrade explains itself on the startup error screen (#2417):
+      // keep the typed exception instead of burying its user-facing
+      // message in the aggregated StateError.
+      Error.throwWithStackTrace(
+        migrationError,
+        migrationStack ?? StackTrace.current,
+      );
+    }
+    if (failed.isNotEmpty || migrationFailed) {
+      throw StateError(
+        'Hive initialization incomplete: failed boxes '
+        '[${failed.join(', ')}]'
+        '${migrationFailed ? '; migrations failed' : ''}',
+      );
+    }
+  }
+
   static Future<void> _initialize() async {
     registerAdapters();
-    final opens = <Future<Box<dynamic>>>[];
-    visitBoxes(<T>(String name) => opens.add(box<T>(name)));
-    await Future.wait(opens);
-    if (kIsWeb) await Hive.box<Map>(HiveBoxNames.llmResponseCache).clear();
-    await DatabaseMigration.runMigrations();
-    await migrateLessonRecaps(
-      Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps),
-      Hive.box<int>(HiveBoxNames.dbVersion),
-    );
+    final opens = <String, Future<dynamic> Function()>{};
+    visitBoxes(<T>(String name) {
+      opens[name] = () => box<T>(name);
+    });
+    await openIsolatedlyAndMigrate(opens, migrate: migrateOpenedBoxes);
     _logger.i('Hive initialized successfully with migrations');
+  }
+
+  /// Runs the post-open migrations for the boxes that opened healthy.
+  ///
+  /// Split out of [_initialize] so tests can drive the real gating (a failed
+  /// session box skips [DatabaseMigration], a failed lesson-recap box skips
+  /// the `recaps45` marker) without faking Hive box opens.
+  @visibleForTesting
+  static Future<void> migrateOpenedBoxes(Set<String> failed) async {
+    bool healthy(String name) =>
+        !failed.contains(name) && Hive.isBoxOpen(name);
+    if (kIsWeb && healthy(HiveBoxNames.llmResponseCache)) {
+      await Hive.box<Map>(HiveBoxNames.llmResponseCache).clear();
+    }
+    final sessionBoxes = [
+      HiveBoxNames.dbVersion,
+      HiveBoxNames.sessions,
+      HiveBoxNames.focusSessions,
+      HiveBoxNames.sessionsTyped,
+    ];
+    Object? migrationError;
+    StackTrace? migrationStack;
+    if (sessionBoxes.every(healthy)) {
+      try {
+        await DatabaseMigration.runMigrations();
+      } catch (error, stack) {
+        migrationError = error;
+        migrationStack = stack;
+      }
+    } else {
+      _logger.w(
+        'Skipping database migrations; unavailable box(es): '
+        '${sessionBoxes.where((name) => !healthy(name)).join(', ')}',
+      );
+    }
+    if (healthy(HiveBoxNames.lessonRecaps) &&
+        healthy(HiveBoxNames.dbVersion)) {
+      await migrateLessonRecaps(
+        Hive.box<LessonRecapModel>(HiveBoxNames.lessonRecaps),
+        Hive.box<int>(HiveBoxNames.dbVersion),
+      );
+    } else {
+      _logger.w(
+        'Skipping recaps45 rewrite; unavailable box(es): '
+        '${[HiveBoxNames.lessonRecaps, HiveBoxNames.dbVersion].where((name) => !healthy(name)).join(', ')}',
+      );
+    }
+    if (migrationError != null) {
+      Error.throwWithStackTrace(migrationError, migrationStack!);
+    }
   }
 
   /// Rewrites legacy type-30 lesson recap frames through the current type-45
@@ -355,11 +775,76 @@ class HiveInitializer {
 
   /// Repositories borrow shared handles. Close only after all users have
   /// stopped, e.g. on sign-out or during test teardown.
+  ///
+  /// Hive is closed and the unlock cache is reset even when a pending
+  /// startup failed, so teardown cannot leak one session's boxes into the
+  /// next; the original error is rethrown afterwards (#787).
   static Future<void> closeAll() async {
-    await _starting;
-    await Future.wait(_opening.values.toList());
-    await Hive.close();
-    _unlocking = null;
+    Object? failure;
+    StackTrace? failureStack;
+    try {
+      await _starting;
+      await Future.wait(_opening.values.toList());
+    } catch (e, stack) {
+      failure = e;
+      failureStack = stack;
+    }
+    try {
+      await Hive.close();
+    } catch (e, stack) {
+      _logger.w('Failed to close Hive', e);
+      if (failure == null) {
+        failure = e;
+        failureStack = stack;
+      }
+    } finally {
+      _unlocking = null;
+      _opening.clear();
+    }
+    if (failure != null) {
+      Error.throwWithStackTrace(failure, failureStack ?? StackTrace.current);
+    }
+  }
+
+  /// Deletes the Hive data key and every encrypted box file from this device.
+  ///
+  /// [Box.clear] only removes records: the encrypted box files stay on disk
+  /// and a retained key keeps them decryptable. The account-deletion purge
+  /// calls this after clearing the study data, so neither the ciphertext nor
+  /// the key survives (#1184).
+  ///
+  /// Closes all boxes first, deletes every known box file (manifest and
+  /// migration staging included), then removes the key from the isolated and
+  /// legacy secure storages. A fresh key is provisioned the next time a box
+  /// is opened.
+  static Future<void> clearStorageKey() async {
+    await closeAll();
+    final failures = <(Object, StackTrace)>[];
+    final boxNames = <String>{
+      for (final name in _types.keys) ...[name, '${name}_sk_staging'],
+      _manifestName,
+    };
+    for (final name in boxNames) {
+      try {
+        if (await Hive.boxExists(name)) {
+          await Hive.deleteBoxFromDisk(name);
+        }
+      } catch (e, stack) {
+        _logger.w('Failed to delete the Hive box file $name', e, stack);
+        failures.add((e, stack));
+      }
+    }
+    for (final storage in [dataKeyStorage, _legacyDataKeyStorage]) {
+      try {
+        await storage.delete(key: _keyName);
+      } catch (e, stack) {
+        _logger.w('Failed to delete the Hive data key from secure storage', e, stack);
+        failures.add((e, stack));
+      }
+    }
+    if (failures.isNotEmpty) {
+      Error.throwWithStackTrace(failures.first.$1, failures.first.$2);
+    }
   }
 
   static void registerAdapters() {

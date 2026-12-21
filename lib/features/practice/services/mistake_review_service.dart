@@ -120,24 +120,42 @@ class MistakeReviewService {
       final pendingMistakes = <MistakeEntry>[];
       for (final entry in questionLastAttempts.entries) {
         entry.value.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-        final lastAttempt = entry.value.first;
 
-        final recentCorrectIndex = entry.value.indexWhere(
-          (a) => a.isCorrect && a.id != lastAttempt.id,
-        );
-
-        if (!lastAttempt.isCorrect && recentCorrectIndex == -1) {
-          final questionResult = await _questionRepo.get(entry.key);
-          final question = questionResult.data;
-          if (question == null) continue;
-
-          pendingMistakes.add(MistakeEntry(
-            question: question,
-            attempt: lastAttempt,
-            correctAnswer: question.markscheme?.correctAnswer ?? '',
-            explanation: question.explanation ?? question.markscheme?.explanation,
-          ));
+        // A question only counts as corrected when the latest correct attempt
+        // is at least as new as the latest wrong attempt: an old correct
+        // attempt must not hide a newer mistake (#450). Timestamps are
+        // compared directly so the verdict cannot depend on sort order for
+        // equal timestamps.
+        DateTime? latestWrong;
+        DateTime? latestCorrect;
+        for (final attempt in entry.value) {
+          if (attempt.isCorrect) {
+            if (latestCorrect == null ||
+                attempt.timestamp.isAfter(latestCorrect)) {
+              latestCorrect = attempt.timestamp;
+            }
+          } else if (latestWrong == null ||
+              attempt.timestamp.isAfter(latestWrong)) {
+            latestWrong = attempt.timestamp;
+          }
         }
+        if (latestWrong == null) continue;
+        if (latestCorrect != null && !latestCorrect.isBefore(latestWrong)) {
+          continue;
+        }
+
+        final lastAttempt = entry.value.firstWhere((a) => !a.isCorrect);
+
+        final questionResult = await _questionRepo.get(entry.key);
+        final question = questionResult.data;
+        if (question == null) continue;
+
+        pendingMistakes.add(MistakeEntry(
+          question: question,
+          attempt: lastAttempt,
+          correctAnswer: question.markscheme?.correctAnswer ?? '',
+          explanation: question.explanation ?? question.markscheme?.explanation,
+        ));
       }
 
       return Result.success(pendingMistakes);

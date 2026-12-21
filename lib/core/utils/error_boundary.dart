@@ -56,8 +56,35 @@ class _ErrorBoundaryState extends State<ErrorBoundary> {
 }
 
 class AppErrorWidgetBuilder {
+  static final Logger _logger = const Logger('ErrorBoundary');
+
   static Widget build(FlutterErrorDetails details) {
+    // Keep the full exception + stack in the log (#2284); the widget
+    // itself only shows [sanitizedSummary].
+    _logger.w(
+      'Displaying error widget',
+      details.exception,
+      details.stack,
+    );
     return _BoundaryErrorWidget(details: details);
+  }
+
+  /// One-line, length-capped summary of [exception] that is safe and
+  /// short enough to show to the user (#2284). Only the first line is
+  /// used, whitespace runs are collapsed, and the result is truncated
+  /// so multi-line framework errors and stray secrets in later lines
+  /// never reach the UI. The full exception/stack stays in the log.
+  static String sanitizedSummary(Object? exception) {
+    const unknown = 'Unknown error';
+    if (exception == null) return unknown;
+    final raw = exception.toString().trim();
+    if (raw.isEmpty) return unknown;
+    final collapsed =
+        raw.split('\n').first.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (collapsed.isEmpty) return unknown;
+    const maxLength = 120;
+    if (collapsed.length <= maxLength) return collapsed;
+    return '${collapsed.substring(0, maxLength - 1).trimRight()}…';
   }
 }
 
@@ -101,6 +128,9 @@ class _AppErrorWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    // #2284: never render `errorWithMessage('')` ("Error: " with no
+    // detail) — show a sanitized, non-empty summary instead.
+    final summary = AppErrorWidgetBuilder.sanitizedSummary(details.exception);
     final theme = Theme.of(context);
     // This widget can be inflated above MaterialApp (#2702), where no
     // Directionality ancestor exists; Icon/Text assert in that case.
@@ -134,8 +164,8 @@ class _AppErrorWidget extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  l10n?.errorWithMessage('') ??
-                      'An unexpected error occurred.',
+                  l10n?.errorWithMessage(summary) ??
+                      'An unexpected error occurred: $summary',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

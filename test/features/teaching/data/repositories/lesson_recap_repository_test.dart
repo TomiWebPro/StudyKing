@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -10,6 +11,8 @@ import 'package:studyking/features/teaching/data/repositories/lesson_recap_repos
 class FakeLessonRecapRepository extends LessonRecapRepository {
   final Map<String, LessonRecapModel> _store = {};
   bool open = true;
+  bool failOnGetAll = false;
+  bool failOnDelete = false;
 
   @override
   bool get isOpen => open;
@@ -24,36 +27,20 @@ class FakeLessonRecapRepository extends LessonRecapRepository {
   }
 
   @override
+  Future<Result<List<LessonRecapModel>>> getAll() async {
+    if (failOnGetAll) return Result.failure('simulated getAll failure');
+    return Result.success(_store.values.toList());
+  }
+
+  @override
   Future<Result<void>> delete(String key) async {
+    if (failOnDelete) return Result.failure('simulated delete failure');
     _store.remove(key);
     return Result.success(null);
   }
-
-  @override
-  Future<Result<LessonRecapModel?>> getBySession(String sessionId) async {
-    for (final r in _store.values) {
-      if (r.sessionId == sessionId) return Result.success(r);
-    }
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<LessonRecapModel?>> getByLesson(String lessonId) async {
-    for (final r in _store.values) {
-      if (r.lessonId == lessonId) return Result.success(r);
-    }
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<List<LessonRecapModel>>> getStudentRecaps(
-      String studentId) async {
-    final list = _store.values
-        .where((r) => r.studentId == studentId)
-        .toList()
-      ..sort((a, b) => b.generatedAt.compareTo(a.generatedAt));
-    return Result.success(list);
-  }
+  // getBySession / getByLesson / getStudentRecaps / deleteForSession are
+  // inherited from LessonRecapRepository so tests exercise the real logic
+  // against this in-memory store.
 }
 
 LessonRecapModel makeRecap({
@@ -128,6 +115,138 @@ void main() {
       final after = await repo.getBySession('sess-X');
       expect(after.data, isNull);
     });
+
+    test('getBySession returns newest recap among duplicates', () async {
+      await repo.saveRecap(makeRecap(
+        id: 'old',
+        sessionId: 'sess-D',
+        generatedAt: DateTime(2026, 1, 1),
+      ));
+      await repo.saveRecap(makeRecap(
+        id: 'new',
+        sessionId: 'sess-D',
+        generatedAt: DateTime(2026, 3, 1),
+      ));
+      await repo.saveRecap(makeRecap(
+        id: 'mid',
+        sessionId: 'sess-D',
+        generatedAt: DateTime(2026, 2, 1),
+      ));
+      await repo.saveRecap(makeRecap(
+        id: 'other-session-newer',
+        sessionId: 'sess-E',
+        generatedAt: DateTime(2026, 4, 1),
+      ));
+      final result = await repo.getBySession('sess-D');
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.id, 'new');
+    });
+
+    test('getByLesson returns newest recap among duplicates', () async {
+      await repo.saveRecap(makeRecap(
+        id: 'new',
+        lessonId: 'L-D',
+        generatedAt: DateTime(2026, 3, 1),
+      ));
+      await repo.saveRecap(makeRecap(
+        id: 'old',
+        lessonId: 'L-D',
+        generatedAt: DateTime(2026, 1, 1),
+      ));
+      final result = await repo.getByLesson('L-D');
+      expect(result.data?.id, 'new');
+    });
+
+    test('deleteForSession removes every duplicate for the session', () async {
+      await repo.saveRecap(makeRecap(id: 'a', sessionId: 'sess-X'));
+      await repo.saveRecap(makeRecap(
+        id: 'b',
+        sessionId: 'sess-X',
+        generatedAt: DateTime(2026, 2, 1),
+      ));
+      await repo.saveRecap(makeRecap(
+        id: 'c',
+        sessionId: 'sess-X',
+        generatedAt: DateTime(2026, 3, 1),
+      ));
+      await repo.saveRecap(makeRecap(id: 'keep', sessionId: 'sess-Y'));
+      final deleted = await repo.deleteForSession('sess-X');
+      expect(deleted.isSuccess, isTrue);
+      expect((await repo.getBySession('sess-X')).data, isNull);
+      expect((await repo.getBySession('sess-Y')).data?.id, 'keep');
+      final remaining = await repo.getAll();
+      expect(remaining.data, hasLength(1));
+      expect(remaining.data!.single.id, 'keep');
+    });
+
+    test('deleteForSession propagates delete failures', () async {
+      await repo.saveRecap(makeRecap(id: 'a', sessionId: 'sess-X'));
+      repo.failOnDelete = true;
+      final deleted = await repo.deleteForSession('sess-X');
+      expect(deleted.isFailure, isTrue);
+      expect(deleted.error, 'simulated delete failure');
+    });
+
+    test('getBySession propagates getAll failures', () async {
+      repo.failOnGetAll = true;
+      final result = await repo.getBySession('sess-X');
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated getAll failure');
+    });
+
+    test('getBySession breaks generatedAt ties by id deterministically',
+        () async {
+      final sameTime = DateTime(2026, 1, 1);
+      await repo.saveRecap(
+          makeRecap(id: 'a', sessionId: 'sess-T', generatedAt: sameTime));
+      await repo.saveRecap(
+          makeRecap(id: 'b', sessionId: 'sess-T', generatedAt: sameTime));
+
+      final result = await repo.getBySession('sess-T');
+
+      expect(result.data?.id, 'b');
+    });
+
+    test('getByLesson propagates getAll failures', () async {
+      repo.failOnGetAll = true;
+      final result = await repo.getByLesson('L-X');
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated getAll failure');
+    });
+
+    test('deleteForSession propagates getAll failures', () async {
+      repo.failOnGetAll = true;
+      final result = await repo.deleteForSession('sess-X');
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated getAll failure');
+    });
+
+    test('getStudentRecaps propagates getAll failures', () async {
+      repo.failOnGetAll = true;
+      final result = await repo.getStudentRecaps('student-1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated getAll failure');
+    });
+
+    test('getBySession logs a warning instead of silently returning empty',
+        () async {
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      repo.failOnGetAll = true;
+      final result = await repo.getBySession('sess-X');
+
+      expect(result.isFailure, isTrue);
+      expect(
+        logs.any((line) => line.contains('Failed to load lesson recaps')),
+        isTrue,
+        reason: 'a read failure must be logged, not masked as empty: $logs',
+      );
+    });
   });
 
   group('LessonRecapRepository (real Hive)', () {
@@ -191,6 +310,35 @@ void main() {
       expect(byStudent.error, isNotNull);
       expect(bySession, isNot(isA<SuccessResult<LessonRecapModel?>>()));
       expect(byStudent, isNot(isA<SuccessResult<List<LessonRecapModel>>>()));
+    });
+
+    test('getBySession returns newest duplicate from Hive', () async {
+      await repo.saveRecap(makeRecap(
+        id: 'old',
+        sessionId: 'sess-HD',
+        generatedAt: DateTime(2026, 1, 1),
+      ));
+      await repo.saveRecap(makeRecap(
+        id: 'new',
+        sessionId: 'sess-HD',
+        generatedAt: DateTime(2026, 3, 1),
+      ));
+      final result = await repo.getBySession('sess-HD');
+      expect(result.data?.id, 'new');
+    });
+
+    test('deleteForSession removes all duplicates from Hive', () async {
+      await repo.saveRecap(makeRecap(id: 'a', sessionId: 'sess-HX'));
+      await repo.saveRecap(makeRecap(
+        id: 'b',
+        sessionId: 'sess-HX',
+        generatedAt: DateTime(2026, 2, 1),
+      ));
+      await repo.saveRecap(makeRecap(id: 'keep', sessionId: 'sess-HY'));
+      final deleted = await repo.deleteForSession('sess-HX');
+      expect(deleted.isSuccess, isTrue);
+      expect((await repo.getBySession('sess-HX')).data, isNull);
+      expect((await repo.getBySession('sess-HY')).data?.id, 'keep');
     });
   });
 }
