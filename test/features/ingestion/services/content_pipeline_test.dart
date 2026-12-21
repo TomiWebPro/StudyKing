@@ -528,7 +528,7 @@ class FailingLinkSubjectRepository extends SubjectRepository {
   FailingLinkSubjectRepository() : super();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> addTopicToSubject(
@@ -546,7 +546,7 @@ class RecordingSubjectRepository extends SubjectRepository {
   final List<String> linkedTopicIds = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> addTopicToSubject(
@@ -565,7 +565,7 @@ class RecordingLinkSubjectRepository extends SubjectRepository {
   final List<(String subjectId, String topicId)> links = [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> addTopicToSubject(
