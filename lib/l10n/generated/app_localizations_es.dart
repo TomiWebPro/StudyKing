@@ -7231,6 +7231,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.';
 
   @override
+  String get pipelineErrorEncryptedFile =>
+      'Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.';
+
+  @override
+  String get pipelineErrorNoTextFound =>
+      'No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.';
+
+  @override
   String get pipelineErrorDuplicate =>
       'Este contenido ya se había subido. No se volvió a subir.';
 
