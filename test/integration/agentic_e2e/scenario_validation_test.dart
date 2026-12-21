@@ -585,12 +585,42 @@ void main() {
       expect(response.toolCalls.first.toolName, 'wellbeing_adjust_schedule');
       expect(response.toolCalls.first.arguments['reminderType'], 'break');
       expect(response.toolCalls.first.arguments['time'], '15:00');
+
+      // Vision §Mentor: the first call must be a proposal; the reminder is
+      // only persisted after the student explicitly confirms with the
+      // one-time token.
+      final proposal =
+          jsonDecode(response.toolCalls.first.result!) as Map<String, dynamic>;
+      expect(proposal['success'], isFalse);
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(receivedArgs, isNull);
+
+      final token = proposal['confirmationToken'] as String;
+      final confirmLlm = FakeAgentLlmService([
+        'TOOL_CALL: wellbeing_adjust_schedule\n'
+        'ARGUMENTS: {"reminderType": "break", "time": "15:00", '
+        '"confirmationToken": "$token"}',
+        'Confirmed — I set the break reminder for 15:00.',
+      ]);
+      final confirmLoop = AgentLoop(
+        llmService: confirmLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+      final confirmed = await confirmLoop.run(
+        userMessage: 'Yes, set the break reminder.',
+        studentId: 'overworked-wellbeing-trace-student',
+        systemPrompt: 'You are a mentor that protects student wellbeing.',
+        feature: 'mentor',
+      );
+
+      expect(confirmed.toolCalls, hasLength(1));
       expect(receivedArgs, isNotNull);
       expect(receivedArgs!['reminderType'], 'break');
       expect(receivedArgs!['time'], '15:00');
 
-      final result = jsonDecode(response.toolCalls.first.result!);
-      final resultMap = result as Map<String, dynamic>;
+      final resultMap =
+          jsonDecode(confirmed.toolCalls.first.result!) as Map<String, dynamic>;
       expect(resultMap['success'], isTrue);
       expect(resultMap['reminderType'], 'break');
     });

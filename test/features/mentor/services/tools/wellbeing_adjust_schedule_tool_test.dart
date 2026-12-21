@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/features/mentor/services/tools/wellbeing_adjust_schedule_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -13,9 +14,11 @@ void main() {
     WellbeingAdjustScheduleTool buildTool({
       required List<Map<String, dynamic>> receivedCalls,
       bool shouldPersistSucceed = true,
+      ConfirmationGate? gate,
     }) {
       return WellbeingAdjustScheduleTool(
         localeName: 'en',
+        confirmationGate: gate,
         onAdjust: ({
           required String reminderType,
           required String time,
@@ -35,12 +38,24 @@ void main() {
       );
     }
 
+    /// Runs the proposal call and then the confirmation call with the token
+    /// from the proposal, like a student who agrees with the shown reminder.
+    Future<Map<String, dynamic>> executeConfirmed(
+      WellbeingAdjustScheduleTool tool,
+      Map<String, dynamic> args,
+    ) async {
+      final proposal = await tool.execute(args);
+      expect(proposal['requiresConfirmation'], isTrue);
+      final token = proposal['confirmationToken'] as String;
+      return tool.execute({...args, 'confirmationToken': token});
+    }
+
     test('sets a bedtime reminder and reports success', () async {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
       final l10n = lookupAppLocalizations(const Locale('en'));
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
       });
@@ -48,7 +63,10 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['reminderType'], 'bedtime');
       expect(result['time'], '22:00');
-      expect(result['message'], l10n.toolWellbeingReminderResult('bedtime', '22:00'));
+      expect(
+        result['message'],
+        l10n.toolWellbeingReminderResult('bedtime', '22:00'),
+      );
       expect(receivedCalls, hasLength(1));
       expect(receivedCalls.first['reminderType'], 'bedtime');
       expect(receivedCalls.first['time'], '22:00');
@@ -59,7 +77,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'break',
         'time': '15:30',
       });
@@ -71,11 +89,12 @@ void main() {
       expect(receivedCalls.first['reminderType'], 'break');
     });
 
-    test('sets a pacing reminder with valid time and reports success', () async {
+    test('sets a pacing reminder with valid time and reports success',
+        () async {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'pacing',
         'time': '00:30',
       });
@@ -89,7 +108,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'BEDTIME',
         'time': '22:00',
       });
@@ -103,13 +122,138 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': '  bedtime  ',
         'time': '22:00',
       });
 
       expect(result['success'], isTrue);
       expect(result['reminderType'], 'bedtime');
+    });
+
+    test('first call only proposes and never persists', () async {
+      final receivedCalls = <Map<String, dynamic>>[];
+      final tool = buildTool(receivedCalls: receivedCalls);
+
+      final result = await tool.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isTrue);
+      expect(result['confirmationToken'], isA<String>());
+      expect(result['proposal'], {
+        'reminderType': 'bedtime',
+        'time': '22:00',
+        'enabled': true,
+      });
+      expect(receivedCalls, isEmpty);
+    });
+
+    test('confirmation token is single use', () async {
+      final receivedCalls = <Map<String, dynamic>>[];
+      final tool = buildTool(receivedCalls: receivedCalls);
+
+      final proposal = await tool.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+      });
+      final token = proposal['confirmationToken'] as String;
+      final args = {
+        'reminderType': 'bedtime',
+        'time': '22:00',
+        'confirmationToken': token,
+      };
+
+      final confirmed = await tool.execute(args);
+      expect(confirmed['success'], isTrue);
+      expect(receivedCalls, hasLength(1));
+
+      final replayed = await tool.execute(args);
+      expect(replayed['success'], isFalse);
+      expect(replayed['requiresConfirmation'], isTrue);
+      expect(receivedCalls, hasLength(1));
+    });
+
+    test('edited arguments cannot reuse the token', () async {
+      final receivedCalls = <Map<String, dynamic>>[];
+      final tool = buildTool(receivedCalls: receivedCalls);
+
+      final proposal = await tool.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+      });
+      final token = proposal['confirmationToken'] as String;
+
+      final edited = await tool.execute({
+        'reminderType': 'bedtime',
+        'time': '23:30',
+        'confirmationToken': token,
+      });
+
+      expect(edited['success'], isFalse);
+      expect(edited['requiresConfirmation'], isTrue);
+      expect(receivedCalls, isEmpty);
+
+      // The mismatched token is discarded: even the original proposal can no
+      // longer be applied with it.
+      final original = await tool.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+        'confirmationToken': token,
+      });
+      expect(original['success'], isFalse);
+      expect(receivedCalls, isEmpty);
+    });
+
+    test('note participates in the confirmed proposal', () async {
+      final receivedCalls = <Map<String, dynamic>>[];
+      final tool = buildTool(receivedCalls: receivedCalls);
+
+      final proposal = await tool.execute({
+        'reminderType': 'break',
+        'time': '15:30',
+        'note': 'after math practice',
+      });
+      final token = proposal['confirmationToken'] as String;
+
+      final withoutNote = await tool.execute({
+        'reminderType': 'break',
+        'time': '15:30',
+        'confirmationToken': token,
+      });
+      expect(withoutNote['success'], isFalse);
+      expect(receivedCalls, isEmpty);
+    });
+
+    test('unknown token is refused', () async {
+      final receivedCalls = <Map<String, dynamic>>[];
+      final tool = buildTool(receivedCalls: receivedCalls);
+
+      final result = await tool.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+        'confirmationToken': 'not-a-real-token',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isTrue);
+      expect(receivedCalls, isEmpty);
+    });
+
+    test('invalid arguments never mint a confirmation token', () async {
+      final receivedCalls = <Map<String, dynamic>>[];
+      final tool = buildTool(receivedCalls: receivedCalls);
+
+      final result = await tool.execute({
+        'reminderType': 'meditation',
+        'time': '08:00',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result.containsKey('confirmationToken'), isFalse);
+      expect(receivedCalls, isEmpty);
     });
 
     test('returns validation failure for an unknown reminderType', () async {
@@ -174,7 +318,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'bedtime',
         'time': '23:59',
       });
@@ -187,7 +331,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'break',
         'time': '00:00',
       });
@@ -201,7 +345,7 @@ void main() {
       final l10n = lookupAppLocalizations(const Locale('en'));
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': false,
@@ -217,7 +361,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'bedtime',
         'time': 'invalid',
         'enabled': false,
@@ -239,7 +383,7 @@ void main() {
         shouldPersistSucceed: false,
       );
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
       });
@@ -253,7 +397,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      await tool.execute({
+      await executeConfirmed(tool, {
         'reminderType': 'break',
         'time': '15:30',
         'note': 'after math practice',
@@ -262,13 +406,38 @@ void main() {
       expect(receivedCalls.first['note'], 'after math practice');
     });
 
+    test('a shared gate accepts a token minted by another tool instance',
+        () async {
+      final gate = ConfirmationGate();
+      final firstCalls = <Map<String, dynamic>>[];
+      final secondCalls = <Map<String, dynamic>>[];
+      final proposing = buildTool(receivedCalls: firstCalls, gate: gate);
+      final confirming = buildTool(receivedCalls: secondCalls, gate: gate);
+
+      final proposal = await proposing.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+      });
+      final token = proposal['confirmationToken'] as String;
+
+      final result = await confirming.execute({
+        'reminderType': 'bedtime',
+        'time': '22:00',
+        'confirmationToken': token,
+      });
+
+      expect(result['success'], isTrue);
+      expect(firstCalls, isEmpty);
+      expect(secondCalls, hasLength(1));
+    });
+
     test('tool name and description are correct', () {
       final tool = buildTool(receivedCalls: []);
       expect(tool.name, 'wellbeing_adjust_schedule');
       expect(tool.description, contains('wellbeing'));
     });
 
-    test('parameters include reminderType, time, enabled, and note', () {
+    test('parameters include reminderType, time, enabled, note and token', () {
       final tool = buildTool(receivedCalls: []);
       final params = tool.parameters;
       expect(params['type'], 'object');
@@ -276,9 +445,14 @@ void main() {
       expect(params['properties'], containsPair('time', isA<Map>()));
       expect(params['properties'], containsPair('enabled', isA<Map>()));
       expect(params['properties'], containsPair('note', isA<Map>()));
+      expect(
+        params['properties'],
+        containsPair('confirmationToken', isA<Map>()),
+      );
       expect(params['required'], containsAll(['reminderType', 'time']));
       expect(params['required'], isNot(contains('enabled')));
       expect(params['required'], isNot(contains('note')));
+      expect(params['required'], isNot(contains('confirmationToken')));
     });
 
     test('reminderType enum matches validReminderTypes', () {
@@ -294,8 +468,7 @@ void main() {
 
     test('enabled defaults to true in schema', () {
       final tool = buildTool(receivedCalls: []);
-      final enabledProp =
-          tool.parameters['properties']['enabled'] as Map;
+      final enabledProp = tool.parameters['properties']['enabled'] as Map;
       expect(enabledProp['default'], isTrue);
     });
   });
