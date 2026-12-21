@@ -115,14 +115,20 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _service.resumeFromLifecycle();
+      if (_service.hasActiveSession) {
+        // Lifts only the lifecycle pause: a student's explicit pause is
+        // never cleared by returning to the foreground (#204).
+        _service.resumeFromLifecycle();
+      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
-      // Suspended time is not study time: stop the clock at the boundary
-      // instead of adding a wall-clock delta after the fact
-      // (wall-clock-study-time).
-      _service.pauseForLifecycle();
+      // One semantics for study time (canonical-suspended-study-time):
+      // leaving the foreground pauses the clock instead of letting
+      // suspended time accrue and reconciling it back on resume.
+      if (_service.hasActiveSession) {
+        _service.pauseForLifecycle();
+      }
     }
     if (state == AppLifecycleState.paused && _inBreak) {
       _breakTimer?.cancel();
