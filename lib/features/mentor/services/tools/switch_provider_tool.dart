@@ -13,10 +13,11 @@ import 'package:studyking/core/utils/string_extensions.dart';
 ///
 /// The tool validates the provider name and optional arguments, then delegates
 /// the actual configuration update to [onSwitch] — a callback that, in production,
-/// updates the Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
-/// `apiBaseUrlProvider`, `selectedModelProvider`) and persists to Hive via
-/// `SettingsController.updateSettings`. In tests this callback is a simple
-/// recording stub.
+/// persists provider/endpoint/model via `SettingsController.updateSettings`,
+/// saves the API key through `SecureApiKeyService`, and then updates the
+/// Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
+/// `apiBaseUrlProvider`, `selectedModelProvider`) so the switch survives a
+/// restart (#2125). In tests this callback is a simple recording stub.
 ///
 /// The API key is NEVER accepted through chat (#2500): a key carried as a
 /// tool argument has already travelled through the prompt to the previous
@@ -54,10 +55,12 @@ class SwitchProviderTool extends AgentTool {
       'Switch the active AI provider (openRouter, ollama, openAI, custom) '
       'and optionally update the base URL and model. Use this only '
       'after the student explicitly confirms they want to switch providers. '
+      'after the student explicitly confirms they want to switch providers. '
       'Never ask for or accept an API key in chat: the key is read from the '
       'secure stored settings (Settings API configuration). Ollama is local '
       'and does not require an API key. '
-      'After switching, the new configuration takes effect for subsequent chats.';
+      'After switching, the new configuration takes effect from the next turn '
+      'onwards; the current reply finishes with the previous provider.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -116,10 +119,11 @@ class SwitchProviderTool extends AgentTool {
     // args['apiKey'] is deliberately never read (#2500): a key supplied as a
     // tool argument has already travelled through the chat prompt to the
     // current provider and into conversation memory. The only key source is
-    // the secure stored settings via [resolveStoredApiKey]. Ollama is local
-    // and does not require an API key.
+    // the secure stored settings via [resolveStoredApiKey].
+    // One capability rule from LlmConfiguration: keyless local providers
+    // (Ollama) need no API key; every other provider needs a non-empty one.
     String? apiKey;
-    if (provider != LlmProvider.ollama) {
+    if (LlmConfiguration.requiresApiKeyFor(provider)) {
       try {
         apiKey = await resolveStoredApiKey?.call(provider);
       } catch (e) {
@@ -161,7 +165,8 @@ class SwitchProviderTool extends AgentTool {
       // persisted to conversation memory, so only a presence flag is safe.
       'apiKeySet': apiKey != null && apiKey.isNotEmpty,
       if (result.isSuccess)
-        'message': 'Switched to $providerName with model $effectiveModel.'
+        'message': 'Switched to $providerName with model $effectiveModel. '
+            'The new provider takes effect from the next turn.'
       else
         'error': result.error ?? 'Unknown error switching provider.',
     };

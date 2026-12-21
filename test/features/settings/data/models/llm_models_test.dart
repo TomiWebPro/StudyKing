@@ -50,17 +50,43 @@ void main() {
       expect(parsed.contextWindow, 4096);
     });
 
-    test('handles invalid string values in json', () {
+    test('malformed price fails loudly instead of pricing as free', () {
+      expect(
+        () => ModelPrice.fromJson({
+          'modelId': 'test',
+          'inputPrice': 'invalid',
+        }),
+        throwsFormatException,
+      );
+    });
+
+    test('parses numeric strings for prices', () {
       final parsed = ModelPrice.fromJson({
         'modelId': 'test',
-        'inputPrice': 'invalid',
-        'outputPrice': 'not-a-number',
-        'cacheReadPrice': 'also-invalid',
+        'inputPrice': '0.25',
+        'outputPrice': '1',
       });
 
-      expect(parsed.inputPrice, 0.0);
-      expect(parsed.outputPrice, 0.0);
-      expect(parsed.cacheReadPrice, 0.0);
+      expect(parsed.inputPrice, 0.25);
+      expect(parsed.outputPrice, 1.0);
+    });
+
+    test('parses string contextWindow to int', () {
+      final parsed = ModelPrice.fromJson({
+        'modelId': 'test',
+        'contextWindow': '8192',
+      });
+
+      expect(parsed.contextWindow, 8192);
+    });
+
+    test('truncates double contextWindow to int', () {
+      final parsed = ModelPrice.fromJson({
+        'modelId': 'test',
+        'contextWindow': 8192.0,
+      });
+
+      expect(parsed.contextWindow, 8192);
     });
 
     test('handles numeric values in json', () {

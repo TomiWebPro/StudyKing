@@ -68,8 +68,13 @@ flutter build apk --dart-define=APP_ENV=production
 ```
 
 Supported variables: `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`,
-`WHISPER_API_KEY`, `APP_ENV`, `STUDYKING_ENCRYPTION_KEY`, and optional
+`APP_ENV`, `STUDYKING_ENCRYPTION_KEY`, and optional
 model/base-URL overrides (see `.env.example` for the full list).
+
+Audio/video transcription has no build-time key: when an OpenAI-compatible
+provider is selected and configured in Settings → API configuration, the
+Whisper ASR engine uses that provider's key and base URL; otherwise
+transcription falls back to the text LLM.
 
 ## Testing
 

@@ -166,34 +166,39 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
                               ? gapLabel
                               : '$day: $count ${l10n?.sessionsLabel ?? 'sessions'}',
                     value: isGapWeek ? gapLabel : '$count',
-                    child: Column(
-                      key: ValueKey('bar_$day'),
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (widget.showValueTooltips && count > 0)
-                          Tooltip(
-                            message: '$count',
-                            child: Text(
-                              '$count',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: count > 0 ? accentColor : theme.colorScheme.onSurfaceVariant,
+                    child: SizedBox(
+                      width: barWidth,
+                      child: Column(
+                        key: ValueKey('bar_$day'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (widget.showValueTooltips && count > 0)
+                            Tooltip(
+                              message: '$count',
+                              child: Text(
+                                '$count',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: count > 0 ? accentColor : theme.colorScheme.onSurfaceVariant,
+                                ),
                               ),
                             ),
+                          const SizedBox(height: 4),
+                          _buildBar(context, height, day, count, maxCount, theme, barWidth, accentColor),
+                          const SizedBox(height: 6),
+                          Text(
+                            day,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontWeight: FontWeight.w500,
+                            ),
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                        const SizedBox(height: 4),
-                        _buildBar(context, height, day, count, maxCount, theme, barWidth, accentColor),
-                        const SizedBox(height: 6),
-                        Text(
-                          day,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontWeight: FontWeight.w500,
-                          ),
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   );
                 }).toList(),
