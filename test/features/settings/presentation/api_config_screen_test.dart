@@ -45,6 +45,26 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<SettingsBox>> getSettings() async => Result.success(_settings);
 
   @override
+  Future<Result<LlmProvider>> getProvider() async {
+    final provider = LlmProvider.tryParse(_settings.llmProviderName);
+    if (provider == null) {
+      return Result.failure(
+        'Unknown stored LLM provider: ${_settings.llmProviderName}',
+      );
+    }
+    return Result.success(provider);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    if (_shouldThrowOnSave) {
+      throw Exception('Simulated save failure');
+    }
+    _settings = _settings.copyWith(llmProviderName: provider.name);
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (_shouldThrowOnSave) {
       throw Exception('Simulated save failure');
@@ -94,6 +114,7 @@ class FakeSettingsRepository implements SettingsRepository {
       backupApiKey: update.backupApiKey ?? _settings.backupApiKey,
       backupBaseUrl: update.backupBaseUrl ?? _settings.backupBaseUrl,
       backupModel: update.backupModel ?? _settings.backupModel,
+      llmProviderName: update.llmProviderName ?? _settings.llmProviderName,
       lastConnectionTestMs: update.lastConnectionTestMs ?? _settings.lastConnectionTestMs,
       lastLlmError: update.lastLlmError ?? _settings.lastLlmError,
     );
@@ -117,9 +138,11 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> clearSettings() async => Result.success(null);
   @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
+  Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) =>
+      Result.success(defaultValue);
   @override
-  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
+  Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) async =>
+      Result.success(null);
 }
 
 final fakeApiRepo = FakeSettingsRepository();
@@ -171,9 +194,16 @@ class _TestSettingsNotifier extends SettingsController {
   _TestSettingsNotifier() : super(fakeApiRepo);
 
   @override
-  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+  Future<Result<void>> updateSettings(
+    SettingsUpdate update, {
+    LlmProvider? llmProvider,
+  }) async {
     final result = await fakeApiRepo.updateSettings(update);
     if (result.isFailure) return result;
+    if (llmProvider != null) {
+      final providerResult = await fakeApiRepo.saveProvider(llmProvider);
+      if (providerResult.isFailure) return providerResult;
+    }
     state = fakeApiRepo._settings;
     return Result.success(null);
   }
@@ -1069,6 +1099,48 @@ void main() {
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
+    testWidgets('rejects saving a custom provider without a base URL (#985)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialProvider: LlmProvider.custom,
+        initialBaseUrl: '',
+        initialApiKey: 'sk-custom',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Base URL is required for a custom provider.'),
+          findsOneWidget);
+      expect(find.byType(ApiConfigScreen), findsOneWidget,
+          reason: 'The rejected save must not persist or navigate away');
+    });
+
+    testWidgets('saves a keyless local custom provider (#1030)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialProvider: LlmProvider.custom,
+        initialBaseUrl: 'http://localhost:1234/v1',
+        initialApiKey: '',
+      ));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('API keys saved successfully'), findsOneWidget);
+    });
+
     testWidgets('toggling visibility shows/hides API key', (tester) async {
       await tester.pumpWidget(buildApiConfigScreen());
       await tester.pumpAndSettle();
@@ -1147,6 +1219,21 @@ void main() {
 
       expect(find.text('API keys saved successfully'), findsOneWidget);
       expect(find.byIcon(Icons.save), findsWidgets);
+    });
+
+    testWidgets('saves the selected provider into the settings map (#2634)', (tester) async {
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-test',
+        initialProvider: LlmProvider.ollama,
+      );
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(fakeApiRepo._settings.llmProviderName, LlmProvider.ollama.name);
     });
 
     testWidgets('saving navigates back to previous screen', (tester) async {
@@ -1855,8 +1942,6 @@ void main() {
     });
 
     group('Test Connection endpoint guard (#1543)', () {
-      const secureEndpointMessage =
-          'Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.';
 
       testWidgets('custom provider with empty base URL makes no request',
           (tester) async {
@@ -1878,9 +1963,11 @@ void main() {
         await tester.pumpAndSettle();
 
         // No request at all: a custom provider without a base URL must not
-        // fall back to the OpenAI host.
+        // fall back to the OpenAI host. Master's #985 pre-check names the
+        // actual problem (missing base URL) before the #1543 endpoint guard.
         expect(recording.requests, isEmpty);
-        expect(find.text(secureEndpointMessage), findsOneWidget);
+        expect(find.text('Base URL is required for a custom provider.'),
+            findsOneWidget);
       });
     });
 

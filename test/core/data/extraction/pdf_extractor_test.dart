@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
+import 'package:studyking/core/errors/result.dart';
 
 /// Builds a minimal, valid (uncompressed) PDF document with the given page
 /// texts. The structure is straightforward enough that the real parser can
@@ -85,6 +86,52 @@ String _streamBody(String dictEntries, List<int> streamBytes) {
   final bytes = String.fromCharCodes(streamBytes);
   return '<< $dictEntries /Length ${streamBytes.length} >>\n'
       'stream\n$bytes\nendstream';
+}
+
+/// Minimal PDF with no classic trailer and no xref stream, so the catalog
+/// must be recovered by scanning objects for `/Type /Catalog` (#2583).
+/// When [decoyType] is given, an extra object declaring `/Type /<decoyType>`
+/// with a dangling `/Pages` reference is emitted first: only an exact type
+/// match skips it and finds the real catalog.
+Uint8List _buildPdfWithoutTrailer({String? decoyType}) {
+  final content = 'BT /F1 12 Tf (NoTrailerText) Tj ET';
+  final offset = decoyType != null ? 1 : 0;
+  final pagesNum = 2 + offset;
+  final pageNum = 3 + offset;
+  final contentNum = 4 + offset;
+  final fontNum = 5 + offset;
+  final bodies = <String>[
+    if (decoyType != null) '<< /Type /$decoyType /Pages 99 0 R >>',
+    '<< /Type /Catalog /Pages $pagesNum 0 R >>',
+    '<< /Type /Pages /Kids [$pageNum 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent $pagesNum 0 R /Contents $contentNum 0 R '
+        '/Resources << /Font << /F1 $fontNum 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  final buffer = StringBuffer('%PDF-1.4\n');
+  for (var i = 0; i < bodies.length; i++) {
+    buffer.writeln('${i + 1} 0 obj');
+    buffer.writeln(bodies[i]);
+    buffer.writeln('endobj');
+  }
+  buffer.writeln('%%EOF');
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// One-page PDF whose page tree nests a `/Type /Pages` node: the leaf page
+/// must be found by recursing instead of treating the intermediate node as a
+/// page (#2583).
+Uint8List _buildPdfWithNestedPageTree() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Pages /Parent 2 0 R /Kids [4 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 3 0 R /Contents 5 0 R '
+        '/Resources << /Font << /F1 6 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (NestedPagesText) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
 }
 
 String _ascii85Encode(List<int> bytes) {
@@ -397,19 +444,19 @@ void main() {
         expect(data.text, contains('World'));
       });
 
-      test('reports no_text_found as failure for image-only PDF', () async {
+      test('reports noTextFound as failure for image-only PDF', () async {
         // Content stream with no text-showing operators -> scanned-like PDF.
         final bytes = _buildPdfWithoutText();
         final result = await extractor.extractFromBytes(bytes);
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.errorKind, ResultErrorKind.noTextFound);
       });
 
-      test('reports extraction_failed for non-PDF bytes', () async {
+      test('reports unreadableFile for non-PDF bytes', () async {
         final bytes = Uint8List.fromList('just some plain text'.codeUnits);
         final result = await extractor.extractFromBytes(bytes);
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('extraction_failed'));
+        expect(result.errorKind, ResultErrorKind.unreadableFile);
       });
     });
 
@@ -689,7 +736,7 @@ void main() {
           ),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.errorKind, ResultErrorKind.noTextFound);
       });
 
       test('image with a filter array is decoded, never raw bytes', () async {
@@ -913,20 +960,20 @@ void main() {
         },
       );
 
-      test('cyclic /Contents terminates with no_text_found', () async {
+      test('cyclic /Contents terminates with noTextFound', () async {
         final result = await extractor.extractFromBytes(
           _buildPdfWithIndirectContentsArray(cyclic: true),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.errorKind, ResultErrorKind.noTextFound);
       });
 
-      test('missing /Contents object terminates with no_text_found', () async {
+      test('missing /Contents object terminates with noTextFound', () async {
         final result = await extractor.extractFromBytes(
           _buildPdfWithMissingContents(),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.errorKind, ResultErrorKind.noTextFound);
       });
     });
 
@@ -973,10 +1020,7 @@ void main() {
           );
           stopwatch.stop();
           expect(result.isFailure, isTrue);
-          expect(
-            result.fold((_) => '', (e) => e),
-            contains('extraction_failed'),
-          );
+          expect(result.errorKind, ResultErrorKind.unreadableFile);
           expect(stopwatch.elapsed, lessThan(const Duration(seconds: 10)));
         },
       );
@@ -1002,7 +1046,7 @@ void main() {
             _buildPdfWithCidText(withToUnicode: false),
           );
           expect(result.isFailure, isTrue);
-          expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+          expect(result.errorKind, ResultErrorKind.noTextFound);
         },
       );
 
@@ -1202,6 +1246,41 @@ void main() {
       });
     });
 
+    group('catalog recovery (#2583)', () {
+      test(
+        'extracts text from a no-trailer PDF with a plain catalog object',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithoutTrailer(),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('NoTrailerText'));
+          expect(data.pageCount, 1);
+        },
+      );
+
+      test('does not mistake /Type /CatalogEntry for the catalog', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithoutTrailer(decoyType: 'CatalogEntry'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('NoTrailerText'));
+      });
+
+      test('recurses into nested /Type /Pages nodes instead of treating them '
+          'as pages', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithNestedPageTree(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('NestedPagesText'));
+        expect(data.pageCount, 1);
+      });
+    });
+
     group('pdf header search (#933)', () {
       test('accepts a PDF prefixed with a UTF-8 BOM', () async {
         final pdf = _buildPdf(['BomPrefixedText']);
@@ -1234,10 +1313,7 @@ void main() {
           ]);
           final result = await extractor.extractFromBytes(bytes);
           expect(result.isFailure, isTrue);
-          expect(
-            result.fold((_) => '', (e) => e),
-            contains('extraction_failed'),
-          );
+          expect(result.errorKind, ResultErrorKind.unreadableFile);
         },
       );
     });
@@ -1382,7 +1458,7 @@ void main() {
             ),
           );
           expect(result.isFailure, isTrue);
-          expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+          expect(result.errorKind, ResultErrorKind.noTextFound);
         },
       );
 
@@ -1405,7 +1481,7 @@ void main() {
           ),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.errorKind, ResultErrorKind.noTextFound);
       });
     });
 
@@ -1433,6 +1509,82 @@ void main() {
           dir.deleteSync(recursive: true);
         }
       });
+    });
+  });
+
+  group('typed extraction failures (#1087)', () {
+    late PdfExtractor extractor;
+    setUp(() => extractor = PdfExtractor());
+
+    test('trailer /Encrypt fails with encryptedFile kind, not no_text',
+        () async {
+      final result = await extractor.extractFromBytes(_buildEncryptedPdf());
+      expect(result.isFailure, isTrue);
+      expect(result.errorKind, ResultErrorKind.encryptedFile);
+      expect(result.error, contains('encrypted'));
+    });
+
+    test('xref-stream /Encrypt fails with encryptedFile kind', () async {
+      final result =
+          await extractor.extractFromBytes(_buildPdfWithXrefEncrypt());
+      expect(result.isFailure, isTrue);
+      expect(result.errorKind, ResultErrorKind.encryptedFile);
+    });
+
+    test('unencrypted text-free PDF fails with noTextFound kind', () async {
+      final result = await extractor.extractFromBytes(_buildPdfWithoutText());
+      expect(result.isFailure, isTrue);
+      expect(result.errorKind, ResultErrorKind.noTextFound);
+    });
+  });
+
+  group('content scanner (#1106, #1107)', () {
+    late PdfExtractor extractor;
+    setUp(() => extractor = PdfExtractor());
+
+    Future<String> extractText(String content) async {
+      final result =
+          await extractor.extractFromBytes(_buildPdfWithContent(content));
+      expect(result.isSuccess, isTrue);
+      return result.fold((d) => d.text, (_) => '');
+    }
+
+    test('large negative TJ adjustment inserts a word space', () async {
+      final text =
+          await extractText('BT /F1 12 Tf [(Hello) -300 (World)] TJ ET');
+      expect(text, contains('Hello World'));
+    });
+
+    test('small TJ kerning joins without a space', () async {
+      final text = await extractText('BT /F1 12 Tf [(T) -20 (e)] TJ ET');
+      expect(text, contains('Te'));
+      expect(text, isNot(contains('T e')));
+    });
+
+    test('balanced nested parentheses in a literal string survive', () async {
+      expect(await extractText('BT /F1 12 Tf (f(x)) Tj ET'), contains('f(x)'));
+      expect(
+        await extractText('BT /F1 12 Tf ((x (y) z)) Tj ET'),
+        contains('(x (y) z)'),
+      );
+    });
+
+    test('nested parens inside a TJ array element are preserved', () async {
+      expect(
+        await extractText('BT /F1 12 Tf [(a(b)) 10 (c)] TJ ET'),
+        contains('a(b)c'),
+      );
+    });
+
+    test("' and \" string-showing operators still extract (#1295)", () async {
+      expect(
+        await extractText("BT /F1 12 Tf (QuoteA) ' ET"),
+        contains('QuoteA'),
+      );
+      expect(
+        await extractText('BT /F1 12 Tf 1 2 (QuoteB) " ET'),
+        contains('QuoteB'),
+      );
     });
   });
 }
@@ -2015,5 +2167,67 @@ Uint8List _buildPdfWithIndirectDifferences() {
         '/Encoding << /Differences 7 0 R >> >>',
     '<< >>',
     '[65 /B]',
+  ]);
+}
+
+/// One-page PDF whose content stream is [content] verbatim (#1106, #1107).
+Uint8List _buildPdfWithContent(String content) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF declaring encryption via `/Encrypt 6 0 R` in its trailer,
+/// with ciphertext-like content bytes (#1087).
+Uint8List _buildEncryptedPdf() {
+  final buffer = StringBuffer('%PDF-1.4\n');
+  final bodies = <String>[
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    // Ciphertext stand-in: undecodable as a content stream.
+    _streamBody('', const [0x9A, 0x3F, 0x77, 0x01, 0xC4, 0x55, 0x08, 0xEE]),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Filter /Standard /V 4 /R 4 /Length 128 '
+        '/CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV2 /Length 16 >> >> '
+        '/StmF /StdCF /StrF /StdCF /P -3904 '
+        '/O <00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff> '
+        '/U <ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100> >>',
+  ];
+  for (var i = 0; i < bodies.length; i++) {
+    buffer.writeln('${i + 1} 0 obj');
+    buffer.writeln(bodies[i]);
+    buffer.writeln('endobj');
+  }
+  buffer.writeln('trailer');
+  buffer.writeln(
+    '<< /Size 7 /Root 1 0 R /Encrypt 6 0 R '
+    '/ID [<abababababababababababababababab>'
+    '<abababababababababababababababab>] >>',
+  );
+  buffer.writeln('startxref');
+  buffer.writeln('0');
+  buffer.writeln('%%EOF');
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// One-page PDF whose xref-stream dictionary carries `/Encrypt` instead
+/// of a classic trailer entry (#1087). The classic trailer emitted by
+/// `_wrapPdf` deliberately omits it.
+Uint8List _buildPdfWithXrefEncrypt() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT (NeverReadable) Tj ET'.codeUnits),
+    '<< /Type /XRef /Size 6 /Root 1 0 R /Encrypt 6 0 R /W [1 4 2] '
+        '/Length 4 >>\nstream\nabcd\nendstream',
+    '<< /Filter /Standard /V 2 /R 3 /Length 128 /P -3904 >>',
   ]);
 }

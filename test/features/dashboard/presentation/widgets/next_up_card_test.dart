@@ -89,6 +89,12 @@ Route<dynamic>? _onGenerateRoute(RouteSettings settings) {
       builder: (_) => const Scaffold(body: Text('Practice Session Page')),
     );
   }
+  if (settings.name == AppRoutes.planner) {
+    return MaterialPageRoute(
+      settings: settings,
+      builder: (_) => const Scaffold(body: Text('Planner Page')),
+    );
+  }
   return null;
 }
 
@@ -476,5 +482,58 @@ void main() {
         expect(args.topicId, isNull);
       },
     );
+
+    testWidgets('double tap on the lesson tile opens exactly one route',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        _buildTestApp(
+          subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+          scheduledLessons: [_makeSession()],
+          observer: observer,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Two taps before the first frame: the second is dropped by the
+      // shared in-flight guard.
+      await tester.tap(find.text('Algebra 101'));
+      // The tile is disabled while the first push is in flight; the second
+      // tap must miss it instead of starting another route.
+      await tester.tap(find.text('Algebra 101'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      expect(_pushesTo(observer, AppRoutes.planner), hasLength(1));
+    });
+
+    testWidgets('double tap on the reviews tile opens exactly one route',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        _buildTestApp(
+          subjects: [Subject(id: 's1', name: 'Math', topicIds: [])],
+          dueCount: 3,
+          dueBreakdown: [
+            const SubjectDueCount(
+              subjectId: 's1',
+              subjectName: 'Math',
+              dueCount: 3,
+            ),
+          ],
+          observer: observer,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.text('3 reviews due'));
+      // The tile is disabled while the first push is in flight; the second
+      // tap must miss it instead of starting another route.
+      await tester.tap(find.text('3 reviews due'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      expect(_pushesTo(observer, AppRoutes.practiceSession), hasLength(1));
+    });
   });
 }

@@ -57,7 +57,7 @@ class _RecordingQuestionRepository extends QuestionRepository {
   _RecordingQuestionRepository(this.result);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
