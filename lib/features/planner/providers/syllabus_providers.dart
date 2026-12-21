@@ -67,7 +67,7 @@ final syllabusProgressProvider =
     // one of its questions (#3480). Attempts keep a timestamp per attempt,
     // unlike MasteryState.lastAttempt which only preserves the latest day.
     final attemptedTopicsByDay = <DateTime, Set<String>>{};
-    final attemptsResult = await attemptRepo.getByStudent(studentId);
+    final attemptsResult = await attemptRepo.getByStudent(service.studentId);
     final attempts = attemptsResult.data;
     if (attemptsResult.isFailure) {
       // No per-topic evidence: count nothing rather than overcount.

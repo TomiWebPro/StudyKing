@@ -266,8 +266,9 @@ void main() {
       expect(observer.poppedRoutes, isEmpty);
     });
 
-    testWidgets('failure while the dialog is open closes only the dialog',
+    testWidgets('a failure after the dialog closed never pops the mentor route',
         (tester) async {
+      final observer = TestNavigatorObserver();
       final now = DateTime.now();
       final masteryGraph = FakeMasteryGraphService();
       masteryGraph.setWeakTopics([
@@ -282,25 +283,36 @@ void main() {
         _buildProgressTestApp(
           masteryGraph: masteryGraph,
           topicRepository: topicRepo,
+          navigatorObserver: observer,
         ),
       );
       await tester.pumpAndSettle();
 
+      // First request succeeds and opens the dialog.
       await tester.tap(find.byTooltip('Progress Report'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
 
-      // A second report request fails while the first dialog is still open.
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      observer.reset();
+
+      // A later request fails while the tracked route is stale (inactive):
+      // the old handler popped blindly and closed the mentor screen (#2507).
       topicRepo.shouldThrow = true;
-      final appBar = tester.widget<ScreenAppBar>(find.byType(ScreenAppBar));
-      final progressAction = appBar.commands
-          .firstWhere((action) => action.label == 'Progress Report');
-      progressAction.onSelected!();
+      await tester.tap(find.byTooltip('Progress Report'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(MentorScreen), findsOneWidget);
-      expect(find.byType(SnackBar), findsOneWidget);
+      expect(observer.poppedRoutes, isEmpty);
+
+      // The stale tracked route was cleared, so the next success still opens
+      // its own dialog and it is not removed by the earlier failure.
+      topicRepo.shouldThrow = false;
+      await tester.tap(find.byTooltip('Progress Report'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
     });
 
     testWidgets('progress report dialog can be closed', (tester) async {
