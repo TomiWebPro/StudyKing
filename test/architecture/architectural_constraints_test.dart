@@ -702,6 +702,12 @@ Future<void> f() async {
       // master touches only progress_export_service.dart and this test - so
       // the raises record master-side debt, not new masking in the PR.
       // progress_export_service.dart remains absent (drained by #536).
+      //
+      // Re-measured after merging master 7832c8e7 (2026-12-21T10:0xZ):
+      // engagement_scheduler 16->17. Master's merge 7d2d124a7 (func/158
+      // nudge scheduler) added the dedupe loop at :851 whose
+      // `existingResult.data ?? []` runs only after the :846 isFailure
+      // branch logs and returns false. Same master-side debt rule.
       final dataFallbackBaseline = <String, int>{
         'lib/core/data/repositories/plan_adherence_repository.dart': 2,
         'lib/core/data/repositories/topic_repository.dart': 1,
@@ -710,7 +716,7 @@ Future<void> f() async {
         'lib/core/routes/app_router.dart': 2,
         'lib/core/services/badge_service.dart': 1,
         'lib/core/services/conversation_memory.dart': 2,
-        'lib/core/services/engagement_scheduler.dart': 16,
+        'lib/core/services/engagement_scheduler.dart': 17,
         'lib/core/services/instrumentation_service.dart': 5,
         'lib/core/services/learning_method_analytics_service.dart': 1,
         'lib/core/services/llm_agent/agent_tool.dart': 1,
