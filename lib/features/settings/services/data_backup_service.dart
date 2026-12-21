@@ -312,23 +312,30 @@ class DataBackupService {
   /// The settings box is included: since API keys moved to secure storage it
   /// holds the user's preferences (theme, font size, reminder toggles, SR
   /// config, prep budget, ...), and excluding it meant a disaster restore
-  /// silently reset all of them (#1568). Only the auto-backup bookkeeping
-  /// keys and legacy API-key leftovers are stripped.
-  Map<String, List<Map<String, dynamic>>> collectAutoBackupBoxData() {
-    final data = collectAllBoxData();
-    final settingsRecords = data[HiveBoxNames.settings];
-    if (settingsRecords == null) return data;
-    bool isExcluded(dynamic key) =>
-        key == lastAutoBackupDateKey ||
-        key == lastAutoBackupPathKey ||
-        key == 'apiKey' ||
-        key == 'backupApiKey' ||
-        (key is String && key.startsWith('apiKey_'));
-    settingsRecords.removeWhere(
-      (record) => isExcluded(record['_backupKey']),
+  /// silently reset all of them (#1568). Credential material
+  /// ([stripSensitiveSettings], #2077) and the auto-backup bookkeeping keys
+  /// are stripped.
+  Result<BackupSnapshot> collectAutoBackupBoxData() {
+    final result = collectAllBoxData();
+    if (result.isFailure) return result;
+    final snapshot = result.data!;
+    final boxData = snapshot.boxData;
+    stripSensitiveSettings(boxData);
+    final settingsRecords = boxData[HiveBoxNames.settings];
+    settingsRecords?.removeWhere((record) {
+      final key = record['_backupKey'];
+      return key == lastAutoBackupDateKey || key == lastAutoBackupPathKey;
+    });
+    if (settingsRecords != null && settingsRecords.isEmpty) {
+      boxData.remove(HiveBoxNames.settings);
+    }
+    return Result.success(
+      BackupSnapshot(
+        boxData: boxData,
+        skippedBoxes: snapshot.skippedBoxes,
+        unreadableRecords: snapshot.unreadableRecords,
+      ),
     );
-    if (settingsRecords.isEmpty) data.remove(HiveBoxNames.settings);
-    return data;
   }
 
   /// Resolves the writable box surface for [name].

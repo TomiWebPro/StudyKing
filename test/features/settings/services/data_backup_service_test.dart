@@ -1953,7 +1953,9 @@ void main() {
         );
         await settings.put('apiKey', 'legacy-secret');
 
-        final data = service.collectAutoBackupBoxData();
+        final autoBackup = service.collectAutoBackupBoxData();
+        expect(autoBackup.isSuccess, isTrue);
+        final data = autoBackup.data!.boxData;
         final exportedKeys = data[HiveBoxNames.settings]!
             .map((record) => record['_backupKey'])
             .toSet();
