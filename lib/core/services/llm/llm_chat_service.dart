@@ -740,12 +740,12 @@ class LlmService {
       await Future<void>.delayed(delay);
       return;
     }
-    if (cancelCompleter.isCompleted) throw _LlmTaskCancelled(taskId);
+    _throwIfCancelled(cancelCompleter, taskId);
     await Future.any<void>([
       Future<void>.delayed(delay),
       cancelCompleter.future,
     ]);
-    if (cancelCompleter.isCompleted) throw _LlmTaskCancelled(taskId);
+    _throwIfCancelled(cancelCompleter, taskId);
   }
 
   /// Enforce minimum interval between calls (B3) using token-bucket per-user.

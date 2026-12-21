@@ -27,8 +27,9 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   @override
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
     String drawingBase64,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? questionText,
+  }) async {
     graphCalls++;
     lastDrawing = drawingBase64;
     if (shouldFail) return Result.failure('eval failed');
@@ -41,8 +42,10 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   @override
   Future<Result<EvaluationResult>> evaluateFileUpload(
     String fileData,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? mediaType,
+    String? questionText,
+  }) async {
     fileCalls++;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(

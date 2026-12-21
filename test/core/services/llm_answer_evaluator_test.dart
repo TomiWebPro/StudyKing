@@ -240,48 +240,71 @@ void main() {
       expect(llm.callCount, 0);
     });
 
-    test('passes the real MIME type through for pdf, png and docx uploads (#1676)', () async {
-      const cases = {
-        'application/pdf': 'report.pdf',
-        'image/png': 'diagram.png',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'notes.docx',
-      };
-      for (final entry in cases.entries) {
-        final llm = _StubLlmClient();
-        final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+    test('only images reach the media model; pdf and docx flag manual review (#1676)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
 
-        await evaluator.evaluateFileUpload(
+      await evaluator.evaluateFileUpload(
+        'diagram.png||aGVsbG8=',
+        _markscheme('answer'),
+        mediaType: 'image/png',
+      );
+      expect(llm.lastMediaType, 'image/png');
+
+      for (final type in const [
+        'application/pdf',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      ]) {
+        final result = await evaluator.evaluateFileUpload(
           'filebytes',
           _markscheme('answer'),
-          mediaType: entry.key,
+          mediaType: type,
         );
-
-        expect(llm.lastMediaType, entry.key, reason: 'upload ${entry.value}');
+        expect(result.data!.needsManualReview, isTrue, reason: 'upload $type');
       }
     });
 
-    test('a PDF is labelled application/pdf, not application/octet-stream (#1676)', () async {
+    test('a PDF from the picker is not mislabelled as octet-stream (#1676)', () async {
       final llm = _StubLlmClient();
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
 
-      await evaluator.evaluateFileUpload('notes.pdf||/tmp/notes.pdf', _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload('notes.pdf||aGVsbG8=', _markscheme('answer'));
 
-      expect(llm.lastMediaType, 'application/pdf');
+      // application/pdf has no multimodal grading channel: manual review, and
+      // never a downgrade to application/octet-stream or a bogus image send.
+      expect(result.data!.needsManualReview, isTrue);
+      expect(llm.callCount, 0);
+    });
+
+    test('a payload mentioning pdf is not treated as PDF without picker info (#1676)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      // No file name and no picker type: the payload text happens to mention
+      // "pdf" but nothing declares it as a PDF.
+      final payload = base64Encode(utf8.encode('this is not a pdf, just notes'));
+      final result = await evaluator.evaluateFileUpload(payload, _markscheme('answer'));
+
+      expect(result.data!.needsManualReview, isTrue);
+      expect(llm.callCount, 0);
     });
 
     test('never infers the MIME type from base64 payload substrings (#1676)', () async {
-      final llm = _StubLlmClient();
-      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+      final vision = _StubLlmClient();
+      final text = _StubTextLlmClient();
+      final evaluator = _evaluator(llm: vision, transcription: _StubTranscription(), textLlm: text);
 
-      // Arbitrary base64 that happens to contain 'png'/'doc' must not be
-      // labelled as an image or a docx.
+      // Payload text that mentions 'png'/'doc' must not be labelled as an
+      // image or a docx; the declared text/plain wins.
+      final payload = base64Encode(utf8.encode('fake png doc content'));
       await evaluator.evaluateFileUpload(
-        'cGRuZyBkb2M=',
+        payload,
         _markscheme('answer'),
         mediaType: 'text/plain',
       );
 
-      expect(llm.lastMediaType, 'text/plain');
+      expect(vision.callCount, 0);
+      expect(text.lastPrompt, contains('fake png doc content'));
     });
   });
 

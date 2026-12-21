@@ -481,6 +481,14 @@ class LlmAnswerEvaluator {
       _logger.w('File upload media type "$resolvedType" has no grading channel; flagging manual review');
       return Result.success(_manualReview(_messages.specialHandlingRequired));
     }
+    // Validate the payload is decodable before building a data URL: a picker
+    // path is not image data and must never be sent as if it were.
+    try {
+      base64Decode(payload);
+    } on FormatException {
+      _logger.w('File upload payload is not valid base64; flagging manual review');
+      return Result.success(_manualReview(_messages.specialHandlingRequired));
+    }
 
     final prompt = _buildPrompt(
       'uploaded file',
