@@ -2826,8 +2826,8 @@ void main() {
           rawContent: 'file://$path',
           sourceType: SourceType.document,
         );
-        expect(result.isError, isFalse, reason: result.errorMessage);
-        return result.text;
+        expect(result.isSuccess, isTrue, reason: result.error);
+        return result.data!.text;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -2935,8 +2935,8 @@ void main() {
           rawContent: 'file://$path',
           sourceType: SourceType.document,
         );
-        expect(result.isError, isFalse, reason: result.errorMessage);
-        return result.text;
+        expect(result.isSuccess, isTrue, reason: result.error);
+        return result.data!.text;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -3013,11 +3013,12 @@ void main() {
         sourceType: SourceType.webPage,
       );
 
-      expect(result.extractionMethod, 'html_stripped');
-      expect(result.text, contains('Hello'));
-      expect(result.text, contains('world'));
-      expect(result.text, isNot(contains('<p>')));
-      expect(result.text, isNot(contains('<b>')));
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(result.data!.extractionMethod, 'html_stripped');
+      expect(result.data!.text, contains('Hello'));
+      expect(result.data!.text, contains('world'));
+      expect(result.data!.text, isNot(contains('<p>')));
+      expect(result.data!.text, isNot(contains('<b>')));
     });
 
     test('keeps raw text when markup carries no readable text', () async {
@@ -3030,8 +3031,9 @@ void main() {
         sourceType: SourceType.webPage,
       );
 
-      expect(result.extractionMethod, 'web_direct');
-      expect(result.text, '<div></div>');
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(result.data!.extractionMethod, 'web_direct');
+      expect(result.data!.text, '<div></div>');
     });
   });
 
