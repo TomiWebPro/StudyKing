@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -2970,6 +2971,16 @@ class _QuietHoursSection extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final hasQuietHours =
         budget.quietHoursStart != null && budget.quietHoursEnd != null;
+    final startHour = safeDropdown<int>(
+      items: _hourItems,
+      current: budget.quietHoursStart,
+      fallback: (budget.quietHoursStart ?? 0).clamp(0, 23).toInt(),
+    );
+    final endHour = safeDropdown<int>(
+      items: _hourItems,
+      current: budget.quietHoursEnd,
+      fallback: (budget.quietHoursEnd ?? 0).clamp(0, 23).toInt(),
+    );
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -2998,8 +3009,8 @@ class _QuietHoursSection extends ConsumerWidget {
                         border: const OutlineInputBorder(),
                       ),
                       child: DropdownButton<int>(
-                        value: budget.quietHoursStart,
-                        items: _hourItems,
+                        value: startHour.value,
+                        items: startHour.items,
                         onChanged: enabled
                             ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
                             : null,
@@ -3016,8 +3027,8 @@ class _QuietHoursSection extends ConsumerWidget {
                         border: const OutlineInputBorder(),
                       ),
                       child: DropdownButton<int>(
-                        value: budget.quietHoursEnd,
-                        items: _hourItems,
+                        value: endHour.value,
+                        items: endHour.items,
                         onChanged: enabled
                             ? (v) =>
                                 onQuietHoursChanged(budget.quietHoursStart, v)
