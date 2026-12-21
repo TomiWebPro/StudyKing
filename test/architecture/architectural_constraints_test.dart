@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -53,10 +54,11 @@ String? importedFeatureOf(String importingFile, String importUri) {
 List<String> tautologicalHashCodeAsserts(String content) {
   // A doc comment that quotes the anti-pattern is not a test assertion, so
   // comments are blanked before matching (strings are kept: a real assertion
-  // can never live inside a string literal).
-  final code = content
-      .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-      .split('\n')
+  // can never live inside a string literal). LineSplitter also drops the `\r`
+  // of CRLF checkouts, which `.*$` cannot match past.
+  final code = LineSplitter.split(
+    content.replaceAll(RegExp(r'/\*[\s\S]*?\*/'), ''),
+  )
       .map((line) => line.replaceFirst(RegExp(r'//.*$'), ''))
       .join('\n');
   final pattern = RegExp(
@@ -719,6 +721,11 @@ Future<void> f() async {
         expect(
           tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);'),
           isEmpty,
+        );
+        expect(
+          tautologicalHashCodeAsserts('// expect(a.hashCode, a.hashCode);\r\n'),
+          isEmpty,
+          reason: 'comments must also be ignored in CRLF checkouts',
         );
       });
     });

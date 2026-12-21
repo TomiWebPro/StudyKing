@@ -153,14 +153,16 @@ void main() {
       final offenders = <String>[];
       for (final entity in Directory('lib').listSync(recursive: true)) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        if (entity.path.endsWith('core/services/study_progress_tracker.dart') ||
-            entity.path.endsWith('core/providers/study_progress_provider.dart')) {
+        // Windows lists paths with backslashes.
+        final path = entity.path.replaceAll(r'\', '/');
+        if (path.endsWith('core/services/study_progress_tracker.dart') ||
+            path.endsWith('core/providers/study_progress_provider.dart')) {
           continue;
         }
         final lines = entity.readAsLinesSync();
         for (var i = 0; i < lines.length; i++) {
           if (constructorCall.hasMatch(lines[i])) {
-            offenders.add('${entity.path}:${i + 1}');
+            offenders.add('$path:${i + 1}');
           }
         }
       }
