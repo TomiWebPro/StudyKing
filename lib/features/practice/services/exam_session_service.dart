@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -155,6 +156,9 @@ class ExamSessionService {
   DateTime _examStartTime = DateTime.now();
   bool _isActive = false;
 
+  /// In-flight finish save, shared by duplicate [finishExam] calls.
+  Future<Result<ExamResult>>? _finishInFlight;
+
   final ValueNotifier<Duration> timeRemainingNotifier = ValueNotifier(Duration.zero);
   final ValueNotifier<bool> examActiveNotifier = ValueNotifier(false);
 
@@ -170,6 +174,10 @@ class ExamSessionService {
 
   bool get isActive => _isActive;
   DateTime get examStartTime => _examStartTime;
+
+  /// The current time on the same clock the countdown uses, so callers
+  /// deciding whether a resumed exam is still live agree with the timer.
+  DateTime get now => _clock.now();
 
   List<Question> selectQuestions({
     required List<Question> pool,
@@ -285,8 +293,17 @@ class ExamSessionService {
     ];
   }
 
-  void startExam(ExamConfig config) {
-    _examStartTime = _clock.now();
+  void startExam(ExamConfig config, {DateTime? startedAt}) {
+    // A resumed exam keeps its original start so the countdown reflects the
+    // time already spent instead of restarting the full duration (#3482).
+    // It is capped at the exam's own duration: a draft older than the time
+    // limit is already over, and the downtime between launches must never
+    // be credited to the saved session or its countdown (#3707).
+    final now = _clock.now();
+    final duration = Duration(minutes: config.durationMinutes);
+    final start = startedAt ?? now;
+    _examStartTime =
+        now.difference(start) > duration ? now.subtract(duration) : start;
     _isActive = true;
     examActiveNotifier.value = true;
     timeRemainingNotifier.value = Duration(minutes: config.durationMinutes);
@@ -365,12 +382,29 @@ class ExamSessionService {
     required ExamConfig config,
     required List<ExamQuestionResult> questionResults,
     bool autoSubmitted = false,
+  }) {
+    // Share the in-flight save between duplicate calls (manual finish racing
+    // an auto-submit): a second call must never persist the same exam twice.
+    final inFlight = _finishInFlight;
+    if (inFlight != null) return inFlight;
+
+    final future = _finishExamInternal(
+      config: config,
+      questionResults: questionResults,
+      autoSubmitted: autoSubmitted,
+    );
+    _finishInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_finishInFlight, future)) _finishInFlight = null;
+    });
+  }
+
+  Future<Result<ExamResult>> _finishExamInternal({
+    required ExamConfig config,
+    required List<ExamQuestionResult> questionResults,
+    required bool autoSubmitted,
   }) async {
     try {
-      _examTimer?.cancel();
-      _isActive = false;
-      examActiveNotifier.value = false;
-
       final endTime = _clock.now();
       final result = ExamResult(
         config: config,
@@ -400,11 +434,18 @@ class ExamSessionService {
         return Result.failure(saveResult.error ?? 'Failed to save exam session');
       }
 
-      final examSaveResult = await _saveExamResult(result);
+      final examSaveResult = await _saveExamResult(result, studentId);
       if (examSaveResult.isFailure) {
         _logger.w('Failed to save exam result', examSaveResult.error);
         return Result.failure(examSaveResult.error ?? 'Failed to save exam result');
       }
+
+      // Tear the exam down only once both writes succeeded: on failure the
+      // exam must stay active with its countdown running so the student can
+      // keep answering and retry the save (#1352).
+      _examTimer?.cancel();
+      _isActive = false;
+      examActiveNotifier.value = false;
 
       return Result.success(result);
     } catch (e, stackTrace) {
@@ -413,15 +454,73 @@ class ExamSessionService {
     }
   }
 
-  static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults() async {
+  /// Saved exam results belonging to the current student.
+  ///
+  /// The box is shared by every profile, so an unfiltered listing mixed
+  /// students after a `setStudentId` or a restored/remapped backup (#2111,
+  /// the same cross-student leak as #1497 for sessions). Entries saved by
+  /// current code carry their own `studentId`; entries saved before student
+  /// scoping are attributed through the exam session row persisted with the
+  /// same `exam_<startTime>` id. Entries that cannot be attributed are
+  /// skipped (logged), never shown to every profile.
+  ///
+  /// [studentIdService] is injectable for tests; production uses the shared
+  /// service. An unreadable/empty id is a failure, never an empty filter
+  /// that silently falls back to all rows (#1498).
+  static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults({
+    StudentIdService? studentIdService,
+  }) async {
     try {
+      final idService = studentIdService ?? StudentIdService.shared;
+      await idService.init();
+      final idResult = idService.getStudentId();
+      if (idResult.isFailure) {
+        return Result.failure(idResult.error ?? 'Student id unavailable');
+      }
+      final studentId = idResult.data ?? '';
+      if (studentId.isEmpty) return Result.failure('Student id unavailable');
+
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
-      final list = box.values.cast<Map<String, dynamic>>().toList()
-        ..sort((a, b) {
-          final aTime = a['result']?['startTime'] as String? ?? '';
-          final bTime = b['result']?['startTime'] as String? ?? '';
-          return bTime.compareTo(aTime);
-        });
+      // Hive rebuilds stored maps as Map<dynamic, dynamic> after an app
+      // restart, so casting the values to Map<String, dynamic> directly
+      // throws and hides the whole history. Convert each entry (and its
+      // nested result map) defensively instead.
+      final list = <Map<String, dynamic>>[];
+      for (final value in box.values) {
+        if (value is! Map) {
+          _logger.w(
+            'Corrupted exam result entry of type ${value.runtimeType}',
+          );
+          return Result.failure('Corrupted exam result entry');
+        }
+        final entry = Map<String, dynamic>.from(value);
+        final owner = _savedExamOwner(entry);
+        if (owner != studentId) {
+          _logger.d(
+            'Skipping exam result ${entry['id']} owned by '
+            '${owner ?? 'an unattributable student'}',
+          );
+          continue;
+        }
+        final result = entry['result'];
+        if (result is Map) {
+          entry['result'] = Map<String, dynamic>.from(result);
+        }
+        list.add(entry);
+      }
+      list.sort((a, b) {
+        final aResult = a['result'];
+        final bResult = b['result'];
+        final aTime =
+            aResult is Map && aResult['startTime'] is String
+                ? aResult['startTime'] as String
+                : '';
+        final bTime =
+            bResult is Map && bResult['startTime'] is String
+                ? bResult['startTime'] as String
+                : '';
+        return bTime.compareTo(aTime);
+      });
       return Result.success(list);
     } catch (e) {
       _logger.w('Failed to load saved exam results', e);
@@ -429,12 +528,44 @@ class ExamSessionService {
     }
   }
 
-  Future<Result<void>> _saveExamResult(ExamResult result) async {
+  /// The student id a saved exam entry belongs to, or null when it cannot
+  /// be attributed.
+  ///
+  /// Entries saved by current code carry their own `studentId`. Entries
+  /// saved before student scoping (#2111) do not; the exam session saved in
+  /// the same [finishExam] call uses the same `exam_<startTime>` id and
+  /// carries `studentId`, so it is the only reliable owner for legacy rows.
+  /// Unknown ownership returns null: an exam that may belong to another
+  /// profile must not be shown to everyone.
+  static String? _savedExamOwner(Map<String, dynamic> entry) {
+    final stored = entry['studentId'];
+    if (stored is String && stored.isNotEmpty) return stored;
+    final examId = entry['id'];
+    if (examId is! String || !Hive.isBoxOpen(HiveBoxNames.sessionsTyped)) {
+      return null;
+    }
+    try {
+      final session = Hive.box<Session>(HiveBoxNames.sessionsTyped).get(examId);
+      return session?.studentId;
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not resolve the owner of legacy exam result $examId',
+        e,
+        stackTrace,
+      );
+      return null;
+    }
+  }
+
+  Future<Result<void>> _saveExamResult(ExamResult result, String studentId) async {
     try {
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
       final id = 'exam_${result.startTime.millisecondsSinceEpoch}';
       final data = <String, dynamic>{
         'id': id,
+        // Persisted at the top level so backup restore can remap it and the
+        // history read can scope the shared box to one student (#2111).
+        'studentId': studentId,
         'result': result.toJson(),
         'questionResults': result.questionResults.map((qr) => qr.toJson()).toList(),
         'questionIds': result.questionResults.map((qr) => qr.question.id).toList(),

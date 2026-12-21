@@ -16,6 +16,7 @@ class _StubLlmClient extends MultimodalLlmClient {
   String? lastMediaBase64;
   String? lastMediaType;
 
+  String? media;
   _StubLlmClient({this.nextResult});
 
   @override
@@ -24,6 +25,7 @@ class _StubLlmClient extends MultimodalLlmClient {
     required String mediaBase64,
     required String mediaType,
   }) async {
+    media = mediaBase64;
     callCount++;
     lastPrompt = prompt;
     lastMediaBase64 = mediaBase64;
@@ -46,6 +48,27 @@ class _StubTranscription extends TranscriptionService {
   }
 }
 
+class _StubTextLlmClient extends TextLlmClient {
+  Result<LlmEvaluation>? nextResult;
+  int callCount = 0;
+  String? lastPrompt;
+
+  _StubTextLlmClient({this.nextResult});
+
+  @override
+  Future<Result<LlmEvaluation>> evaluateText({required String prompt}) async {
+    callCount++;
+    lastPrompt = prompt;
+    return nextResult ??
+        Result.success(const LlmEvaluation(
+          isCorrect: true,
+          score: 1.0,
+          feedback: 'ok',
+          confidence: 1.0,
+        ));
+  }
+}
+
 Markscheme _markscheme(String correct, {List<String> acceptable = const []}) => Markscheme(
       questionId: 'q1',
       correctAnswer: correct,
@@ -55,11 +78,13 @@ Markscheme _markscheme(String correct, {List<String> acceptable = const []}) => 
 LlmAnswerEvaluator _evaluator({
   required MultimodalLlmClient llm,
   required TranscriptionService transcription,
+  TextLlmClient? textLlm,
   double threshold = 0.5,
 }) =>
     LlmAnswerEvaluator(
       llmClient: llm,
       transcriptionService: transcription,
+      textLlmClient: textLlm,
       messages: ValidationMessagesForEvaluator.english,
       lowConfidenceThreshold: threshold,
     );
@@ -162,6 +187,20 @@ void main() {
       expect(result.data!.needsManualReview, isFalse);
     });
 
+    test('only submission bytes reach the media model', () async {
+      final vision = _StubLlmClient();
+      final text = _StubTextLlmClient();
+      final evaluator = _evaluator(llm: vision, transcription: _StubTranscription(), textLlm: text);
+      final key = _markscheme('answer');
+      final old = await evaluator.evaluateFileUpload('answer.png||/tmp/answer.png', key);
+      expect(old.data!.needsManualReview, isTrue);
+      expect(vision.callCount, 0);
+      await evaluator.evaluateFileUpload('answer.png||iVBORw0KGgo=', key);
+      expect(vision.media, 'iVBORw0KGgo=');
+      await evaluator.evaluateFileUpload('notes.txt||${base64Encode(utf8.encode("actual submission"))}', key);
+      expect(text.lastPrompt, contains('actual submission'));
+    });
+
     test('returns correct when LLM reports correct', () async {
       final llm = _StubLlmClient(
         nextResult: Result.success(const LlmEvaluation(
@@ -173,7 +212,7 @@ void main() {
       );
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
 
-      final result = await evaluator.evaluateFileUpload('filebytes', _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload('image.png||iVBORw0KGgo=', _markscheme('answer'));
 
       expect(result.data!.isCorrect, isTrue);
       expect(result.data!.needsManualReview, isFalse);
@@ -183,7 +222,7 @@ void main() {
       final llm = _StubLlmClient(nextResult: Result.failure('boom'));
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
 
-      final result = await evaluator.evaluateFileUpload('filebytes', _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload('image.png||iVBORw0KGgo=', _markscheme('answer'));
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
@@ -266,9 +305,14 @@ void main() {
       expect(result.data!.isCorrect, isFalse);
     });
 
-    test('marks correct when transcript matches markscheme', () async {
+    test('invokes the grader even when the transcript matches the key', () async {
       final transcription = _StubTranscription(nextResult: Result.success('hello'));
-      final evaluator = _evaluator(llm: _StubLlmClient(), transcription: transcription);
+      final textLlm = _StubTextLlmClient();
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: transcription,
+        textLlm: textLlm,
+      );
 
       final result = await evaluator.evaluateAudioRecording(
         'audiobytes',
@@ -278,9 +322,39 @@ void main() {
       expect(result.data!.isCorrect, isTrue);
       expect(result.data!.needsManualReview, isFalse);
       expect(transcription.callCount, 1);
+      expect(textLlm.callCount, 1);
     });
 
-    test('marks incorrect when transcript does not match markscheme', () async {
+    test('grades a paraphrased transcript with the text LLM instead of marking it incorrect', () async {
+      final transcription = _StubTranscription(nextResult: Result.success('the slope is two'));
+      final textLlm = _StubTextLlmClient(
+        nextResult: Result.success(const LlmEvaluation(
+          isCorrect: true,
+          score: 0.9,
+          feedback: 'Slope value correct, expressed in words',
+          confidence: 0.9,
+        )),
+      );
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: transcription,
+        textLlm: textLlm,
+      );
+
+      final result = await evaluator.evaluateAudioRecording(
+        'audiobytes',
+        _markscheme('2'),
+      );
+
+      expect(result.data!.isCorrect, isTrue);
+      expect(result.data!.needsManualReview, isFalse);
+      expect(textLlm.callCount, 1);
+      // The grader must see both the markscheme and the actual transcript.
+      expect(textLlm.lastPrompt, contains('2'));
+      expect(textLlm.lastPrompt, contains('the slope is two'));
+    });
+
+    test('flags manual review when transcript mismatches and no text LLM is configured', () async {
       final transcription = _StubTranscription(nextResult: Result.success('goodbye'));
       final evaluator = _evaluator(llm: _StubLlmClient(), transcription: transcription);
 
@@ -289,8 +363,53 @@ void main() {
         _markscheme('hello'),
       );
 
+      // A string mismatch must never be committed as an ungraded incorrect
+      // verdict that drives SM-2/mastery (#2141).
+      expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
-      expect(result.data!.needsManualReview, isFalse);
+    });
+
+    test('flags manual review when text LLM grading fails', () async {
+      final transcription = _StubTranscription(nextResult: Result.success('goodbye'));
+      final textLlm = _StubTextLlmClient(nextResult: Result.failure('network error'));
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: transcription,
+        textLlm: textLlm,
+      );
+
+      final result = await evaluator.evaluateAudioRecording(
+        'audiobytes',
+        _markscheme('hello'),
+      );
+
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(textLlm.callCount, 1);
+    });
+
+    test('flags manual review when text LLM verdict is low confidence', () async {
+      final transcription = _StubTranscription(nextResult: Result.success('the slope is two'));
+      final textLlm = _StubTextLlmClient(
+        nextResult: Result.success(const LlmEvaluation(
+          isCorrect: false,
+          score: 0.0,
+          feedback: 'Unclear',
+          confidence: 0.2,
+        )),
+      );
+      final evaluator = _evaluator(
+        llm: _StubLlmClient(),
+        transcription: transcription,
+        textLlm: textLlm,
+      );
+
+      final result = await evaluator.evaluateAudioRecording(
+        'audiobytes',
+        _markscheme('2'),
+      );
+
+      expect(result.data!.needsManualReview, isTrue);
     });
 
     test('flags manual review when no markscheme is available', () async {
@@ -301,6 +420,9 @@ void main() {
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
+      // No markscheme means guaranteed manual review: the paid ASR call must
+      // never run (#1946).
+      expect(transcription.callCount, 0);
     });
   });
 
@@ -314,6 +436,12 @@ void main() {
     test('UnavailableTranscriptionService reports failure', () async {
       final service = UnavailableTranscriptionService();
       final result = await service.transcribe('audio');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('UnavailableTextLlmClient reports failure', () async {
+      final client = UnavailableTextLlmClient();
+      final result = await client.evaluateText(prompt: 'p');
       expect(result.isFailure, isTrue);
     });
   });
@@ -493,6 +621,113 @@ void main() {
       );
       // The image must not be embedded as text in the prompt.
       expect(content.first['text'], isNot(contains('base64png')));
+    });
+
+    test('refuses a PDF submission instead of sending it as an image_url part', () async {
+      final httpClient = _FakeChatHttpClient(responseBody: _chatBody('{}'));
+      final client = LlmGradingMultimodalClient(
+        llmService: LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: httpClient,
+        ),
+        modelId: 'vision',
+      );
+      // Real PDF bytes, base64-encoded exactly like a file-upload answer.
+      final pdfBase64 = base64Encode(utf8.encode(
+        '%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF',
+      ));
+
+      final result = await client.evaluate(
+        prompt: 'Grade this file',
+        mediaBase64: pdfBase64,
+        mediaType: 'application/pdf',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('application/pdf'));
+      // The provider is never called, so no image_url part with PDF bytes is
+      // ever sent.
+      expect(httpClient.lastBody, isNull);
+    });
+
+    test('refuses a DOCX submission instead of sending it as an image_url part', () async {
+      final httpClient = _FakeChatHttpClient(responseBody: _chatBody('{}'));
+      final client = LlmGradingMultimodalClient(
+        llmService: LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: httpClient,
+        ),
+        modelId: 'vision',
+      );
+
+      final result = await client.evaluate(
+        prompt: 'Grade this file',
+        mediaBase64: 'UEsDBBQABgAIAAAAIQ==',
+        mediaType:
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(httpClient.lastBody, isNull);
+    });
+  });
+
+  group('LlmGradingTextClient', () {
+    test('parses a valid grading JSON response from a text chat call', () async {
+      final httpClient = _FakeChatHttpClient(
+        responseBody: _chatBody(jsonEncode({
+          'isCorrect': true,
+          'score': 0.8,
+          'feedback': 'Paraphrase accepted',
+          'confidence': 0.9,
+        })),
+      );
+      final client = LlmGradingTextClient(
+        llmService: LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: httpClient,
+        ),
+        modelId: 'text-model',
+      );
+
+      final result = await client.evaluateText(prompt: 'Grade this transcript');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.isCorrect, isTrue);
+      expect(result.data!.score, closeTo(0.8, 0.0001));
+      // Plain text message: no image_url content part for a text answer.
+      final body = jsonDecode(httpClient.lastBody!) as Map<String, dynamic>;
+      final messages = body['messages'] as List;
+      final user = messages.last as Map<String, dynamic>;
+      expect(user['content'], isA<String>());
+    });
+
+    test('fails when the LLM response is not grading JSON', () async {
+      final client = LlmGradingTextClient(
+        llmService: LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: _FakeChatHttpClient(
+            responseBody: _chatBody('I cannot grade this.'),
+          ),
+        ),
+        modelId: 'text-model',
+      );
+
+      final result = await client.evaluateText(prompt: 'Grade this transcript');
+
+      expect(result.isFailure, isTrue);
     });
   });
 
