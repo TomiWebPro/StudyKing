@@ -218,6 +218,21 @@ void main() {
   });
 
   group('createRoadmap', () {
+    test('returns failure when the roadmap save fails', () async {
+      // Issue #517: a failed write was reported as a created roadmap.
+      roadmapRepo.failOnSave = true;
+
+      final result = await service.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 14,
+        l10n: l10n,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'save roadmap failure');
+      expect(result.data, isNull);
+    });
+
     test('creates roadmap with milestones', () async {
       final roadmap = await service.createRoadmap(
         goal: 'Learn IB Physics',
@@ -410,6 +425,28 @@ void main() {
       );
 
       expect(reverted.data!.milestones.firstWhere((m) => m.id == firstId).isCompleted, false);
+    });
+
+    test('returns failure when the milestone save fails', () async {
+      // Issue #517: a failed write was reported as a completed toggle.
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn Physics',
+        days: 7,
+        l10n: l10n,
+      );
+      expect(roadmap.data, isNotNull);
+      final milestoneId = roadmap.data!.milestones.first.id;
+      roadmapRepo.failOnSave = true;
+
+      final result = await service.toggleMilestoneCompletion(
+        roadmapId: roadmap.data!.id,
+        milestoneId: milestoneId,
+        isCompleted: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'save roadmap failure');
+      expect(result.data, isNull);
     });
 
     test('returns null when roadmap does not exist', () async {
@@ -1007,9 +1044,10 @@ void main() {
 
     test('a rest day never produces a low-adherence record after a subject add',
         () async {
-      // recordDailyAdherence does not exclude rest days: it scores the day
-      // against the stored targets. With the rest-day shape preserved the
-      // targets are 0/0, which scores 1.0 instead of penalizing the student.
+      // recordDailyAdherence excludes rest days: the plan schedules no work
+      // on them, so a session there must not create an adherence record at
+      // all. Scoring the 0/0 day as 1.0 would inflate the average and the
+      // streaks just for resting (#520).
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
@@ -1024,7 +1062,7 @@ void main() {
       );
       expect(existingResult.data, isNotNull);
 
-      // Today is day 1, so the adherence record below targets this rest day.
+      // Today is day 1, so the adherence call below targets this rest day.
       final restResult = await service.markRestDay(DateTime.now(), l10n: l10n);
       expect(restResult.isSuccess, isTrue);
       expect(restResult.data, isTrue);
@@ -1061,10 +1099,7 @@ void main() {
 
       final records =
           (await adherenceRepo.getByStudent('test-student')).data!;
-      expect(records, hasLength(1));
-      expect(records.single.plannedQuestions, 0);
-      expect(records.single.plannedMinutes, 0);
-      expect(records.single.adherenceScore, 1.0);
+      expect(records, isEmpty);
     });
 
     test('keeps a completed study day completed across a subject add',

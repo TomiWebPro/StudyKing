@@ -1,9 +1,11 @@
-import 'dart:math' as math;
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/widgets/responsive_header_extent.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,6 +26,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_lessons_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_practice_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_topics_tab.dart';
@@ -71,7 +74,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     super.initState();
     _subject = widget.subject;
     _tabController = TabController(length: 6, vsync: this);
-    _loadSourceCount();
+    unawaited(_loadSourceCount());
   }
 
   Future<void> _loadSourceCount() async {
@@ -119,6 +122,12 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     super.dispose();
   }
 
+  bool get _hasCode =>
+      _subject.code != null && _subject.code!.trim().isNotEmpty;
+
+  bool get _hasTeacher =>
+      _subject.teacher != null && _subject.teacher!.trim().isNotEmpty;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -140,15 +149,44 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     );
 
     final scaler = MediaQuery.textScalerOf(context);
-    final headerHeight = _computeHeaderHeight(
+    final touchTarget =
+        theme.extension<AppTouchTargetsExtension>()?.largeTouchTargets == true
+        ? 56.0
+        : 48.0;
+    final headerHeight = ResponsiveHeaderExtent.customToolbar(
       context,
-      theme: theme,
+      title: _subject.name,
+      titleStyle: theme.textTheme.headlineSmall?.copyWith(
+        fontWeight: AppWeight.emphasis,
+      ),
+      leadingWidth: canPop ? touchTarget + 4.0 : 0.0,
+      trailingWidth: 44.0 + 14.0 + 8.0 + touchTarget,
       horizontalPadding: horizontalPadding.horizontal,
-      canPop: canPop,
-      scaler: scaler,
+      minContentHeight: touchTarget,
+      verticalPadding: ResponsiveUtils.breakpointOf(context).isTablet
+          ? 28.0
+          : 24.0,
+      metaItems: [
+        if (_hasCode)
+          HeaderMetaItem(
+            text: _subject.code!,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontWeight: AppWeight.title,
+            ),
+            chromeWidth: 18, // 8 + 8 padding + 2 border
+            chromeHeight: 6, // 2 + 2 padding + 2 border
+          ),
+        if (_hasTeacher)
+          HeaderMetaItem(
+            text: _subject.teacher!,
+            style: theme.textTheme.bodySmall,
+            leadingIconSize: 14,
+            gapAfterIcon: 4,
+          ),
+      ],
     );
-    final tabHeight = _computeTabHeight(theme, scaler);
-    final tabBarHeight = tabHeight + 8.0 + 1.0;
+    final tabHeight = ResponsiveHeaderExtent.tabStrip(context);
+    final tabBarHeight = ResponsiveHeaderExtent.tabSection(context);
 
     final tabSpecs = <(IconData, String)>[
       (Icons.book, l10n.lessonsTab),
@@ -237,63 +275,6 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     );
   }
 
-  double _computeHeaderHeight(
-    BuildContext context, {
-    required ThemeData theme,
-    required double horizontalPadding,
-    required bool canPop,
-    required TextScaler scaler,
-  }) {
-    final touchTarget =
-        theme.extension<AppTouchTargetsExtension>()?.largeTouchTargets == true
-            ? 56.0
-            : 48.0;
-    final hasCode = _subject.code != null && _subject.code!.trim().isNotEmpty;
-    final hasTeacher =
-        _subject.teacher != null && _subject.teacher!.trim().isNotEmpty;
-    final leadingWidth = canPop ? touchTarget + 4.0 : 0.0;
-    final avatarAndGaps = 44.0 + 14.0 + 8.0 + touchTarget;
-    final titleMaxWidth = math.max(
-      80.0,
-      MediaQuery.sizeOf(context).width -
-          horizontalPadding -
-          leadingWidth -
-          avatarAndGaps,
-    );
-
-    final titleStyle = theme.textTheme.headlineSmall?.copyWith(
-      fontWeight: AppWeight.emphasis,
-    );
-    final tp = TextPainter(
-      text: TextSpan(text: _subject.name, style: titleStyle),
-      maxLines: 2,
-      textDirection: Directionality.of(context),
-      textScaler: scaler,
-    )..layout(maxWidth: titleMaxWidth);
-
-    var metaHeight = 0.0;
-    if (hasCode || hasTeacher) {
-      final lineHeight =
-          scaler.scale(theme.textTheme.labelSmall?.fontSize ?? 11) *
-                  (theme.textTheme.labelSmall?.height ?? 1.3) +
-              10.0;
-      final wrapsTwoRows = hasCode && hasTeacher && titleMaxWidth < 260.0;
-      metaHeight = 6.0 + (wrapsTwoRows ? lineHeight * 2 + 4.0 : lineHeight);
-    }
-
-    final verticalPad =
-        ResponsiveUtils.breakpointOf(context).isTablet ? 28.0 : 24.0;
-    final contentHeight = math.max(touchTarget, tp.height + metaHeight);
-    return (contentHeight + verticalPad).ceilToDouble();
-  }
-
-  double _computeTabHeight(ThemeData theme, TextScaler scaler) {
-    final labelStyle = theme.textTheme.labelLarge;
-    final labelLineHeight =
-        scaler.scale(labelStyle?.fontSize ?? 14) * (labelStyle?.height ?? 1.4);
-    return math.max(44.0, labelLineHeight + 16.0).ceilToDouble();
-  }
-
   Tab _buildTab(
     IconData icon,
     String label,
@@ -344,9 +325,8 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
             ),
           );
 
-    final hasCode = _subject.code != null && _subject.code!.trim().isNotEmpty;
-    final hasTeacher =
-        _subject.teacher != null && _subject.teacher!.trim().isNotEmpty;
+    final hasCode = _hasCode;
+    final hasTeacher = _hasTeacher;
     final verticalPad =
         ResponsiveUtils.breakpointOf(context).isTablet ? 14.0 : 12.0;
 
@@ -669,28 +649,54 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
 
   Future<void> _confirmDelete() async {
     final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.deleteSubject),
-        content: Text(l10n.deleteSubjectConfirmation),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: AppTheme.destructiveButtonStyle(context),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
     try {
       final repo = await ref.read(subjectsRepositoryProvider.future);
-      final deleteResult = await repo.delete(widget.subject.id);
+      // Count first so the dialog can say exactly what a delete destroys and
+      // what history it keeps. A failed read must not be shown as "nothing
+      // to delete" (#2246 pattern).
+      final dependentsResult = await repo.getDependents(_subject.id);
+      if (!mounted) return;
+      if (dependentsResult.isFailure) {
+        _logger.w(
+            'Failed to read dependents of subject ${_subject.id}: ${dependentsResult.error}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+        return;
+      }
+      final dependents = dependentsResult.data!;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(l10n.deleteSubject),
+          content: Text(
+            dependents.isEmpty
+                ? l10n.deleteSubjectConfirmation
+                : l10n.deleteSubjectDependents(
+                    dependents.topics,
+                    dependents.lessons,
+                    dependents.questions,
+                    dependents.sources,
+                    dependents.masteryStates,
+                    dependents.sessions,
+                    dependents.attempts,
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: AppTheme.destructiveButtonStyle(context),
+              child: Text(l10n.delete),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final deleteResult = await repo.deleteSubject(_subject.id);
       if (deleteResult.isFailure) {
         _logger.w('Delete subject failed: ${deleteResult.error}');
         if (!mounted) return;
@@ -699,10 +705,25 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
         );
         return;
       }
+      final report = deleteResult.data!;
+      // The subject row and its provider are gone: drop cached reads so no
+      // surface keeps rendering the deleted subject or its topic titles.
+      ref.invalidate(subjectsRepositoryProvider);
+      ref.invalidate(topicTitlesProvider);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.deleteSubject)),
-      );
+      if (report.hasFailures) {
+        // The subject is deleted but part of its content could not be
+        // cleaned up: surface it instead of a silent success.
+        _logger.w(
+            'Subject ${_subject.id} deleted with cleanup failures: ${report.failures}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.deleteSubject)),
+        );
+      }
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;

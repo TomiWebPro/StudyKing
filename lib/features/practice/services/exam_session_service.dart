@@ -156,6 +156,9 @@ class ExamSessionService {
   DateTime _examStartTime = DateTime.now();
   bool _isActive = false;
 
+  /// In-flight finish save, shared by duplicate [finishExam] calls.
+  Future<Result<ExamResult>>? _finishInFlight;
+
   final ValueNotifier<Duration> timeRemainingNotifier = ValueNotifier(Duration.zero);
   final ValueNotifier<bool> examActiveNotifier = ValueNotifier(false);
 
@@ -171,6 +174,10 @@ class ExamSessionService {
 
   bool get isActive => _isActive;
   DateTime get examStartTime => _examStartTime;
+
+  /// The current time on the same clock the countdown uses, so callers
+  /// deciding whether a resumed exam is still live agree with the timer.
+  DateTime get now => _clock.now();
 
   List<Question> selectQuestions({
     required List<Question> pool,
@@ -286,8 +293,17 @@ class ExamSessionService {
     ];
   }
 
-  void startExam(ExamConfig config) {
-    _examStartTime = _clock.now();
+  void startExam(ExamConfig config, {DateTime? startedAt}) {
+    // A resumed exam keeps its original start so the countdown reflects the
+    // time already spent instead of restarting the full duration (#3482).
+    // It is capped at the exam's own duration: a draft older than the time
+    // limit is already over, and the downtime between launches must never
+    // be credited to the saved session or its countdown (#3707).
+    final now = _clock.now();
+    final duration = Duration(minutes: config.durationMinutes);
+    final start = startedAt ?? now;
+    _examStartTime =
+        now.difference(start) > duration ? now.subtract(duration) : start;
     _isActive = true;
     examActiveNotifier.value = true;
     timeRemainingNotifier.value = Duration(minutes: config.durationMinutes);
@@ -364,12 +380,29 @@ class ExamSessionService {
     required ExamConfig config,
     required List<ExamQuestionResult> questionResults,
     bool autoSubmitted = false,
+  }) {
+    // Share the in-flight save between duplicate calls (manual finish racing
+    // an auto-submit): a second call must never persist the same exam twice.
+    final inFlight = _finishInFlight;
+    if (inFlight != null) return inFlight;
+
+    final future = _finishExamInternal(
+      config: config,
+      questionResults: questionResults,
+      autoSubmitted: autoSubmitted,
+    );
+    _finishInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_finishInFlight, future)) _finishInFlight = null;
+    });
+  }
+
+  Future<Result<ExamResult>> _finishExamInternal({
+    required ExamConfig config,
+    required List<ExamQuestionResult> questionResults,
+    required bool autoSubmitted,
   }) async {
     try {
-      _examTimer?.cancel();
-      _isActive = false;
-      examActiveNotifier.value = false;
-
       final endTime = _clock.now();
       final result = ExamResult(
         config: config,
@@ -404,6 +437,13 @@ class ExamSessionService {
         _logger.w('Failed to save exam result', examSaveResult.error);
         return Result.failure(examSaveResult.error ?? 'Failed to save exam result');
       }
+
+      // Tear the exam down only once both writes succeeded: on failure the
+      // exam must stay active with its countdown running so the student can
+      // keep answering and retry the save (#1352).
+      _examTimer?.cancel();
+      _isActive = false;
+      examActiveNotifier.value = false;
 
       return Result.success(result);
     } catch (e, stackTrace) {

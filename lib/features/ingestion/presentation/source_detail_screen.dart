@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -76,6 +77,9 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   List<Topic> _topics = [];
   List<Question> _questions = [];
   List<StudyGuide> _studyGuides = [];
+  /// True when the auxiliary topic list could not be read. The source itself
+  /// still renders; the topic card shows an inline error with retry (#2604).
+  bool _topicsLoadFailed = false;
   bool _isLoading = true;
   _SourceLoadError? _error;
   bool _isReprocessing = false;
@@ -149,20 +153,19 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         subject = subjectResult.data;
       }
 
+      // The topic list only feeds the topic picker: a failed read must not
+      // blank out the source the student actually opened. It is reported
+      // inline in the topic card instead (#2604).
       List<Topic> topics = [];
+      var topicsLoadFailed = false;
       if (source.subjectId.isNotEmpty) {
         final topicsResult = await _topicRepo.getBySubject(source.subjectId);
         if (topicsResult.isFailure) {
           _logger.w('Failed to load topics for source ${source.id}: ${topicsResult.error}');
-          if (mounted) {
-            setState(() {
-              _isLoading = false;
-              _error = _SourceLoadError.somethingWentWrong;
-            });
-          }
-          return;
+          topicsLoadFailed = true;
+        } else {
+          topics = topicsResult.data ?? [];
         }
-        topics = topicsResult.data ?? [];
       }
 
       List<Question> questions = [];
@@ -192,6 +195,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
           _source = source;
           _subject = subject;
           _topics = topics;
+          _topicsLoadFailed = topicsLoadFailed;
           _questions = questions;
           _studyGuides = studyGuides;
           _isLoading = false;
@@ -634,7 +638,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
               children: [
                 const LoadingIndicator(),
                 const SizedBox(height: 16),
-                Text(_reprocessingStage),
+                // Announce each stage change to screen readers (#3861):
+                // reprocessing can take minutes and the stage text is the
+                // only progress feedback on this screen.
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  excludeSemantics: true,
+                  label: _reprocessingStage,
+                  child: Text(_reprocessingStage),
+                ),
               ],
             ),
           )
@@ -741,23 +754,68 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(12),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: topic != null
-                              ? Text(topic.title)
-                              : Text(l10n.notYetClassified, style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: topic != null
+                                  ? Text(topic.title)
+                                  : Text(
+                                      // Keep the assigned topic id visible
+                                      // when the auxiliary list failed,
+                                      // instead of claiming the source is
+                                      // unclassified (#2604).
+                                      _topicsLoadFailed &&
+                                              source.topicId.isNotEmpty
+                                          ? source.topicId
+                                          : l10n.notYetClassified,
+                                      style: TextStyle(
+                                          color: theme
+                                              .colorScheme.onSurfaceVariant),
+                                    ),
+                            ),
+                            if (_topics.isNotEmpty)
+                              IconButton(
+                                icon: const Icon(Icons.edit, size: 20),
+                                tooltip: l10n.edit,
+                                onPressed: () => _showTopicPicker(),
+                              ),
+                            if (topic == null && _topics.isNotEmpty)
+                              TextButton(
+                                onPressed:
+                                    _isReprocessing ? null : _classifyNow,
+                                child: Text(l10n.classifyNow),
+                              ),
+                          ],
                         ),
-                        if (_topics.isNotEmpty)
-                          IconButton(
-                            icon: const Icon(Icons.edit, size: 20),
-                            tooltip: l10n.edit,
-                            onPressed: () => _showTopicPicker(),
-                          ),
-                        if (topic == null && _topics.isNotEmpty)
-                          TextButton(
-                            onPressed: _isReprocessing ? null : _classifyNow,
-                            child: Text(l10n.classifyNow),
+                        if (_topicsLoadFailed)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.error_outline,
+                                  size: 18,
+                                  color: theme.colorScheme.error,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    l10n.failedToLoadTopics,
+                                    style:
+                                        theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.error,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: _reloadTopics,
+                                  child: Text(l10n.retry),
+                                ),
+                              ],
+                            ),
                           ),
                       ],
                     ),
@@ -1099,6 +1157,28 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     );
   }
 
+  /// Retries only the auxiliary topic read after an inline failure, without
+  /// reloading (or blanking) the whole source (#2604).
+  Future<void> _reloadTopics() async {
+    final source = _source;
+    if (source == null || source.subjectId.isEmpty) return;
+    final topicsResult = await _topicRepo.getBySubject(source.subjectId);
+    if (!mounted) return;
+    if (topicsResult.isFailure) {
+      _logger.w(
+          'Failed to reload topics for source ${source.id}: ${topicsResult.error}');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(AppLocalizations.of(context)!.failedToLoadTopics)),
+      );
+      return;
+    }
+    setState(() {
+      _topics = topicsResult.data ?? [];
+      _topicsLoadFailed = false;
+    });
+  }
+
   void _showTopicPicker() {
     final l10n = AppLocalizations.of(context)!;
     showModalBottomSheet<void>(
@@ -1196,11 +1276,12 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     );
     if (confirmed != true || !mounted || _isReprocessing) return;
 
-    // Cancel any in-flight pipeline work (e.g. bulk ingestion on the shared
-    // singleton) so it cannot re-save this source by id after the delete
-    // and resurrect the deleted record.
+    // Cancel the in-flight pipeline run that owns this source (e.g. bulk
+    // ingestion on the shared singleton) so it cannot re-save this source by
+    // id after the delete and resurrect the deleted record. Scoped by source:
+    // the global cancel() would abort unrelated runs too (#3329).
     try {
-      ref.read(contentPipelineProvider).cancel();
+      ref.read(contentPipelineProvider).cancelForSource(widget.sourceId);
     } catch (e) {
       _logger.w('Failed to cancel pipeline before deleting source ${widget.sourceId}', e);
     }

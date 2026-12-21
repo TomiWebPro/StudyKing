@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/responsive_header_extent.dart';
 
 /// An action can move into the overflow menu without losing its label,
 /// disabled state, or callback.
@@ -35,19 +36,10 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
   });
 
   static bool _largeMobile(BuildContext context) =>
-      ResponsiveUtils.breakpointOf(context).isMobile &&
-      MediaQuery.textScalerOf(context).scale(16) > 20;
+      ResponsiveHeaderExtent.largeMobile(context);
 
-  static double heightFor(BuildContext context) {
-    final scaler = MediaQuery.textScalerOf(context);
-    if (_largeMobile(context)) {
-      final title = Theme.of(context).textTheme.titleLarge!;
-      return (scaler.scale(title.fontSize!) * (title.height ?? 1.4) * 2)
-          .ceilToDouble()
-          .clamp(kToolbarHeight, 120);
-    }
-    return scaler.scale(36).clamp(kToolbarHeight, 96);
-  }
+  static double heightFor(BuildContext context) =>
+      ResponsiveHeaderExtent.toolbar(context);
 
   final double toolbarHeight;
   final Widget title;

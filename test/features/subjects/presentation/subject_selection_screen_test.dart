@@ -169,6 +169,16 @@ class _FakeTopicRepository extends TopicRepository {
     _topics[topic.id] = topic;
     return Result.success(null);
   }
+
+  // The seed flow writes through the atomic batch; keep it in memory so
+  // the widget test exercises the screen flow without a Hive box.
+  @override
+  Future<Result<void>> putAllAtomically(List<Topic> topics) async {
+    for (final topic in topics) {
+      _topics[topic.id] = topic;
+    }
+    return Result.success(null);
+  }
 }
 
 Widget _buildTestApp(
@@ -250,6 +260,32 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
+      final subjects = await repo.getAll();
+      expect(subjects.data, hasLength(1));
+    });
+
+    testWidgets('saving a suggestion without a seed states no curriculum topics',
+        (tester) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).first, 'SAT Math');
+      await tester.pump();
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The student is told why the subject has no topics instead of
+      // silently getting an empty subject (#2601).
+      expect(
+        find.text(
+            'No curriculum topics found for "SAT Math". You can add topics manually.'),
+        findsOneWidget,
+      );
       final subjects = await repo.getAll();
       expect(subjects.data, hasLength(1));
     });
@@ -759,9 +795,8 @@ void main() {
 
         await tester.tap(find.text('Save'));
         await tester.pump();
-        // The seed flow awaits many sequential repository writes and
-        // only renders the dialog on pumped frames, so interleave
-        // pumps until the dialog appears.
+        // The seed flow awaits repository writes and only renders the
+        // dialog on pumped frames, so interleave pumps until it appears.
         for (var i = 0; i < 300; i++) {
           if (find.text('Topics Created').evaluate().isNotEmpty) break;
           await tester.pump(const Duration(milliseconds: 10));
