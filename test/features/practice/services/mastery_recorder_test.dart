@@ -100,7 +100,19 @@ class _FakeAttemptRepository extends AttemptRepository {
   /// semantics, so a duplicate id overwrites the earlier attempt.
   final Map<String, StudentAttempt> storage = {};
 
+  /// When non-null, [getByQuestion] returns this failure.
+  String? readFailure;
+
   List<StudentAttempt> get attempts => storage.values.toList();
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByQuestion(String questionId) async {
+    final failure = readFailure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(
+      storage.values.where((a) => a.questionId == questionId).toList(),
+    );
+  }
 
   @override
   Future<Result<void>> create(StudentAttempt attempt) async {
@@ -389,6 +401,84 @@ void main() {
         hasLength(2),
         reason: 'each attempt must have its own identity',
       );
+    });
+  });
+
+  group('MasteryRecorder - deterministic attempt id (#3927)', () {
+    late _FakeMasteryGraphService fakeMasteryGraph;
+    late _FakeSpacedRepetitionEngine fakeEngine;
+    late _FakeAttemptRepository fakeAttemptRepo;
+    late _FakeQuestionRepository fakeQuestionRepo;
+    late MasteryRecorder recorder;
+
+    const attemptId = 'exam_1000_q1';
+
+    setUp(() async {
+      fakeMasteryGraph = _FakeMasteryGraphService();
+      fakeEngine = _FakeSpacedRepetitionEngine();
+      fakeAttemptRepo = _FakeAttemptRepository();
+      fakeQuestionRepo = _FakeQuestionRepository();
+      recorder = MasteryRecorder(
+        masteryGraphService: fakeMasteryGraph,
+        srEngine: fakeEngine,
+        attemptRepo: fakeAttemptRepo,
+        questionRepo: fakeQuestionRepo,
+      );
+      await fakeQuestionRepo.save(
+        'q1',
+        Question(
+          id: 'q1',
+          text: 'Test?',
+          type: QuestionType.singleChoice,
+          subjectId: 'sub1',
+          topicId: 't1',
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 1),
+        ),
+      );
+    });
+
+    Future<Result<void>> record({String? id = attemptId}) =>
+        recorder.recordAttempt(
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          topicId: 't1',
+          isCorrect: true,
+          timeSpentMs: 5000,
+          confidence: 4,
+          userAnswer: 'answer',
+          attemptId: id,
+        );
+
+    test('replaying the same attempt id records exactly one attempt',
+        () async {
+      final first = await record();
+      expect(first.isSuccess, isTrue);
+      expect(fakeAttemptRepo.attempts, hasLength(1));
+      expect(fakeAttemptRepo.attempts.single.id, attemptId);
+      expect(fakeEngine.scheduleReviewCallCount, 1);
+      expect(fakeMasteryGraph.recordAttemptCallCount, 1);
+
+      // The student resubmits the same answer after a resume: the attempt
+      // already landed, so neither SM-2 nor mastery may advance again.
+      final replay = await record();
+      expect(replay.isSuccess, isTrue);
+      expect(fakeAttemptRepo.attempts, hasLength(1));
+      expect(fakeEngine.scheduleReviewCallCount, 1);
+      expect(fakeMasteryGraph.recordAttemptCallCount, 1);
+    });
+
+    test('a failed dedupe read is propagated and records nothing', () async {
+      fakeAttemptRepo.readFailure = 'HiveError: box is closed';
+
+      final result = await record();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('box is closed'));
+      expect(fakeAttemptRepo.attempts, isEmpty);
+      expect(fakeEngine.scheduleReviewCallCount, 0);
+      expect(fakeMasteryGraph.recordAttemptCallCount, 0);
     });
   });
 

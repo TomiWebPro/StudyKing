@@ -654,6 +654,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       return;
     }
     setState(() => _isCorrect = isCorrect);
+    // The attempt id must be stable across a resume of this draft: the
+    // draft id is derived from the exam start time (persisted in the draft),
+    // so a retry of this same answer after a process death carries the same
+    // id and MasteryRecorder skips the duplicate SM-2/mastery write (#3927).
+    _draftId ??= 'exam_${_examService.examStartTime.millisecondsSinceEpoch}';
+    final attemptId = '${_draftId}_${question.id}';
     Result<void> recordResult;
     try {
       recordResult = await _masteryRecorder.recordAttempt(
@@ -665,6 +671,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
         timeSpentMs: timeSpentMs,
         confidence: _currentConfidence,
         userAnswer: answerForHistory(question, userAnswer),
+        attemptId: attemptId,
       );
     } catch (e) {
       _logger.w('Failed to record mastery attempt', e);

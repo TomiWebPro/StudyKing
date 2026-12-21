@@ -73,6 +73,7 @@ class _CapturingMasteryRecorder extends FakeMasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     attempts.add(
       _CapturedAttempt(timeSpentMs: timeSpentMs, confidence: confidence),
