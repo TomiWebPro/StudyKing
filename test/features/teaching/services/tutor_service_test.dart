@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,6 +30,7 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
+import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
@@ -159,6 +161,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'Tutor response';
   }
@@ -272,6 +275,33 @@ class FakeMasteryGraphService extends MasteryGraphService {
       return Result.failure('Simulated mastery write failure');
     }
     return Result.success(null);
+  }
+}
+
+/// Fake [LongTermMemory] whose summary generation always fails, to prove
+/// lesson end logs the failure without failing the end itself.
+class FakeFailingLongTermMemory extends LongTermMemory {
+  int summaryCalls = 0;
+
+  FakeFailingLongTermMemory() : super();
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<String>> generateAndStoreSummary({
+    required LlmService llmService,
+    required String modelId,
+    required String studentId,
+    required String sessionId,
+    required List<Map<String, String>> conversationMessages,
+    String? topicTitle,
+    int exerciseCount = 0,
+    int correctCount = 0,
+    double confidenceRating = 0.0,
+  }) async {
+    summaryCalls++;
+    return Result.failure('summary unavailable');
   }
 }
 
@@ -761,8 +791,13 @@ class FakeLessonRepository extends LessonRepository {
 
   List<Lesson> get createdLessons => List.unmodifiable(_created);
 
+  /// When true, [init] reports a storage failure - the box could not open.
+  bool failInit = false;
+
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async => failInit
+      ? Result.failure('lesson box unavailable')
+      : Result.success(null);
 
   @override
   Future<Result<void>> create(Lesson lesson) async {
@@ -1600,6 +1635,92 @@ void main() {
       });
     });
 
+    group('cancelActiveSession', () {
+      test(
+        'cancels the active session and restores the scheduled session to '
+        'planned (#1449)',
+        () async {
+          await fakeSessionRepo.save(
+            'scheduled-1',
+            Session(
+              id: 'scheduled-1',
+              studentId: 'student-1',
+              subjectId: 'math',
+              topicId: 'topic-1',
+              type: SessionType.tutoring,
+              startTime: DateTime.now(),
+              completed: false,
+            ),
+          );
+          final manager = (await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            scheduledSessionId: 'scheduled-1',
+            localeName: 'en',
+          )).data!;
+
+          await tutorService.cancelActiveSession(sessionId: manager.sessionId);
+
+          expect(tutorService.currentManager, isNull);
+          final tutorSaves = tutorSessionRepo.savedSessions
+              .where((s) => s.id == manager.sessionId)
+              .toList();
+          expect(tutorSaves, isNotEmpty);
+          expect(tutorSaves.last.status, SessionStatus.cancelled);
+          expect(
+            fakeSessionRepo.savedSessions
+                .where((s) => s.id == 'scheduled-1')
+                .last
+                .status,
+            SessionStatus.planned,
+          );
+        },
+      );
+
+      test(
+        'does not cancel a newer lesson when scoped to a stale session id '
+        '(#1449)',
+        () async {
+          final first = (await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            durationMinutes: 45,
+            localeName: 'en',
+          )).data!;
+          // Session ids are timestamp-based; keep the two starts apart.
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+          final second = (await tutorService.startLesson(
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            topicTitle: 'Algebra',
+            durationMinutes: 45,
+            localeName: 'en',
+          )).data!;
+
+          // A late cancel from the abandoned first start must not touch the
+          // lesson that replaced it.
+          await tutorService.cancelActiveSession(
+            sessionId: first.sessionId,
+          );
+
+          expect(tutorService.currentManager, same(second));
+          final secondSaves = tutorSessionRepo.savedSessions
+              .where((s) => s.id == second.sessionId)
+              .toList();
+          expect(secondSaves, isNotEmpty);
+          expect(
+            secondSaves.every((s) => s.status != SessionStatus.cancelled),
+            isTrue,
+          );
+        },
+      );
+    });
+
     group('startLesson with pre-generated lesson', () {
       /// A pre-generated lesson with multiple block types, persisted by the
       /// planner / PreGenerateLessonTool ahead of the scheduled time.
@@ -1818,6 +1939,46 @@ void main() {
         expect(manager.lessonPlan, isNotNull);
         expect(service.currentLessonBlocks, isNotNull);
         expect(service.currentLessonBlocks, isNotEmpty);
+      });
+
+      test('fails the prep instead of regenerating when the lesson box cannot open',
+          () async {
+        final fakeLessonRepo = FakeLessonRepository()..failInit = true;
+
+        // A ready scheduled session whose lesson repository cannot even be
+        // opened: silently falling back to live generation would pay for a
+        // lesson the persisted prep was supposed to avoid.
+        await fakeSessionRepo.save(
+          'scheduled-session-broken-box',
+          Session(
+            id: 'scheduled-session-broken-box',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().subtract(const Duration(hours: 1)),
+            completed: false,
+            lessonReady: true,
+            lessonIds: ['pregen-lesson-1'],
+            tutorMetadata: TutorMetadata(topicTitle: 'Algebra'),
+          ),
+        );
+
+        final service = serviceWithFakeRepo(fakeLessonRepo);
+        final result = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          durationMinutes: 45,
+          scheduledSessionId: 'scheduled-session-broken-box',
+          localeName: 'en',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('lesson box unavailable'));
+        // No live lesson was generated or persisted behind the failure.
+        expect(fakeLessonRepo.createdLessons, isEmpty);
       });
     });
 
@@ -2731,6 +2892,232 @@ void main() {
       });
 
       test(
+          'attributes each answer to the syllabus active when it was answered '
+          '(#3307)', () async {
+        final plan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime(2024, 1, 1),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(subjectId: 'math', subjectTitle: 'Math').toJson(),
+              SyllabusGoal(subjectId: 'phys', subjectTitle: 'Physics').toJson(),
+            ],
+          },
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: FakePlannerService(plan),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        await manager.sendMessage('/syllabus Physics').toList();
+        expect(manager.currentSyllabusId, equals('phys'));
+        manager.transitionToExercise();
+        await manager.sendMessage('F = ma').toList();
+        expect(manager.evaluatedExercises, hasLength(2));
+
+        await service.endLesson();
+
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts, hasLength(2));
+        // The Math answer keeps the scope it was answered in...
+        expect(attempts[0].subjectId, equals('math'));
+        expect(attempts[0].topicId, equals('topic-1'));
+        // ...and only the Physics answer gets the switched syllabus.
+        expect(attempts[1].subjectId, equals('phys'));
+        expect(attempts[1].topicId, equals('phys'));
+
+        final questions = fakeQuestionRepo.createdQuestions;
+        expect(questions, hasLength(2));
+        expect(questions[0].subjectId, equals('math'));
+        expect(questions[0].topicId, equals('topic-1'));
+        expect(questions[1].subjectId, equals('phys'));
+        expect(questions[1].topicId, equals('phys'));
+      });
+
+      test(
+          'switching syllabus without answering another question never moves '
+          'prior answers (#3307)', () async {
+        final plan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime(2024, 1, 1),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(subjectId: 'math', subjectTitle: 'Math').toJson(),
+              SyllabusGoal(subjectId: 'phys', subjectTitle: 'Physics').toJson(),
+            ],
+          },
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: FakePlannerService(plan),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        await manager.sendMessage('/syllabus Physics').toList();
+        expect(manager.currentSyllabusId, equals('phys'));
+        // No exercise is answered after the switch.
+        await service.endLesson();
+
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts, hasLength(1));
+        expect(attempts.single.subjectId, equals('math'));
+        expect(attempts.single.topicId, equals('topic-1'));
+        expect(fakeQuestionRepo.createdQuestions.single.subjectId,
+            equals('math'));
+        expect(fakeQuestionRepo.createdQuestions.single.topicId,
+            equals('topic-1'));
+      });
+
+      test(
+          'priority review promotes a missed exercise from the topic the '
+          'lesson left via a syllabus switch (#3307)', () async {
+        final plan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime(2024, 1, 1),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(subjectId: 'math', subjectTitle: 'Math').toJson(),
+              SyllabusGoal(subjectId: 'phys', subjectTitle: 'Physics').toJson(),
+            ],
+          },
+        );
+        final questionStore = InMemoryPriorityQuestionRepository();
+        final recorder = Sm2LikeMasteryRecorder(questionStore.store);
+        final service = TutorService(
+          database: DatabaseService(
+            topicRepository: TopicRepository(),
+            questionRepository: questionStore,
+            attemptRepository: AttemptRepository(),
+            lessonRepository: LessonRepository(),
+            sessionRepository: fakeSessionRepo,
+            subjectRepository: SubjectRepository(),
+            conversationRepository: conversationRepo,
+            tutorSessionRepository: tutorSessionRepo,
+          ),
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService:
+              StoreBackedSpacedRepetitionService(questionStore.store),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: recorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: FakePlannerService(plan),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        exerciseEvaluator.score = 0.2;
+        manager.transitionToExercise();
+        await manager.sendMessage('wrong answer').toList();
+
+        await manager.sendMessage('/syllabus Physics').toList();
+        exerciseEvaluator.score = 0.9;
+        manager.transitionToExercise();
+        await manager.sendMessage('right answer').toList();
+
+        await service.endLesson();
+
+        final attempts = recorder.recordedAttempts;
+        expect(attempts, hasLength(2));
+        final missed = attempts.firstWhere((a) => !a.isCorrect);
+        final correct = attempts.firstWhere((a) => a.isCorrect);
+        // The missed Math answer is filed under its own topic...
+        expect(missed.topicId, equals('topic-1'));
+        // ...and that topic is still scanned for priority review even though
+        // the lesson ended on Physics, so the missed question is pulled back.
+        expect(
+          questionStore.store[missed.questionId]!.nextReview!
+              .isBefore(DateTime.now()),
+          isTrue,
+        );
+        // The correctly answered Physics exercise keeps its fresh schedule.
+        expect(
+          questionStore.store[correct.questionId]!.nextReview!
+              .isAfter(DateTime.now()),
+          isTrue,
+        );
+      });
+
+      test(
           'completing a booked lesson clears reminderScheduled and cancels its '
           'OS reminder (#2175)', () async {
         final planner = RecordingPlannerService();
@@ -2786,7 +3173,15 @@ void main() {
       test(
           'booked lesson leaves one completed Session and counts its '
           'duration once (#1445)', () async {
-        final clock = MutableClock(DateTime.now());
+        // Pin to mid-day of the current local day: getTodayDurationMs() uses
+        // the repository's real clock for the day bounds, so the lesson must
+        // stay inside today - a now()-anchored clock advanced by 30 minutes
+        // crosses local midnight when the suite runs in the last 30 minutes
+        // of the day and the day-overlap split then reports only a fraction
+        // of the duration (#3410).
+        final now = DateTime.now();
+        final clock =
+            MutableClock(DateTime(now.year, now.month, now.day, 12));
         final service = TutorService(
           database: database,
           llmService: llmService,
@@ -3501,6 +3896,40 @@ void main() {
       });
 
       test(
+          'endLesson succeeds when session summary generation fails '
+          '(failure is logged, not propagated)', () async {
+        final fakeLtm = FakeFailingLongTermMemory();
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          longTermMemory: fakeLtm,
+        );
+        final managerResult = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+        expect(managerResult.isSuccess, isTrue);
+        final manager = managerResult.data!;
+        await manager.sendMessage('Hello').toList();
+
+        final result = await service.endLesson();
+
+        expect(result.isSuccess, isTrue);
+        expect(fakeLtm.summaryCalls, 1);
+      });
+
+      test(
         'failed final save skips downstream completion writes and keeps '
         'the manager so endLesson can be retried (#1008)',
         () async {
@@ -3592,6 +4021,124 @@ void main() {
         final result = await service.endLesson();
 
         expect(result.isSuccess, isTrue);
+      });
+    });
+
+    group('cancelActiveSession surfaces persistence failures', () {
+      TutorService serviceWith(TutorSessionRepository tutorSessionRepo) {
+        final db = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: fakeQuestionRepo,
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: fakeSessionRepo,
+          subjectRepository: SubjectRepository(),
+          conversationRepository: conversationRepo,
+          tutorSessionRepository: tutorSessionRepo,
+        );
+        return TutorService(
+          database: db,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+        );
+      }
+
+      test(
+          'failed cancelled-status save returns failure, keeps the manager, '
+          'and a retry persists the cancelled status (#1583, #2398)', () async {
+        final toggleRepo = ToggleTutorSessionRepository();
+        final service = serviceWith(toggleRepo);
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+
+        final failed = await service.cancelActiveSession();
+
+        expect(failed.isFailure, isTrue);
+        expect(failed.error, isNotNull);
+        // State retained: the caller can still retry the discard.
+        expect(service.currentManager, same(manager));
+        expect(toggleRepo.savedSessions, isEmpty);
+
+        toggleRepo.shouldFail = false;
+        final retried = await service.cancelActiveSession();
+
+        expect(retried.isSuccess, isTrue);
+        expect(service.currentManager, isNull);
+        expect(toggleRepo.savedSessions.last.status, SessionStatus.cancelled);
+      });
+
+      test(
+          'successful cancel restores a booked scheduled session to planned '
+          'and clears the state', () async {
+        await fakeSessionRepo.save(
+          'scheduled-session-1',
+          Session(
+            id: 'scheduled-session-1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now(),
+            completed: false,
+          ),
+        );
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          scheduledSessionId: 'scheduled-session-1',
+          localeName: 'en',
+        )).data!;
+        expect(
+          fakeSessionRepo.savedSessions.last.status,
+          SessionStatus.inProgress,
+        );
+
+        final result = await tutorService.cancelActiveSession();
+
+        expect(result.isSuccess, isTrue);
+        expect(tutorService.currentManager, isNull);
+        expect(fakeSessionRepo.savedSessions.last.status, SessionStatus.planned);
+        expect(fakeSessionRepo.savedSessions.last.completed, isFalse);
+        expect(manager.sessionId, isNotEmpty);
+      });
+
+      test(
+          'startLesson returns failure and keeps the previous manager when '
+          'the previous session cannot be cancelled', () async {
+        final toggleRepo = ToggleTutorSessionRepository();
+        final service = serviceWith(toggleRepo);
+        final first = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+
+        toggleRepo.shouldFail = true;
+        final second = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+
+        expect(second.isFailure, isTrue);
+        // The uncancellable session is not orphaned by overwriting the handle.
+        expect(service.currentManager, same(first));
       });
     });
 
@@ -3789,6 +4336,49 @@ void main() {
 
         final blockTypes = lesson.blocks.map((b) => b.type).toSet();
         expect(blockTypes, equals({LessonBlockType.text}));
+      });
+
+      test(
+          'reports failure without a lesson id when the placeholder lesson '
+          'cannot be persisted (#1582)', () async {
+        masteryService.weakTopicsToReturn = [
+          MasteryState(
+            studentId: 'student-1',
+            topicId: 'weak_topic_id',
+            lastAttempt: DateTime.now(),
+            lastUpdated: DateTime.now(),
+            subjectId: 'math',
+          ),
+        ];
+
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: FakeFailingLessonRepository(),
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+        );
+
+        final session = TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        );
+
+        final result = await service.generateNextTopicLesson(session);
+
+        // An unpersisted lesson must never be announced as prepared: the
+        // idle prep would record success and startLesson would find nothing.
+        expect(result['success'], isFalse);
+        expect(result.containsKey('lessonId'), isFalse);
+        expect(result['error'], contains('lesson box unavailable'));
       });
 
       test('returns success without creating lesson when no weak topics',

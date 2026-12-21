@@ -1,5 +1,9 @@
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -8,6 +12,7 @@ import 'package:studyking/features/ingestion/services/chunked_content_processor.
 
 class FakeLlmService extends LlmService {
   final String response;
+  final calls = <String>[];
 
   FakeLlmService(this.response)
       : super(config: const LlmConfiguration(
@@ -29,8 +34,29 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    calls.add(modelId);
     return Result.success(response);
   }
+}
+
+/// A valid structured topic answer for the LLM classifier: a choice over the
+/// candidate keys `t0..tN` it was prompted with, never free text (#3304).
+String topicChoiceAnswer(
+  List<String> topics,
+  String title, {
+  double confidence = 0.9,
+}) {
+  final chosen = topics.indexOf(title);
+  assert(chosen >= 0, '$title is not one of $topics');
+  return jsonEncode({
+    'type': 'choice',
+    'choice': 't$chosen',
+    'confidence': confidence,
+    'probabilities': {
+      for (var i = 0; i < topics.length; i++) 't$i': i == chosen ? confidence : 0,
+      'unsure': 1 - confidence,
+    },
+  });
 }
 
 void main() {
@@ -233,9 +259,171 @@ void main() {
   });
 
   group('ChunkedContentProcessor.classifyChunks', () {
+    test('only uncertain chunks fall back and all votes count', () async {
+      final llm = FakeLlmService(topicChoiceAnswer(['Biology', 'Physics'], 'Physics'));
+      final processor = ChunkedContentProcessor(
+        llmService: llm,
+        localeName: 'en',
+        jev: JevDocumentService(
+          key: const ApiCredential('key'),
+          client: MockClient((request) async {
+            final uncertain = jsonDecode(request.body)['state'] == 'mixed';
+            return http.Response(jsonEncode({
+              'answers': {
+                'topic': {
+                  'type': 'choice', 'choice': uncertain ? 'unsure' : 't0',
+                  'confidence': .99,
+                  'probabilities': uncertain
+                      ? {'t0': .01, 't1': 0, 'unsure': .99}
+                      : {'t0': .95, 't1': .04, 'unsure': .01},
+                },
+              },
+            }), 200);
+          }),
+        ),
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'Cells'),
+          SourceChunk(chunkIndex: 1, text: 'mixed'),
+          SourceChunk(chunkIndex: 2, text: 'Plants'),
+        ],
+        possibleTopics: ['Biology', 'Physics'],
+        modelId: 'fallback', subjectId: 'science',
+      );
+      expect(llm.calls, ['fallback']);
+      expect(result.topicId, 'Biology');
+      expect(result.confidence, 2 / 3);
+      // The LLM answered one chunk (for the losing topic), so it attempted a
+      // vote but contributed none to the winner's provenance.
+      expect(result.classifier, 'jev');
+      expect(result.classifierTallies['jev'], (votes: 2, attempted: 2));
+      expect(result.classifierTallies['llm'], (votes: 0, attempted: 1));
+      expect(processor.failedChunkCount, 0);
+    });
+
+    test('case and punctuation variants resolve by candidate key, not '
+        'containment', () async {
+      // Jev answers the exact candidate title and the LLM answers the same
+      // candidate through its key. Both votes land on one topic, so the
+      // winner is persisted with confidence 1.0 instead of a split 0.5
+      // (architect marker: mixed-classifier-topic-tally, #3304).
+      final llm = FakeLlmService(topicChoiceAnswer(['Biology', 'Physics'], 'Biology'));
+      final processor = ChunkedContentProcessor(
+        llmService: llm,
+        localeName: 'en',
+        jev: JevDocumentService(
+          key: const ApiCredential('key'),
+          client: MockClient((request) async {
+            final uncertain = jsonDecode(request.body)['state'] == 'mixed';
+            if (uncertain) return http.Response(jsonEncode({'answers': {}}), 200);
+            return http.Response(jsonEncode({
+              'answers': {
+                'topic': {
+                  'type': 'choice', 'choice': 't0', 'confidence': .99,
+                  'probabilities': {'t0': .99, 't1': .005, 'unsure': .005},
+                },
+              },
+            }), 200);
+          }),
+        ),
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'Cells'),
+          SourceChunk(chunkIndex: 1, text: 'mixed'),
+        ],
+        possibleTopics: ['Biology', 'Physics'],
+        modelId: 'fallback', subjectId: 'science',
+      );
+      expect(llm.calls, ['fallback']);
+      expect(result.topicId, 'Biology');
+      expect(result.confidence, 1.0);
+      expect(result.classifier, 'jev+llm');
+    });
+
+    test('a prose "maybe Biology" answer casts no vote (#3304)', () async {
+      // One valid choice and one prose answer that mentions Biology. Prose is
+      // not a structured choice, so it must not be scraped into a second
+      // Biology vote: the winner keeps 1 of 2 attempted chunks.
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({
+          'choice chunk': topicChoiceAnswer(['Biology', 'Physics'], 'Biology'),
+          'prose chunk': 'I am not sure, maybe Biology?',
+        }),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'choice chunk'),
+          SourceChunk(chunkIndex: 1, text: 'prose chunk'),
+        ],
+        possibleTopics: ['Biology', 'Physics'],
+        modelId: 'm',
+        subjectId: '',
+      );
+      expect(result.topicId, 'Biology');
+      expect(result.confidence, 0.5);
+      expect(result.classifierTallies['llm'], (votes: 1, attempted: 2));
+      expect(processor.failedChunkCount, 0);
+    });
+
+    test('confidence is the share of attempted chunks agreeing with the '
+        'winner, never a classifier probability', () async {
+      // 5 chunks: Jev votes Biology twice, the LLM votes Biology once and a
+      // different topic once, and one LLM call fails. Confidence is
+      // 3 agreed / 5 attempted - one documented meaning for every path
+      // (architect marker: mixed-classifier-topic-tally, #3304).
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({
+          'llm-biology': topicChoiceAnswer(['Biology', 'Chemistry'], 'Biology'),
+          'llm-chemistry': topicChoiceAnswer(['Biology', 'Chemistry'], 'Chemistry'),
+        }),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+        jev: JevDocumentService(
+          key: const ApiCredential('key'),
+          client: MockClient((request) async {
+            final text = jsonDecode(request.body)['state'];
+            if (text != 'jev-one' && text != 'jev-two') {
+              return http.Response(jsonEncode({'answers': {}}), 200);
+            }
+            return http.Response(jsonEncode({
+              'answers': {
+                'topic': {
+                  'type': 'choice', 'choice': 't0', 'confidence': .97,
+                  'probabilities': {'t0': .97, 't1': .02, 'unsure': .01},
+                },
+              },
+            }), 200);
+          }),
+        ),
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'jev-one'),
+          SourceChunk(chunkIndex: 1, text: 'jev-two'),
+          SourceChunk(chunkIndex: 2, text: 'llm-biology'),
+          SourceChunk(chunkIndex: 3, text: 'llm-chemistry'),
+          SourceChunk(chunkIndex: 4, text: 'llm-fails'),
+        ],
+        possibleTopics: ['Biology', 'Chemistry'],
+        modelId: 'fallback', subjectId: 'science',
+      );
+      expect(result.topicId, 'Biology');
+      expect(result.confidence, closeTo(3 / 5, 1e-9));
+      expect(result.classifier, 'jev+llm');
+      expect(result.classifierTallies['jev'], (votes: 2, attempted: 2));
+      expect(result.classifierTallies['llm'], (votes: 1, attempted: 3));
+      expect(processor.failedChunkCount, 1);
+    });
+
     test('aggregates LLM votes into a winning topic', () async {
       final processor = ChunkedContentProcessor(
-        llmService: FakeLlmService('Biology'),
+        llmService: FakeLlmService(topicChoiceAnswer(['Biology', 'Chemistry'], 'Biology')),
         localeName: 'en',
       );
       final chunks = [
@@ -256,7 +444,9 @@ void main() {
 
     test('failed chunks count against confidence (#2337)', () async {
       final processor = ChunkedContentProcessor(
-        llmService: _ContentBasedLlmService({'good chunk': 'Biology'}),
+        llmService: _ContentBasedLlmService({
+          'good chunk': topicChoiceAnswer(['Biology', 'Chemistry'], 'Biology'),
+        }),
         localeName: 'en',
         maxRetryAttempts: 0,
         retryInitialDelay: Duration.zero,
@@ -285,8 +475,8 @@ void main() {
     test('vote ties resolve deterministically by topic name (#2337)', () async {
       final processor = ChunkedContentProcessor(
         llmService: _ContentBasedLlmService({
-          'chem chunk': 'Chemistry',
-          'bio chunk': 'Biology',
+          'chem chunk': topicChoiceAnswer(['Biology', 'Chemistry'], 'Chemistry'),
+          'bio chunk': topicChoiceAnswer(['Biology', 'Chemistry'], 'Biology'),
         }),
         localeName: 'en',
         maxRetryAttempts: 0,
@@ -469,7 +659,7 @@ void main() {
 
     test('does not increment failedChunkCount on success', () async {
       final processor = ChunkedContentProcessor(
-        llmService: FakeLlmService('Biology'),
+        llmService: FakeLlmService(topicChoiceAnswer(['Biology'], 'Biology')),
         localeName: 'en',
         maxRetryAttempts: 3,
         retryInitialDelay: Duration.zero,
@@ -694,7 +884,7 @@ class _RetryingLlmService extends LlmService {
     if (chatCallCount <= failuresBeforeSuccess) {
       return Result.failure('rate limited');
     }
-    return Result.success('Biology');
+    return Result.success(topicChoiceAnswer(['Biology'], 'Biology'));
   }
 }
 

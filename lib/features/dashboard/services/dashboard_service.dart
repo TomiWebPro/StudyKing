@@ -4,6 +4,7 @@ import '../../../core/errors/result.dart';
 import '../../../core/data/models/session_model.dart';
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/study_utils.dart';
+import '../../../core/providers/study_progress_provider.dart' show createStudyProgressTracker;
 import '../../../core/services/mastery_graph_service.dart';
 import '../../../core/services/study_progress_tracker.dart';
 import '../../../core/services/plan_adherence_orchestrator.dart';
@@ -38,11 +39,12 @@ class DashboardService {
     AppLocalizations? l10n,
   })  : _masteryService = masteryService ?? MasteryGraphService(),
         _progressTracker = progressTracker ??
-            StudyProgressTracker(
+            createStudyProgressTracker(
               attemptRepo: AttemptRepository(),
               masteryService: MasteryGraphService(),
               sessionRepo: sessionRepo,
-              l10n: l10n ?? _dashboardServiceDefaultL10n(),
+              l10n: l10n,
+              debugName: 'DashboardService',
             ),
         _planOrchestrator = planOrchestrator ??
             PlanAdherenceOrchestrator(l10n: l10n ?? _dashboardServiceDefaultL10n()),

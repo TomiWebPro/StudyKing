@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
@@ -30,6 +31,12 @@ class FakeSessionRepository extends SessionRepository {
     final list = _store.values.toList()
       ..sort((a, b) => b.startTime.compareTo(a.startTime));
     return Result.success(list);
+  }
+
+  @override
+  Future<Result<List<Session>>> getByStudent(String studentId) async {
+    return Result.success(
+        _store.values.where((s) => s.studentId == studentId).toList());
   }
 
   @override
@@ -92,7 +99,7 @@ class FakeSessionRepository extends SessionRepository {
 class TestableStudyTimerService extends StudyTimerService {
   int _dailyCapMinutes = 0;
 
-  TestableStudyTimerService({required super.repository, super.studentIdService});
+  TestableStudyTimerService({required super.repository, super.studentIdService, super.fixedStudentId});
 
   void setDailyCapMinutes(int value) => _dailyCapMinutes = value;
 
@@ -132,7 +139,10 @@ void main() {
 
     setUp(() async {
       repository = FakeSessionRepository();
-      service = TestableStudyTimerService(repository: repository);
+      service = TestableStudyTimerService(
+        repository: repository,
+        fixedStudentId: 'student-1',
+      );
     });
 
     tearDown(() async {
@@ -219,8 +229,15 @@ void main() {
       });
 
       test('sets elapsedMs to 0 on start', () async {
-        await service.startSession(plannedDurationMinutes: 25);
-        expect(service.elapsedMs, 0);
+        // elapsedMs is ActiveElapsed.elapsed (clock.now() - segmentStart):
+        // on the real SystemClock a 1 ms scheduling delay between start and
+        // this assert fails the exact zero (master CI flake, #3941). A pinned
+        // clock keeps the assertion exact and deterministic.
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        expect(svc.elapsedMs, 0);
       });
 
       test('uses empty string for studentId when not provided', () async {
@@ -256,9 +273,70 @@ void main() {
       });
 
       test('pauseSession does not clear elapsedMs', () async {
-        await service.startSession(plannedDurationMinutes: 25);
-        service.pauseSession();
-        expect(service.elapsedMs, 0);
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        clock.advance(const Duration(seconds: 5));
+        svc.pauseSession();
+        // Pausing folds the running segment; it never resets the total.
+        expect(svc.elapsedMs, 5000);
+        clock.advance(const Duration(minutes: 2));
+        expect(svc.elapsedMs, 5000); // suspended time is not study time
+      });
+
+      test('a user pause survives a lifecycle pause/resume', () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        clock.advance(const Duration(seconds: 5));
+        svc.pauseSession();
+
+        // Background and return.
+        svc.pauseForLifecycle();
+        clock.advance(const Duration(minutes: 2));
+        svc.resumeFromLifecycle();
+
+        // The student's pause is still in force and background time was
+        // not counted (#204).
+        expect(svc.isPaused, isTrue);
+        expect(svc.elapsedMs, 5000);
+
+        // Only the student resuming continues the measurement.
+        svc.resumeSession();
+        clock.advance(const Duration(seconds: 1));
+        expect(svc.elapsedMs, 6000);
+      });
+
+      test('a lifecycle pause alone resumes when the app returns', () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        clock.advance(const Duration(seconds: 1));
+        svc.pauseForLifecycle();
+        clock.advance(const Duration(minutes: 1));
+        expect(svc.elapsedMs, 1000);
+        expect(svc.isPaused, isTrue);
+
+        svc.resumeFromLifecycle();
+        expect(svc.isPaused, isFalse);
+        clock.advance(const Duration(seconds: 1));
+        expect(svc.elapsedMs, 2000); // no wall-clock gap added
+      });
+
+      test('resumeFromLifecycle without a lifecycle pause keeps a user pause',
+          () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        clock.advance(const Duration(seconds: 5));
+        svc.pauseSession();
+        svc.resumeFromLifecycle(); // stray resumed event
+        expect(svc.isPaused, isTrue);
+        expect(svc.elapsedMs, 5000);
       });
     });
 
@@ -299,12 +377,15 @@ void main() {
       // #1370: a completed session must carry its real elapsed time, not 0,
       // or today-stats and the summary card under-count study time.
       test('records the elapsed time as actualDurationMs on completion', () async {
-        await service.startSession(
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(
           plannedDurationMinutes: 25,
           studentId: 'student-1',
         );
-        service.reconcileElapsedMs(120000);
-        final result = await service.completeSession();
+        svc.reconcileElapsedMs(120000);
+        final result = await svc.completeSession();
         expect(result.isSuccess, true);
         expect(result.data!.actualDurationMs, 120000);
         final storedResult = await repository.get(result.data!.id);
@@ -325,8 +406,14 @@ void main() {
       });
 
       test('completes with zero elapsedMs', () async {
-        await service.startSession(plannedDurationMinutes: 25);
-        final result = await service.completeSession();
+        // A fake clock keeps this deterministic: ActiveElapsed measures from
+        // DateTime.now(), so any real millisecond between the two awaits
+        // would make the exact-zero assertion flaky (#204 gate-3).
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        final result = await svc.completeSession();
         expect(result.isSuccess, true);
         final completed = result.data!;
         expect(completed.actualDurationMs, 0);
@@ -447,7 +534,9 @@ void main() {
       test('increments elapsedMs when active and not paused', () async {
         await service.startSession(plannedDurationMinutes: 25);
         service.reconcileElapsedMs(5000);
-        expect(service.elapsedMs, 5000);
+        // Credited time is never lost; the running segment can add sub-ms
+        // clock drift on top.
+        expect(service.elapsedMs, inInclusiveRange(5000, 5500));
       });
 
       test('auto-completes session when elapsed exceeds planned duration', () async {
@@ -463,11 +552,28 @@ void main() {
         expect(storedResult.data!.completed, isTrue);
       });
 
+      test('reports completion when the boundary is reached', () async {
+        await service.startSession(plannedDurationMinutes: 1);
+        final result = service.reconcileElapsedMs(120000);
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(service.hasActiveSession, isFalse);
+      });
+
+      test('reports no completion below the planned duration', () async {
+        await service.startSession(plannedDurationMinutes: 25);
+        final result = service.reconcileElapsedMs(5000);
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isFalse);
+        expect(service.hasActiveSession, isTrue);
+      });
+
       test('does not double-count a background gap on the next tick', () {
         final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
         final svc = StudyTimerService(repository: repository, clock: clock);
         fakeAsync((async) {
-          svc.startSession(plannedDurationMinutes: 25);
+          unawaited(svc.startSession(plannedDurationMinutes: 25));
           async.flushMicrotasks();
           expect(svc.hasActiveSession, isTrue);
 
@@ -476,21 +582,23 @@ void main() {
           async.elapse(const Duration(seconds: 1));
           expect(svc.elapsedMs, 1000);
 
-          // Simulate the app backgrounded: the event loop (and the
-          // periodic timer) is suspended while 60 seconds pass, then
-          // the screen reconciles the gap on resume.
-          clock.advance(const Duration(seconds: 60));
-          svc.reconcileElapsedMs(60000);
-          expect(svc.elapsedMs, 61000);
+          // The app leaves the foreground: the lifecycle observer pauses
+          // the measurement, folding the running segment.
+          svc.pauseForLifecycle();
 
-          // The next tick must measure only post-resume time, not
-          // re-add the background gap via the stale tick (which
-          // would clamp to 5000 ms of extra elapsed time).
+          // 60 suspended seconds are not study time.
+          clock.advance(const Duration(seconds: 60));
+          async.elapse(const Duration(seconds: 60));
+          expect(svc.elapsedMs, 1000);
+
+          // Resume continues from the folded total; the next tick adds
+          // only real foreground time (no after-the-fact wall-clock gap).
+          svc.resumeFromLifecycle();
           clock.advance(const Duration(seconds: 1));
           async.elapse(const Duration(seconds: 1));
-          expect(svc.elapsedMs, 62000);
+          expect(svc.elapsedMs, 2000);
 
-          svc.dispose();
+          unawaited(svc.dispose());
         });
       });
     });
@@ -653,6 +761,77 @@ void main() {
         }
         final recent = (await service.getRecentSessions()).data!;
         expect(recent.length, 10);
+      });
+
+      test('type filter applies before the limit, newest first (#3395)',
+          () async {
+        // 10 newer practice rows would fill the default limit on their own.
+        for (var i = 0; i < 10; i++) {
+          await repository.save(
+            'p$i',
+            Session(
+              id: 'p$i',
+              studentId: 'student-1',
+              startTime: DateTime(2025, 1, 20, i),
+              type: SessionType.practice,
+            ),
+          );
+        }
+        for (var i = 0; i < 3; i++) {
+          await repository.save(
+            'f$i',
+            Session(
+              id: 'f$i',
+              studentId: 'student-1',
+              startTime: DateTime(2025, 1, 15, i),
+              type: SessionType.focus,
+            ),
+          );
+        }
+        // Another profile's newer focus row must not leak in (#2876).
+        await repository.save(
+          'other-student',
+          Session(
+            id: 'other-student',
+            studentId: 'student-2',
+            startTime: DateTime(2025, 1, 25),
+            type: SessionType.focus,
+          ),
+        );
+
+        final recent =
+            (await service.getRecentSessions(type: SessionType.focus)).data!;
+
+        expect(recent.map((s) => s.id), ['f2', 'f1', 'f0']);
+      });
+
+      test('type filter still honors an explicit limit', () async {
+        for (var i = 0; i < 5; i++) {
+          await repository.save(
+            'f$i',
+            Session(
+              id: 'f$i',
+              studentId: 'student-1',
+              startTime: DateTime(2025, 1, 15 + i),
+              type: SessionType.focus,
+            ),
+          );
+          await repository.save(
+            'p$i',
+            Session(
+              id: 'p$i',
+              studentId: 'student-1',
+              startTime: DateTime(2025, 2, 15 + i),
+              type: SessionType.practice,
+            ),
+          );
+        }
+
+        final recent = (await service.getRecentSessions(
+                type: SessionType.focus, limit: 2))
+            .data!;
+
+        expect(recent.map((s) => s.id), ['f4', 'f3']);
       });
     });
 
@@ -1126,7 +1305,7 @@ void main() {
         expect(throwingService.currentSession!.id, session.id);
         expect(throwingService.currentSession!.completed, isFalse);
         expect(throwingService.currentSession!.endTime, isNull);
-        expect(throwingService.elapsedMs, 5000);
+        expect(throwingService.elapsedMs, inInclusiveRange(5000, 5500));
 
         throwingRepo.throwOnSave = false;
         final retry = await throwingService.completeSession();
@@ -1166,7 +1345,7 @@ void main() {
       });
 
       test('getRecentSessions returns failure when repository throws', () async {
-        throwingRepo.throwOnGetAll = true;
+        throwingRepo.throwOnGetByStudent = true;
         final result = await throwingService.getRecentSessions();
         expect(result.isFailure, isTrue);
       });
@@ -1235,7 +1414,7 @@ void main() {
       });
 
       test('getRecentSessions propagates inner failure', () async {
-        failingResultRepo.failOnGetAll = true;
+        failingResultRepo.failOnGetByStudent = true;
         final result = await failingResultService.getRecentSessions();
         expect(result.isFailure, isTrue);
       });
@@ -1281,9 +1460,9 @@ void main() {
           failingSaveService.addOnTick(ticks.add);
 
           Result<Session>? result;
-          failingSaveService
+          unawaited(failingSaveService
               .startSession(plannedDurationMinutes: 25)
-              .then((r) => result = r);
+              .then((r) => result = r));
           async.flushMicrotasks();
 
           expect(result!.isFailure, isTrue);
@@ -1333,7 +1512,7 @@ void main() {
         // The old session stays current with its elapsed time intact;
         // the new session must not overwrite it.
         expect(failingSaveService.currentSession!.id, first.id);
-        expect(failingSaveService.elapsedMs, 1000);
+        expect(failingSaveService.elapsedMs, inInclusiveRange(1000, 1500));
       });
 
       test('completeSession does not fire onSessionComplete callbacks when save fails',
@@ -1381,7 +1560,7 @@ void main() {
         expect(failingSaveService.currentSession!.id, started.id);
         expect(failingSaveService.currentSession!.completed, isFalse);
         expect(failingSaveService.currentSession!.endTime, isNull);
-        expect(failingSaveService.elapsedMs, 60000);
+        expect(failingSaveService.elapsedMs, inInclusiveRange(60000, 60500));
         expect(failingSaveService.isPaused, isTrue);
 
         // Not stuck: the coalescing guard cleared on failure, so a
@@ -1502,7 +1681,10 @@ void main() {
         expect(failingSaveService.hasActiveSession, isTrue);
         expect(failingSaveService.currentSession!.id, started.id);
         expect(failingSaveService.currentSession!.completed, isFalse);
-        expect(failingSaveService.elapsedMs, 120000);
+        // At least the credited 120 s: the canonical measurement also folds
+        // the real running segment, so the total can exceed it by sub-ms
+        // clock drift but never lose credited time.
+        expect(failingSaveService.elapsedMs, greaterThanOrEqualTo(120000));
 
         failingSaveRepo.failOnSave = false;
         final retry = await failingSaveService.completeSession();
@@ -1515,7 +1697,7 @@ void main() {
         fakeAsync((async) {
           final repo = _SaveFailingRepository();
           final svc = StudyTimerService(repository: repo);
-          svc.startSession(plannedDurationMinutes: 1);
+          unawaited(svc.startSession(plannedDurationMinutes: 1));
           async.flushMicrotasks();
           expect(svc.hasActiveSession, isTrue);
           repo.failOnSave = true;
@@ -1565,12 +1747,84 @@ void main() {
         });
       });
     });
+
+    group('retry wait does not accrue elapsed (#204 gate-3)', () {
+      test('failed boundary completion freezes elapsed while awaiting retry',
+          () async {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10));
+        final repo = _SaveFailingRepository();
+        final svc = StudyTimerService(repository: repo, clock: clock);
+        addTearDown(svc.dispose);
+
+        final started = await svc.startSession(plannedDurationMinutes: 1);
+        expect(started.isSuccess, isTrue);
+        clock.advance(const Duration(seconds: 60));
+        repo.failOnSave = true;
+
+        // Reach the boundary: completion starts, the save fails and the
+        // service restores the session for the bounded backoff retry.
+        svc.reconcileElapsedMs(60000);
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        expect(svc.hasActiveSession, isTrue);
+        expect(svc.elapsedMs, 120000);
+
+        // While the retry waits no tick timer runs and no time is studied:
+        // the restored segment must stay frozen. At the buggy head it kept
+        // running and elapsed grew to 720000 without any tick.
+        clock.advance(const Duration(minutes: 10));
+        expect(svc.elapsedMs, 120000);
+      });
+
+      test('retry exhaustion pauses and freezes the measurement', () {
+        fakeAsync((async) {
+          final clock = _FakeClock(DateTime(2026, 1, 1, 10));
+          final repo = _SaveFailingRepository();
+          final svc = StudyTimerService(repository: repo, clock: clock);
+          Session? completed;
+          svc.addOnSessionComplete((s) => completed = s);
+
+          unawaited(svc.startSession(plannedDurationMinutes: 1));
+          async.flushMicrotasks();
+          clock.advance(const Duration(seconds: 60));
+          repo.failOnSave = true;
+          svc.reconcileElapsedMs(60000);
+          async.flushMicrotasks();
+
+          // Exhaust the 3 bounded backoff retries (2s + 4s + 8s).
+          async.elapse(const Duration(seconds: 2));
+          async.flushMicrotasks();
+          async.elapse(const Duration(seconds: 4));
+          async.flushMicrotasks();
+          async.elapse(const Duration(seconds: 8));
+          async.flushMicrotasks();
+          expect(svc.isPaused, isTrue);
+
+          final frozen = svc.elapsedMs;
+          clock.advance(const Duration(minutes: 5));
+          expect(svc.elapsedMs, frozen);
+
+          // A manual retry after the repository recovers records exactly
+          // the pre-failure elapsed, never the waiting time.
+          repo.failOnSave = false;
+          Result<Session>? manual;
+          unawaited(svc.completeSession().then((r) => manual = r));
+          async.flushMicrotasks();
+          expect(manual!.isSuccess, isTrue);
+          expect(completed!.actualDurationMs, frozen);
+
+          unawaited(svc.dispose());
+          async.flushMicrotasks();
+        });
+      });
+    });
   });
 }
 
 class _ThrowingFakeRepository extends SessionRepository {
   bool throwOnSave = false;
   bool throwOnGetAll = false;
+  bool throwOnGetByStudent = false;
   bool throwOnGetTodayDurationMs = false;
   bool throwOnGetWeeklyDurationMs = false;
   bool throwOnGetTodaySessionCount = false;
@@ -1586,6 +1840,12 @@ class _ThrowingFakeRepository extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async {
     if (throwOnGetAll) throw Exception('getAll failed');
+    return Result.success([]);
+  }
+
+  @override
+  Future<Result<List<Session>>> getByStudent(String studentId) async {
+    if (throwOnGetByStudent) throw Exception('getByStudent failed');
     return Result.success([]);
   }
 
@@ -1625,6 +1885,7 @@ class _ThrowingFakeRepository extends SessionRepository {
 
 class _FailingResultRepository extends SessionRepository {
   bool failOnGetAll = false;
+  bool failOnGetByStudent = false;
   bool failOnGetTodayDurationMs = false;
   bool failOnGetWeeklyDurationMs = false;
   bool failOnGetTodaySessionCount = false;
@@ -1634,6 +1895,12 @@ class _FailingResultRepository extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async {
     if (failOnGetAll) return Result.failure('getAll failed');
+    return Result.success([]);
+  }
+
+  @override
+  Future<Result<List<Session>>> getByStudent(String studentId) async {
+    if (failOnGetByStudent) return Result.failure('getByStudent failed');
     return Result.success([]);
   }
 
