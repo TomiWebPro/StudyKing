@@ -52,6 +52,14 @@ class ToolCallStreamParser {
   /// Arguments label that must follow the tool name on its own line.
   static const String argumentsMarker = 'ARGUMENTS:';
 
+  /// Whether [text] begins with [marker], or with as much of it as has
+  /// arrived. Models do not always keep the capitals (#3959).
+  static bool _startsLike(String text, String marker) {
+    final length = text.length < marker.length ? text.length : marker.length;
+    return text.substring(0, length).toUpperCase() ==
+        marker.substring(0, length);
+  }
+
   /// Creates a parser.
   ///
   /// [allowInlineJson] enables the legacy inline-JSON fallback at [finish]
@@ -233,16 +241,14 @@ class ToolCallStreamParser {
       }
       if (indent <= 3) {
         final suffix = _buf.substring(_i + indent);
-        if (suffix.startsWith(toolMarker)) {
+        if (_startsLike(suffix, toolMarker)) {
+          // Partial marker at a line start: hold it. At end of stream it is
+          // dropped rather than surfaced half-written.
+          if (suffix.length < toolMarker.length) return false;
           _sawMarker = true;
           _state = _ParserState.marker;
           _i += indent + toolMarker.length;
           return true;
-        }
-        if (toolMarker.startsWith(suffix)) {
-          // Partial marker at a line start: hold it. At end of stream it is
-          // dropped rather than surfaced half-written.
-          return false;
         }
       }
       // Not a marker line start: the indentation is ordinary text. Leave the
@@ -355,12 +361,12 @@ class ToolCallStreamParser {
       }
       if (indent > 3) continue;
       final suffix = _buf.substring(j + indent);
-      if (suffix.startsWith(argumentsMarker)) {
-        _i = j + indent + argumentsMarker.length;
-        _state = _ParserState.argumentsJson;
-        return true;
-      }
-      if (argumentsMarker.startsWith(suffix)) {
+      if (_startsLike(suffix, argumentsMarker)) {
+        if (suffix.length >= argumentsMarker.length) {
+          _i = j + indent + argumentsMarker.length;
+          _state = _ParserState.argumentsJson;
+          return true;
+        }
         // The label could still complete in a later chunk.
         if (atEnd) _failClosed();
         return false;

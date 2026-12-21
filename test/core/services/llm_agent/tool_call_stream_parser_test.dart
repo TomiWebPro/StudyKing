@@ -26,6 +26,22 @@ class _ParserCase {
 }
 
 void main() {
+  test('markers are recognised whatever their capitals (#3959)', () {
+    for (final reply in [
+      'tool_call: get_plan\narguments: {"a": 1}',
+      'Tool_Call: get_plan\nArguments: {"a": 1}',
+    ]) {
+      final parser = ToolCallStreamParser();
+      // Fed a character at a time, as a slow stream would.
+      for (var i = 0; i < reply.length; i++) {
+        parser.add(reply[i]);
+      }
+      parser.finish();
+
+      expect(parser.calls.single.toolName, 'get_plan', reason: reply);
+    }
+  });
+
   group('ToolCallStreamParser', () {
     const cases = <_ParserCase>[
       // ---- ordinary text ----
