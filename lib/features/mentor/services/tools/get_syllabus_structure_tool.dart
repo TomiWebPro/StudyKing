@@ -74,7 +74,16 @@ class GetSyllabusStructureTool extends AgentTool {
     final topicId = args['topicId'] as String?;
     final includePrerequisites = args['includePrerequisites'] as bool? ?? true;
     final includeProgress = args['includeProgress'] as bool? ?? true;
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    // Only progress is per student; the structure itself needs no id.
+    var studentId = '';
+    if (includeProgress) {
+      final (studentId: id, :error) = AgentTool.readStudentId(
+        _studentIdService.getStudentId(),
+        tool: name,
+      );
+      if (error != null) return error;
+      studentId = id!;
+    }
 
     if (subjectId == null) {
       return _listAllSubjects(
