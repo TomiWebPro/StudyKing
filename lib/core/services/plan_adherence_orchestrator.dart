@@ -13,7 +13,12 @@ import 'student_id_service.dart';
 
 class AdherenceDeviation {
   final int consecutiveLowDays;
-  final double averageAdherence;
+
+  /// Mean adherence over the student's recorded days (0-1), or `null` when
+  /// no adherence record was read for this decision - unknown must not be
+  /// rendered as a measured value (neither the old 100% default nor the
+  /// 0% absence stand-in, #3774).
+  final double? averageAdherence;
 
   /// Minutes actually missed over the consecutive low-adherence window:
   /// sum of `max(0, planned - actual)` using each affected day's own target
@@ -27,7 +32,7 @@ class AdherenceDeviation {
 
   const AdherenceDeviation({
     this.consecutiveLowDays = 0,
-    this.averageAdherence = 1.0,
+    this.averageAdherence,
     this.missedMinutes = 0,
     this.requiresRegeneration = false,
     this.requiresEscalation = false,
@@ -38,13 +43,16 @@ class AdherenceDeviation {
 class AbsenceDeviation extends AdherenceDeviation {
   final int daysSinceLastActivity;
 
+  /// Returned when the student has been inactive for days - before any
+  /// adherence record is read. `averageAdherence` therefore stays `null`
+  /// (unknown) instead of inventing 0% or 100% (#3774/#1057).
   const AbsenceDeviation({
     this.daysSinceLastActivity = 0,
     super.missedMinutes = 0,
     super.requiresRegeneration = true,
     super.requiresEscalation = true,
     super.message = '',
-  }) : super(consecutiveLowDays: 0, averageAdherence: 0.0);
+  }) : super(consecutiveLowDays: 0);
 }
 
 class PlanAdherenceOrchestrator {
