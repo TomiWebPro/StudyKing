@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io' show File;
 import 'dart:typed_data';
 import 'dart:ui' show Locale;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 import 'package:html/dom.dart' show Document, Element, Text;
@@ -1569,6 +1569,7 @@ class DocumentExtractor {
   /// within budget. This only inspects `ArchiveFile.size` headers —
   /// no entry `content` is touched, so nothing is inflated before
   /// the check.
+  @visibleForTesting
   static String? archiveDeclaredSizeError(Archive archive) {
     var totalBytes = 0;
     for (final file in archive.files) {
