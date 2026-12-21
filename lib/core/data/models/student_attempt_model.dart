@@ -91,12 +91,13 @@ class StudentAttempt extends HiveObject {
     String? userAnswer,
     String? markschemeMatch,
     DateTime? lastDueDate,
+    bool clearSubjectId = false,
   }) {
     return StudentAttempt(
       id: id ?? this.id,
       studentId: studentId ?? this.studentId,
       questionId: questionId ?? this.questionId,
-      subjectId: subjectId ?? this.subjectId,
+      subjectId: clearSubjectId ? '' : (subjectId ?? this.subjectId),
       isCorrect: isCorrect ?? this.isCorrect,
       timeSpentMs: timeSpentMs ?? this.timeSpentMs,
       confidence: confidence ?? this.confidence,

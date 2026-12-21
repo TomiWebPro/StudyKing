@@ -13,15 +13,26 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
       : _uuid = uuid ?? const Uuid(),
         super(boxName: HiveBoxNames.lessonFeedback);
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.lessonFeedback);
+  Future<Result<void>> init() async {
+    return Result.capture(() async {
+      await openBox(HiveBoxNames.lessonFeedback);
+    }, context: 'LessonFeedbackRepository.init');
   }
 
   Future<Result<void>> saveFeedback(LessonFeedbackModel feedback) async {
     try {
       if (!isOpen) {
         _logger.w('lessonFeedback box not open; attempting lazy open');
-        await openBox(HiveBoxNames.lessonFeedback);
+        final initResult = await init();
+        if (initResult.isFailure) {
+          _logger.w(
+            'Failed to initialize lessonFeedback box',
+            initResult.error,
+          );
+          return Result.failure(
+            'Failed to save lesson feedback: ${initResult.error}',
+          );
+        }
       }
       if (!isOpen) {
         return Result.failure('Lesson feedback box unavailable');
@@ -43,6 +54,25 @@ class LessonFeedbackRepository extends Repository<LessonFeedbackModel> {
     String? comment,
     bool reportedIncorrect = false,
   }) async {
+    // One rating per message: if this message was already rated, return
+    // the existing row instead of storing a duplicate (or a contradictory
+    // thumbs-up followed by thumbs-down) (#1749).
+    if (messageId != null && messageId.isNotEmpty) {
+      final existing = await getByMessage(messageId);
+      if (existing.isSuccess &&
+          existing.data != null &&
+          existing.data!.isNotEmpty) {
+        _logger.i(
+          'Feedback already recorded for message $messageId; ignoring duplicate',
+        );
+        return Result.success(existing.data!.first.id);
+      }
+      if (existing.isFailure) {
+        _logger.w(
+          'Failed to check existing feedback for message $messageId: ${existing.error}',
+        );
+      }
+    }
     final id = _uuid.v4();
     final feedback = LessonFeedbackModel(
       id: id,

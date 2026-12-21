@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/suggested_prompts_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -117,6 +118,29 @@ void main() {
         find.bySemanticsLabel('Send prompt: Explain photosynthesis'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('chip announces its prompt once as a single button',
+        (tester) async {
+      final semanticsHandle = tester.ensureSemantics();
+
+      await tester.pumpWidget(_buildTestApp(
+        widget: SuggestedPromptsWidget(
+          prompts: ['Explain photosynthesis'],
+          onSelectPrompt: (_) {},
+        ),
+      ));
+      await tester.pump();
+
+      final data =
+          tester.getSemantics(find.byType(ActionChip)).getSemanticsData();
+      // One node owns the announcement: the descriptive label replaces the
+      // chip's own text instead of stacking on top of it.
+      expect(data.label, 'Send prompt: Explain photosynthesis');
+      expect(data.flagsCollection.isButton, isTrue);
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
+
+      semanticsHandle.dispose();
     });
 
     testWidgets('chips use ActionChip widget', (tester) async {
