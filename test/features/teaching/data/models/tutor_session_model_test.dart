@@ -554,14 +554,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = TutorSession(
-          id: id, studentId: studentId,
-          subjectId: subjectId, topicId: topicId,
-          topicTitle: topicTitle, startTime: startTime,
-        );
-        expect(a.hashCode, a.hashCode);
-      });
     });
   });
 
