@@ -125,19 +125,33 @@ void main() {
         expect(service.getActiveTasks(), isEmpty);
       });
 
-      test('retryTask creates a new task from a failed one', () {
+      test('retryTask hands the failed task to the registered handler', () {
 
         final taskId = service.createTask(feature: 'chat', modelId: 'gpt-4');
         service.failTask(taskId, 'error');
 
-        final retryId = service.retryTask(taskId);
-        expect(retryId, isNotEmpty);
-        expect(retryId, isNot(taskId));
+        LlmTask? retried;
+        manager.onRetry = (task) => retried = task;
+        expect(service.canRetry, isTrue);
 
+        expect(service.retryTask(taskId), '');
+        expect(retried?.id, taskId);
+
+        // No dead queued record is created: the handler owns re-running.
         final all = service.getAllTasks();
-        expect(all, hasLength(2));
+        expect(all, hasLength(1));
         expect(all.where((t) => t.status == LlmTaskStatus.failed), hasLength(1));
-        expect(all.where((t) => t.status == LlmTaskStatus.queued), hasLength(1));
+        expect(all.where((t) => t.status == LlmTaskStatus.queued), isEmpty);
+      });
+
+      test('retryTask creates no task when no handler is registered', () {
+
+        final taskId = service.createTask(feature: 'chat', modelId: 'gpt-4');
+        service.failTask(taskId, 'error');
+
+        expect(service.canRetry, isFalse);
+        expect(service.retryTask(taskId), '');
+        expect(service.getAllTasks(), hasLength(1));
       });
 
       test('does not start a non-existent task', () {
@@ -447,7 +461,7 @@ void main() {
         expect(service.tokenUsageByTaskType['tutor'], 200);
       });
 
-      test('retryTask propagates taskType', () {
+      test('retryTask propagates taskType to the handler', () {
         final id = service.createTask(
           feature: 'mentor',
           modelId: 'gpt-4',
@@ -455,9 +469,11 @@ void main() {
         );
         service.failTask(id, 'error');
 
-        final retryId = service.retryTask(id);
-        final retried = service.getAllTasks().firstWhere((t) => t.id == retryId);
-        expect(retried.taskType, 'mentor');
+        LlmTask? retried;
+        manager.onRetry = (task) => retried = task;
+        service.retryTask(id);
+
+        expect(retried?.taskType, 'mentor');
       });
     });
 

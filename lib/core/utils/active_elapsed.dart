@@ -10,8 +10,8 @@ import 'package:studyking/core/utils/clock.dart';
 /// after-the-fact wall-clock guess.
 ///
 /// Focus (StudyTimerService), practice (PracticeSessionService) and tutor
-/// (TutorService) all measure through this class, so the three products can
-/// never ship three different definitions of a study minute
+/// (TutorService) measure through this class, so the products can never
+/// ship different definitions of a study minute
 /// (canonical-suspended-study-time redirect, #2451).
 class ActiveElapsed {
   ActiveElapsed({Clock? clock}) : _clock = clock ?? SystemClock();
