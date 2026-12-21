@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -58,16 +60,20 @@ class MasteryProgressCard extends StatelessWidget {
     final totalTopics = filtered
         ? (syllabusTotalTopics ?? masteryStates.length)
         : data.totalTopics;
+    bool isMastered(MasteryState m) =>
+        m.masteryLevel.index >= MasteryLevel.proficient.index;
+    bool isWeak(MasteryState m) => m.accuracy < 0.6;
     final masteredTopics = filtered
-        ? masteryStates
-              .where(
-                (m) => m.masteryLevel.index >= MasteryLevel.proficient.index,
-              )
-              .length
+        ? masteryStates.where(isMastered).length
         : data.masteredTopics;
     final weakTopics = filtered
-        ? masteryStates.where((m) => m.accuracy < 0.6).length
+        ? masteryStates.where(isWeak).length
         : data.weakTopics;
+    // A syllabus total includes never-attempted topics, and a topic can be
+    // both mastered and weak, so subtraction would miscount (even below zero).
+    final inProgressTopics = filtered
+        ? masteryStates.where((m) => !isMastered(m) && !isWeak(m)).length
+        : math.max(0, data.totalTopics - masteredTopics - weakTopics);
     final avgAccuracy = filtered
         ? (masteryStates.isNotEmpty
               ? masteryStates.fold<double>(0, (s, m) => s + m.accuracy) /
@@ -187,7 +193,7 @@ class MasteryProgressCard extends StatelessWidget {
             Expanded(
               child: _statColumn(
                 context,
-                '${totalTopics - masteredTopics - weakTopics}',
+                '$inProgressTopics',
                 l10n.inProgress,
                 Theme.of(context).colorScheme.tertiary,
               ),
