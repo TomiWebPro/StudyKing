@@ -5,7 +5,6 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/text_retrieval.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/semantic_chunk_index.dart';
 
@@ -289,7 +288,7 @@ class SourceChunkIndex {
     String? subjectId,
     int limit = 10,
   }) async {
-    final normalizedQuery = query.normalized;
+    final normalizedQuery = TextRetrieval.normalizeQuery(query);
     if (normalizedQuery.isEmpty) {
       return const SourceChunkSearchResults(
         matches: [],

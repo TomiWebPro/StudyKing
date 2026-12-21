@@ -1768,6 +1768,52 @@ void main() {
             reason: 'only a clearMessages call may dismiss a pending error');
       });
 
+      test('a successful load clears a stale error banner (#3675)', () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'stale-banner');
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.error, isNull,
+            reason: 'a load that succeeds leaves no failure banner behind');
+      });
+
+      test('a successful load with a plan clears a stale error (#3675)',
+          () async {
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'stale-banner');
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.error, isNull);
+        expect(notifier.currentState.plan, isNotNull);
+      });
+
+      test('keeps a roadmaps-load failure: only its own retry clears it (#3675)',
+          () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'failedToLoadRoadmaps');
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.error, 'failedToLoadRoadmaps',
+            reason: 'a plan success says nothing about the roadmaps');
+      });
+
       test('handles exception gracefully', () async {
         planRepo.setThrowOnLoadPlan();
 
@@ -1804,6 +1850,26 @@ void main() {
 
         expect(notifier.currentState.isLoadingRoadmaps, false);
         expect(notifier.currentState.roadmaps, isEmpty);
+      });
+
+      test('a successful load clears a stale error banner (#3675)', () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'stale-banner');
+
+        await notifier.loadRoadmaps();
+
+        expect(notifier.currentState.error, isNull);
+      });
+
+      test('keeps a plan-load failure: only its own retry clears it (#3675)',
+          () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'failedToLoadPlan');
+
+        await notifier.loadRoadmaps();
+
+        expect(notifier.currentState.error, 'failedToLoadPlan',
+            reason: 'a roadmaps success says nothing about the plan');
       });
     });
 

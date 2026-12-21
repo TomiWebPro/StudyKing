@@ -18,6 +18,23 @@ void main() {
       expect(TextRetrieval.matches('anything', '   '), isFalse);
     });
 
+    test('folds Latin accents like the search paths it replaces (#3374)', () {
+      expect(
+        TextRetrieval.matches(
+          'Biología celular',
+          TextRetrieval.normalizeQuery('biologia'),
+        ),
+        isTrue,
+      );
+      expect(
+        TextRetrieval.matches(
+          'A\u0301lgebra lineal',
+          TextRetrieval.normalizeQuery('algebra'),
+        ),
+        isTrue,
+      );
+    });
+
     test('matchesAny checks every field of one record', () {
       final query = TextRetrieval.normalizeQuery('carbonyl');
       expect(

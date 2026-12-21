@@ -473,14 +473,14 @@ void main() {
         expect(matches[0].excerpt, contains('Aldol condensation'));
       });
 
-      test('search is case-insensitive via normalized matching', () async {
+      test('search is case- and accent-insensitive', () async {
         await repo.create(Source(
           id: 's1',
           title: 'Org Chem',
           type: SourceType.pdf,
           studentId: 'stu1',
           chunks: chunksJson([
-            {'chunkIndex': 0, 'text': 'Aldol condensation mechanism'},
+            {'chunkIndex': 0, 'text': 'Áldol condensation mechanism'},
           ]),
         ));
 

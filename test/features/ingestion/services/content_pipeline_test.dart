@@ -206,13 +206,13 @@ class FakeDocumentExtractor extends DocumentExtractor {
         );
 
   @override
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async {
     extractTextCalled = true;
-    return resultToReturn;
+    return Result.success(resultToReturn);
   }
 
   @override
@@ -230,12 +230,12 @@ class ThrowingDocumentExtractor extends DocumentExtractor {
         );
 
   @override
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async {
-    throw TimeoutException('timed out');
+    return Result.failure('timed out');
   }
 
   @override
@@ -260,17 +260,17 @@ class BlockingDocumentExtractor extends DocumentExtractor {
         );
 
   @override
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async {
     calls++;
     await gate.future;
-    return ExtractionResult(
+    return Result.success(ExtractionResult(
       text: 'extracted content',
       extractionMethod: 'fake',
-    );
+    ));
   }
 
   @override
@@ -457,6 +457,18 @@ class FailingSaveSourceRepository extends FakeSourceRepository {
   @override
   Future<Result<void>> save(String key, Source item) async =>
       Result.failure('simulated save failure');
+}
+
+/// Fails only saves of sources already marked "failed", so the
+/// extraction-failure persistence branch can be exercised in isolation.
+class FailFailedStatusSaveSourceRepository extends FakeSourceRepository {
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    if (item.processingStatus == ProcessingStatus.failed.name) {
+      return Result.failure('simulated failed-status save failure');
+    }
+    return super.save(key, item);
+  }
 }
 
 /// Source repository whose read fails, to verify the duplicate check surfaces
@@ -3897,6 +3909,47 @@ void main() {
       expect(stored, isNotNull);
       expect(stored!.processingStatus, ProcessingStatus.failed.name);
       expect(stored.errorMessage, l10n.pipelineErrorTimeout);
+    });
+
+    test(
+        'extraction failure is still returned when persisting the '
+        'failed source fails', () async {
+      final sourceRepo = FailFailedStatusSaveSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: ThrowingDocumentExtractor(),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        localeName: 'es',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      final l10n = lookupAppLocalizations(const Locale('es'));
+      expect(result.isFailure, isTrue);
+      expect(result.error, l10n.pipelineErrorTimeout);
+      // The failed-status save was rejected, so the stored source never
+      // reached the failed state — but the caller still gets the failure.
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
+      expect(stored, isNotNull);
+      expect(stored!.processingStatus,
+          isNot(ProcessingStatus.failed.name));
     });
 
     test('extraction failure stamps rateLimited kind before localization (#1099)',

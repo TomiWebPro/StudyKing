@@ -12,15 +12,18 @@ class TextRetrieval {
   const TextRetrieval._();
 
   /// Normalizes a user query once per search.
-  static String normalizeQuery(String query) => query.normalized;
+  ///
+  /// Uses [StringExtension.searchFold] (normalised + Latin accent folding) so
+  /// search stays accent-insensitive, matching the behaviour #3374 introduced
+  /// for source and question search.
+  static String normalizeQuery(String query) => query.searchFold;
 
   /// Whether [text] contains [normalizedQuery] after normalization.
   ///
   /// An empty query never matches: callers that mean "no filter" check for an
   /// empty query instead of relying on `String.contains('')`.
   static bool matches(String text, String normalizedQuery) =>
-      normalizedQuery.isNotEmpty &&
-      text.normalized.contains(normalizedQuery);
+      normalizedQuery.isNotEmpty && text.searchFold.contains(normalizedQuery);
 
   /// Whether any field in [texts] matches the query (one record, many fields).
   static bool matchesAny(Iterable<String> texts, String normalizedQuery) =>
