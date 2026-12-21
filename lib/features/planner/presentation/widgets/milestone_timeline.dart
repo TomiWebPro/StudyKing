@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -57,7 +58,7 @@ class MilestoneTimeline extends StatelessWidget {
             heightFactor: 1,
             child: Semantics(
               label: l10n.milestoneOfWithDeadline(
-                  milestone.title, DateFormat.yMMMd(l10n.localeName).format(milestone.deadline)),
+                  PlanText.resolve(milestone.title, l10n), DateFormat.yMMMd(l10n.localeName).format(milestone.deadline)),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -158,7 +159,7 @@ class MilestoneTimeline extends StatelessWidget {
             final isPast = ms.deadline.isBefore(now);
             return Semantics(
               label: l10n.milestoneOfWithDeadline(
-                  ms.title, DateFormat.yMMMd(l10n.localeName).format(ms.deadline)),
+                  PlanText.resolve(ms.title, l10n), DateFormat.yMMMd(l10n.localeName).format(ms.deadline)),
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -171,7 +172,7 @@ class MilestoneTimeline extends StatelessWidget {
                   borderRadius: BorderRadius.circular(AppRadius.sm),
                 ),
                   child: Text(
-                    '${ms.title}: ${DateFormat.MMMd(l10n.localeName).format(ms.deadline)}',
+                    '${PlanText.resolve(ms.title, l10n)}: ${DateFormat.MMMd(l10n.localeName).format(ms.deadline)}',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: ms.isCompleted
                         ? Theme.of(context).colorScheme.primary

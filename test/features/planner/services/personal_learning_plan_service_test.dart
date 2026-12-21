@@ -8,6 +8,7 @@ import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -771,8 +772,91 @@ void main() {
 
         final after = await serviceWithoutL10n.generatePlan('student1');
         expect(after.isSuccess, isTrue);
-        // Spanish focus labels replace the English fallbacks after the refresh.
-        expect(after.data!.dailyPlans.first.focus, contains('repaso'));
+        // The persisted focus is locale-independent (#3930): it is a
+        // descriptor that resolves to the Spanish label under es instead of
+        // storing the Spanish text.
+        expect(
+          PlanText.resolve(after.data!.dailyPlans.first.focus, AppLocalizationsEs()),
+          contains('repaso'),
+        );
+      });
+
+      test('persists locale-independent text instead of es labels (#3930)',
+          () async {
+        mockRepo.injectedMasteryStates = [
+          MasteryState.initial(studentId: 'student1', topicId: 'weak')
+              .copyWith(
+            accuracy: 0.4,
+            readinessScore: 0.4,
+            reviewUrgency: 0.9,
+            currentStreak: 1,
+            masteryLevel: MasteryLevel.developing,
+          ),
+        ];
+        final es = AppLocalizationsEs();
+        final esService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(mockRepo),
+          repository: mockRepo,
+          planRepository: genPlanRepo,
+          topicRepository: mockTopicRepo,
+          config: PlanGenerationConfig(planDurationDays: 3),
+          l10n: es,
+        );
+
+        final result = await esService.generatePlan('student1');
+        expect(result.isSuccess, isTrue);
+        final plan = result.data!;
+
+        final esLabels = <String>{
+          es.planRestAndReview,
+          es.planGeneralReview,
+          es.planFocusWeakAreas,
+          es.planPracticeAndReview,
+          es.planHighMastery,
+          es.planGoodProgress,
+          es.planDeveloping,
+          es.planAtRisk,
+          es.planNeedsAttention,
+          es.planAccuracyLow,
+          es.planReviewOverdue,
+          es.planStreakLow,
+          es.planPrerequisite,
+          es.planPartOfSyllabusGoal,
+          es.planRequiredForDependent,
+          es.planWeakPerformance,
+          es.planHighForgettingRisk,
+          es.planNewSyllabusTopic,
+        };
+
+        void expectLocaleIndependent(String? stored, String context) {
+          if (stored == null) return;
+          expect(PlanText.containsDescriptor(stored), isTrue,
+              reason: '$context: $stored');
+          for (final label in esLabels) {
+            expect(stored, isNot(contains(label)),
+                reason: '$context leaked es label: $stored');
+          }
+          // Still renders in both locales.
+          expect(PlanText.resolve(stored, es), isNotEmpty);
+          expect(PlanText.resolve(stored, AppLocalizationsEn()), isNotEmpty);
+        }
+
+        for (final day in plan.dailyPlans) {
+          expectLocaleIndependent(day.focus, 'DailyPlan.focus');
+        }
+        for (final rec in plan.recommendations) {
+          expectLocaleIndependent(rec.reason, 'PlanRecommendation.reason');
+          expectLocaleIndependent(
+              rec.prerequisiteReason, 'PlanRecommendation.prerequisiteReason');
+          expectLocaleIndependent(
+              rec.weaknessReason, 'PlanRecommendation.weaknessReason');
+          expectLocaleIndependent(
+              rec.reviewReason, 'PlanRecommendation.reviewReason');
+          for (final explanation in rec.explanations) {
+            expectLocaleIndependent(
+                explanation, 'PlanRecommendation.explanations');
+          }
+        }
       });
 
       test('includes rest days when configured', () async {

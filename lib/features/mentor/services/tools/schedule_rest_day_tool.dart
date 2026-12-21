@@ -160,7 +160,7 @@ class ScheduleRestDayTool extends AgentTool {
       };
     }
 
-    final result = await _plannerService.markRestDay(restDay, l10n: l10n);
+    final result = await _plannerService.markRestDay(restDay);
     final applied = result.isSuccess && result.data == true;
     return {
       'success': applied,

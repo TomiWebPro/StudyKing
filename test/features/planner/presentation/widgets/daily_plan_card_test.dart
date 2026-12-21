@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/daily_plan_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -308,6 +309,43 @@ void main() {
           reason: 'trailing action must paint inside the row bounds');
       expect(trailingRect.top, greaterThanOrEqualTo(tileRect.top - 0.5),
           reason: 'trailing action must paint inside the row bounds');
+    });
+  });
+
+  group('DailyPlanCard focus locale (#3930)', () {
+    Widget buildWithLocale(Widget widget, Locale locale) {
+      return MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: locale,
+        home: Scaffold(body: widget),
+      );
+    }
+
+    testWidgets('a persisted focus descriptor renders in the active locale',
+        (tester) async {
+      await tester.pumpWidget(buildWithLocale(
+        DailyPlanCard(
+          day: plan(focus: PlanText.planRestAndReview(), isRestDay: true),
+          onStartTutoring: (_, __, ___) {},
+        ),
+        const Locale('es'),
+      ));
+
+      expect(find.text('Descanso y repaso'), findsOneWidget);
+    });
+
+    testWidgets('a legacy stored focus string still renders as stored',
+        (tester) async {
+      await tester.pumpWidget(buildWithLocale(
+        DailyPlanCard(
+          day: plan(focus: 'Rest and review', isRestDay: true),
+          onStartTutoring: (_, __, ___) {},
+        ),
+        const Locale('es'),
+      ));
+
+      expect(find.text('Rest and review'), findsOneWidget);
     });
   });
 }

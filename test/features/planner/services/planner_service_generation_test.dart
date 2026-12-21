@@ -12,6 +12,8 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
+import 'package:studyking/l10n/generated/app_localizations_es.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'planner_service_test_helpers.dart';
 
 /// True when the local zone observes the 2026-03-08 US
@@ -244,6 +246,27 @@ void main() {
       expect(roadmap.data!.goal, 'Learn IB Physics');
       expect(roadmap.data!.milestones, isNotEmpty);
       expect(roadmap.data!.studentId, 'test-student');
+    });
+
+    test('persists locale-independent milestone text (#3930)', () async {
+      final es = AppLocalizationsEs();
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 14,
+        l10n: es,
+      );
+
+      expect(roadmap.isSuccess, isTrue);
+      for (final milestone in roadmap.data!.milestones) {
+        expect(PlanText.containsDescriptor(milestone.title), isTrue,
+            reason: milestone.title);
+        // The same stored token renders in either locale.
+        expect(PlanText.resolve(milestone.title, es),
+            es.weekNumber(milestone.order));
+        expect(PlanText.resolve(milestone.title, l10n),
+            l10n.weekNumber(milestone.order));
+        expect(milestone.title, isNot(contains(es.weekNumber(1))));
+      }
     });
 
     test('creates roadmap with subject ID', () async {
@@ -1022,7 +1045,7 @@ void main() {
       expect(existingResult.data, isNotNull);
       final restDate = existingResult.data!.dailyPlans[5].date;
 
-      final restResult = await service.markRestDay(restDate, l10n: l10n);
+      final restResult = await service.markRestDay(restDate);
       expect(restResult.isSuccess, isTrue);
       expect(restResult.data, isTrue);
       final markedPlan = (await planRepo.loadPlan('test-student')).data!;
@@ -1058,7 +1081,7 @@ void main() {
       expect(restDay.priorityTopics, isEmpty);
       expect(restDay.reviewQuestionIds, isEmpty);
       expect(restDay.stretchGoalQuestionIds, isEmpty);
-      expect(restDay.focus, l10n.planFocusRestAndReview);
+      expect(PlanText.resolve(restDay.focus, l10n), l10n.planFocusRestAndReview);
     });
 
     test('a rest day never produces a low-adherence record after a subject add',
@@ -1089,7 +1112,7 @@ void main() {
       expect(existingResult.data, isNotNull);
 
       // Today is day 1, so the adherence call below targets this rest day.
-      final restResult = await service.markRestDay(DateTime.now(), l10n: l10n);
+      final restResult = await service.markRestDay(DateTime.now());
       expect(restResult.isSuccess, isTrue);
       expect(restResult.data, isTrue);
       final markedPlan = (await planRepo.loadPlan('test-student')).data!;

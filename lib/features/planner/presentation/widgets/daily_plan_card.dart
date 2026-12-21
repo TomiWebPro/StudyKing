@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -24,6 +25,14 @@ class DailyPlanCard extends StatelessWidget {
     this.onScheduleLesson,
     this.onCatchUp,
   });
+
+  /// Resolves a persisted focus descriptor with the current locale. Legacy
+  /// rows keep their stored string; days without a focus fall back to the
+  /// generic study-day label (#3930).
+  String _focusLabel(AppLocalizations l10n) {
+    final focus = PlanText.resolve(day.focus, l10n);
+    return focus.isEmpty ? l10n.studyDay : focus;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -66,7 +75,7 @@ class DailyPlanCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      day.focus ?? l10n.studyDay,
+                      _focusLabel(l10n),
                       style: theme.textTheme.titleSmall?.copyWith(
                         decoration: day.isCompleted
                             ? TextDecoration.lineThrough

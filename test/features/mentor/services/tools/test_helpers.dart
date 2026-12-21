@@ -539,7 +539,7 @@ class FakePlannerService extends PlannerService {
   }
 
   @override
-  Future<Result<bool>> markRestDay(DateTime date, {required AppLocalizations l10n}) async {
+  Future<Result<bool>> markRestDay(DateTime date) async {
     markRestDayCallCount++;
     lastMarkRestDayDate = date;
     if (markRestDayFailure) return Result.failure('save plan failure');
