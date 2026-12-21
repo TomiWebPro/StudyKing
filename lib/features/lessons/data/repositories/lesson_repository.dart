@@ -10,8 +10,10 @@ class LessonRepository extends Repository<Lesson> {
   LessonRepository() : super(boxName: HiveBoxNames.lessons);
   static final Logger _logger = const Logger('LessonRepository');
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.lessons);
+  Future<Result<void>> init() async {
+    return Result.capture(() async {
+      await openBox(HiveBoxNames.lessons);
+    }, context: 'LessonRepository.init');
   }
 
   Future<Result<void>> create(Lesson lesson) async {
@@ -34,7 +36,7 @@ class LessonRepository extends Repository<Lesson> {
     ValidationStatus status,
   ) async {
     try {
-      if (!box.isOpen) {
+      if (!isOpen) {
         return Result.failure('Lesson_box_not_open');
       }
       final lesson = box.get(lessonId);

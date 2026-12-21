@@ -5,10 +5,49 @@ import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
 import 'llm_chat_service.dart';
 
+/// Canonical identity of a model id in `<vendor>/<model>` form.
+///
+/// This is the single source of truth for splitting model ids: the [AiModel]
+/// factories and the settings label read these fields instead of re-splitting
+/// the raw id, so one model is identified the same way on every path.
+class ModelIdentity {
+  /// The vendor segment before the first `/`, or `''` when the id is not
+  /// namespaced.
+  final String vendor;
+
+  /// The model part after the first `/` (the whole id when not namespaced).
+  final String model;
+
+  const ModelIdentity({required this.vendor, required this.model});
+
+  factory ModelIdentity.parse(String id) {
+    final separator = id.indexOf('/');
+    if (separator < 0) return ModelIdentity(vendor: '', model: id);
+    return ModelIdentity(
+      vendor: id.substring(0, separator).trim(),
+      model: id.substring(separator + 1).trim(),
+    );
+  }
+
+  /// Whether the id carried a non-empty `<vendor>/` prefix.
+  bool get hasVendor => vendor.isNotEmpty;
+
+  /// Human-readable model name: `:` removed, `-` and `_` rendered as spaces.
+  String get displayName => model
+      .replaceAll(':', '')
+      .replaceAll('-', ' ')
+      .replaceAll('_', ' ')
+      .trim();
+}
+
 class AiModel {
   final String id;
   final String name;
   final String provider;
+
+  /// Vendor parsed from the namespaced [id] (`<vendor>/<model>`), or `''`
+  /// when the id carries no vendor prefix.
+  final String vendor;
   final String? contextLength;
 
   /// Prompt price per token as quoted by the provider listing, if any.
@@ -21,6 +60,7 @@ class AiModel {
     required this.id,
     required this.name,
     required this.provider,
+    this.vendor = '',
     this.contextLength,
     this.pricing,
     this.completionPricing,
@@ -39,20 +79,23 @@ class AiModel {
     String? completionPricing = pricingMap?['completion'] as String?;
 
     id ??= 'unknown';
+    final identity = ModelIdentity.parse(id);
 
-    if (name == null) {
-      final parts = id.split('/');
-      name = parts.last.replaceAll(':', '').replaceAll('-', ' ');
-    }
+    name ??= identity.displayName;
 
     if (provider == null || provider.isEmpty) {
-      provider = 'Unknown';
+      // OpenRouter's /models response has no `providers` map: each id is
+      // namespaced as `<vendor>/<model>` (e.g. `anthropic/claude-3.5-sonnet`),
+      // so the vendor prefix is the model's real provider. Keep `Unknown`
+      // only when nothing is derivable.
+      provider = identity.hasVendor ? identity.vendor : 'Unknown';
     }
 
     return AiModel(
       id: id,
       name: name,
       provider: provider,
+      vendor: identity.vendor,
       contextLength: contextLength,
       pricing: pricing,
       completionPricing: completionPricing,
@@ -74,11 +117,16 @@ class AiModel {
   @override
   String toString() => 'AiModel(id: $id, name: $name, provider: $provider)';
 
+  /// Builds a model from a bare id using the same canonical [ModelIdentity]
+  /// parse as [AiModel.fromOpenRouter], so both paths agree on vendor and name.
   factory AiModel.fromId(String id) {
-    String name = id.split('/').last.replaceAll(':', '').replaceAll('-', ' ');
-    String provider = 'Unknown';
-
-    return AiModel(id: id, name: name, provider: provider);
+    final identity = ModelIdentity.parse(id);
+    return AiModel(
+      id: id,
+      name: identity.displayName,
+      provider: identity.hasVendor ? identity.vendor : 'Unknown',
+      vendor: identity.vendor,
+    );
   }
 
   factory AiModel.fromOllama(dynamic data) {
@@ -160,39 +208,84 @@ class ModelListingService {
       }
       switch (activeProvider) {
         case LlmProvider.ollama:
-          return Result.success(await _fetchOllamaModels(requestBaseUrl));
+          return await _fetchOllamaModels(requestBaseUrl);
         case LlmProvider.openAI:
-          return Result.success(await _fetchOpenAIModels(requestBaseUrl));
+          return await _fetchOpenAIModels(requestBaseUrl);
         case LlmProvider.openRouter:
-          return Result.success(await _fetchOpenRouterModels(requestBaseUrl));
+          return await _fetchOpenRouterModels(requestBaseUrl);
         case LlmProvider.custom:
-          return Result.success(await _fetchOpenAIModels(requestBaseUrl));
+          return await _fetchOpenAIModels(requestBaseUrl);
       }
     } catch (e) {
       _logger.w('Error fetching models', e);
-      return Result.failure(e.toString());
+      return Result.failure(e.toString(), errorKind: classifyResultError(e));
     }
   }
 
-  Future<List<AiModel>> _fetchOpenRouterModels(String requestBaseUrl) async {
-    final response = await _httpClient.get(
-      Uri.parse('$requestBaseUrl/models'),
+  /// Fetches and parses a model catalog.
+  ///
+  /// An empty list is only ever returned for a verified-empty 200 response:
+  /// any non-200 status or unparseable body is a [Result.failure], so callers
+  /// can never mistake an auth/server error for "this provider has no models".
+  Future<Result<List<AiModel>>> _requestModels({
+    required String url,
+    required String providerName,
+    required String listKey,
+    required AiModel Function(dynamic model) parse,
+    Map<String, String>? headers,
+    void Function(List<AiModel> models)? onParsed,
+  }) async {
+    final response = await _httpClient.get(Uri.parse(url), headers: headers);
+
+    if (response.statusCode != 200) {
+      final message =
+          'Failed to fetch $providerName models: HTTP ${response.statusCode}';
+      _logger.w(message);
+      return Result.failure(message, errorKind: classifyResultError(message));
+    }
+
+    try {
+      final decoded = json.decode(response.body);
+      final models = decoded is Map<String, dynamic> ? decoded[listKey] : null;
+      if (models is! List) {
+        final message =
+            'Malformed $providerName models response: missing "$listKey" list';
+        _logger.w(message);
+        return Result.failure(message,
+            errorKind: ResultErrorKind.malformedResponse);
+      }
+      final parsed = models.map(parse).toList();
+      onParsed?.call(parsed);
+      return Result.success(parsed);
+    } catch (e) {
+      _logger.w('Malformed $providerName models response', e);
+      return Result.failure('Malformed $providerName models response: $e',
+          errorKind: ResultErrorKind.malformedResponse);
+    }
+  }
+
+  Future<Result<List<AiModel>>> _fetchOpenRouterModels(String requestBaseUrl) {
+    return _requestModels(
+      url: '$requestBaseUrl/models',
+      providerName: 'OpenRouter',
+      listKey: 'data',
+      parse: AiModel.fromOpenRouter,
+      onParsed: _registerListedPricing,
       headers: {
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
         'HTTP-Referer': BuildConfig.appName,
       },
     );
+  }
 
-    if (response.statusCode == 200) {
-      final data = json.decode(response.body);
-      final models = data['data'] as List;
-      final parsed = models.map((model) => AiModel.fromOpenRouter(model)).toList();
-      _registerListedPricing(parsed);
-      return parsed;
-    } else {
-      _logger.w('Failed to fetch OpenRouter models: ${response.statusCode}');
-      return [];
-    }
+  Future<Result<List<AiModel>>> _fetchOllamaModels(String requestBaseUrl) {
+    return _requestModels(
+      url: '$requestBaseUrl/api/tags',
+      providerName: 'Ollama',
+      listKey: 'models',
+      parse: AiModel.fromOllama,
+      onParsed: _registerLocalModels,
+    );
   }
 
   /// Feeds the provider listing into the shared [TokenPricingResolver]
@@ -214,49 +307,37 @@ class ModelListingService {
     }
   }
 
-  Future<List<AiModel>> _fetchOllamaModels(String requestBaseUrl) async {
-    final response = await _httpClient.get(
-      Uri.parse('$requestBaseUrl/api/tags'),
-    );
-
-    if (response.statusCode == 200) {
-      final data = json.decode(response.body);
-      final models = data['models'] as List;
-      final parsed = models.map((model) => AiModel.fromOllama(model)).toList();
-      // Local inference costs the student nothing (#2424), even when the
-      // provider id is not passed at record time.
-      for (final model in parsed) {
-        TokenPricingResolver.instance.registerLocalModel(model.id);
-      }
-      return parsed;
-    } else {
-      _logger.w('Failed to fetch Ollama models: ${response.statusCode}');
-      return [];
+  /// Local inference costs the student nothing (#2424), even when the
+  /// provider id is not passed at record time.
+  void _registerLocalModels(List<AiModel> models) {
+    for (final model in models) {
+      TokenPricingResolver.instance.registerLocalModel(model.id);
     }
   }
 
-  Future<List<AiModel>> _fetchOpenAIModels(String requestBaseUrl) async {
-    final response = await _httpClient.get(
-      Uri.parse('$requestBaseUrl/models'),
+  Future<Result<List<AiModel>>> _fetchOpenAIModels(String requestBaseUrl) {
+    return _requestModels(
+      url: '$requestBaseUrl/models',
+      providerName: 'OpenAI',
+      listKey: 'data',
+      parse: AiModel.fromOpenAI,
       headers: {
         'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
       },
     );
-
-    if (response.statusCode == 200) {
-      final data = json.decode(response.body);
-      final models = data['data'] as List;
-      return models.map((model) => AiModel.fromOpenAI(model)).toList();
-    } else {
-      _logger.w('Failed to fetch OpenAI models: ${response.statusCode}');
-      return [];
-    }
   }
 
-  AiModel? getModelById(String id, List<AiModel> models) {
-    return models.firstWhere(
-      (model) => model.id == id,
-      orElse: () => AiModel.fromId(id),
-    );
+  /// Resolves [id] against a fetched model list.
+  ///
+  /// A missing model is a [Result.failure] (`modelNotFound`) rather than a
+  /// fabricated default entry: the caller decides whether to fall back for
+  /// display or surface the failure.
+  Result<AiModel> getModelById(String id, List<AiModel> models) {
+    for (final model in models) {
+      if (model.id == id) return Result.success(model);
+    }
+    final message = 'Model not found: $id';
+    _logger.w(message);
+    return Result.failure(message, errorKind: ResultErrorKind.modelNotFound);
   }
 }

@@ -4,7 +4,10 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/init_gate.dart';
+import 'package:studyking/core/utils/json_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/features/settings/data/models/settings_model.dart';
 
 class LlmUsageRecord {
   final String id;
@@ -43,6 +46,33 @@ class LlmUsageRecord {
 
   int get totalTokens => inputTokens + outputTokens;
 
+  /// Copy with the given fields replaced. A `null` argument keeps the
+  /// current value (the record's nullable fields cannot be cleared here).
+  LlmUsageRecord copyWith({
+    String? id,
+    String? feature,
+    String? modelId,
+    int? inputTokens,
+    int? outputTokens,
+    double? cost,
+    DateTime? timestamp,
+    bool? success,
+    String? taskType,
+    String? sessionId,
+  }) =>
+      LlmUsageRecord(
+        id: id ?? this.id,
+        feature: feature ?? this.feature,
+        modelId: modelId ?? this.modelId,
+        inputTokens: inputTokens ?? this.inputTokens,
+        outputTokens: outputTokens ?? this.outputTokens,
+        cost: cost ?? this.cost,
+        timestamp: timestamp ?? this.timestamp,
+        success: success ?? this.success,
+        taskType: taskType ?? this.taskType,
+        sessionId: sessionId ?? this.sessionId,
+      );
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'feature': feature,
@@ -56,17 +86,23 @@ class LlmUsageRecord {
     'sessionId': sessionId,
   };
 
+  /// Decodes one persisted usage record through the shared [JsonDecode]
+  /// policy.
+  ///
+  /// Throws [JsonDecodeException] (a [FormatException]) with the offending
+  /// field name on corrupt data; `_loadFromBox` catches it per entry so one
+  /// bad record never aborts the rest of the restore.
   factory LlmUsageRecord.fromJson(Map<String, dynamic> json) => LlmUsageRecord(
-    id: json['id'] as String,
-    feature: json['feature'] as String,
-    modelId: json['modelId'] as String,
-    inputTokens: (json['inputTokens'] as num).toInt(),
-    outputTokens: (json['outputTokens'] as num).toInt(),
-    cost: (json['cost'] as num).toDouble(),
-    timestamp: DateTime.parse(json['timestamp'] as String),
-    success: json['success'] as bool? ?? true,
-    taskType: json['taskType'] as String?,
-    sessionId: json['sessionId'] as String?,
+    id: JsonDecode.requireString(json['id'], 'id'),
+    feature: JsonDecode.requireString(json['feature'], 'feature'),
+    modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+    inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens'),
+    outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens'),
+    cost: JsonDecode.toDouble(json['cost'], 'cost'),
+    timestamp: JsonDecode.toDateTime(json['timestamp'], 'timestamp'),
+    success: JsonDecode.toBool(json['success'], 'success', fallback: true),
+    taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
+    sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
   );
 }
 
@@ -89,6 +125,27 @@ class _UsageBucket {
         (tokensByFeature[record.feature] ?? 0) + record.totalTokens;
     costByFeature[record.feature] =
         (costByFeature[record.feature] ?? 0.0) + record.cost;
+  }
+
+  /// Moves [tokens]/[cost] from task type [from] to [to] when an existing
+  /// record is re-attributed, so the aggregates stay in sync with the raw
+  /// records they were built from.
+  void retypeTaskType(String from, String to, int tokens, double cost) {
+    if (from == to) return;
+    final remainingTokens = (tokensByTaskType[from] ?? 0) - tokens;
+    final remainingCost = (costByTaskType[from] ?? 0.0) - cost;
+    if (remainingTokens > 0) {
+      tokensByTaskType[from] = remainingTokens;
+    } else {
+      tokensByTaskType.remove(from);
+    }
+    if (remainingCost > 0) {
+      costByTaskType[from] = remainingCost;
+    } else {
+      costByTaskType.remove(from);
+    }
+    tokensByTaskType[to] = (tokensByTaskType[to] ?? 0) + tokens;
+    costByTaskType[to] = (costByTaskType[to] ?? 0.0) + cost;
   }
 
   Map<String, dynamic> toJson() => {
@@ -140,7 +197,7 @@ class _UsageBucket {
 /// on in the persisted per-day aggregates ([_buckets]) that back every
 /// lifetime total. Nothing evicts spend that is still inside a budget window
 /// (#2422).
-class LlmUsageMeter extends ChangeNotifier {
+class LlmUsageMeter extends ChangeNotifier with InitGate {
   static final Logger _logger = const Logger('LlmUsageMeter');
 
   /// Reserved box key holding the persisted aggregates. Record ids are
@@ -181,7 +238,23 @@ class LlmUsageMeter extends ChangeNotifier {
   // because the queued one snapshots the latest state when it starts.
   bool _saveScheduled = false;
 
-  Future<void> init() async {
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'LlmUsageMeter';
+
+  @override
+  String get initFailureMessage =>
+      'Failed to initialize LlmUsageMeter; usage records will be kept in '
+      'memory only and logged on every save instead of being lost '
+      'silently (#2282)';
+
+  /// Idempotent: only the first call opens the box; later calls return
+  /// the same future instead of reloading over newer in-memory state.
+  Future<void> init() => initOnce(_doInit);
+
+  Future<void> _doInit() async {
     _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
     _loadFromBox();
   }
@@ -205,6 +278,7 @@ class LlmUsageMeter extends ChangeNotifier {
   void _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
+    final preInit = List<LlmUsageRecord>.from(_records);
     _records.clear();
     _buckets.clear();
     _newestTimestamp = null;
@@ -216,21 +290,44 @@ class LlmUsageMeter extends ChangeNotifier {
         continue;
       }
       if (entry is Map) {
-        final record =
-            LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry));
-        _records.add(record);
-        _trackNewest(record.timestamp);
+        // One malformed persisted record must never abort the whole restore:
+        // init() is fire-and-forget, and the next save rewrites the box from
+        // the (then partial) list, permanently deleting the remaining
+        // history (#2145).
+        try {
+          _records
+              .add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+        } catch (e) {
+          _logger.w('Skipping corrupt usage record', e);
+        }
+      } else {
+        _logger.w('Skipping non-map usage record');
       }
     }
+    // Merge rather than clear: records created while init was in
+    // flight (#2282) must survive the load; persisted (older)
+    // records come first.
+    final existingIds = _records.map((r) => r.id).toSet();
+    final merged = preInit.where((r) => !existingIds.contains(r.id)).toList();
+    _records.addAll(merged);
     if (!restoredAggregates) {
       // Boxes written before aggregates existed: rebuild them from the
       // surviving raw records (records already evicted by the old cap are
       // unrecoverable).
+      _buckets.clear();
       for (final record in _records) {
         _bucketFor(record.timestamp).add(record);
       }
+    } else {
+      // Records made while init was in flight are not in the persisted
+      // aggregates (a save waits for init), so add them exactly once.
+      for (final record in merged) {
+        _bucketFor(record.timestamp).add(record);
+      }
     }
-    _pruneExpiredRecords();
+    for (final record in _records) {
+      _trackNewest(record.timestamp);
+    }
     _notifyListeners();
   }
 
@@ -250,16 +347,6 @@ class LlmUsageMeter extends ChangeNotifier {
       _buckets.clear();
       return false;
     }
-  }
-
-  /// Drops raw records older than [rawRecordRetention] from the newest
-  /// record. Their spend is already in [_buckets].
-  void _pruneExpiredRecords() {
-    final newest = _newestTimestamp;
-    if (newest == null) return;
-    _records.removeWhere(
-      (record) => record.timestamp.isBefore(newest.subtract(rawRecordRetention)),
-    );
   }
 
   /// Cheap append-order prune used on every record: records are added in
@@ -284,7 +371,15 @@ class LlmUsageMeter extends ChangeNotifier {
 
   Future<void> _saveToBox() async {
     final box = _box;
-    if (box == null || !box.isOpen) return;
+    if (box == null || !box.isOpen) {
+      if (initFailed) {
+        _logger.w(
+          'LlmUsageMeter box unavailable after failed init; '
+          '${_records.length} record(s) kept in memory only (#2282)',
+        );
+      }
+      return;
+    }
     // Snapshot everything before the first await (#2423): each Hive write
     // suspends, and a concurrent recordUsage/clear mutating the live list
     // mid-iteration would throw ConcurrentModificationError after the box
@@ -309,12 +404,18 @@ class LlmUsageMeter extends ChangeNotifier {
 
   /// Schedules an ordered box save. Saves run one after another, each
   /// writing the full current state, so rapid successive mutations
-  /// coalesce without ever interleaving their writes.
+  /// coalesce without ever interleaving their writes. A save scheduled
+  /// while init is still in flight waits for init first (#2282), so a
+  /// record made immediately after the provider hands this instance
+  /// out is persisted instead of being silently skipped.
   void _persist() {
     if (_saveScheduled) return;
     _saveScheduled = true;
     _saveChain = _saveChain.then((_) async {
       _saveScheduled = false;
+      // A save scheduled while init is in flight waits for it first
+      // (#2282), so records made right after hand-out are persisted.
+      await ready;
       await _saveToBox();
     });
   }
@@ -335,12 +436,17 @@ class LlmUsageMeter extends ChangeNotifier {
     String? provider,
     DateTime? timestamp,
   }) {
-    final cost = TokenPricingResolver.instance.calculateCost(
-      modelId,
-      inputTokens,
-      outputTokens,
-      provider: provider,
-    );
+    final recordedAt = timestamp ?? DateTime.now();
+    final resolver = TokenPricingResolver.instance;
+    final pricing = resolver.isLocal(modelId, provider: provider)
+        ? TokenPricingConfig.free
+        : resolver.resolve(
+            modelId,
+            provider: provider,
+            fallback: TokenPricingConfig.pricingFor(modelId, recordedAt) ??
+                UsageRecord.pricingConfig,
+          );
+    final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
@@ -348,7 +454,7 @@ class LlmUsageMeter extends ChangeNotifier {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cost: cost,
-      timestamp: timestamp ?? DateTime.now(),
+      timestamp: recordedAt,
       success: success,
       taskType: taskType,
       sessionId: sessionId,
@@ -363,6 +469,55 @@ class LlmUsageMeter extends ChangeNotifier {
     _persist();
     _notifyListeners();
     return record;
+  }
+
+  /// Re-attributes already-recorded usage to [taskType] and returns the
+  /// total tokens now recorded under the re-attributed entries.
+  ///
+  /// Entries are matched by [ids] (a usage entry shares its id with the
+  /// `LlmTask` that produced it) or, when [sessionId] is given, by the
+  /// attribution session stamped on the entry. Matching entries whose task
+  /// type is in [keepTaskTypes] keep their attribution: a per-call entry that
+  /// already landed in a preparation category is more specific than the
+  /// run-level category and must not be overwritten.
+  ///
+  /// Used by the idle-prep aggregate bridge (#1289) so a prep run is
+  /// attributed to its preparation category by CORRECTING the physical usage
+  /// entries (their real input/output counts and cost are preserved) instead
+  /// of adding a second entry for tokens that were already metered.
+  int reattributeUsageTaskType({
+    required String taskType,
+    Iterable<String> ids = const [],
+    String? sessionId,
+    Set<String> keepTaskTypes = const {},
+  }) {
+    final idSet = ids.toSet();
+    bool matches(LlmUsageRecord record) =>
+        idSet.contains(record.id) ||
+        (sessionId != null && record.sessionId == sessionId);
+
+    var changed = false;
+    for (var i = 0; i < _records.length; i++) {
+      final record = _records[i];
+      if (!matches(record)) continue;
+      final current = record.taskType;
+      if (current == taskType) continue;
+      if (current != null && keepTaskTypes.contains(current)) continue;
+      _bucketFor(record.timestamp)
+          .retypeTaskType(current ?? 'unknown', taskType, record.totalTokens,
+              record.cost);
+      _records[i] = record.copyWith(taskType: taskType);
+      changed = true;
+    }
+    if (changed) {
+      _persist();
+      _notifyListeners();
+    }
+    var total = 0;
+    for (final record in _records) {
+      if (matches(record)) total += record.totalTokens;
+    }
+    return total;
   }
 
   List<LlmUsageRecord> getRecords({String? feature, int? limit, String? sessionId}) {
