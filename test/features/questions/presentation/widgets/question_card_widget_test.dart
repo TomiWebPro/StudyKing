@@ -13,6 +13,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show visionInterpretationServiceProvider;
 import 'package:studyking/core/services/vision_interpretation_service.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/questions/presentation/widgets/question_card_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/single_answer_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
@@ -970,6 +971,46 @@ void main() {
         );
         await tester.pumpWidget(buildWidget(question: question));
         expect(find.byType(CheckboxListTile), findsNWidgets(3));
+      });
+
+      testWidgets('restores a structured multi choice answer', (tester) async {
+        final question = _questionWithOptions(
+          id: 'q-json', text: 'Select:', type: QuestionType.multiChoice,
+          options: ['A, B', 'C', 'D'],
+          correctAnswer: MultiAnswerCodec.encode(['A, B', 'D']),
+        );
+        await tester.pumpWidget(buildWidget(
+          question: question,
+          currentAnswer: MultiAnswerCodec.encode(['A, B']),
+        ));
+
+        CheckboxListTile tileFor(String option) =>
+            tester.widget<CheckboxListTile>(
+                find.widgetWithText(CheckboxListTile, option));
+        expect(tileFor('A, B').value, isTrue);
+        expect(tileFor('C').value, isFalse);
+        expect(tileFor('D').value, isFalse);
+      });
+
+      testWidgets('a comma inside an option is not two selections',
+          (tester) async {
+        final question = _questionWithOptions(
+          id: 'q-json-2', text: 'Select:', type: QuestionType.multiChoice,
+          options: ['A, B', 'C', 'D'],
+          correctAnswer: MultiAnswerCodec.encode(['A, B', 'D']),
+        );
+        String? changed;
+        await tester.pumpWidget(buildWidget(
+          question: question,
+          onAnswerChanged: (value) => changed = value,
+        ));
+        await tester.tap(find.widgetWithText(CheckboxListTile, 'A, B'));
+        await tester.pump();
+        expect(changed, isNotNull);
+        expect(MultiAnswerCodec.decode(changed!), ['A, B']);
+        await tester.tap(find.widgetWithText(CheckboxListTile, 'C'));
+        await tester.pump();
+        expect(MultiAnswerCodec.decode(changed!), ['A, B', 'C']);
       });
     });
 

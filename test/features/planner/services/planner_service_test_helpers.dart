@@ -272,6 +272,20 @@ class FakePendingActionRepository extends PendingActionRepository {
   }
 
   @override
+  Future<Result<void>> markExecutedUnconfirmed(String id) async {
+    final action = _actions[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _actions[id] = action.copyWith(status: 'executed-unconfirmed');
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     if (throwOnMarkRejected) throw Exception('mark rejected error');
     if (failOnMarkRejected) {
@@ -364,7 +378,7 @@ class ThrowingInitPlanRepository extends PlanRepository {
 }
 
 class StubLessonAgentService implements LessonAgentService {
-  final Future<Lesson?> Function(String subjectId, String topicId, String topicTitle, String localeName, String feature) _generate;
+  final Future<Result<Lesson>> Function(String subjectId, String topicId, String topicTitle, String localeName, String feature) _generate;
 
   StubLessonAgentService(this._generate);
 
@@ -378,11 +392,8 @@ class StubLessonAgentService implements LessonAgentService {
     String? taskType,
     String sourceId = '',
   }) async {
-    final lesson =
-        await _generate(subjectId, topicId, topicTitle, localeName, feature);
-    return lesson == null
-        ? Result.failure('Lesson generation failed')
-        : Result.success(lesson);  }
+    return _generate(subjectId, topicId, topicTitle, localeName, feature);
+  }
 
   @override
   Future<Result<Lesson>> generateLessonFromSource({

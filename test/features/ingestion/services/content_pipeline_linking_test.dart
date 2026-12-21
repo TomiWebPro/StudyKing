@@ -133,12 +133,12 @@ class _FakeDocumentExtractor extends DocumentExtractor {
         );
 
   @override
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async =>
-      resultToReturn;
+      Result.success(resultToReturn);
 
   @override
   void dispose() {}
