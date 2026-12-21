@@ -160,22 +160,26 @@ class SettingsRepository {
       _logger.w('Settings box unavailable (null payload)');
       return Result.failure('Settings box unavailable');
     }
-    try {
-      // The settings record is the single source of truth: startup and
-      // getProvider() both read llmProviderName from it (#977).
-      final currentResult = await getSettings();
-      if (currentResult.isFailure) {
-        return Result.failure(currentResult.error);
+    // Read and write under the queue the other settings writes use, or a
+    // concurrent update is lost (#568).
+    return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      try {
+        // The settings record is the single source of truth: startup and
+        // getProvider() both read llmProviderName from it (#977).
+        final currentResult = await getSettings();
+        if (currentResult.isFailure) {
+          return Result.failure(currentResult.error);
+        }
+        await box.put(
+          _settingsKey,
+          currentResult.data!.copyWith(llmProviderName: provider.name).toJson(),
+        );
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to save provider', e);
+        return Result.failure('Failed to save provider: $e');
       }
-      await box.put(
-        _settingsKey,
-        currentResult.data!.copyWith(llmProviderName: provider.name).toJson(),
-      );
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to save provider', e);
-      return Result.failure('Failed to save provider: $e');
-    }
+    });
   }
 
   Future<Result<LlmProvider>> getProvider() async {
@@ -249,7 +253,13 @@ class SettingsRepository {
           return Result.success(value);
         }
       }
-      return Result.success(null);
+      if (box.keys.every((key) => key == _currentProfileKey)) {
+        return Result.success(null);
+      }
+      // Records exist but none is a profile: reporting "no profile" would
+      // start the app as a fresh install and orphan them (#653).
+      _logger.w('Profile box holds no readable profile');
+      return Result.failure('Profile data unreadable');
     } catch (e) {
       _logger.w('Failed to get profile', e);
       return Result.failure('Failed to get profile: $e');

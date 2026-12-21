@@ -776,6 +776,17 @@ void main() {
     });
 
     group('saveProfileData and getProfileData', () {
+      test('unreadable records are a failure, not "no profile" (#653)',
+          () async {
+        await repository.init();
+        final box = Hive.box<dynamic>(HiveBoxNames.profile);
+        await box.put('default_profile', {'name': 'left over'});
+
+        final result = await repository.getProfileData();
+
+        expect(result.isFailure, isTrue);
+      });
+
       setUp(() async {
         await repository.init();
       });
@@ -891,11 +902,10 @@ void main() {
         expect(result.data!.id, equals('fallback'));
       });
 
-      test('returns null when box has keys but no UserProfile values', () async {
+      test('returns null when the box holds only the current-profile pointer',
+          () async {
         final box = await Hive.openBox(HiveBoxNames.profile);
-        await box.put('key1', 'string1');
-        await box.put('key2', 42);
-        await box.put('key3', true);
+        await box.put('current_profile', 'gone');
 
         final result = await repository.getProfileData();
         expect(result.isSuccess, isTrue);
