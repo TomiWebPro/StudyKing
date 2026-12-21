@@ -20,6 +20,11 @@ class FakeLlmTaskManager extends LlmTaskManager {
     onRetry = (task) {};
   }
 
+  // This fake re-runs any task, unlike the idle executor the screen wires up,
+  // which only owns prep work (#3845).
+  @override
+  bool canRetryTask(LlmTask task) => canRetry;
+
   final List<LlmTask> _tasks = [];
   int _counter = 0;
 
