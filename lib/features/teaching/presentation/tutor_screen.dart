@@ -10,6 +10,7 @@ import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
+import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -769,12 +770,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                 _logger.w(
                   'Failed to clear the conversation: ${clearResult.error}',
                 );
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      l10n.failedToDeleteSession(clearResult.error ?? ''),
-                    ),
-                  ),
+                showAppSnackBar(
+                  context,
+                  l10n.failedToDeleteSession(clearResult.error ?? ''),
+                  kind: AppSnackBarKind.error,
                 );
                 return;
               }
@@ -911,13 +910,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     if (!mounted) return;
     final l10n = AppLocalizations.of(context)!;
     _logger.w('Failed to cancel the active tutor session: ${result.error}');
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(l10n.failedToSaveSession(result.error ?? '')),
-        action: SnackBarAction(
-          label: l10n.retry,
-          onPressed: () => unawaited(onRetry()),
-        ),
+    showAppSnackBar(
+      context,
+      l10n.failedToSaveSession(result.error ?? ''),
+      kind: AppSnackBarKind.error,
+      action: SnackBarAction(
+        label: l10n.retry,
+        onPressed: () => unawaited(onRetry()),
       ),
     );
   }
@@ -1565,11 +1564,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         // Rebuild so the thumbs callbacks for this message null out.
         setState(() {});
         if (l10n != null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.feedbackThanks),
-              duration: const Duration(seconds: 2),
-            ),
+          showAppSnackBar(
+            context,
+            l10n.feedbackThanks,
+            kind: AppSnackBarKind.success,
+            duration: const Duration(seconds: 2),
           );
         }
       }

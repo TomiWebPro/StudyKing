@@ -81,7 +81,16 @@ class _EmptyTutorState extends State<_EmptyTutor> {
   }
 }
 
-enum _Overlay { weakEmpty, weakPopulated, catchUp, confirmation, errorSnackBar }
+enum _Overlay {
+  weakEmpty,
+  weakPopulated,
+  catchUp,
+  confirmation,
+  successSnackBar,
+  errorSnackBar,
+  infoSnackBar,
+  actionSnackBar,
+}
 
 class _FakePlannerService extends Fake implements PlannerService {}
 
@@ -122,8 +131,19 @@ class _ShowOverlayState extends ConsumerState<_ShowOverlay> {
             title: l10n.deleteAccount,
             message: l10n.deleteAccountConfirmation,
           );
+        case _Overlay.successSnackBar:
+          showSuccessSnackBar(context, l10n.profileSavedSuccessfully);
         case _Overlay.errorSnackBar:
           showErrorSnackBar(context, l10n.errorOccurred);
+        case _Overlay.infoSnackBar:
+          showInfoSnackBar(context, l10n.noSessionsYet);
+        case _Overlay.actionSnackBar:
+          showAppSnackBar(
+            context,
+            l10n.sessionDeleted,
+            kind: AppSnackBarKind.success,
+            action: SnackBarAction(label: l10n.undo, onPressed: () {}),
+          );
       }
     });
   }

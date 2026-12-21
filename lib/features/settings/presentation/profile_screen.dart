@@ -172,8 +172,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     if (result.isFailure) {
       _logger.w('Error updating notifications setting: ${result.error}');
       setState(() => _notificationsEnabled = _persistedNotificationsEnabled);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      showAppSnackBar(
+        context,
+        AppLocalizations.of(context)!.somethingWentWrong,
+        kind: AppSnackBarKind.error,
       );
       return;
     }
@@ -184,8 +186,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final l10n = AppLocalizations.of(context)!;
     final trimmedName = _nameController.text.trim();
     if (trimmedName.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.nameIsRequired)),
+      showAppSnackBar(
+        context,
+        l10n.nameIsRequired,
+        kind: AppSnackBarKind.error,
       );
       return;
     }
@@ -204,8 +208,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         if (updateResult.isFailure) {
           _logger.w('Error saving notifications setting: ${updateResult.error}');
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.errorSavingProfile(updateResult.error!))),
+            showAppSnackBar(
+              context,
+              l10n.errorSavingProfile(updateResult.error!),
+              kind: AppSnackBarKind.error,
             );
           }
           return;
@@ -236,8 +242,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       final saveResult = await repository.saveProfileData(profile);
       if (saveResult.isFailure) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.errorSavingProfile(saveResult.error!))),
+          showAppSnackBar(
+            context,
+            l10n.errorSavingProfile(saveResult.error!),
+            kind: AppSnackBarKind.error,
           );
         }
         return;
@@ -247,19 +255,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       _persistedLanguage = _language;
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.profileSavedSuccessfully),
-            backgroundColor: Theme.of(context).colorScheme.primary,
-          ),
+        showAppSnackBar(
+          context,
+          l10n.profileSavedSuccessfully,
+          kind: AppSnackBarKind.success,
         );
         Navigator.pop(context);
       }
     } catch (e) {
       if (mounted) {
         _logger.w('Error saving profile', e);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.somethingWentWrong)),
+        showAppSnackBar(
+          context,
+          l10n.somethingWentWrong,
+          kind: AppSnackBarKind.error,
         );
       }
     } finally {
@@ -661,8 +670,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
                   if (!context.mounted) return;
                   // Keep the dialog open so the user can retry or cancel.
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.somethingWentWrong)),
+                  showAppSnackBar(
+                    context,
+                    l10n.somethingWentWrong,
+                    kind: AppSnackBarKind.error,
                   );
                   return;
                 }
@@ -674,8 +685,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               resetLlmConfig(ref);
               Navigator.of(context).pop();
               if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.profileDeleted)),
+              showAppSnackBar(
+                context,
+                l10n.profileDeleted,
+                kind: AppSnackBarKind.success,
               );
               if (!context.mounted) return;
               if (Navigator.of(context).canPop()) {

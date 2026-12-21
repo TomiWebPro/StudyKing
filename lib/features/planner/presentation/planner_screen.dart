@@ -4,6 +4,7 @@ import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.d
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
+import 'package:studyking/core/widgets/snackbar_utils.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -336,22 +337,22 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     ref.listen<PlannerState>(plannerProvider, (prev, next) {
       if (next.error != null && prev?.error != next.error) {
         final l = AppLocalizations.of(context)!;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              next.error!.contains('{') || next.error!.contains('Exception')
-                  ? l.somethingWentWrong
-                  : next.error!,
-            ),
-          ),
+        showAppSnackBar(
+          context,
+          next.error!.contains('{') || next.error!.contains('Exception')
+              ? l.somethingWentWrong
+              : next.error!,
+          kind: AppSnackBarKind.error,
         );
         ref.read(plannerProvider.notifier).clearMessages();
       }
       if (next.successMessage != null &&
           prev?.successMessage != next.successMessage) {
-        ScaffoldMessenger.maybeOf(
+        showAppSnackBar(
           context,
-        )?.showSnackBar(SnackBar(content: Text(next.successMessage!)));
+          next.successMessage!,
+          kind: AppSnackBarKind.success,
+        );
         ref.read(plannerProvider.notifier).clearMessages();
       }
     });

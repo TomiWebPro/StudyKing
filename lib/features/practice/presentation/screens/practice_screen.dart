@@ -361,9 +361,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           allQuestionsResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
+        showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final allQuestions = allQuestionsResult.data ?? const <Question>[];
@@ -373,9 +371,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (subjectQuestions.isEmpty) {
         if (!mounted) return;
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
+        showAppSnackBar(context, l10n.noQuestionsAvailable, kind: AppSnackBarKind.info);
         return;
       }
 
@@ -384,9 +380,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (scoredResult.isFailure) {
         _logger.w('Failed to score subject questions', scoredResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
+        showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final scored = scoredResult.data!;
@@ -408,9 +402,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to start subject practice', e);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-      );
+      showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
     } finally {
       _isStarting = false;
     }
@@ -476,9 +468,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         allQuestionsResult.error,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-      );
+      showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
       return;
     }
     final prerequisiteQuestions =
@@ -487,10 +477,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             .toList();
     if (prerequisiteQuestions.isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context)!.noQuestionsAvailable),
-        ),
+      showAppSnackBar(
+        context,
+        AppLocalizations.of(context)!.noQuestionsAvailable,
+        kind: AppSnackBarKind.info,
       );
       return;
     }
@@ -499,9 +489,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (scoredResult.isFailure) {
       _logger.w('Failed to score prerequisite questions', scoredResult.error);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-      );
+      showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
       return;
     }
     final scored = scoredResult.data!;
@@ -533,9 +521,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           allQuestionsResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
+        showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final allQuestions = allQuestionsResult.data ?? const <Question>[];
@@ -545,9 +531,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (topicQuestions.isEmpty) {
         if (!mounted) return;
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
+        showAppSnackBar(context, l10n.noQuestionsAvailable, kind: AppSnackBarKind.info);
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
@@ -555,9 +539,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (scoredResult.isFailure) {
         _logger.w('Failed to score topic questions', scoredResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
+        showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final scored = scoredResult.data!;
@@ -579,10 +561,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Error starting practice session', e);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context)!.failedToStartPractice),
-        ),
+      showAppSnackBar(
+        context,
+        AppLocalizations.of(context)!.failedToStartPractice,
+        kind: AppSnackBarKind.error,
       );
     } finally {
       _isStarting = false;
@@ -605,9 +587,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           allQuestionsResult.error,
         );
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.errorOccurred)),
-          );
+          showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         }
         return;
       }
@@ -625,9 +605,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           attemptResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final allAttempts = attemptResult.data ?? [];
@@ -636,12 +614,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           .toList();
       if (subjectAttempts.length < minAttempts) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n.insufficientAttemptsForWeakAreas(subject.name, minAttempts),
-            ),
-          ),
+        showAppSnackBar(
+          context,
+          l10n.insufficientAttemptsForWeakAreas(subject.name, minAttempts),
+          kind: AppSnackBarKind.info,
         );
         return;
       }
@@ -654,34 +630,26 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           weakTopicsResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       if (weakTopicsResult.data == null || weakTopicsResult.data!.isEmpty) {
         if (!mounted) return;
         if (insufficientData) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                l10n.insufficientAttemptsForWeakAreas('', minAttempts),
-              ),
-            ),
+          showAppSnackBar(
+            context,
+            l10n.insufficientAttemptsForWeakAreas('', minAttempts),
+            kind: AppSnackBarKind.info,
           );
         } else {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasFound)));
+          showAppSnackBar(context, l10n.noWeakAreasFound, kind: AppSnackBarKind.info);
         }
         return;
       }
       final weakTopicIds = weakTopicsResult.data!.map((s) => s.topicId).toSet();
       if (allQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
+        showAppSnackBar(context, l10n.noQuestionsAvailable, kind: AppSnackBarKind.info);
         return;
       }
       final weakQuestions = allQuestions
@@ -692,9 +660,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           .toList();
       if (weakQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasQuestions)));
+        showAppSnackBar(context, l10n.noWeakAreasQuestions, kind: AppSnackBarKind.info);
         return;
       }
 
@@ -703,9 +669,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (scoredResult.isFailure) {
         _logger.w('Failed to score weak-area questions', scoredResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final scored = scoredResult.data!;
@@ -728,9 +692,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to start weak-areas practice', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     } finally {
       _isStarting = false;
@@ -796,9 +758,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to start spaced repetition session', e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
+        showAppSnackBar(context, AppLocalizations.of(context)!.errorOccurred, kind: AppSnackBarKind.error);
       }
     } finally {
       _isStarting = false;
@@ -841,16 +801,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           atRiskResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       if (atRiskResult.data == null || atRiskResult.data!.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasFound)));
+        showAppSnackBar(context, l10n.noWeakAreasFound, kind: AppSnackBarKind.info);
         return;
       }
       final atRiskQuestionIds = atRiskResult.data!
@@ -866,9 +822,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           allQuestionsResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final allQuestions = allQuestionsResult.data ?? [];
@@ -877,9 +831,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           .toList();
       if (atRiskQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noWeakAreasQuestions)));
+        showAppSnackBar(context, l10n.noWeakAreasQuestions, kind: AppSnackBarKind.info);
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
@@ -887,9 +839,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (scoredResult.isFailure) {
         _logger.w('Failed to score at-risk questions', scoredResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final scored = scoredResult.data!;
@@ -910,9 +860,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to start at-risk questions practice', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     } finally {
       _isStarting = false;
@@ -948,18 +896,14 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (historyResult.isFailure) {
         _logger.w('Failed to load exam history', historyResult.error);
         if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(l10n.noExamHistory)));
+          showAppSnackBar(context, l10n.noExamHistory, kind: AppSnackBarKind.info);
         }
         return;
       }
       final allResults = historyResult.data ?? [];
       if (!mounted || allResults.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(l10n.noExamHistory)));
+          showAppSnackBar(context, l10n.noExamHistory, kind: AppSnackBarKind.info);
         }
         return;
       }
@@ -1033,9 +977,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           allQuestionsResult.error,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.errorOccurred)),
-        );
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final allQuestions = allQuestionsResult.data ?? const <Question>[];
@@ -1061,9 +1003,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       if (sourceItems.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noSourcesAvailable)));
+        showAppSnackBar(context, l10n.noSourcesAvailable, kind: AppSnackBarKind.info);
         return;
       }
 
@@ -1117,9 +1057,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to load practice sources', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     }
   }
@@ -1166,9 +1104,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (topicsResult.isFailure) {
         _logger.w('Failed to load practice topics', topicsResult.error);
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
         return;
       }
       final topics = topicsResult.data ?? const <String, String>{};
@@ -1205,9 +1141,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to load practice topics', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     }
   }
@@ -1240,9 +1174,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           .toList();
       if (customQuestions.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.noQuestionsAvailable)));
+        showAppSnackBar(context, l10n.noQuestionsAvailable, kind: AppSnackBarKind.info);
         return;
       }
       final subjectId = customQuestions.first.subjectId;
@@ -1265,9 +1197,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to start custom practice session', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     } finally {
       _isStarting = false;
@@ -1301,9 +1231,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     } catch (e) {
       _logger.w('Failed to show weak-areas selector', e);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        showAppSnackBar(context, l10n.errorOccurred, kind: AppSnackBarKind.error);
       }
     }
   }
