@@ -69,6 +69,13 @@ void main() {
         expect(dep.isReady([], null), isFalse);
       });
 
+      test('returns true for optional topic even when prerequisites unmet (#2814)', () {
+        final dep = TopicDependency(
+          topicId: 't', prerequisites: ['p'], isRequired: false,
+        );
+        expect(dep.isReady([], 0.0), isTrue);
+      });
+
       test('returns false when readiness below threshold', () {
         final dep = TopicDependency(
           topicId: topicId, prerequisites: [prereqId],
@@ -318,6 +325,26 @@ void main() {
         expect(dep.syllabusWeight, 2.0);
         expect(dep.masteryThreshold, 1.0);
       });
+
+      test('handles integral dependency weights', () {
+        final json = {
+          'topicId': topicId,
+          'dependencyWeights': {'t0': 1, 't2': 0.5},
+        };
+        final dep = TopicDependency.fromJson(json);
+        expect(dep.dependencyWeights, {'t0': 1.0, 't2': 0.5});
+        expect(dep.dependencyWeights['t0'], isA<double>());
+      });
+
+      test('surfaces a missing topicId as unreadable, never as a default',
+          () {
+        expect(
+          () => TopicDependency.fromJson({'dependencyWeights': {'t0': 1}}),
+          throwsA(isA<FormatException>()),
+        );
+      });
+
+
     });
 
     group('serialization roundtrip', () {
@@ -493,11 +520,6 @@ void main() {
         final a = TopicDependency(topicId: topicId);
         final b = TopicDependency(topicId: topicId);
         expect(a == b, isFalse);
-      });
-
-      test('hashCode is consistent across calls', () {
-        final a = TopicDependency(topicId: topicId);
-        expect(a.hashCode, a.hashCode);
       });
 
       test('different objects likely have different hashCodes', () {

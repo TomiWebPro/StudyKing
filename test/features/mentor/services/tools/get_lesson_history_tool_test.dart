@@ -97,6 +97,86 @@ void main() {
       expect(first['summary'], equals('Good progress'));
     });
 
+    test('reports actual session duration, not wall-clock age (#1043)',
+        () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      final started = DateTime.now().subtract(const Duration(days: 3));
+      final session = TutorSession(
+        id: 'sess1',
+        studentId: 'student-1',
+        subjectId: 's1',
+        topicId: 't1',
+        topicTitle: 'Topic',
+        startTime: started,
+        endTime: started.add(const Duration(minutes: 45)),
+        questionsAsked: 5,
+        questionsCorrect: 4,
+        lessonId: 'l1',
+      );
+      sessionRepo = FakeTutorSessionRepository([session]);
+
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+      final result = await tool.execute({});
+      final first =
+          (result['lessons'] as List).first as Map<String, dynamic>;
+      expect(first['performance']['elapsedMinutes'], equals(45));
+    });
+
+    test('elapsedMinutes is null for an in-progress session (#1043)',
+        () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      final session = TutorSession(
+        id: 'sess1',
+        studentId: 'student-1',
+        subjectId: 's1',
+        topicId: 't1',
+        topicTitle: 'Topic',
+        startTime: DateTime.now().subtract(const Duration(minutes: 10)),
+        questionsAsked: 1,
+        questionsCorrect: 1,
+        lessonId: 'l1',
+      );
+      sessionRepo = FakeTutorSessionRepository([session]);
+
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+      final result = await tool.execute({});
+      final first =
+          (result['lessons'] as List).first as Map<String, dynamic>;
+      expect(first['performance'], isA<Map>());
+      expect(first['performance']['elapsedMinutes'], isNull);
+    });
+
+    test('empty/whitespace subjectId means no filter (#1044)', () async {
+      lessonRepo = FakeLessonRepository([
+        _lesson('l1', DateTime.now()),
+        _lesson('l2', DateTime.now()).copyWith(subjectId: 's2'),
+      ]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      for (final value in ['', '   ']) {
+        final result = await tool.execute({'subjectId': value});
+        expect(result['totalFound'], equals(2), reason: 'subjectId="$value"');
+      }
+      // A real subjectId still scopes, including padded variants.
+      final scoped = await tool.execute({'subjectId': ' S2 '});
+      // FakeLessonRepository matches exactly, so the normalized 's2'
+      // scopes to the s2 lesson only.
+      expect(scoped['totalFound'], equals(1));
+      expect((scoped['lessons'] as List).first['id'], equals('l2'));
+    });
+
     test('includes block content when includeContent is true', () async {
       lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
       final tool = GetLessonHistoryTool(
@@ -242,6 +322,96 @@ void main() {
       expect(result['lessons'], equals([]));
       expect(result['totalFound'], equals(0));
       expect(result['message'], contains('No lessons'));
+    });
+
+    test('surfaces a lesson read failure instead of "No lessons found" '
+        'in every filter branch (#2296)', () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())])
+        ..failure = 'lesson box unavailable';
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      for (final args in <Map<String, dynamic>>[
+        {},
+        {'subjectId': 's1'},
+        {'topicId': 't1'},
+        {'subjectId': 's1', 'topicId': 't1'},
+      ]) {
+        final result = await tool.execute(args);
+        expect(result['success'], isFalse, reason: 'args=$args');
+        expect(result['error'], contains('loading lessons'),
+            reason: 'args=$args');
+        expect(result['error'], contains('lesson box unavailable'),
+            reason: 'args=$args');
+        expect(result['message'], isNull, reason: 'args=$args');
+      }
+    });
+
+    test('surfaces a tutor-session read failure instead of dropping '
+        'performance (#2296)', () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      sessionRepo = FakeTutorSessionRepository()
+        ..failure = 'session box unavailable';
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('tutor sessions'));
+      expect(result['error'], contains('session box unavailable'));
+      expect(result['lessons'], isNull);
+    });
+
+    test('surfaces a student id read failure (#2296)', () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: FakeStudentIdService('student-1', 'id read failed'),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('id read failed'));
+      expect(sessionRepo.getStudentSessionsCallCount, equals(0));
+    });
+
+    test('never queries sessions with an empty student id (#2296)',
+        () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: FakeStudentIdService(''),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('empty'));
+      expect(sessionRepo.getStudentSessionsCallCount, equals(0));
+    });
+
+    test('healthy reads report success', () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isTrue);
+      expect(result['totalFound'], equals(1));
     });
   });
 }
