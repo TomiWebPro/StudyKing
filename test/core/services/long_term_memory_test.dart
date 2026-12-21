@@ -238,13 +238,30 @@ class _FakePendingActionRepository extends PendingActionRepository {
   }
 }
 
+/// Pending-action repository whose [init] answers from a script, so a test
+/// can make the first attempt fail and the retry succeed (#1832).
+class _ScriptedInitPendingActionRepository extends _FakePendingActionRepository {
+  final List<Result<void>> initResults;
+  int initCalls = 0;
+
+  _ScriptedInitPendingActionRepository(this.initResults);
+
+  @override
+  Future<Result<void>> init() async {
+    final index =
+        initCalls < initResults.length ? initCalls : initResults.length - 1;
+    initCalls++;
+    return initResults[index];
+  }
+}
+
 void main() {
   late _FakeAgentMemoryStore fakeStore;
   late _FakePendingActionRepository fakeRepo;
   late LongTermMemory ltm;
 
   setUp(() {
-    fakeStore = _FakeAgentMemoryStore();
+    fakeStore = _ReadyFakeAgentMemoryStore();
     fakeRepo = _FakePendingActionRepository();
     ltm = LongTermMemory(
       store: fakeStore,
@@ -462,7 +479,8 @@ void main() {
         store: _FakeAgentMemoryStore(),
         pendingActionRepo: _FakePendingActionRepository(),
       );
-      await expectLater(freshLtm.init(), completes);
+      final result = await freshLtm.init();
+      expect(result.isSuccess, isTrue);
     });
 
     test('a failed init can be retried (#1675)', () async {
@@ -472,14 +490,65 @@ void main() {
         pendingActionRepo: _FakePendingActionRepository(),
       );
 
-      await expectLater(retryingLtm.init(), throwsA(isA<StateError>()));
-      await retryingLtm.init();
+      final first = await retryingLtm.init();
+      expect(first.isFailure, isTrue);
+      expect(first.error, contains('memory store init failed'));
+
+      final second = await retryingLtm.init();
+      expect(second.isSuccess, isTrue);
       expect(flakyStore.initCalls, 2,
           reason: 'the failed attempt must not latch the initialized flag');
 
       // Once success has been reached, later calls stay no-ops.
       await retryingLtm.init();
       expect(flakyStore.initCalls, 2);
+    });
+
+    test('surfaces a failed PendingActionRepository init (#1832)', () async {
+      final failingRepo = _ScriptedInitPendingActionRepository(
+        [Result.failure('box closed')],
+      );
+      final failingLtm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: failingRepo,
+      );
+
+      final result = await failingLtm.init();
+      expect(result.isFailure, isTrue,
+          reason: 'a failed box open must not complete as a healthy init');
+      expect(result.error, contains('box closed'));
+    });
+
+    test('succeeds and allows addActionItem when PendingActionRepository init succeeds (#1832)',
+        () async {
+      final repo = _ScriptedInitPendingActionRepository([Result.success(null)]);
+      final readyLtm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: repo,
+      );
+
+      final initResult = await readyLtm.init();
+      expect(initResult.isSuccess, isTrue);
+
+      final addResult = await readyLtm.addActionItem('student1', 'review');
+      expect(addResult.isSuccess, isTrue);
+      final items = await readyLtm.getPendingActionItems('student1');
+      expect(items.data, hasLength(1));
+    });
+
+    test('a failed pending init stays retryable (#1832)', () async {
+      final repo = _ScriptedInitPendingActionRepository(
+        [Result.failure('box closed'), Result.success(null)],
+      );
+      final retryLtm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: repo,
+      );
+
+      expect((await retryLtm.init()).isFailure, isTrue);
+      expect((await retryLtm.init()).isSuccess, isTrue);
+      expect(repo.initCalls, 2,
+          reason: 'the failed attempt must not latch the initialized flag');
     });
 
     test('concurrent callers await the in-flight init (#1675)', () async {
@@ -506,7 +575,7 @@ void main() {
   });
 
   group('LongTermMemory - generateAndStoreSummary init guard', () {
-    test('returns empty without calling the LLM when the store is not initialized', () async {
+    test('returns failure without calling the LLM when the store is not initialized', () async {
       // Reproduces issue #384: the summary must fail (empty) instead of
       // spending LLM tokens on text that would be silently discarded.
       final fakeLlm = _FakeLlmService();
@@ -522,6 +591,7 @@ void main() {
         conversationMessages: const [],
       );
       expect(summary.isFailure, isTrue);
+      expect(summary.error, contains('not initialized'));
       expect(fakeLlm.chatCalls, 0,
           reason: 'no tokens spent when the store cannot persist');
     });
@@ -632,6 +702,93 @@ void main() {
       expect(context, contains('LONG-TERM MEMORY CONTEXT'));
     });
   });
+
+  group('LongTermMemory - generateAndStoreSummary Result contract', () {
+    test('returns success and persists summary on LLM success', () async {
+      final fakeLlm = _FakeSummaryLlmService(
+        result: Result.success('Session covered algebra basics'),
+      );
+      final result = await ltm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's1',
+        conversationMessages: [
+          {'role': 'user', 'content': 'Hello'},
+          {'role': 'assistant', 'content': 'Hi there'},
+        ],
+        topicTitle: 'Algebra',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals('Session covered algebra basics'));
+      // Behavioral: summary is retrievable from the store.
+      expect(ltm.getSessionSummary('student1', 's1'),
+          equals('Session covered algebra basics'));
+    });
+
+    test('returns failure instead of empty string on LLM failure', () async {
+      final fakeLlm = _FakeSummaryLlmService(
+        result: Result.failure('LLM unavailable'),
+      );
+      final result = await ltm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's-fail',
+        conversationMessages: [
+          {'role': 'user', 'content': 'Hello'},
+          {'role': 'assistant', 'content': 'Hi'},
+        ],
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('LLM unavailable'));
+      // No empty-string sentinel is persisted.
+      expect(ltm.getSessionSummary('student1', 's-fail'), isNull);
+    });
+
+    test('returns failure when store throws', () async {
+      final fakeLlm = _FakeSummaryLlmService(
+        result: Result.success('Summary text'),
+      );
+      final throwingLtm = LongTermMemory(
+        store: _ThrowingSummaryStore(),
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      final result = await throwingLtm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's-throw',
+        conversationMessages: [
+          {'role': 'user', 'content': 'Hi'},
+          {'role': 'assistant', 'content': 'Hello'},
+        ],
+      );
+      expect(result.isFailure, isTrue);
+    });
+
+    test('returns failure when store returns Result.failure', () async {
+      final fakeLlm = _FakeSummaryLlmService(
+        result: Result.success('Summary text'),
+      );
+      final failingLtm = LongTermMemory(
+        store: _ResultFailingSummaryStore(),
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      final result = await failingLtm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's-fail-store',
+        conversationMessages: [
+          {'role': 'user', 'content': 'Hi'},
+          {'role': 'assistant', 'content': 'Hello'},
+        ],
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('store rejected'));
+    });
+  });
 }
 
 class _FailingCreatePendingActionRepository extends PendingActionRepository {
@@ -656,6 +813,80 @@ class _FailingPendingActionRepository extends PendingActionRepository {
   @override
   Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
     return Result.failure('pending fetch failed');
+  }
+}
+
+class _FakeSummaryLlmService extends LlmService {
+  final Result<String> stubResult;
+
+  _FakeSummaryLlmService({required Result<String> result})
+      : stubResult = result,
+        super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: 'k',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async => stubResult;
+}
+
+class _ThrowingSummaryStore extends AgentMemoryStore {
+  @override
+  bool get isInitialized => true;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> rememberFact(
+      String studentId, String key, String value) async =>
+      Result.success(null);
+
+  @override
+  String? recallFact(String studentId, String key) => null;
+
+  @override
+  Future<Result<void>> storeSessionSummary(
+      String studentId, String sessionId, String summary) async {
+    throw Exception('store failed');
+  }
+
+  @override
+  String? getSessionSummary(String studentId, String sessionId) => null;
+
+  @override
+  List<String> getSessionIds(String studentId) => const [];
+
+  @override
+  Future<Result<void>> storeStudentProfile(
+      String studentId, Map<String, dynamic> profile) async =>
+      Result.success(null);
+
+  @override
+  Map<String, dynamic>? getStudentProfile(String studentId) => null;
+
+  @override
+  Future<Result<void>> clearStudentMemory(String studentId) async =>
+      Result.success(null);
+}
+
+class _ResultFailingSummaryStore extends _ThrowingSummaryStore {
+  @override
+  Future<Result<void>> storeSessionSummary(
+      String studentId, String sessionId, String summary) async {
+    return Result.failure('store rejected');
   }
 }
 

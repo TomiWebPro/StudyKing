@@ -1,10 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
+import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
-import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
+import 'planner_providers.dart'
+    show plannerServiceProvider, clockProvider, activePlanIdProvider;
 
 final _logger = const Logger('AdherenceProviders');
 
@@ -30,6 +32,9 @@ class AdherenceSummaryData {
 
 final adherenceSummaryProvider =
     FutureProvider.family<AdherenceSummaryData, String>((ref, studentId) async {
+  // Recompute when the active plan switches; PlannerService.getAdherenceRecords
+  // already scopes to the active plan, so this only re-binds the summary.
+  ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
   final recordsResult = await service.getAdherenceRecordsFor(studentId);
   if (recordsResult.isFailure) {
@@ -65,35 +70,49 @@ final adherenceSummaryProvider =
     };
 
     // Adherence records are created per finished session, so a day
-    // can have several records and inactive days none. Aggregate to
-    // one mean adherence value per calendar day before computing
-    // any day-based stat (matches the weeklyTrend aggregation below).
-    final recordsByDay = <DateTime, List<PlanAdherenceModel>>{};
-    for (final record in records) {
-      final day = record.date.dateOnly;
-      // A rest day is not an adherence day, whatever was recorded on it.
-      if (restDays.contains(day)) continue;
-      recordsByDay.putIfAbsent(day, () => []).add(record);
-    }
-    if (recordsByDay.isEmpty) {
+    // can have several records and inactive days none. The canonical
+    // aggregator collapses them to one mean per calendar day and drops
+    // rest days, so this provider and the repository/plan-target path
+    // share one day-based average (#521).
+    final aggregator = AdherenceDayAggregator(clock: ref.watch(clockProvider));
+    final days = aggregator.aggregate(
+      sessions: records.map(
+        (r) => AdherenceSession(
+          date: r.date,
+          score: r.adherenceScore,
+          plannedQuestions: r.plannedQuestions,
+          actualQuestions: r.actualQuestions,
+          plannedMinutes: r.plannedMinutes,
+          actualMinutes: r.actualMinutes,
+        ),
+      ),
+      planDays: plan == null
+          ? const []
+          : [
+              for (final day in plan.dailyPlans)
+                AdherencePlanDay(
+                  date: day.date,
+                  targetQuestions: day.targetQuestions,
+                  targetMinutes: day.targetMinutes,
+                  isRestDay: day.isRestDay,
+                ),
+            ],
+    );
+    final dayScores = <DateTime, double>{
+      for (final day in days)
+        if (day.countsForStats) day.date: day.score,
+    };
+    if (dayScores.isEmpty) {
       return const AdherenceSummaryData();
-    }
-    final dayScores = <DateTime, double>{};
-    for (final entry in recordsByDay.entries) {
-      final sum = entry.value
-          .fold<double>(0, (sum, r) => sum + r.adherenceScore);
-      dayScores[entry.key] = sum / entry.value.length;
     }
 
     final totalDays = dayScores.length;
-    final completedDays =
-        dayScores.values.where((score) => score >= lowAdherenceThreshold).length;
+    final completedDays = dayScores.values
+        .where(PlanAdherenceRepository.isDayCompleted)
+        .length;
     final lowAdherenceDays =
         dayScores.values.where((score) => score < criticalAdherenceThreshold).length;
-    final averageAdherence = totalDays > 0
-        ? dayScores.values.fold<double>(0, (sum, score) => sum + score) /
-            totalDays
-        : 0.0;
+    final averageAdherence = aggregator.averageScore(days);
 
     final now = ref.watch(clockProvider).now().dateOnly;
 
@@ -114,18 +133,7 @@ final adherenceSummaryProvider =
       // can never equal the calendar midnights adherence records are
       // keyed by.
       final day = DateTime(now.year, now.month, now.day - i);
-      final dayRecords = records.where(
-        (r) => r.date.dateOnly == day,
-      );
-      if (dayRecords.isNotEmpty) {
-        final sum = dayRecords.fold<double>(
-          0,
-          (sum, r) => sum + r.adherenceScore,
-        );
-        trend.add(sum / dayRecords.length);
-      } else {
-        trend.add(0.0);
-      }
+      trend.add(dayScores[day] ?? 0.0);
     }
 
     return AdherenceSummaryData(

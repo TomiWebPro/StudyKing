@@ -47,6 +47,6 @@ void _widgetGoldens(WidgetGoldenEntry entry) {
     sizes: [phone, Size(1200, entry.height)],
     sweep: [phone],
     scales: const [2],
-    assertScaleVariantsDiffer: entry.assertScaleVariantsDiffer,
+    assertTextScaleDiffers: entry.assertTextScaleDiffers,
   );
 }

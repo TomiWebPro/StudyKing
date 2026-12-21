@@ -57,7 +57,7 @@ class WidgetGoldenEntry {
     required this.height,
     required this.build,
     this.inset = true,
-    this.assertScaleVariantsDiffer = true,
+    this.assertTextScaleDiffers = true,
   });
 
   /// Stable golden file prefix, e.g. `section_header`.
@@ -77,7 +77,7 @@ class WidgetGoldenEntry {
 
   /// When true the 2.0x render must differ from the 1.0x render. Only pure
   /// shape fixtures with no text may opt out.
-  final bool assertScaleVariantsDiffer;
+  final bool assertTextScaleDiffers;
 }
 
 /// Every isolated golden fixture in the shared-widget suite.
@@ -164,7 +164,7 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     height: 320,
     // Pure shimmer boxes with no text: identical at every text scale by
     // design, so the scale-differs assertion does not apply.
-    assertScaleVariantsDiffer: false,
+    assertTextScaleDiffers: false,
     build: (context, l10n) => const TickerMode(
       enabled: false,
       child: CardListSkeleton(heights: [88, 88, 88]),
@@ -285,7 +285,7 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     files: ['row_leading.dart'],
     height: 120,
     // Icons only - Icon sizes are fixed dp and do not follow text scale.
-    assertScaleVariantsDiffer: false,
+    assertTextScaleDiffers: false,
     build: (context, l10n) {
       final colors = Theme.of(context).colorScheme;
       return Row(
@@ -418,7 +418,7 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     files: ['shimmer_widget.dart'],
     height: 120,
     // Pure shapes with no text - identical at every text scale by design.
-    assertScaleVariantsDiffer: false,
+    assertTextScaleDiffers: false,
     build: (context, l10n) => const TickerMode(
       enabled: false,
       child: ShimmerWidget(width: 240, height: 16),

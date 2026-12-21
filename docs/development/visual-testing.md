@@ -78,7 +78,7 @@ the test. Every other exception still fails.
 `lib/core/widgets/` is covered the same way: every fixture is one
 `WidgetGoldenEntry` in `test/helpers/widget_golden_registry.dart` (name,
 the source file(s) it renders, fixture height, builder). The suite passes
-`assertScaleVariantsDiffer: true`, so the 2.0x cell must differ from 1.0x
+`assertTextScaleDiffers: true`, so the 2.0x cell must differ from 1.0x
 even when no local PNG baseline exists; pure-shape fixtures without text
 opt out with a documented reason. `test/core/widgets/widget_golden_registry_test.dart`
 is the completeness gate: it fails when a file under `lib/core/widgets/` has

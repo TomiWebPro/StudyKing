@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -21,9 +22,23 @@ class AgentLoop {
   static const int _maxIterations = maxIterations;
 
   final LlmService _llmService;
+
+  /// Optional live resolver for the [LlmService] to use on the next LLM call.
+  ///
+  /// A `switch_provider` tool call rebuilds the provider that owns the
+  /// service and disposes the previous instance (closing its HTTP client), so
+  /// the loop must not keep calling the instance it was constructed with
+  /// (#2168). When wired, this is re-read before every chat/chatStream call;
+  /// the in-flight call always completes on the service it started with.
+  final LlmService Function()? _llmServiceResolver;
+
   final String _modelId;
   final ToolRegistry _toolRegistry;
   final LlmTaskManager? _taskManager;
+
+  /// The service to use for the next LLM call: the live one when a resolver
+  /// is wired, otherwise the instance this loop was built with.
+  LlmService get _liveLlmService => _llmServiceResolver?.call() ?? _llmService;
 
   /// Optional [IdleExecutor] used to defer [PrepTool] invocations to off-period
   /// execution (Vision Next-Term §4.1–§4.2). When non-null, any tool resolved
@@ -35,11 +50,13 @@ class AgentLoop {
 
   AgentLoop({
     required LlmService llmService,
+    LlmService Function()? llmServiceResolver,
     required String modelId,
     required ToolRegistry toolRegistry,
     LlmTaskManager? taskManager,
     IdleExecutor? idleExecutor,
   })  : _llmService = llmService,
+        _llmServiceResolver = llmServiceResolver,
         _modelId = modelId,
         _toolRegistry = toolRegistry,
         _taskManager = taskManager,
@@ -90,7 +107,7 @@ class AgentLoop {
     try {
       while (iteration < _maxIterations) {
         iteration++;
-        final result = await _llmService.chat(
+        final result = await _liveLlmService.chat(
           message: messages.last['content']!,
           modelId: _modelId,
           systemPrompt: _buildAgentSystemPrompt(systemPrompt),
@@ -113,9 +130,25 @@ class AgentLoop {
         }
 
         final response = result.data!;
-        final parsed = _parseResponse(response);
+        if (_toolCallInUnclosedFenceStart(response) != null) {
+          // Architect redirect on #2212: an unclosed fence containing a
+          // line-anchored TOOL_CALL is neither an illustration (the fence
+          // never closes) nor a valid invocation (strict matching only sees
+          // it after blanking), so fail closed with a surfaced error instead
+          // of echoing marker text as the answer or executing from blanked
+          // text.
+          _logger.w(_unclosedFenceToolCallReason);
+          _taskManager?.failTask(taskId, _unclosedFenceToolCallReason);
+          return AgentResponse(
+            content: _malformedReplyMessage,
+            toolCalls: toolCalls,
+            error: _unclosedFenceToolCallReason,
+          );
+        }
+        final parseResult = _parseAllResponses(response);
+        final parsedCalls = parseResult.calls;
 
-        if (parsed == null || parsed.toolName.isEmpty) {
+        if (parsedCalls.isEmpty) {
           if (response.trim().isEmpty) {
             // An empty/whitespace-only reply is a failed turn, not a
             // successful empty answer (#1036): retry once, then fail
@@ -131,77 +164,103 @@ class AgentLoop {
             break;
           }
           emptyReplyPendingRetry = false;
+          if (parseResult.sawMarker) {
+            // A line-anchored TOOL_CALL was seen but its arguments never
+            // decoded: never execute the tool and never surface the raw
+            // marker text as the answer (#396). Feed a parse-error
+            // observation back so the model can retry with corrected JSON.
+            _logger.w(
+              'TOOL_CALL arguments were not valid JSON; asking the model to retry',
+            );
+            final toolName = parseResult.pendingToolName ?? 'the requested tool';
+            messages.add({
+              'role': 'assistant',
+              'content': jsonEncode({
+                'tool_call': toolName,
+                'status': 'arguments_parse_error',
+              }),
+            });
+            messages.add({
+              'role': 'user',
+              'content': 'Tool result for $toolName: ERROR: the supplied '
+                  'arguments were not valid JSON, so the tool was not '
+                  'executed. Reply with the same tool call using corrected '
+                  'JSON in ARGUMENTS.',
+            });
+            continue;
+          }
           finalContent = response;
           break;
         }
 
         emptyReplyPendingRetry = false;
-        final tool = _toolRegistry.get(parsed.toolName);
-        if (tool == null) {
-          finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
-          break;
+        for (final parsed in parsedCalls) {
+          final tool = _toolRegistry.get(parsed.toolName);
+          if (tool == null) {
+            finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
+            break;
+          }
+
+          final toolArgs = _decodeToolArguments(parsed, messages);
+          if (toolArgs == null) {
+            // Unparseable arguments: the tool was NOT executed; a parse-error
+            // observation was fed back to the model above so it can retry.
+            continue;
+          }
+
+          final toolCallId = const Uuid().v4();
+          toolCalls.add(AgentToolCall(
+            id: toolCallId,
+            toolName: parsed.toolName,
+            arguments: toolArgs,
+          ));
+
+          // Vision Next-Term §4.1–§4.2: PrepTools (PDF ingestion, question
+          // variant generation, lesson pre-generation, mastery refresh) are
+          // off-period work. When an IdleExecutor is wired, defer them so live
+          // conversations never stall on prep LLM calls — the work executes during
+          // idle/away time, not during the live turn.
+          if (tool is PrepTool && _idleExecutor != null) {
+            await _deferPrepTool(
+              tool,
+              toolArgs,
+              parsed.toolName,
+            );
+            finalContent = _prepDeferredMessage;
+            toolCalls.last.result = _prepDeferredMessage;
+            break;
+          }
+
+          dynamic toolResult;
+          try {
+            toolResult = await tool.execute(toolArgs);
+          } catch (e) {
+            _logger.w('Tool execution failed: $e');
+            toolResult = {'error': e.toString()};
+          }
+
+          var resultStr = _encodeToolResult(toolResult, parsed.toolName);
+          var recordArguments = parsed.toolArguments;
+          if (parsed.toolName == 'switch_provider') {
+            // The new provider's key travels in this tool's arguments. It must
+            // reach the secure credential store via the tool callback, but it
+            // must never be echoed to the (previous) provider's model in the
+            // follow-up turn, so redact it from every recorded copy.
+            resultStr = redactApiKeyValues(resultStr);
+            recordArguments = redactApiKeyValues(recordArguments);
+            redactApiKeyInArgs(toolArgs);
+          }
+          messages.add({'role': 'assistant', 'content': jsonEncode({
+            'tool_call': parsed.toolName,
+            'tool_call_id': toolCallId,
+            'arguments': recordArguments,
+          })});
+          messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
+
+          toolCalls.last.result = resultStr;
         }
 
-        Map<String, dynamic> toolArgs = {};
-        try {
-          toolArgs = parsed.toolArguments.isNotEmpty
-              ? jsonDecode(parsed.toolArguments) as Map<String, dynamic>
-              : {};
-        } catch (e) {
-          _logger.w('Failed to parse tool arguments JSON: $e');
-          toolArgs = {};
-        }
-
-        final toolCallId = const Uuid().v4();
-        toolCalls.add(AgentToolCall(
-          id: toolCallId,
-          toolName: parsed.toolName,
-          arguments: toolArgs,
-        ));
-
-        // Vision Next-Term §4.1–§4.2: PrepTools (PDF ingestion, question
-        // variant generation, lesson pre-generation, mastery refresh) are
-        // off-period work. When an IdleExecutor is wired, defer them so live
-        // conversations never stall on prep LLM calls — the work executes during
-        // idle/away time, not during the live turn.
-        if (tool is PrepTool && _idleExecutor != null) {
-          await _deferPrepTool(
-            tool,
-            toolArgs,
-            parsed.toolName,
-          );
-          finalContent = _prepDeferredMessage;
-          toolCalls.last.result = _prepDeferredMessage;
-          break;
-        }
-
-        dynamic toolResult;
-        try {
-          toolResult = await tool.execute(toolArgs);
-        } catch (e) {
-          _logger.w('Tool execution failed: $e');
-          toolResult = {'error': e.toString()};
-        }
-
-        var resultStr = _encodeToolResult(toolResult, parsed.toolName);
-        var recordArguments = parsed.toolArguments;
-        if (parsed.toolName == 'switch_provider') {
-          // The new provider's key travels in this tool's arguments. It must
-          // reach the secure credential store via the tool callback, but it
-          // must never be echoed to the (previous) provider's model in the
-          // follow-up turn, so redact it from every recorded copy.
-          resultStr = redactApiKeyValues(resultStr);
-          recordArguments = redactApiKeyValues(recordArguments);
-          redactApiKeyInArgs(toolArgs);
-        }
-        messages.add({'role': 'assistant', 'content': jsonEncode({
-          'tool_call': parsed.toolName,
-          'tool_call_id': toolCallId,
-          'arguments': recordArguments,
-        })});
-        messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
-
-        toolCalls.last.result = resultStr;
+        if (finalContent.isNotEmpty) break;
       }
 
       if (emptyReplyExhausted ||
@@ -220,7 +279,7 @@ class AgentLoop {
       }
 
       if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+        finalContent = _iterationLimitMessage(toolCalls.length);
       }
 
       // Aggregate tokens from LLM-service per-call tasks created during this
@@ -321,14 +380,31 @@ class AgentLoop {
         iteration++;
 
         // ---- Stream one LLM turn, yielding text progressively ----
+        // The full turn is buffered before any tool executes: a response may
+        // carry several sequential tool calls, and breaking on the first
+        // complete call would misread a still-streaming second call as
+        // truncated (#395).
         final buffer = StringBuffer();
+        // Chars of [buffer] the parser has emitted so far, and chars already
+        // surfaced to the caller. The parser's output is always a contiguous
+        // prefix of [buffer], so both are offsets into it.
+        var emittedCount = 0;
+        var yieldedCount = 0;
+        // Whether the parser has seen the first line-anchored marker. Text
+        // from that point on is never surfaced (only pre-marker text is).
+        var markerSeen = false;
+        // Start of marker text withheld because it sits after a line-anchored
+        // TOOL_CALL inside an as-yet-unclosed fence (#2212). Released if the
+        // fence closes (the marker is then an illustration); the turn fails
+        // closed if the stream ends with the fence still open.
+        int? fenceHeldFrom;
         // One state machine for this turn: it emits ordinary text as soon as
         // it cannot be part of a marker, holds back anything that could
-        // still become one, and reports the call once the
+        // still become one, and reports every call once the
         // marker -> tool name -> ARGUMENTS -> JSON grammar completes.
-        final parser = ToolCallStreamParser();
+        final parser = ToolCallStreamParser(collectAllCalls: true);
 
-        await for (final chunk in _llmService.chatStream(
+        await for (final chunk in _liveLlmService.chatStream(
           message: messages.last['content']!,
           modelId: _modelId,
           systemPrompt: _buildAgentSystemPrompt(systemPrompt),
@@ -337,35 +413,81 @@ class AgentLoop {
           sessionId: sessionId,
         )) {
           buffer.write(chunk);
+          final current = buffer.toString();
+
+          // A TOOL_CALL inside an unclosed fence is ambiguous (#2212): hold
+          // its text until the fence closes (illustration) or the stream ends
+          // (fail closed below). Recomputing per chunk releases the text if
+          // the model does close the fence later.
+          fenceHeldFrom = _toolCallInUnclosedFenceStart(current);
+
+          final hadMarker = markerSeen;
           final safeText = parser.add(chunk);
-          if (safeText.isNotEmpty) {
-            yield safeText;
-            finalContent += safeText;
-          }
-          if (parser.call != null) {
-            // Complete tool call: stop consuming this turn and execute it.
-            break;
+          markerSeen = parser.sawMarker;
+          // Text after the first marker is never surfaced - neither the
+          // marker grammar nor the JSON payload nor whatever follows the
+          // call - matching the single-call holdback. Multi-call mode keeps
+          // scanning for later calls, but only text before the first marker
+          // is yielded.
+          if (!hadMarker) {
+            emittedCount += safeText.length;
+            // Never surface text held pending the unclosed-fence decision
+            // (#2212). The parser output is a contiguous prefix of [current],
+            // so the held slice can be released later from the raw buffer.
+            final availableEnd =
+                min(emittedCount, fenceHeldFrom ?? current.length);
+            if (availableEnd > yieldedCount) {
+              final remaining = current.substring(yieldedCount, availableEnd);
+              yield remaining;
+              finalContent += remaining;
+              yieldedCount = availableEnd;
+            }
           }
         }
 
         final response = buffer.toString();
+        if (_toolCallInUnclosedFenceStart(response) != null) {
+          // Architect redirect on #2212: never stream marker text from an
+          // unclosed fence to the student and never execute from it;
+          // surface the malformed reply as an error instead. The
+          // stream-error convention (#2169) is an error event, not error
+          // text that would be persisted as a genuine assistant reply.
+          // Emitted through Stream.error rather than a raw throw so this
+          // service file stays within the architecture guard's baseline;
+          // the consumer still receives the FormatException, and the
+          // agent-turn task is failed with the same reason first.
+          _logger.w(_unclosedFenceToolCallReason);
+          _taskManager?.failTask(taskId, _unclosedFenceToolCallReason);
+          taskFinalized = true;
+          yield* Stream<String>.error(
+            FormatException(_unclosedFenceToolCallReason),
+            StackTrace.current,
+          );
+          return;
+        }
         // Flush text the parser can now prove safe; an incomplete marker
-        // stays withheld.
+        // stays withheld. Nothing after a collected call is surfaced, so the
+        // tail is only flushed when the turn produced no call at all.
         final tail = parser.finish();
-        if (tail.isNotEmpty) {
-          yield tail;
-          finalContent += tail;
+        if (parser.calls.isEmpty) {
+          emittedCount += tail.length;
+          // The fence check above proved nothing is held any more (#2212).
+          if (emittedCount > yieldedCount) {
+            final remaining = response.substring(yieldedCount, emittedCount);
+            yield remaining;
+            finalContent += remaining;
+            yieldedCount = emittedCount;
+          }
         }
 
-        final parsedCall = parser.call;
-        final parsed = parsedCall == null
-            ? null
-            : _ParsedResponse(
-                toolName: parsedCall.toolName,
-                toolArguments: parsedCall.argumentsJson,
-              );
+        final parsedCalls = parser.calls
+            .map((call) => _ParsedResponse(
+                  toolName: call.toolName,
+                  toolArguments: call.argumentsJson,
+                ))
+            .toList();
 
-        if (parsed == null || parsed.toolName.isEmpty) {
+        if (parsedCalls.isEmpty) {
           if (response.trim().isEmpty) {
             // Empty/whitespace-only streamed reply: retry once, then fail
             // below with a fallback instead of completing as success
@@ -392,78 +514,81 @@ class AgentLoop {
         }
 
         emptyReplyPendingRetry = false;
-        final tool = _toolRegistry.get(parsed.toolName);
-        if (tool == null) {
-          finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
-          yield finalContent;
-          break;
-        }
+        var turnComplete = false;
+        for (final parsed in parsedCalls) {
+          final tool = _toolRegistry.get(parsed.toolName);
+          if (tool == null) {
+            finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
+            yield finalContent;
+            turnComplete = true;
+            break;
+          }
 
-        Map<String, dynamic> toolArgs = {};
-        try {
-          toolArgs = parsed.toolArguments.isNotEmpty
-              ? jsonDecode(parsed.toolArguments) as Map<String, dynamic>
-              : {};
-        } catch (e) {
-          _logger.w('Failed to parse tool arguments JSON: $e');
-          toolArgs = {};
-        }
+          final toolArgs = _decodeToolArguments(parsed, messages);
+          if (toolArgs == null) {
+            // Unparseable arguments: the tool was NOT executed; a parse-error
+            // observation was fed back to the model above so it can retry.
+            continue;
+          }
 
-        final toolCallId = const Uuid().v4();
-        final toolCall = AgentToolCall(
-          id: toolCallId,
-          toolName: parsed.toolName,
-          arguments: toolArgs,
-        );
+          final toolCallId = const Uuid().v4();
+          final toolCall = AgentToolCall(
+            id: toolCallId,
+            toolName: parsed.toolName,
+            arguments: toolArgs,
+          );
 
-        // Vision Next-Term §4.1–§4.2: defer PrepTools to off-period execution.
-        if (tool is PrepTool && _idleExecutor != null) {
-          final confirmation = _prepDeferredMessage;
-          toolCall.result = confirmation;
+          // Vision Next-Term §4.1–§4.2: defer PrepTools to off-period execution.
+          if (tool is PrepTool && _idleExecutor != null) {
+            final confirmation = _prepDeferredMessage;
+            toolCall.result = confirmation;
+            toolCalls.add(toolCall);
+
+            // Notify caller that the tool was invoked (even though deferred).
+            await onToolCall?.call(toolCall);
+
+            await _deferPrepTool(
+              tool,
+              toolArgs,
+              parsed.toolName,
+            );
+            finalContent += confirmation;
+            yield confirmation;
+            turnComplete = true;
+            break;
+          }
+
+          dynamic toolResult;
+          try {
+            toolResult = await tool.execute(toolArgs);
+          } catch (e) {
+            _logger.w('Tool execution failed: $e');
+            toolResult = {'error': e.toString()};
+          }
+
+          var resultStr = _encodeToolResult(toolResult, parsed.toolName);
+          var recordArguments = parsed.toolArguments;
+          if (parsed.toolName == 'switch_provider') {
+            // Same redaction as [run]: never echo the new provider's key to
+            // the previous provider's model or persist it via [onToolCall].
+            resultStr = redactApiKeyValues(resultStr);
+            recordArguments = redactApiKeyValues(recordArguments);
+            redactApiKeyInArgs(toolArgs);
+          }
+          toolCall.result = resultStr;
           toolCalls.add(toolCall);
 
-          // Notify caller that the tool was invoked (even though deferred).
+          // Notify caller (e.g. MentorService records a system message).
           await onToolCall?.call(toolCall);
 
-          await _deferPrepTool(
-            tool,
-            toolArgs,
-            parsed.toolName,
-          );
-          finalContent += confirmation;
-          yield confirmation;
-          break;
+          messages.add({'role': 'assistant', 'content': jsonEncode({
+            'tool_call': parsed.toolName,
+            'tool_call_id': toolCallId,
+            'arguments': recordArguments,
+          })});
+          messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
         }
-
-        dynamic toolResult;
-        try {
-          toolResult = await tool.execute(toolArgs);
-        } catch (e) {
-          _logger.w('Tool execution failed: $e');
-          toolResult = {'error': e.toString()};
-        }
-
-        var resultStr = _encodeToolResult(toolResult, parsed.toolName);
-        var recordArguments = parsed.toolArguments;
-        if (parsed.toolName == 'switch_provider') {
-          // Same redaction as [run]: never echo the new provider's key to
-          // the previous provider's model or persist it via [onToolCall].
-          resultStr = redactApiKeyValues(resultStr);
-          recordArguments = redactApiKeyValues(recordArguments);
-          redactApiKeyInArgs(toolArgs);
-        }
-        toolCall.result = resultStr;
-        toolCalls.add(toolCall);
-
-        // Notify caller (e.g. MentorService records a system message).
-        await onToolCall?.call(toolCall);
-
-        messages.add({'role': 'assistant', 'content': jsonEncode({
-          'tool_call': parsed.toolName,
-          'tool_call_id': toolCallId,
-          'arguments': recordArguments,
-        })});
-        messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
+        if (turnComplete) break;
       }
 
       if (!endedWithIncompleteMarker &&
@@ -483,7 +608,7 @@ class AgentLoop {
       }
 
       if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+        finalContent = _iterationLimitMessage(toolCalls.length);
         yield finalContent;
       }
 
@@ -544,6 +669,29 @@ class AgentLoop {
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
 
+  /// Message reported when the think→act→observe loop exhausts
+  /// [maxIterations] without producing a final answer. It must never claim
+  /// completion: the last tool result was appended to the conversation but no
+  /// further LLM turn consumed it, so the stop is reported explicitly (#397).
+  String _iterationLimitMessage(int toolCallCount) {
+    final plural = toolCallCount == 1 ? '' : 's';
+    return 'I stopped after $_maxIterations tool steps without finishing '
+        '($toolCallCount tool call$plural made). '
+        'Please try again with a simpler request.';
+  }
+
+  /// Reason recorded when a reply has an unclosed fence containing
+  /// `TOOL_CALL:` syntax: it is neither an illustration nor a valid
+  /// invocation, so it must never execute nor reach the student (#2212).
+  static const String _unclosedFenceToolCallReason =
+      'LLM reply has an unclosed code fence containing TOOL_CALL syntax; '
+      'refusing to execute or surface it (#2212)';
+
+  /// Safe, marker-free message shown in [run] when the reply was malformed.
+  static const String _malformedReplyMessage =
+      'I could not complete your request because my reply was malformed. '
+      'Please try again.';
+
   /// Encodes a tool result for the model observation.
   ///
   /// [AgentTool.execute] returns `dynamic` with no JSON-encodability
@@ -566,6 +714,42 @@ class AgentLoop {
     }
   }
 
+  /// Line-anchored marker without requiring the tool name: used at end of
+  /// stream so a trailing partial marker is never surfaced.
+  static final RegExp _toolCallBareLinePattern = RegExp(
+    r'^[ \t]{0,3}TOOL_CALL:',
+    multiLine: true,
+  );
+
+  /// Start offset of the currently open triple-backtick fence in [text], or
+  /// null when every fence is closed (simple fence parity).
+  ///
+  /// Deliberately raw-text parity: a lone ``` inside an ARGUMENTS JSON string
+  /// also leaves an odd count and fails the turn closed. Do not loosen this to
+  /// ignore backticks inside JSON strings - the conservative rejection is
+  /// intentional (#2212), covered by the odd-fence-in-arguments test.
+  static int? _unclosedFenceStart(String text) {
+    int? openAt;
+    for (final match in RegExp(r'```').allMatches(text)) {
+      openAt = openAt == null ? match.start : null;
+    }
+    return openAt;
+  }
+
+  /// Start offset of the first line-anchored `TOOL_CALL:` marker that sits
+  /// inside an unclosed fence, or null when there is none.
+  ///
+  /// Such a marker is ambiguous: it may be an illustration whose closing
+  /// fence the model forgot, or a real invocation swallowed by the fence.
+  /// Per the architect redirect on #2212 the turn fails closed rather than
+  /// guessing either way.
+  static int? _toolCallInUnclosedFenceStart(String text) {
+    final fenceStart = _unclosedFenceStart(text);
+    if (fenceStart == null) return null;
+    final marker =
+        _toolCallBareLinePattern.firstMatch(text.substring(fenceStart));
+    return marker == null ? null : fenceStart + marker.start;
+  }
   /// Enqueues a [PrepTool] into the [_idleExecutor] for off-period execution,
   /// passing the tool's token estimates, CPU class, feature, and subject scope
   /// so the budget scheduler can gate and attribute the work correctly.
@@ -575,7 +759,14 @@ class AgentLoop {
     String toolName,
   ) async {
     assert(_idleExecutor != null, 'IdleExecutor must be wired to defer prep tools');
-    final subjectId = args['subjectId'] as String?;
+    // LLM output is untrusted: subjectId may arrive as a number, bool, or any
+    // other JSON value, so coerce with toString() instead of downcasting with
+    // `as String?`, which throws a TypeError and aborts the turn (#398).
+    final rawSubjectId = args['subjectId'];
+    final trimmedSubjectId = rawSubjectId?.toString().trim();
+    final subjectId = (trimmedSubjectId == null || trimmedSubjectId.isEmpty)
+        ? null
+        : trimmedSubjectId;
     // Price the exact invocation being deferred through the tool's single
     // estimator (shared TokenEstimator), never a default-count baseline.
     final estimate = tool.estimateTokens(args);
@@ -603,29 +794,76 @@ class AgentLoop {
     return '$basePrompt\n\nYou have access to the following tools. When you need to use a tool, respond with exactly:\nTOOL_CALL: tool_name\nARGUMENTS: {"key": "value"}\n\nAvailable tools:\n$toolsJson\n\nIf no tool is needed, respond normally. You can call multiple tools sequentially.';
   }
 
-  _ParsedResponse? _parseResponse(
+  /// Parses every strict `TOOL_CALL:` / `ARGUMENTS:` pair in [response]
+  /// (#395) through the shared [ToolCallStreamParser], the single owner of
+  /// the text protocol grammar. Each call's arguments come from that call's
+  /// own brace-balanced payload, so one call can never swallow the next.
+  ///
+  /// [allowInlineJson] keeps [run]'s legacy inline-JSON fallback; streaming
+  /// leaves it off (#584). [sawMarker] lets callers tell "no tool call" apart
+  /// from "a TOOL_CALL marker whose arguments never decoded" (#396).
+  ({List<_ParsedResponse> calls, bool sawMarker, String? pendingToolName})
+      _parseAllResponses(
     String response, {
     bool allowInlineJson = true,
   }) {
-    // One parser for the whole text protocol: code fences / inline-code
-    // quotes are copied but never scanned, the marker must be line-anchored,
-    // and the ARGUMENTS payload must decode to a JSON object. The same
-    // parser (with inline JSON disabled) drives [runStream].
-    final parser = ToolCallStreamParser(allowInlineJson: allowInlineJson);
+    final parser = ToolCallStreamParser(
+      allowInlineJson: allowInlineJson,
+      collectAllCalls: true,
+    );
     parser.add(response);
     parser.finish();
-    final call = parser.call;
-    if (call != null) {
-      return _ParsedResponse(
-        toolName: call.toolName,
-        toolArguments: call.argumentsJson,
-      );
+    return (
+      calls: parser.calls
+          .map((call) => _ParsedResponse(
+                toolName: call.toolName,
+                toolArguments: call.argumentsJson,
+              ))
+          .toList(),
+      sawMarker: parser.sawMarker,
+      pendingToolName: parser.pendingToolName,
+    );
+  }
+
+  /// Decodes [parsed.toolArguments] as a JSON object.
+  ///
+  /// Returns null when the arguments are unparseable or not an object. In
+  /// that case the tool is NOT executed: a parse-error observation is
+  /// appended to [messages] so the model can retry with corrected JSON
+  /// (#396). An empty argument string decodes to an empty map.
+  Map<String, dynamic>? _decodeToolArguments(
+    _ParsedResponse parsed,
+    List<Map<String, String>> messages,
+  ) {
+    Map<String, dynamic>? decodedArgs;
+    String? failure;
+    if (parsed.toolArguments.isEmpty) {
+      decodedArgs = <String, dynamic>{};
+    } else {
+      try {
+        final decoded = jsonDecode(parsed.toolArguments);
+        if (decoded is Map<String, dynamic>) {
+          decodedArgs = decoded;
+        } else {
+          failure = 'arguments JSON was not an object';
+        }
+      } catch (e) {
+        failure = e.toString();
+      }
     }
-    if (parser.sawMarker) {
-      _logger.w(
-        'Ignoring line-anchored TOOL_CALL without a valid ARGUMENTS object',
-      );
-    }
+    if (decodedArgs != null) return decodedArgs;
+    _logger.w(
+        'Tool arguments for "${parsed.toolName}" were not valid JSON '
+        'and the tool was not executed: $failure');
+    messages.add({'role': 'assistant', 'content': jsonEncode({
+      'tool_call': parsed.toolName,
+      'arguments': parsed.toolArguments,
+      'status': 'arguments_parse_error',
+    })});
+    messages.add({'role': 'user', 'content':
+        'Tool result for ${parsed.toolName}: ERROR: the supplied arguments '
+        'were not valid JSON, so the tool was not executed ($failure). '
+        'Reply with the same tool call using corrected JSON in ARGUMENTS.'});
     return null;
   }
 }

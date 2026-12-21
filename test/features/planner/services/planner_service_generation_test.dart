@@ -218,6 +218,21 @@ void main() {
   });
 
   group('createRoadmap', () {
+    test('returns failure when the roadmap save fails', () async {
+      // Issue #517: a failed write was reported as a created roadmap.
+      roadmapRepo.failOnSave = true;
+
+      final result = await service.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 14,
+        l10n: l10n,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'save roadmap failure');
+      expect(result.data, isNull);
+    });
+
     test('creates roadmap with milestones', () async {
       final roadmap = await service.createRoadmap(
         goal: 'Learn IB Physics',
@@ -410,6 +425,28 @@ void main() {
       );
 
       expect(reverted.data!.milestones.firstWhere((m) => m.id == firstId).isCompleted, false);
+    });
+
+    test('returns failure when the milestone save fails', () async {
+      // Issue #517: a failed write was reported as a completed toggle.
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn Physics',
+        days: 7,
+        l10n: l10n,
+      );
+      expect(roadmap.data, isNotNull);
+      final milestoneId = roadmap.data!.milestones.first.id;
+      roadmapRepo.failOnSave = true;
+
+      final result = await service.toggleMilestoneCompletion(
+        roadmapId: roadmap.data!.id,
+        milestoneId: milestoneId,
+        isCompleted: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'save roadmap failure');
+      expect(result.data, isNull);
     });
 
     test('returns null when roadmap does not exist', () async {
@@ -828,6 +865,18 @@ void main() {
       // chosen rest days and completion state — and the redistribution
       // marker — must survive, matched by calendar date. (vision §83-84:
       // adapt plans as progress changes; track adherence vs intended schedule.)
+      // A real topic/mastery state is required: a syllabus with no loadable
+      // topics now fails instead of producing an all-empty success plan (#1240).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-physics'),
+      );
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
@@ -951,6 +1000,13 @@ void main() {
         () async {
       // A rest day is target-free by definition; merging only the flag would
       // re-attach it to the regenerated day's study targets and topics (#1472).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
@@ -1011,6 +1067,13 @@ void main() {
       // on them, so a session there must not create an adherence record at
       // all. Scoring the 0/0 day as 1.0 would inflate the average and the
       // streaks just for resting (#520).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
@@ -1070,6 +1133,13 @@ void main() {
       // A completed study day is not a rest day: the merge must copy the
       // completion flag onto the regenerated day and leave every other
       // day untouched (#1472 merge state).
+      topicRepo.addTopic(Topic(
+        id: 'topic-physics',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
