@@ -1132,7 +1132,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     final planOrchestrator = ref.read(planOrchestratorProvider);
     await planOrchestrator.recordActivity(
       studentId: _studentIdService.getStudentId().data ?? '',
-      actualQuestions: _questions.length,
+      actualQuestions: _answerRecords.length,
       actualMinutes: elapsedMinutes.clamp(1, 480),
     );
   }
@@ -1193,7 +1193,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         // succeeded, pop with the result instead of switching to the
         // inline results screen and making the student press back again.
         Navigator.pop(context, PracticeSessionResult(
-          questionsAnswered: _questions.length,
+          questionsAnswered: _answerRecords.length,
           correctAnswers: _correctAnswers,
           topicBreakdown: _computeTopicBreakdown(),
         ));
@@ -1351,7 +1351,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         onPopInvokedWithResult: (didPop, _) {
           if (didPop || !mounted) return;
           Navigator.pop(context, PracticeSessionResult(
-            questionsAnswered: _questions.length,
+            questionsAnswered: _answerRecords.length,
             correctAnswers: _correctAnswers,
             topicBreakdown: _computeTopicBreakdown(),
           ));
