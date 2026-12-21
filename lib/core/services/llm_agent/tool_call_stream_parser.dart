@@ -164,9 +164,16 @@ class ToolCallStreamParser {
 
   /// Emits `_buf[_i..end)` and advances the scan position, keeping
   /// [_lineStart] in sync so marker detection stays line-anchored.
+  ///
+  /// Once a line-anchored marker was seen nothing is written any more:
+  /// multi-call mode keeps scanning to collect later calls, but everything
+  /// from the first marker onward is tool-turn material, never user text
+  /// (#395). Suppressing it here keeps the output a contiguous prefix of the
+  /// input for every caller - the streaming loop yields from the raw buffer
+  /// and relies on exactly that invariant.
   void _emitTo(int end) {
     if (end <= _i) return;
-    _out.write(_buf.substring(_i, end));
+    if (!_sawMarker) _out.write(_buf.substring(_i, end));
     final lastNewline = _buf.lastIndexOf('\n', end - 1);
     if (lastNewline >= _i) _lineStart = lastNewline + 1;
     _i = end;

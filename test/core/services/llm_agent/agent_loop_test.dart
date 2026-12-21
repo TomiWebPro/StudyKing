@@ -1216,6 +1216,48 @@ void main() {
       expect(chunks.length, greaterThan(1));
     });
 
+    test('single chunk with a complete call and trailing text never leaks tool syntax',
+        () async {
+      // Gate-1 REWORK on #649: collectAllCalls keeps scanning after a call
+      // completes, so one chunk can carry pre-marker text, the marker and
+      // post-call text together. The raw-buffer clamp must not yield the
+      // marker, the ARGUMENTS payload or the trailing text.
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        [
+          'Let me check.\n'
+              'TOOL_CALL: searchQuestions\n'
+              'ARGUMENTS: {"topic": "math"}\n'
+              'Done checking.'
+        ],
+        ['Here are the results.'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, ['searchQuestions']);
+      expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
+      expect(chunks.any((c) => c.contains('ARGUMENTS')), isFalse);
+      expect(chunks.any((c) => c.contains('searchQuestions')), isFalse);
+      expect(chunks.any((c) => c.contains('"topic"')), isFalse);
+      expect(chunks.join(), isNot(contains('Done checking.')));
+      expect(chunks.join(), contains('Let me check.'));
+      expect(chunks.join(), contains('Here are the results.'));
+    });
+
     test('split TOOL_CALL marker across chunks executes the tool without throwing', () async {
       // Reproduces issue #382: the first SSE delta ends mid-marker ("TOOL")
       // and the second completes it. The turn must not throw RangeError and

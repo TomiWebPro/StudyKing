@@ -286,7 +286,10 @@ void main() {
       ]);
       // The first call stays available as [call]; tool syntax is never text.
       expect(parser.call?.toolName, 'echo');
-      expect(emitted.toString(), contains('Intro.'));
+      // Collecting more calls must not change what is safe to surface: the
+      // output stops at the first marker, so it stays a contiguous prefix of
+      // the reply (no post-call text either).
+      expect(emitted.toString(), 'Intro.\n');
       expect(emitted.toString(), isNot(contains('TOOL_CALL')));
       expect(emitted.toString(), isNot(contains('ARGUMENTS')));
     });
