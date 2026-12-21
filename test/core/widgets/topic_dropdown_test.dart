@@ -46,8 +46,7 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    const longTitle =
-        'Applications of Linear Algebra in Quantum Mechanics';
+    const longTitle = 'Applications of Linear Algebra in Quantum Mechanics';
     final topic = Topic(
       id: 'long',
       subjectId: 'math',

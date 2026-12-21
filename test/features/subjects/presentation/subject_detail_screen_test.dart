@@ -259,9 +259,8 @@ Widget _buildTestAppWithSessionRepo(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
         child: child!,
       ),
       onGenerateRoute: _testRoute,
@@ -912,8 +911,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(AlertDialog), findsOneWidget);
 
-        expect(drainExceptions(), isEmpty,
-            reason: 'dialog overflowed at 2.0x ($locale)');
+        expect(
+          drainExceptions(),
+          isEmpty,
+          reason: 'dialog overflowed at 2.0x ($locale)',
+        );
 
         // Dismiss the dialog before the next locale.
         await tester.tapAt(const Offset(5, 5));
