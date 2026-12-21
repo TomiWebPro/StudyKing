@@ -2262,7 +2262,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               Text(l10n.usageSummary(
                 formatCurrency(totalCost, l10n.localeName),
                 formatDecimal(totalTokens.toDouble(), l10n.localeName, minFractionDigits: 0),
-                formatDecimal(avgCost, l10n.localeName, minFractionDigits: 4),
+                formatDecimal(avgCost, l10n.localeName, minFractionDigits: 4, maxFractionDigits: 6),
               )),
               const SizedBox(height: 16),
               if (perFeature.isNotEmpty) ...[
