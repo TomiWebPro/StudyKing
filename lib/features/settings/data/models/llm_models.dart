@@ -29,10 +29,10 @@ class ModelPrice {
   factory ModelPrice.fromJson(Map<String, dynamic> json) {
     return ModelPrice(
       modelId: json['modelId'],
-      inputPrice: double.tryParse(json['inputPrice']?.toString() ?? '0.0') ?? 0.0,
-      outputPrice: double.tryParse(json['outputPrice']?.toString() ?? '0.0') ?? 0.0,
-      cacheReadPrice: double.tryParse(json['cacheReadPrice']?.toString() ?? '0.0') ?? 0.0,
-      contextWindow: json['contextWindow']?.toInt() ?? 4096,
+      inputPrice: _parsePrice(json['inputPrice'], 'inputPrice'),
+      outputPrice: _parsePrice(json['outputPrice'], 'outputPrice'),
+      cacheReadPrice: _parsePrice(json['cacheReadPrice'], 'cacheReadPrice'),
+      contextWindow: _parseContextWindow(json['contextWindow']),
     );
   }
 
@@ -58,6 +58,24 @@ class ModelPrice {
         cacheReadPrice,
         contextWindow,
       );
+
+  /// Parses a price that may arrive as a number or a numeric string.
+  /// A missing price is unknown and defaults to zero, but a malformed one
+  /// fails loudly instead of silently pricing the model as free.
+  static double _parsePrice(dynamic raw, String field) {
+    if (raw == null) return 0.0;
+    if (raw is num) return raw.toDouble();
+    final parsed = double.tryParse(raw.toString());
+    if (parsed == null) {
+      throw FormatException('Malformed $field: $raw');
+    }
+    return parsed;
+  }
+
+  static int _parseContextWindow(dynamic raw) {
+    if (raw is num) return raw.toInt();
+    return int.tryParse('$raw') ?? 4096;
+  }
 }
 
 @immutable

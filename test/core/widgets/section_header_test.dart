@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 
@@ -89,5 +90,65 @@ void main() {
     );
     await tester.tap(find.byIcon(Icons.add));
     expect(taps, 1);
+  });
+
+  group('heading semantics', () {
+    Future<int> headingLevelOf(
+      WidgetTester tester,
+      Widget header,
+      String title,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: header)));
+      int? level;
+      void visit(SemanticsNode node) {
+        final data = node.getSemanticsData();
+        if (data.headingLevel > 0 && data.label == title) {
+          level = data.headingLevel;
+        }
+        node.visitChildren((child) {
+          visit(child);
+          return true;
+        });
+      }
+
+      visit(
+        tester
+            .binding
+            .renderViews
+            .first
+            .owner!
+            .semanticsOwner!
+            .rootSemanticsNode!,
+      );
+      handle.dispose();
+      return level ?? 0;
+    }
+
+    testWidgets('defaults to a level-2 section heading', (tester) async {
+      expect(
+        await headingLevelOf(
+          tester,
+          const SectionHeader(icon: Icons.list, title: 'Section'),
+          'Section',
+        ),
+        2,
+      );
+    });
+
+    testWidgets('honours an explicit nested heading level', (tester) async {
+      expect(
+        await headingLevelOf(
+          tester,
+          const SectionHeader(
+            icon: Icons.list,
+            title: 'Nested',
+            headingLevel: 3,
+          ),
+          'Nested',
+        ),
+        3,
+      );
+    });
   });
 }
