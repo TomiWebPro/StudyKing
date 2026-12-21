@@ -14,7 +14,7 @@ class InMemorySourceRepository extends SourceRepository {
   final Map<String, Source> _store = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Source source) async {
@@ -89,7 +89,7 @@ class FailingSaveSourceRepository extends SourceRepository {
   FailingSaveSourceRepository();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> save(String key, Source item) async =>
@@ -130,6 +130,13 @@ Source createTestSource({
     generatedQuestionIds: generatedQuestionIds,
     createdAt: createdAt,
   );
+}
+
+class _FailingOpenBoxSourceRepository extends SourceRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
 }
 
 void main() {
@@ -783,6 +790,13 @@ void main() {
       await repo.create(Source(id: 's1', title: 'Test', type: SourceType.pdf));
       final all = await repo.getAll();
       expect(all.data?.length, 1);
+    });
+
+    test('init returns Result.failure when box open fails', () async {
+      final repo = _FailingOpenBoxSourceRepository();
+      final result = await repo.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Failed to open box'));
     });
 
     group('CRUD operations after init', () {

@@ -2340,8 +2340,7 @@ void main() {
         expect(result.data, contains('Low adherence for 3 consecutive days'));
       });
 
-      test('absence deviation shows 0% adherence, no low-day line (#1057)',
-          () async {
+      test('absence deviation omits the adherence line (#3774)', () async {
         final orchestrator = _FakePlanAdherenceOrchestrator();
         orchestrator.setAdherenceDeviation(
             const AbsenceDeviation(daysSinceLastActivity: 4));
@@ -2375,8 +2374,11 @@ void main() {
         final builder = _createBuilder(plannerService: planner);
         final result = await builder.buildContextPrompt();
         expect(result.isSuccess, isTrue);
-        expect(result.data, contains('Plan adherence: 0.0%'));
-        expect(result.data, isNot(contains('Plan adherence: 1.0%')));
+        // No adherence record is read on the absence branch: unknown is
+        // omitted, not presented as 0.0% (nor the old 100%) (#3774).
+        expect(result.data, isNot(contains('Plan adherence')));
+        expect(result.data, isNot(contains('0.0%')));
+        expect(result.data, isNot(contains('1.0%')));
         expect(result.data,
             isNot(contains('Low adherence for 4 consecutive days')));
       });

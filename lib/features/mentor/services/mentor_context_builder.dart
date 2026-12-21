@@ -290,7 +290,13 @@ class MentorContextBuilder {
         buffer.writeln('$bullet${l10n.mentorContextPlanPhase(planDay, plan.dailyPlans.length)}');
       }
       if (adherenceDeviation != null) {
-        buffer.writeln('$bullet${l10n.mentorContextPlanAdherence(formatPercent(adherenceDeviation.averageAdherence * 100, _localeName, minFractionDigits: 1, maxFractionDigits: 1))}');
+        // Unknown adherence is omitted, not printed as a measured percentage:
+        // the absence branch returns before any adherence record is read
+        // (#3774), and a failed read is unknown too (#521).
+        final averageAdherence = adherenceDeviation.averageAdherence;
+        if (averageAdherence != null) {
+          buffer.writeln('$bullet${l10n.mentorContextPlanAdherence(formatPercent(averageAdherence * 100, _localeName, minFractionDigits: 1, maxFractionDigits: 1))}');
+        }
         if (adherenceDeviation.consecutiveLowDays > 0) {
           buffer.writeln('$bullet${l10n.mentorContextLowAdherence(adherenceDeviation.consecutiveLowDays)}');
         }
