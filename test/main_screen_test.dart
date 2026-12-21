@@ -39,7 +39,6 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'dart:async';
-import 'dart:io';
 
 import 'package:hive/hive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -522,11 +521,6 @@ void main() {
 
   group('MainScreen', () {
     setUpAll(() async {
-      try {
-        Hive.init(Directory.systemTemp.createTempSync('main_screen_').path);
-      } catch (_) {
-        // Hive may already be initialized by the global test bootstrap.
-      }
       HiveInitializer.registerAdapters();
       await SubjectRepository().init();
       await TopicRepository().init();

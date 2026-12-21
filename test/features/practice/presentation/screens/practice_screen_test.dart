@@ -425,12 +425,13 @@ class _FakeSourceRepository extends SourceRepository {
 }
 
 class _FakeTopicRepository extends TopicRepository {
-  @override
-  Future<Result<void>> init() async => Result.success(null);
+  final List<String> requestedSubjectIds = [];
 
   @override
-  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
-      Result.success(const []);
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    requestedSubjectIds.add(subjectId);
+    return Result.success(const []);
+  }
 }
 
 Topic _topic(String id, {String subjectId = '1', String? title}) {
@@ -970,12 +971,14 @@ void main() {
         box.addSubject(_subject(id: '1', name: 'Math'));
         final repo = _FakeSubjectRepository(box);
         final questionRepo = _GatedQuestionRepository([_makeQuestion()]);
+        final topicRepo = _FakeTopicRepository();
         final observer = TestNavigatorObserver();
 
         await tester.pumpWidget(_buildTestApp(
           subjectRepo: repo,
           questionRepo: questionRepo,
           navigatorObserver: observer,
+          topicRepo: topicRepo,
         ));
         await tester.pumpAndSettle();
 
@@ -994,6 +997,9 @@ void main() {
         final sessionPushes = observer.pushedRoutes
             .where((route) => route.settings.name == '/practice-session');
         expect(sessionPushes, hasLength(1));
+        // The launch resolved topics through the injected provider, never a
+        // directly constructed Hive-backed TopicRepository.
+        expect(topicRepo.requestedSubjectIds, ['1']);
         expect(find.text('Practice Session'), findsOneWidget);
       });
 
