@@ -270,7 +270,6 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         state = state.copyWith(error: 'failedToLoadPlan');
         return;
       }
-      }
       final plan = planResult.data;
       if (plan == null) {
         // No plan exists (deleted or switched away): drop the stale one

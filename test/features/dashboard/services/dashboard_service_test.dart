@@ -116,7 +116,7 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<Session>>> getByStudentAndDate(String studentId, DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (_throwOnGetByDate) throw Exception('getByDate error');
     if (_returnNullData) return Result.success(<Session>[]);
     return Result.success(_sessions ?? []);

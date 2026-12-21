@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -58,12 +59,15 @@ class GetAdherenceTrendsTool extends AgentTool {
 
   final PlanAdherenceOrchestrator _orchestrator;
   final StudentIdService _studentIdService;
+  final Clock _clock;
 
   GetAdherenceTrendsTool({
     required PlanAdherenceOrchestrator orchestrator,
     required StudentIdService studentIdService,
+    Clock? clock,
   })  : _orchestrator = orchestrator,
-        _studentIdService = studentIdService;
+        _studentIdService = studentIdService,
+        _clock = clock ?? SystemClock();
 
   @override
   String get name => 'get_adherence_trends';
@@ -100,7 +104,7 @@ class GetAdherenceTrendsTool extends AgentTool {
     final repo = _orchestrator.adherenceRepository;
     await repo.init();
 
-    final now = DateTime.now();
+    final now = _clock.now();
     final start = now.subtract(Duration(days: days));
     final recordsResult = await repo.getByDateRange(studentId, start, now);
     if (recordsResult.isFailure) {

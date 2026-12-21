@@ -606,7 +606,11 @@ void main() {
     testWidgets('checklist Start Practicing switches to the Practice tab', (
       tester,
     ) async {
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestApp(extraOverrides: [
+        // The checklist awaits dashboardInitProvider (#2632); stub it so the
+        // widget test does not open real Hive boxes.
+        dashboardInitProvider.overrideWith((ref) => Future.value()),
+      ]));
       await pumpAndSettleSafe(tester);
 
       final startPracticing = find.text('Start Practicing');
