@@ -122,6 +122,19 @@ class DataBackupService {
   static const newerSchema = 'Backup_from_newer_schema';
   static const backupTooLarge = 'Backup_too_large';
 
+  /// Key of the single journal record kept in [HiveBoxNames.restoreJournal].
+  static const String restoreJournalKey = 'active';
+
+  /// Format version of the restore journal written by this build (#3929).
+  static const int restoreJournalVersion = 1;
+
+  /// Journal phase while the restored records still have to be (re)written.
+  static const String _restoreJournalPhaseApplying = 'applying';
+
+  /// Journal phase once every record was written and only the idempotent
+  /// post-restore session migration is outstanding.
+  static const String _restoreJournalPhaseMigrating = 'migrating';
+
   /// Ceiling for the on-disk (compressed/encrypted) backup size. Checked via
   /// [File.length] before any bytes are read into memory.
   static const defaultMaxCompressedBackupBytes = 64 * 1024 * 1024;
@@ -310,6 +323,15 @@ class DataBackupService {
   RestoreTarget openRestoreTarget(String name) =>
       _HiveRestoreTarget(_openBackupBox(name));
 
+  /// Storage surface for the in-flight restore journal (#3929).
+  ///
+  /// A separate method (like [openRestoreTarget]) so tests can inject a
+  /// failing store and verify a restore aborts before touching any box when
+  /// the journal cannot be persisted.
+  @visibleForTesting
+  RestoreJournalStore openRestoreJournalStore() =>
+      const _HiveRestoreJournalStore();
+
   /// Validates all selected boxes and records before applying any changes.
   ///
   /// When [studentIdRemap] is provided, storage keys derived from the old
@@ -440,8 +462,35 @@ class DataBackupService {
         }
         writes.add(_RestoreWrite(entry.key, target, records));
       }
-      await _applyRestoreWrites(writes, merge: merge);
+      final journal = openRestoreJournalStore();
+      final journalError = await _beginRestoreJournal(
+        journal,
+        writes,
+        merge: merge,
+      );
+      if (journalError != null) return Result.failure(journalError);
+      try {
+        await _applyRestoreWrites(writes, merge: merge);
+      } on _AtomicBatchException catch (e) {
+        // A batch whose rollback recovered every box left no trace of the
+        // restore, so its journal must not roll anything forward later. If
+        // any box could not be recovered the restore is half-applied and the
+        // journal is kept so the next launch completes it (#3929).
+        if (e.failure.unrecoveredBoxes.isEmpty) {
+          await _discardRestoreJournal(journal);
+        }
+        _logger.w('Could not apply backup: ${e.failure.message}');
+        return Result.failure('Could not apply backup: ${e.failure.message}');
+      }
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
+      if (migrated.isFailure) {
+        // The boxes are written; keep the journal in the migrating phase so
+        // the next launch retries only the migration instead of re-applying
+        // the restored records over newer edits.
+        await _markRestoreJournalMigrating(journal);
+      } else {
+        await _discardRestoreJournal(journal);
+      }
       return Result.success(
         RestoreOutcome(
           appliedBoxes:
@@ -594,12 +643,194 @@ class DataBackupService {
     if (failure != null) throw _AtomicBatchException(failure);
   }
 
+  /// Records the restore [writes] before the first target box is touched, so
+  /// a kill mid-restore is completed on the next launch instead of leaving a
+  /// silently half-restored account (#3929).
+  ///
+  /// Returns an error message when the journal cannot be persisted: nothing
+  /// has been written yet, so the caller aborts the restore without touching
+  /// any box.
+  Future<String?> _beginRestoreJournal(
+    RestoreJournalStore journal,
+    List<_RestoreWrite> writes, {
+    required bool merge,
+  }) async {
+    if (!journal.isAvailable || writes.isEmpty) return null;
+    try {
+      await journal.write({
+        'version': restoreJournalVersion,
+        'phase': _restoreJournalPhaseApplying,
+        'merge': merge,
+        'startedAt': DateTime.now().toUtc().toIso8601String(),
+        'boxes': {
+          for (final write in writes) write.boxName: write.records,
+        },
+      });
+      return null;
+    } catch (e, stackTrace) {
+      _logger.e('Could not persist the restore journal', e, stackTrace);
+      return 'could not persist the restore journal, nothing was restored: $e';
+    }
+  }
+
+  /// Marks a fully written restore as migration-only, so recovery never
+  /// re-applies its records (which could overwrite newer edits) and only
+  /// retries the idempotent session migration.
+  Future<void> _markRestoreJournalMigrating(
+    RestoreJournalStore journal,
+  ) async {
+    if (!journal.isAvailable) return;
+    try {
+      final current = journal.read();
+      if (current is! Map) return;
+      if (current['phase'] == _restoreJournalPhaseMigrating) return;
+      await journal.write({
+        for (final entry in current.entries)
+          if (entry.key is String) entry.key as String: entry.value,
+        'phase': _restoreJournalPhaseMigrating,
+      });
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not mark the restore journal as migrated',
+        e,
+        stackTrace,
+      );
+    }
+  }
+
+  /// Deletes the journal once the restore (or its roll-forward) is complete.
+  Future<void> _discardRestoreJournal(RestoreJournalStore journal) async {
+    if (!journal.isAvailable) return;
+    try {
+      await journal.delete();
+    } catch (e, stackTrace) {
+      _logger.w('Could not delete the restore journal', e, stackTrace);
+    }
+  }
+
+  /// Completes a restore that a previous launch started but a kill
+  /// interrupted (#3929).
+  ///
+  /// Must run after Hive is initialized and before repositories read the
+  /// boxes. Roll-forward is idempotent: the journal holds the validated
+  /// records, so re-applying them converges on the full restored state for
+  /// both merge and overwrite mode. The journal is deleted only after the
+  /// boxes and the follow-up session migration are done. A corrupt or
+  /// unreadable journal is reported as a failure and kept - never silently
+  /// discarded - so a mixed state is not mistaken for normal data.
+  Future<Result<RestoreRecovery>> recoverPendingRestore() async {
+    final journal = openRestoreJournalStore();
+    if (!journal.isAvailable) return Result.success(const RestoreRecovery());
+    final Object? raw;
+    try {
+      raw = journal.read();
+    } catch (e, stackTrace) {
+      _logger.e('Could not read the restore journal', e, stackTrace);
+      return Result.failure('An interrupted restore could not be read: $e');
+    }
+    if (raw == null) return Result.success(const RestoreRecovery());
+    final pending = _parseRestoreJournal(raw);
+    if (pending == null) {
+      _logger.e('The restore journal is unreadable');
+      return Result.failure(
+        'An interrupted restore left a recovery record that could not be '
+        'read. Your data may be partially restored; restore your backup '
+        'again from Settings if needed.',
+      );
+    }
+    if (pending.phase == _restoreJournalPhaseApplying) {
+      String? applyError;
+      try {
+        for (final entry in pending.boxes.entries) {
+          final target = openRestoreTarget(entry.key);
+          if (entry.value.values.any((value) => !target.accepts(value))) {
+            applyError = 'the journal holds an invalid record for '
+                '${entry.key}';
+            break;
+          }
+          await target.writeAll(entry.value);
+          if (!pending.merge) {
+            final stale = target.readAll().keys
+                .where((key) => !entry.value.containsKey(key))
+                .toList();
+            if (stale.isNotEmpty) await target.deleteKeys(stale);
+          }
+        }
+      } catch (e, stackTrace) {
+        _logger.e('Could not complete the interrupted restore', e, stackTrace);
+        applyError = '$e';
+      }
+      if (applyError != null) {
+        return Result.failure(
+          'Could not complete an interrupted restore: $applyError',
+        );
+      }
+      await _markRestoreJournalMigrating(journal);
+    }
+    final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
+    if (migrated.isFailure) {
+      // The boxes are written; the journal stays in the migrating phase so
+      // the next launch retries the migration without re-applying records.
+      return Result.success(
+        RestoreRecovery(recovered: true, migrationError: migrated.error),
+      );
+    }
+    await _discardRestoreJournal(journal);
+    return Result.success(const RestoreRecovery(recovered: true));
+  }
+
+  /// Parses a journal record, or null when it is unreadable or foreign.
+  ({String phase, bool merge, Map<String, Map<dynamic, dynamic>> boxes})?
+  _parseRestoreJournal(Object raw) {
+    if (raw is! Map) return null;
+    if (raw['version'] != restoreJournalVersion) return null;
+    final phase = raw['phase'];
+    final merge = raw['merge'];
+    final boxes = raw['boxes'];
+    if ((phase != _restoreJournalPhaseApplying &&
+            phase != _restoreJournalPhaseMigrating) ||
+        merge is! bool ||
+        boxes is! Map) {
+      return null;
+    }
+    final parsed = <String, Map<dynamic, dynamic>>{};
+    for (final entry in boxes.entries) {
+      final name = entry.key;
+      final records = entry.value;
+      // Only boxes a backup can restore: a tampered journal must never
+      // write into an arbitrary box.
+      if (name is! String ||
+          !HiveBoxNames.allBackupBoxes.contains(name) ||
+          records is! Map) {
+        return null;
+      }
+      parsed[name] = Map<dynamic, dynamic>.from(records);
+    }
+    return (phase: phase as String, merge: merge, boxes: parsed);
+  }
+
   /// Clears every open study-data box as one atomic batch.
   ///
   /// All boxes are snapshotted before the first clear; if a clear throws, the
   /// boxes already cleared are restored from their snapshots and the failure
   /// names the box that could not be recovered (#2607, #2648).
   Future<Result<void>> clearStudyData() async {
+    // The journal holds a copy of restored study data. Clearing that data
+    // must discard any pending roll-forward too, or the next launch could
+    // resurrect it (and a privacy clear would leave the copy behind).
+    final journal = openRestoreJournalStore();
+    if (journal.isAvailable) {
+      try {
+        await journal.delete();
+      } catch (e, stackTrace) {
+        _logger.w(
+          'Could not delete the restore journal before clearing data',
+          e,
+          stackTrace,
+        );
+        return Result.failure('Could not clear study data: $e');
+      }
+    }
     final List<AtomicBoxStep> steps;
     try {
       final targets = <({String name, RestoreTarget target})>[
@@ -637,7 +868,7 @@ class DataBackupService {
     }
   }
 
-  _BackupBox<dynamic> _openBackupBox(String name) {
+  static _BackupBox<dynamic> _openBackupBox(String name) {
     try {
       return _BackupBox(Hive.box<dynamic>(name));
     } on HiveError catch (e) {
@@ -1463,6 +1694,64 @@ abstract interface class RestoreTarget implements AtomicBoxTarget {
   bool containsKey(Object? key);
 }
 
+/// Minimal storage surface for the in-flight restore journal (#3929).
+///
+/// Production adapts [HiveBoxNames.restoreJournal]
+/// ([_HiveRestoreJournalStore]); tests override
+/// [DataBackupService.openRestoreJournalStore] to inject a failing store.
+abstract interface class RestoreJournalStore {
+  /// False when the journal box is not open (ad-hoc Hive setups such as
+  /// unit tests): the restore then runs without crash protection instead of
+  /// failing. The app always opens the box during startup.
+  bool get isAvailable;
+
+  /// The raw journal record, or null when no restore is pending. May throw
+  /// when the stored record cannot be decoded; callers must treat that as an
+  /// unreadable journal, not as "no journal".
+  Object? read();
+
+  Future<void> write(Map<String, dynamic> journal);
+
+  Future<void> delete();
+}
+
+class _HiveRestoreJournalStore implements RestoreJournalStore {
+  const _HiveRestoreJournalStore();
+
+  Box<dynamic>? get _box => Hive.isBoxOpen(HiveBoxNames.restoreJournal)
+      ? Hive.box<dynamic>(HiveBoxNames.restoreJournal)
+      : null;
+
+  @override
+  bool get isAvailable => _box != null;
+
+  @override
+  Object? read() => _box?.get(DataBackupService.restoreJournalKey);
+
+  @override
+  Future<void> write(Map<String, dynamic> journal) async {
+    final box = _box;
+    if (box == null) {
+      // Only reachable if the box was closed concurrently; the caller checks
+      // isAvailable first. Never fail a restore over a journal race.
+      DataBackupService._logger.w(
+        'The restore journal box closed mid-restore',
+      );
+      return;
+    }
+    await box.put(DataBackupService.restoreJournalKey, journal);
+    await box.flush();
+  }
+
+  @override
+  Future<void> delete() async {
+    final box = _box;
+    if (box == null) return;
+    await box.delete(DataBackupService.restoreJournalKey);
+    await box.flush();
+  }
+}
+
 class _HiveRestoreTarget implements RestoreTarget {
   const _HiveRestoreTarget(this._box);
 
@@ -1563,6 +1852,19 @@ class RestoreOutcome {
   /// True when merge mode left every record untouched: nothing was written
   /// and something was skipped, so reporting a full success would hide it.
   bool get allSkipped => appliedRecords == 0 && skippedRecords > 0;
+}
+
+/// What [DataBackupService.recoverPendingRestore] did.
+class RestoreRecovery {
+  const RestoreRecovery({this.recovered = false, this.migrationError});
+
+  /// True when an interrupted restore was found and completed.
+  final bool recovered;
+
+  /// Set when the restored boxes are written but the follow-up legacy
+  /// session migration failed. The journal is kept so the next launch retries
+  /// the migration; the data itself is already in place.
+  final String? migrationError;
 }
 
 class _AtomicBatchException implements Exception {

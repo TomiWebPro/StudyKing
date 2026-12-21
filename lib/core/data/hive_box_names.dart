@@ -51,6 +51,13 @@ class HiveBoxNames {
   static const String idleTasks = 'idle_tasks';
   static const String bulkIngestionJobs = 'bulk_ingestion_jobs';
 
+  /// Internal journal of an in-flight backup restore (#3929).
+  ///
+  /// Deliberately absent from [allBackupBoxes] and [allStudyDataBoxes]: it is
+  /// crash-recovery state for the restore itself, never exported, backed up
+  /// or cleared as study data.
+  static const String restoreJournal = 'restore_journal';
+
   /// All boxes included in a full backup (all boxes except those excluded).
   /// `planContext` is included so a restore brings back the active plan
   /// selection; the per-student key is reconciled during import when the
