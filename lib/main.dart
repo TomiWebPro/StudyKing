@@ -1826,61 +1826,75 @@ class StudyKingShell extends StatelessWidget {
     return Semantics(
       explicitChildNodes: true,
       child: Scaffold(
-        body: Column(
-          children: [
-            if (banner != null) banner!,
-            Expanded(
-              child: isWideScreen
-                  ? Row(
-                      children: [
-                        NavigationRail(
-                          selectedIndex: selectedIndex,
-                          onDestinationSelected: onSelected,
-                          scrollable: true,
-                          labelType: NavigationRailLabelType.all,
-                          destinations: _buildDestinations(l10n).map((d) {
-                            return NavigationRailDestination(
-                              icon: Icon(d.icon),
-                              selectedIcon: Icon(d.selectedIcon),
-                              label: Tooltip(
-                                message: d.tooltip,
-                                child: SizedBox(
-                                  width: MediaQuery.textScalerOf(
-                                    context,
-                                  ).scale(96).clamp(96, 156),
-                                  child: Text(
-                                    d.label,
-                                    maxLines: 2,
-                                    textAlign: TextAlign.center,
-                                    overflow: TextOverflow.ellipsis,
+        // With the banner visible it is the first child of the body, so it
+        // must consume the top inset itself; SafeArea also removes that
+        // inset from the subtree, so the tab AppBars below do not add the
+        // status-bar height a second time (#2667). Without a banner the
+        // inset is left for each tab's AppBar, as before.
+        body: SafeArea(
+          top: banner != null,
+          bottom: false,
+          left: false,
+          right: false,
+          child: Column(
+            children: [
+              if (banner != null) banner!,
+              Expanded(
+                child: isWideScreen
+                    ? Row(
+                        children: [
+                          NavigationRail(
+                            selectedIndex: selectedIndex,
+                            onDestinationSelected: onSelected,
+                            scrollable: true,
+                            labelType: NavigationRailLabelType.all,
+                            destinations: _buildDestinations(l10n).map((d) {
+                              return NavigationRailDestination(
+                                icon: Icon(d.icon),
+                                selectedIcon: Icon(d.selectedIcon),
+                                label: Tooltip(
+                                  message: d.tooltip,
+                                  child: SizedBox(
+                                    width: MediaQuery.textScalerOf(context)
+                                        .scale(96)
+                                        .clamp(96, 156),
+                                    child: Text(
+                                      d.label,
+                                      maxLines: 2,
+                                      textAlign: TextAlign.center,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                        VerticalDivider(width: thickness, thickness: thickness),
-                        Expanded(
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final media = MediaQuery.of(context);
-                              return MediaQuery(
-                                data: media.copyWith(
-                                  size: Size(
-                                    constraints.maxWidth,
-                                    media.size.height,
-                                  ),
-                                ),
-                                child: bodyContent,
                               );
-                            },
+                            }).toList(),
                           ),
-                        ),
-                      ],
-                    )
-                  : bodyContent,
-            ),
-          ],
+                          VerticalDivider(
+                            width: thickness,
+                            thickness: thickness,
+                          ),
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final media = MediaQuery.of(context);
+                                return MediaQuery(
+                                  data: media.copyWith(
+                                    size: Size(
+                                      constraints.maxWidth,
+                                      media.size.height,
+                                    ),
+                                  ),
+                                  child: bodyContent,
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      )
+                    : bodyContent,
+              ),
+            ],
+          ),
         ),
         bottomNavigationBar: isWideScreen
             ? null

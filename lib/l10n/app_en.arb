@@ -9762,6 +9762,18 @@
   "@restoreBackup": {
     "description": "Action label that opens the backup import"
   },
+  "reorderTopic": "Reorder topic",
+  "@reorderTopic": {
+    "description": "Screen-reader label for the drag handle that reorders topics"
+  },
+  "moveTopicUp": "Move up",
+  "@moveTopicUp": {
+    "description": "Menu action that moves a topic one position up"
+  },
+  "moveTopicDown": "Move down",
+  "@moveTopicDown": {
+    "description": "Menu action that moves a topic one position down"
+  },
   "insertMathSymbol": "Insert {name}",
   "@insertMathSymbol": {
     "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",

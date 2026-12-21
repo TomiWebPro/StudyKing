@@ -1,8 +1,8 @@
 import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
-import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
@@ -512,6 +512,39 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // updates the Riverpod StateProviders so the switch takes effect for
     // subsequent LlmService reads AND survives the next launch.
     SwitchProviderTool(
+      // Keys come only from secure stored settings (#2500): never from chat
+      // tool arguments, which would expose them to the previous provider
+      // and persist them in conversation memory. The provider-scoped slot
+      // owned by ProviderSwitchController is authoritative: the API
+      // configuration screen and this tool write it together with the
+      // endpoint and model (#417), so a switch can never inherit another
+      // provider's credential.
+      resolveStoredApiKey: (provider) async {
+        final keys = ref.read(secureApiKeyServiceProvider);
+        final scoped = await keys.getForService(
+          ProviderSwitchController.serviceFor(provider, backup: false),
+        );
+        if (scoped.isFailure) {
+          // A storage failure is not an empty key: surface it instead of
+          // silently discarding the Result and treating it as "no key".
+          throw StateError(
+            scoped.error ?? 'Failed to read the stored API key',
+          );
+        }
+        final scopedKey = scoped.data ?? '';
+        if (scopedKey.isNotEmpty) return scopedKey;
+        // Migration only: the legacy single slot mirrors the ACTIVE
+        // provider's key (startup seeding reads it). Serving it to any other
+        // provider would send one provider's credential to another host.
+        if (provider != ref.read(llmProviderProvider)) return null;
+        final primary = await keys.getApiKey();
+        if (primary.isFailure) {
+          throw StateError(
+            primary.error ?? 'Failed to read the stored API key',
+          );
+        }
+        return primary.data;
+      },
       onSwitch: ({
         required LlmProvider provider,
         required String? apiKey,

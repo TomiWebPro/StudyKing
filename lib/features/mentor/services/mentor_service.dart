@@ -242,11 +242,16 @@ class MentorService {
     _pendingPlan = null;
     _pendingRescheduleSessionId = null;
 
+    // Scrub key-shaped text once at entry (#2500) so a pasted API key never
+    // reaches conversation memory, the agent prompt, or any downstream
+    // consumer of this turn.
+    final safeMessage = redactKeyShapedText(message);
+
     final hasDataResult = await hasMeaningfulData();
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    { final memResult = await _memory.addUserMessage(message); if (memResult.isFailure) _logger.w('Failed to persist mentor message: ${memResult.error}'); }
+    { final memResult = await _memory.addUserMessage(safeMessage); if (memResult.isFailure) _logger.w('Failed to persist mentor message: ${memResult.error}'); }
 
     final memoryContext = await _buildLongTermMemoryContext();
 
@@ -259,7 +264,7 @@ class MentorService {
 
     if (_agent != null) {
       final contextResult = await _contextBuilder.buildContextPrompt(
-        userMessage: message,
+        userMessage: safeMessage,
       );
       if (contextResult.isFailure) {
         _logger.w('Failed to build mentor context: ${contextResult.error}');
@@ -278,14 +283,14 @@ class MentorService {
       // next-term §2.1 + agent_must_read.md conversational mentor mode).
       final buffer = StringBuffer();
       await for (final chunk in _agent.chatStream(
-        message: message,
+        message: safeMessage,
         systemPrompt: systemPrompt,
         feature: 'mentor',
         history: history,
         onToolCall: (call) async {
           // Tool results are persisted to conversation memory: redact any key
-          // material (notably the switch_provider API key) so secrets never
-          // reach long-term storage outside the secure credential store.
+          // material so secrets never reach long-term storage outside the
+          // secure credential store (defense in depth behind #2500).
           final toolMsg = '[${call.toolName}] '
               '${redactApiKeyValues(call.result ?? 'executed')}';
           await _memory.addSystemMessage(toolMsg);
@@ -316,7 +321,7 @@ class MentorService {
       yield guidedMessage;
       await _memory.addAssistantMessage(guidedMessage);
       await _storeMentorSessionSummary(guidedMessage);
-      final clarification = await _checkAndHandlePlanningIntent(message);
+      final clarification = await _checkAndHandlePlanningIntent(safeMessage);
       if (clarification != null) {
         yield clarification;
         await _memory.addAssistantMessage(clarification);
@@ -325,13 +330,13 @@ class MentorService {
     }
 
     final contextResult2 = await _contextBuilder.buildContextPrompt(
-      userMessage: message,
+      userMessage: safeMessage,
     );
     if (contextResult2.isFailure) {
       _logger.w('Failed to build mentor context: ${contextResult2.error}');
     }
     final context2 = contextResult2.data ?? '';
-    final fullPrompt = '$context2\n\n$memoryContext\n\n$emptyStartContext\n\nStudent: $message';
+    final fullPrompt = '$context2\n\n$memoryContext\n\n$emptyStartContext\n\nStudent: $safeMessage';
 
     final buffer = StringBuffer();
     try {
@@ -359,7 +364,7 @@ class MentorService {
     await _memory.addAssistantMessage(buffer.toString());
     await _storeMentorSessionSummary(buffer.toString());
 
-    final clarification = await _checkAndHandlePlanningIntent(message);
+    final clarification = await _checkAndHandlePlanningIntent(safeMessage);
     if (clarification != null) {
       yield clarification;
       await _memory.addAssistantMessage(clarification);
