@@ -156,6 +156,19 @@ void main() {
       expect(meter.getRecords(), isEmpty);
     });
 
+    test('Jev meters only input and switches prices at the UTC cutoff', () {
+      double costAt(DateTime time) => meter.recordUsage(
+        id: time.toIso8601String(),
+        feature: 'pdf_ingestion',
+        modelId: 'jev-1.16.0',
+        inputTokens: 1000000,
+        outputTokens: 12000,
+        timestamp: time,
+      ).cost;
+      expect(costAt(DateTime.utc(2026, 12, 31, 23, 59, 59)), closeTo(.021, 1e-10));
+      expect(costAt(DateTime.utc(2027)), closeTo(.042, 1e-10));
+    });
+
     test('recordUsage creates and stores a record', () {
       final record = meter.recordUsage(
         id: 'r1',
@@ -189,6 +202,45 @@ void main() {
       expect(reloaded.getRecords().length, 20);
       final ids = reloaded.getRecords().map((r) => r.id).toSet();
       expect(ids, containsAll(['burst-0', 'burst-10', 'burst-19']));
+    });
+
+    // #2282: a record made while init is in flight (provider handed
+    // the instance out early) must survive the box load — merge, not
+    // clear — and must persist for reload.
+    test('record made before init completes survives load and persists',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmUsageRecords);
+      await box.clear();
+      final seed = LlmUsageRecord(
+        id: 'seed-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 7,
+        outputTokens: 3,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      );
+      await box.put(seed.id, seed.toJson());
+
+      final pending = LlmUsageMeter();
+      final initFuture = pending.init();
+      pending.recordUsage(
+        id: 'window-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+      );
+      await initFuture;
+      await pending.persistenceComplete;
+
+      expect(pending.getRecords().map((r) => r.id),
+          containsAll(['seed-1', 'window-1']));
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords().map((r) => r.id),
+          containsAll(['seed-1', 'window-1']));
     });
 
     test('recordUsage stores unsuccessful record', () {
@@ -502,6 +554,39 @@ void main() {
       expect(reloaded.getTotalCost(), equals(0.0));
     });
 
+    test('skips a corrupt persisted entry and keeps the good records (#2145)',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      final good = LlmUsageRecord(
+        id: 'good-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      );
+      await box.put(good.id, good.toJson());
+      // Malformed record: inputTokens is not a num, so fromJson throws.
+      await box.put('corrupt', {
+        'id': 'corrupt',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 'not-a-number',
+        'outputTokens': 0,
+        'cost': 0.0,
+        'timestamp': '2026-01-01T00:00:00.000',
+      });
+      // Non-map garbage entry.
+      await box.put('garbage', 'not a record');
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+
+      expect(reloaded.getRecords().map((r) => r.id), ['good-1']);
+      expect(reloaded.getTotalTokens(), equals(150));
+    });
+
     test('getTotalCostPerFeature returns empty map when no records', () {
       expect(meter.getTotalCostPerFeature(), isEmpty);
     });
@@ -595,6 +680,138 @@ void main() {
       final filtered = meter.getRecords(sessionId: 'sess_001');
       expect(filtered.first.id, equals('r2'));
       expect(filtered.last.id, equals('r1'));
+    });
+
+    test(
+        'reattributeUsageTaskType moves matching entries without duplicating them (#1289)',
+        () {
+      meter.recordUsage(
+        id: 'call_1',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 200,
+        outputTokens: 100,
+        taskType: 'classification',
+      );
+      meter.recordUsage(
+        id: 'call_2',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        taskType: 'classification',
+      );
+      meter.recordUsage(
+        id: 'other',
+        feature: 'tutor',
+        modelId: 'gpt-4',
+        inputTokens: 999,
+        outputTokens: 1,
+        taskType: 'tutor',
+      );
+
+      final matched = meter.reattributeUsageTaskType(
+        taskType: 'pdf_ingestion',
+        ids: ['call_1', 'call_2'],
+      );
+
+      // Two physical entries, now under the prep category - nothing added.
+      expect(matched, equals(450));
+      expect(meter.getRecords(), hasLength(3));
+      expect(meter.getTotalTokens(), equals(1450));
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['classification'], isNull);
+      expect(byType['pdf_ingestion'], equals(450));
+      expect(byType['tutor'], equals(1000));
+      // The real input/output split of each entry is preserved.
+      final moved = meter.getRecords().where((r) => r.taskType == 'pdf_ingestion');
+      expect(moved.map((r) => r.inputTokens).reduce((a, b) => a + b), equals(300));
+      expect(moved.map((r) => r.outputTokens).reduce((a, b) => a + b), equals(150));
+    });
+
+    test('reattributeUsageTaskType matches entries by attribution session', () {
+      meter.recordUsage(
+        id: 'a1',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        taskType: 'classification',
+        sessionId: 'run_1',
+      );
+      meter.recordUsage(
+        id: 'a2',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 20,
+        outputTokens: 10,
+        taskType: 'classification',
+        sessionId: 'run_2',
+      );
+
+      final matched = meter.reattributeUsageTaskType(
+        taskType: 'pdf_ingestion',
+        sessionId: 'run_1',
+      );
+
+      expect(matched, equals(150));
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['pdf_ingestion'], equals(150));
+      expect(byType['classification'], equals(30));
+    });
+
+    test('reattributeUsageTaskType keeps more specific prep-category entries', () {
+      meter.recordUsage(
+        id: 'a1',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        taskType: 'lesson_prep',
+      );
+      meter.recordUsage(
+        id: 'a2',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 40,
+        outputTokens: 10,
+        taskType: 'classification',
+      );
+
+      final matched = meter.reattributeUsageTaskType(
+        taskType: 'pdf_ingestion',
+        ids: ['a1', 'a2'],
+        keepTaskTypes: {'lesson_prep'},
+      );
+
+      // Both entries count as metered, but only the non-prep one moves.
+      expect(matched, equals(200));
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['lesson_prep'], equals(150));
+      expect(byType['pdf_ingestion'], equals(50));
+      expect(byType['classification'], isNull);
+    });
+
+    test('reattributeUsageTaskType is a no-op when nothing matches', () {
+      meter.recordUsage(
+        id: 'a1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+        taskType: 'tutor',
+      );
+      var notified = 0;
+      meter.addListener(() => notified++);
+
+      final matched = meter.reattributeUsageTaskType(
+        taskType: 'pdf_ingestion',
+        ids: ['missing'],
+      );
+
+      expect(matched, equals(0));
+      expect(notified, equals(0));
+      expect(meter.getTotalTokensPerTaskType()['tutor'], equals(15));
     });
   });
 }

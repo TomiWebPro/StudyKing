@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
@@ -589,6 +590,134 @@ void main() {
         find.byType(CircularProgressIndicator),
       );
       expect(progress.value, closeTo(1.0, 0.01));
+    });
+
+    testWidgets('clamps progress when elapsed exceeds planned duration (#2797)',
+        (tester) async {
+      // Background reconciliation can push elapsedSeconds past the planned
+      // duration; the ring must not assert or overflow.
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 1560,
+          isActive: true,
+        ),
+      ));
+
+      expect(tester.takeException(), isNull);
+      final progress = tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+      expect(progress.value, 1.0);
+      expect(find.text('DONE!'), findsOneWidget);
+      expect(find.text('00 00'), findsOneWidget);
+    });
+
+    testWidgets('clamps progress for a large elapsed overshoot (#2797)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 3600,
+          isActive: true,
+        ),
+      ));
+
+      expect(tester.takeException(), isNull);
+      final progress = tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+      expect(progress.value, 1.0);
+    });
+
+    testWidgets('countdown time node is not a live region (#1376)',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 60,
+          isActive: true,
+        ),
+      ));
+
+      final timeFinder = find.bySemanticsLabel(RegExp('24 00'));
+      expect(timeFinder, findsOneWidget);
+      final timeNode = tester.getSemantics(timeFinder);
+      expect(timeNode.flagsCollection.isLiveRegion, isFalse);
+      expect(timeNode.label, 'remaining, 24 00');
+      handle.dispose();
+    });
+
+    testWidgets('live region changes only on pause/complete transitions (#1376)',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      List<String> liveLabels() {
+        final labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.flagsCollection.isLiveRegion) labels.add(node.label);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+        visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+        return labels;
+      }
+
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 60,
+          isActive: true,
+        ),
+      ));
+      expect(liveLabels().where((l) => l.isNotEmpty), isEmpty);
+
+      // One tick later the visible countdown changed, but the live region
+      // label must not.
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 61,
+          isActive: true,
+        ),
+      ));
+      expect(find.bySemanticsLabel(RegExp('23 59')), findsOneWidget);
+      expect(liveLabels().where((l) => l.isNotEmpty), isEmpty);
+
+      // Pause transition announces once.
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 61,
+          isActive: true,
+          isPaused: true,
+        ),
+      ));
+      expect(liveLabels().where((l) => l.isNotEmpty), ['PAUSED']);
+
+      // Ticking while paused does not re-announce.
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 62,
+          isActive: true,
+          isPaused: true,
+        ),
+      ));
+      expect(liveLabels().where((l) => l.isNotEmpty), ['PAUSED']);
+
+      // Completion transition announces once.
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 1500,
+          isActive: true,
+        ),
+      ));
+      expect(liveLabels().where((l) => l.isNotEmpty), ['DONE!']);
+      handle.dispose();
     });
   });
 }

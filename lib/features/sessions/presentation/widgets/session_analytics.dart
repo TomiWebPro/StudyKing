@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -14,6 +15,11 @@ class SessionAnalyticsWidget extends StatelessWidget {
   final DateTime? asOf;
   final bool reduceMotion;
 
+  /// Display names for subject ids (id → name). Ids missing from the map
+  /// fall back to the raw id, so the per-subject section still renders
+  /// while subjects are loading or after a subject was deleted.
+  final Map<String, String> subjectNames;
+
   const SessionAnalyticsWidget({
     super.key,
     required this.sessions,
@@ -21,21 +27,28 @@ class SessionAnalyticsWidget extends StatelessWidget {
     this.daysToShow = 7,
     this.asOf,
     this.reduceMotion = false,
+    this.subjectNames = const {},
   });
 
-  Duration get _totalStudyTime => sessions.fold(
-    Duration.zero,
-    (sum, s) => sum + s.actualDuration,
-  );
+  /// A session that counts as study for the analytics: it actually
+  /// happened (the canonical predicate, see
+  /// [SessionRepository.sessionActuallyHappened]) and recorded positive
+  /// time. Booked lessons and in-progress rows with no elapsed time must
+  /// not drag the average down or inflate the day-of-week chart (#1661).
+  static bool _isStudiedSession(Session s) =>
+      SessionRepository.sessionActuallyHappened(s) && s.actualDurationMs > 0;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final now = asOf ?? DateTime.now();
-    final dayOfWeekCounts = _getSessionCountByDayOfWeek(now, l10n.localeName);
-    final avgTimePerSession = sessions.isNotEmpty
-        ? _totalStudyTime ~/ sessions.length
+    final studiedSessions = sessions.where(_isStudiedSession).toList();
+    final totalStudyTime = _totalStudyTime(studiedSessions);
+    final dayOfWeekCounts =
+        _getSessionCountByDayOfWeek(now, l10n.localeName, studiedSessions);
+    final avgTimePerSession = studiedSessions.isNotEmpty
+        ? totalStudyTime ~/ studiedSessions.length
         : Duration.zero;
 
     return Column(
@@ -51,12 +64,29 @@ class SessionAnalyticsWidget extends StatelessWidget {
         const SizedBox(height: 24),
         _buildSectionHeader(l10n.performanceMetrics, Icons.show_chart, theme),
         const SizedBox(height: 12),
-        _buildMetricCards(context, l10n, avgTimePerSession),
+        _buildMetricCards(
+          context,
+          l10n,
+          avgTimePerSession,
+          totalStudyTime,
+          studiedSessions.length,
+        ),
+        const SizedBox(height: 24),
+        _buildSubjectStudyTime(context, l10n, studiedSessions),
       ],
     );
   }
 
-  Map<String, int> _getSessionCountByDayOfWeek(DateTime now, String localeName) {
+  Duration _totalStudyTime(List<Session> studiedSessions) => studiedSessions.fold(
+    Duration.zero,
+    (sum, s) => sum + s.actualDuration,
+  );
+
+  Map<String, int> _getSessionCountByDayOfWeek(
+    DateTime now,
+    String localeName,
+    List<Session> studiedSessions,
+  ) {
     final counts = <String, int>{};
 
     for (var i = 0; i < daysToShow; i++) {
@@ -73,10 +103,73 @@ class SessionAnalyticsWidget extends StatelessWidget {
 
       counts[dayName] =
           (counts[dayName] ?? 0) +
-          sessions.where((s) => s.startTime.isSameDay(date)).length;
+          studiedSessions.where((s) => s.startTime.isSameDay(date)).length;
     }
 
     return counts;
+  }
+
+  /// Per-subject study time from the sessions that actually happened,
+  /// sorted by time spent (Vision Next-Term §3.1: track study hours by
+  /// subject). Sessions without a subject id are omitted.
+  Map<String, Duration> _studyTimeBySubject(List<Session> studiedSessions) {
+    final bySubject = <String, Duration>{};
+    for (final s in studiedSessions) {
+      final subjectId = s.subjectId;
+      if (subjectId == null || subjectId.isEmpty) continue;
+      bySubject[subjectId] =
+          (bySubject[subjectId] ?? Duration.zero) + s.actualDuration;
+    }
+    return bySubject;
+  }
+
+  Widget _buildSubjectStudyTime(
+    BuildContext context,
+    AppLocalizations l10n,
+    List<Session> studiedSessions,
+  ) {
+    final theme = Theme.of(context);
+    final bySubject = _studyTimeBySubject(studiedSessions);
+    final entries = bySubject.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionHeader(l10n.studyTimeBySubject, Icons.menu_book, theme),
+        const SizedBox(height: 12),
+        if (entries.isEmpty)
+          Text(
+            l10n.noStudyTimeRecorded,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: _bodySmallColor(theme),
+            ),
+          )
+        else
+          for (final entry in entries)
+            MergeSemantics(
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: Icon(
+                  Icons.subject,
+                  size: 20,
+                  color: _bodySmallColor(theme),
+                ),
+                title: Text(
+                  subjectNames[entry.key] ?? entry.key,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Text(
+                  formatDurationFromContext(context, entry.value),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: AppWeight.emphasis,
+                  ),
+                ),
+              ),
+            ),
+      ],
+    );
   }
 
   Color _bodySmallColor(ThemeData theme) =>
@@ -99,7 +192,13 @@ class SessionAnalyticsWidget extends StatelessWidget {
     );
   }
 
-  Widget _buildMetricCards(BuildContext context, AppLocalizations l10n, Duration avgTimePerSession) {
+  Widget _buildMetricCards(
+    BuildContext context,
+    AppLocalizations l10n,
+    Duration avgTimePerSession,
+    Duration totalStudyTime,
+    int studiedSessionCount,
+  ) {
     final scheme = Theme.of(context).colorScheme;
 
     return Semantics(
@@ -122,7 +221,7 @@ class SessionAnalyticsWidget extends StatelessWidget {
               Expanded(
                 child: MetricCard(
                   label: l10n.totalSessionsLabel,
-                  value: formatDecimal(sessions.length.toDouble(), l10n.localeName, minFractionDigits: 0),
+                  value: formatDecimal(studiedSessionCount.toDouble(), l10n.localeName, minFractionDigits: 0),
                   icon: Icons.history,
                   accent: scheme.secondary,
                 ),
@@ -144,7 +243,7 @@ class SessionAnalyticsWidget extends StatelessWidget {
               Expanded(
                 child: MetricCard(
                   label: l10n.totalTime,
-                  value: formatDurationFromContext(context, _totalStudyTime),
+                  value: formatDurationFromContext(context, totalStudyTime),
                   icon: Icons.access_time,
                   accent: scheme.error,
                 ),

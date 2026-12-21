@@ -65,6 +65,7 @@ class _SecondWriteFailsPlannerService extends FakePlannerService {
 /// Tripwire fake: any plan-mutating call is counted so a test can prove the
 /// proposal phase never touches the plan.
 class _NoMutationPlannerService extends FakePlannerService {
+
   _NoMutationPlannerService(super.plan);
 
   int mutatingCalls = 0;
@@ -96,6 +97,32 @@ class _NoMutationPlannerService extends FakePlannerService {
     int newTargetQuestionsPerDay,
   ) async {
     mutatingCalls++;
+    return Result.success(null);
+  }
+}
+
+/// Fake whose load of the active plan succeeds [successfulLoads] times and
+/// then fails: proves a failed load inside a mutating path is reported as a
+/// read failure instead of being mistaken for "no plan" (failure-as-empty).
+class _FlakyLoadPlannerService extends FakePlannerService {
+  _FlakyLoadPlannerService(super.plan);
+
+  int successfulLoads = 0;
+  int loadCalls = 0;
+  int extendCalls = 0;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    loadCalls++;
+    if (loadCalls > successfulLoads) {
+      return Result.failure('hive read failed');
+    }
+    return Result.success(plan);
+  }
+
+  @override
+  Future<Result<void>> extendPlan(int extraDays) async {
+    extendCalls++;
     return Result.success(null);
   }
 }
@@ -159,6 +186,25 @@ void main() {
       expect(result['previousDays'], equals(2));
       expect(result['addedDays'], equals(3));
       expect(result['newTotalDays'], equals(5));
+    });
+
+    test('extend reports a load failure instead of pretending there is no plan',
+        () async {
+      final flaky = _FlakyLoadPlannerService(sampleLearningPlan())
+        ..successfulLoads = 2; // proposal + confirm resolution succeed
+      final tool = ModifyPlanTool(plannerService: flaky, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'extend',
+        'extendDays': 3,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], isNot(contains('No active plan')));
+      expect(result['error'], contains('hive read failed'));
+      expect(flaky.extendCalls, 0,
+          reason: 'a failed plan load must not mutate anything');
+      expect(flaky.plan!.dailyPlans.length, 2);
     });
 
     test('redistribute reports success after confirmation', () async {
@@ -753,6 +799,74 @@ void main() {
         expect(planner.plan!.targetMinutesPerDay, 45);
         expect(planner.plan!.targetQuestionsPerDay, 8);
       });
+    });
+
+    test('switching the active plan between proposal and confirm cannot apply '
+        'the change (#2120)', () async {
+      final planA = sampleLearningPlan().copyWith(planId: 'plan-a');
+      final planB = sampleLearningPlan().copyWith(planId: 'plan-b');
+      final planner = FakePlannerService(planA);
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+      // Proposals created while plan-a is active, one without planId and one
+      // that echoes it back.
+      final proposalNoId = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      final proposalWithId = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 45,
+      });
+      expect(proposalWithId['planId'], equals('plan-a'));
+
+      // The student activates a different plan before confirming.
+      planner.plan = planB;
+
+      final noIdResult = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+        'confirmationToken': proposalNoId['confirmationToken'],
+      });
+      final withIdResult = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 45,
+        'planId': proposalWithId['planId'],
+        'confirmationToken': proposalWithId['confirmationToken'],
+      });
+
+      expect(noIdResult['success'], isFalse,
+          reason: 'the token was bound to plan-a; plan-b must not match it');
+      expect(noIdResult['requiresConfirmation'], isTrue);
+      expect(withIdResult['success'], isFalse,
+          reason: 'plan-a is no longer the active plan');
+      expect(planner.plan!.planId, equals('plan-b'));
+      expect(planner.plan!.targetMinutesPerDay,
+          equals(planB.targetMinutesPerDay),
+          reason: 'the confirmed change must never land on a different plan');
+    });
+
+    test('re-sending the displayed proposal (including planId) still '
+        'confirms (#2120)', () async {
+      final plan = sampleLearningPlan().copyWith(planId: 'plan-uuid-42');
+      final planner = FakePlannerService(plan);
+      final tool = ModifyPlanTool(plannerService: planner, localeName: 'en');
+
+      final proposal = await tool.execute({
+        'action': 'adjust_pace',
+        'newTargetMinutesPerDay': 40,
+      });
+      final displayedProposal =
+          Map<String, dynamic>.from(proposal['proposal'] as Map);
+
+      final result = await tool.execute({
+        ...displayedProposal,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isTrue,
+          reason: 'echoing the displayed proposal must confirm it');
+      expect(planner.plan!.targetMinutesPerDay, equals(40));
     });
 
     test('logs warning and preserves user-facing message on exception', () async {
