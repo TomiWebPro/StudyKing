@@ -4010,7 +4010,7 @@ void main() {
       return Uint8List.fromList(buffer.toString().codeUnits);
     }
 
-    Future<ExtractionResult> extractIwork(
+    Future<Result<ExtractionResult>> extractIwork(
       Archive archive,
       String fileName, {
       bool realPdf = false,
@@ -4049,7 +4049,9 @@ void main() {
           ),
         ));
 
-      final result = await extractIwork(archive, 'legacy.pages');
+      final resultOutcome = await extractIwork(archive, 'legacy.pages');
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isFalse, reason: result.errorMessage);
       expect(result.text, contains('Legacy Pages Heading'));
@@ -4066,8 +4068,10 @@ void main() {
         ))
         ..addFile(ArchiveFile('QuickLook/Preview.pdf', pdf.length, pdf));
 
-      final result =
+      final resultOutcome =
           await extractIwork(archive, 'modern.pages', realPdf: true);
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isFalse, reason: result.errorMessage);
       expect(result.text, contains('Modern Preview Text'));
@@ -4082,7 +4086,11 @@ void main() {
           Uint8List.fromList([1, 2, 3, 4]),
         ));
 
-      final result = await extractIwork(archive, 'modern.key');
+      final resultOutcome = await extractIwork(archive, 'modern.key');
+      // The extractor reports this as an extraction-level failure carried by
+      // a successful Result (nothing threw), so assert both layers.
+      expect(resultOutcome.isSuccess, isTrue, reason: resultOutcome.error);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
