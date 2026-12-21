@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 
@@ -293,9 +294,14 @@ void main() {
 
       await scrollToWidget(tester, find.text('PDF → Knowledge base'));
 
-      // 200K cap - 50K spent = 150K remaining, rendered next to spent / cap.
+      // PDF cap - 50K spent = remaining, rendered next to spent / cap.
+      final cap = PrepBudget.defaults.caps[PrepCategory.pdfIngestion]!;
       expect(
-        find.text('50K tokens / 200K tokens · 150K remaining'),
+        find.text(
+          '${formatCompactNumber(50000, 'en')} tokens / '
+          '${formatCompactNumber(cap, 'en')} tokens · '
+          '${formatCompactNumber(cap - 50000, 'en')} remaining',
+        ),
         findsOneWidget,
       );
 
@@ -372,7 +378,10 @@ void main() {
         final row = find
             .ancestor(of: find.text(label), matching: find.byType(Row))
             .first;
-        final percent = find.descendant(of: row, matching: find.text('30%'));
+        final expectedPercent =
+            '${PrepBudget.defaults.percentFor(PrepCategory.questionVariants)}%';
+        final percent =
+            find.descendant(of: row, matching: find.text(expectedPercent));
         expect(percent, findsOneWidget,
             reason: 'the percentage must stay next to its category');
         final rowRect = tester.getRect(row);

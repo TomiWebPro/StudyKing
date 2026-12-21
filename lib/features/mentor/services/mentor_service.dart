@@ -182,21 +182,13 @@ class MentorService {
       }
       // The agent's own memory store backs the wellbeing/profile reads in
       // MentorContextBuilder, so it must be open before the first chat turn
-      // (issue #2436: initMemory had no production caller).
+      // (issue #2436: initMemory had no production caller). This await also
+      // joins the open AgentFactory.create starts fire-and-forget, so mentor
+      // tools that recall/own facts see a ready store (issue #1038).
       try {
         await _agent?.initMemory();
       } catch (e) {
         _logger.w('LlmAgent.initMemory failed during MentorService.initialize', e);
-      }
-      // Agent memory must be open before any mentor tool recalls/owns
-      // facts (issue #1038): the agent factory starts the open
-      // fire-and-forget, and this await joins it. initMemory() never
-      // throws (failures are logged inside LlmAgent), but guard anyway so
-      // a broken memory box can never abort mentor initialization.
-      try {
-        await _agent?.initMemory();
-      } catch (e) {
-        _logger.w('Agent memory init failed during MentorService.initialize', e);
       }
     }, context: 'MentorService.initialize');
     if (result.isFailure) {

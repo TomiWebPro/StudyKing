@@ -320,13 +320,12 @@ class LlmTaskManager with InitGate {
     // own save, so writing this snapshot never loses state permanently.
     final snapshot = List<LlmTask>.of(_tasks);
     try {
-      // Snapshot before the first await (issue #1037): createTask/startTask/
-      // completeTask mutate _tasks synchronously while this save is
+      // The snapshot above is taken before the first await: createTask/
+      // startTask/completeTask mutate _tasks synchronously while this save is
       // suspended on a Hive write, and iterating the live list across those
-      // awaits threw ConcurrentModificationError, aborting the save with a
-      // partially written box. The chained follow-up save still persists
-      // the newer state afterwards.
-      final snapshot = List<LlmTask>.of(_tasks);
+      // awaits threw ConcurrentModificationError (issue #1037), aborting the
+      // save with a partially written box (issue #2170). The chained
+      // follow-up save still persists the newer state afterwards.
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
       // which nondeterministically either drops the just-written

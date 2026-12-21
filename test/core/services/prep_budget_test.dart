@@ -445,15 +445,17 @@ void main() {
     test('reservations from one service block an independent budget instance '
         'sharing the meter (#1933)', () {
       final meter = LlmUsageMeter();
+      final cap = PrepBudget.defaults.caps[PrepCategory.pdfIngestion]!;
       meter.recordUsage(
         id: 'spent',
         feature: 'prep',
         modelId: 'gpt-4',
-        inputTokens: 160000,
+        // Leave room for exactly one of the two 30k reservations below.
+        inputTokens: cap - 40000,
         outputTokens: 0,
         taskType: 'pdf_ingestion',
       );
-      // Two PDF ingestions of 30k each against a 200k cap with 160k spent:
+      // Two PDF ingestions of 30k each against the PDF cap with 40k free:
       // both used to pass. Separate budgets, one meter.
       final ingestion = PrepBudgetService(meter: meter);
       final idle = PrepBudgetService(meter: meter);
@@ -507,8 +509,9 @@ void main() {
 
     test('spend older than the window no longer counts against the cap', () {
       final meter = LlmUsageMeter();
+      final cap = PrepBudget.defaults.caps[PrepCategory.embeddings]!;
       // A full embeddings cap's worth of spend from 8 days ago...
-      recordAt(meter, 'old', 'embeddings', 50000,
+      recordAt(meter, 'old', 'embeddings', cap,
           t0.subtract(const Duration(days: 8)));
       // ...plus a little fresh spend inside the window.
       recordAt(meter, 'fresh', 'embeddings', 4000,
@@ -516,17 +519,18 @@ void main() {
 
       final service = PrepBudgetService(meter: meter, now: () => t0);
       expect(service.spendingByCategory()[PrepCategory.embeddings], 4000);
-      expect(service.remainingFor(PrepCategory.embeddings), 50000 - 4000);
-      expect(service.canSpend(PrepCategory.embeddings, 46000), isTrue);
-      expect(service.canSpend(PrepCategory.embeddings, 46001), isFalse);
+      expect(service.remainingFor(PrepCategory.embeddings), cap - 4000);
+      expect(service.canSpend(PrepCategory.embeddings, cap - 4000), isTrue);
+      expect(service.canSpend(PrepCategory.embeddings, cap - 3999), isFalse);
       // All-time transparency totals still include the aged-out spend.
-      expect(service.totalPrepTokens(), 54000);
+      expect(service.totalPrepTokens(), cap + 4000);
     });
 
     test('a capped category resumes preparation after the window rolls over', () {
       final meter = LlmUsageMeter();
+      final cap = PrepBudget.defaults.caps[PrepCategory.pdfIngestion]!;
       // Exactly exhaust the PDF cap at t0.
-      recordAt(meter, 'cap', 'pdf_ingestion', 200000, t0);
+      recordAt(meter, 'cap', 'pdf_ingestion', cap, t0);
 
       final atCap = PrepBudgetService(meter: meter, now: () => t0);
       expect(atCap.remainingFor(PrepCategory.pdfIngestion), equals(0));
@@ -545,7 +549,7 @@ void main() {
         meter: meter,
         now: () => t0.add(const Duration(days: 7, minutes: 1)),
       );
-      expect(rolledOver.remainingFor(PrepCategory.pdfIngestion), 200000);
+      expect(rolledOver.remainingFor(PrepCategory.pdfIngestion), cap);
       expect(rolledOver.canSpend(PrepCategory.pdfIngestion, 1), isTrue);
       expect(
           rolledOver.spendingByCategory()[PrepCategory.pdfIngestion], 0);

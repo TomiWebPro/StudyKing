@@ -257,7 +257,7 @@ class AgentFactory {
     // so recallFact always returned null and rememberFact always failed.
     // initMemory() is non-throwing and deduped, so firing it unawaited is
     // safe; MentorService.initialize awaits it before mentor tools run.
-    agent.initMemory();
+    unawaited(agent.initMemory());
     return agent;
   }
 }
