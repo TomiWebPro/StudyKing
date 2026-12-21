@@ -14,8 +14,8 @@ class _FixedBoxDataBackupService extends FakeDataBackupService {
   _FixedBoxDataBackupService(this._boxData);
 
   @override
-  Result<BackupCollection> collectAllBoxData() => Result.success(
-        BackupCollection(data: _boxData, skippedBoxes: const []),
+  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+        BackupSnapshot(boxData: _boxData, skippedBoxes: const []),
       );
 }
 

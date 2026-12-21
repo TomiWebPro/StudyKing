@@ -1,7 +1,8 @@
-import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -17,10 +18,19 @@ import '../data/repositories/question_lookup.dart';
 
 class StudyProgressTracker {
   static final Logger _logger = const Logger('StudyProgressTracker');
+
+  // The combined study-time projection is window-based; the lifetime figure
+  // uses the full representable range so it is simply the de-duplicated
+  // history total.
+  static final DateTime _lifetimeStart = DateTime.utc(1970);
+  static final DateTime _lifetimeEnd = DateTime.utc(2100);
+
   final AttemptRepository _attemptRepo;
   final MasteryGraphService _masteryService;
   final SessionRepository? _sessionRepo;
   final QuestionLookup? _questionRepo;
+  final BadgeService? _badgeService;
+  final Clock _clock;
   AppLocalizations _l10n;
 
   StudyProgressTracker({
@@ -28,11 +38,15 @@ class StudyProgressTracker {
     MasteryGraphService? masteryService,
     SessionRepository? sessionRepo,
     QuestionLookup? questionRepo,
+    BadgeService? badgeService,
+    Clock? clock,
     required AppLocalizations l10n,
   })  : _attemptRepo = attemptRepo,
         _masteryService = masteryService ?? MasteryGraphService(),
         _sessionRepo = sessionRepo,
         _questionRepo = questionRepo,
+        _badgeService = badgeService,
+        _clock = clock ?? SystemClock(),
         _l10n = l10n;
 
   void updateLocalization(AppLocalizations l10n) {
@@ -57,9 +71,25 @@ class StudyProgressTracker {
           ? totalTimeMs / totalAttempts
           : 0.0;
 
-      final now = DateTime.now();
-      final weekAgo = now.subtract(Timeouts.week);
-      final weeklyAttempts = attempts.where((a) => a.timestamp.isAfter(weekAgo)).length;
+      // One calendar-week window (Monday midnight to the next Monday
+      // midnight, from the canonical time_utils helpers) for every
+      // week-scoped figure: the rolling 7×24h window drifted across DST and
+      // disagreed with the adherence week, and mixing a rolling activity
+      // count with lifetime accuracy/hours under a "weekly" label was
+      // misleading in the digest (#1148).
+      final now = _clock.now();
+      final weekStart = startOfWeek(now);
+      final weekEnd = startOfNextWeek(now);
+      bool inWeek(DateTime moment) =>
+          !moment.isBefore(weekStart) && moment.isBefore(weekEnd);
+      final weeklyAttemptModels =
+          attempts.where((a) => inWeek(a.timestamp)).toList();
+      final weeklyAttempts = weeklyAttemptModels.length;
+      final weeklyCorrect =
+          weeklyAttemptModels.where((a) => a.isCorrect).length;
+      final weeklyAccuracy = weeklyAttempts > 0
+          ? (weeklyCorrect / weeklyAttempts * 100).round()
+          : 0;
 
       final today = now.dateOnly;
       final dailyAttempts = attempts.where((a) {
@@ -67,15 +97,15 @@ class StudyProgressTracker {
         return date == today;
       }).length;
 
-      var sessionTimeMs = 0;
       var sessionCount = 0;
       var tutorSessionCount = 0;
       var focusSessionCount = 0;
+      var sessions = <Session>[];
 
       if (_sessionRepo != null) {
         final sessionsResult = await _sessionRepo.getByStudent(studentId);
         if (sessionsResult.isSuccess) {
-          final sessions = sessionsResult.data!;
+          sessions = sessionsResult.data!;
           sessionCount = sessions.length;
           for (final s in sessions) {
             if (s.type == SessionType.tutoring) {
@@ -83,19 +113,44 @@ class StudyProgressTracker {
             } else if (s.type == SessionType.focus) {
               focusSessionCount++;
             }
-            sessionTimeMs += s.actualDurationMs;
           }
         }
       }
 
-      final totalStudyTimeMs = totalTimeMs + sessionTimeMs;
+      // One projection for session and attempt time: session credit comes
+      // from the canonical window rule and attempt time is only added
+      // outside the sessions that already measured it (#530). The previous
+      // arithmetic added raw session duration on top of every attempt, so
+      // practice/exam/tutor/lesson sessions were counted twice.
+      final totalStudyTimeMs = combinedStudyMs(
+        sessions: sessions,
+        attempts: attempts,
+        windowStart: _lifetimeStart,
+        windowEnd: _lifetimeEnd,
+        now: now,
+      );
+      final weeklyStudyTimeMs = combinedStudyMs(
+        sessions: sessions,
+        attempts: attempts,
+        windowStart: weekStart,
+        windowEnd: weekEnd,
+        now: now,
+      );
 
       return Result.success({
         'totalAttempts': totalAttempts,
         'correctAttempts': correctAttempts,
         'accuracy': (accuracy * 100).round(),
+        // Unrounded twin of `accuracy` for threshold checks: rounding first
+        // let a true 89.5% satisfy the gold badge's `>= 90` (#1264).
+        'accuracyExact': accuracy * 100,
         'avgTimePerQuestion': (avgTimePerQuestion / msPerSecond).round(),
         'totalStudyTimeHours': totalStudyTimeMs / 3600000,
+        // Week-scoped twins of `accuracy`/`totalStudyTimeHours`: the digest
+        // labels all its numbers as weekly, so it must read these instead of
+        // the lifetime values (#1148).
+        'weeklyAccuracy': weeklyAccuracy,
+        'weeklyStudyTimeHours': weeklyStudyTimeMs / 3600000,
         'weeklyActivity': weeklyAttempts,
         'dailyActivity': dailyAttempts,
         'topicsStudied': await _countDistinctTopicsStudied(attempts),
@@ -228,13 +283,18 @@ class StudyProgressTracker {
 
       // [now] is injectable so tests can pin the trend to fixed
       // dates (including DST-zone dates); production callers omit
-      // it and get the wall clock.
-      final effectiveNow = now ?? DateTime.now();
+      // it and get the injected Clock (SystemClock in production).
+      final effectiveNow = now ?? _clock.now();
+      // Every bucket is one calendar week anchored on the canonical
+      // Monday start (startOfWeek), not a rolling 7×24h span: a rolling
+      // window straddled two calendar weeks (so a week's attempts could
+      // be split across buckets) and its `weekStart` was "now minus 6
+      // days", which only happened to be a Monday when now was a Sunday.
+      final currentWeekStart = startOfWeek(effectiveNow);
 
       bool hasPriorData = false;
       for (final a in allAttempts) {
-        if (a.timestamp
-            .isBefore(effectiveNow.subtract(const Duration(days: 7)))) {
+        if (a.timestamp.isBefore(currentWeekStart)) {
           hasPriorData = true;
           break;
         }
@@ -247,17 +307,19 @@ class StudyProgressTracker {
       final weekAccuracies = <double>[];
 
       for (var i = 0; i < weeks; i++) {
-        final weekStart = effectiveNow.subtract(Duration(days: i * 7 + 6));
-        final windowStart = effectiveNow.subtract(Duration(days: (i + 1) * 7));
-        final windowEnd = effectiveNow.subtract(Duration(days: i * 7));
+        // One Monday-to-Monday calendar week per entry, walking back
+        // from the week containing [effectiveNow].
+        final weekStart = addCalendarDays(currentWeekStart, -7 * i);
+        final windowEnd = addCalendarDays(weekStart, 7);
 
-        // Half-open (windowStart, windowEnd] windows keep consecutive
+        // Half-open [weekStart, windowEnd) windows keep consecutive
         // weeks disjoint: an attempt on a boundary day lands in exactly
         // one bucket, and future-dated attempts (clock skew) are never
         // counted in the current week.
         final weekAttempts = allAttempts.where((a) {
-          return a.timestamp.isAfter(windowStart) &&
-                 !a.timestamp.isAfter(windowEnd);
+          return !a.timestamp.isBefore(weekStart) &&
+                 a.timestamp.isBefore(windowEnd) &&
+                 !a.timestamp.isAfter(effectiveNow);
         }).toList();
 
         final correct = weekAttempts.where((a) => a.isCorrect).length;
@@ -266,10 +328,19 @@ class StudyProgressTracker {
 
         final isGap = weekAttempts.isEmpty && hasPriorData;
 
+        // ISO week-year, not the calendar year of weekStart:
+        // ISO week 1 can start in December of the previous
+        // calendar year (e.g. Monday 2025-12-29 is ISO
+        // 2026-W01), so pairing weekStart.year with the ISO
+        // week number mislabels the week at every year boundary.
+        // The single canonical computation lives in time_utils.
+        final isoWeek = isoWeekYearAndNumber(weekStart);
+
         trend.add({
-          'week': weekStart.year,
+          'week': isoWeek.year,
+          'weekStart': weekStart,
           'month': weekStart.month,
-          'weekNumber': _isoWeekNumber(weekStart),
+          'weekNumber': isoWeek.week,
           'attempts': weekAttempts.length,
           'accuracy': (accuracy * 100).round(),
           'improvement': 0.0,
@@ -426,29 +497,6 @@ class StudyProgressTracker {
     }
   }
 
-  /// ISO 8601 week number (1-53) of the week containing [date].
-  ///
-  /// Weeks run Monday-Sunday and week 1 contains the year's first
-  /// Thursday, so the week number is unambiguous across years and
-  /// never confused with the calendar month (1-12).
-  int _isoWeekNumber(DateTime date) {
-    // Do the arithmetic on UTC midnights: DateTime.difference
-    // measures elapsed time, which is one hour short of a whole
-    // number of days between the year's first Thursday and any
-    // later Thursday after a spring-forward transition. inDays
-    // then truncates the 7k-day span to 7k-1 and the week number
-    // comes out one too few for every week between the DST
-    // transitions. UTC has no DST, so the day count is exact
-    // calendar days in every timezone.
-    final utcDate = DateTime.utc(date.year, date.month, date.day);
-    final thursday =
-        utcDate.add(Duration(days: DateTime.thursday - utcDate.weekday));
-    final firstJan = DateTime.utc(thursday.year, 1, 1);
-    final firstThursday =
-        firstJan.add(Duration(days: DateTime.thursday - firstJan.weekday));
-    return 1 + thursday.difference(firstThursday).inDays ~/ 7;
-  }
-
   Future<Result<List<Map<String, dynamic>>>> getRecommendations(String studentId) async {
     try {
       final statsResult = await getOverallStats(studentId);
@@ -522,7 +570,7 @@ class StudyProgressTracker {
 
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async {
     try {
-      final badgeService = BadgeService(
+      final badgeService = _badgeService ?? BadgeService(
         getStats: getOverallStats,
       );
       final badgesResult = await badgeService.getBadges(studentId);
@@ -603,6 +651,15 @@ class StudyProgressTracker {
     };
   }
 
+  /// Quotes a single CSV field (RFC 4180): embedded quotes are doubled.
+  ///
+  /// CSV output is data, not display, so numeric/time values stay in
+  /// invariant `en` format regardless of the user's locale.
+  String _csvField(Object? value) {
+    final text = value?.toString() ?? '';
+    return '"${text.replaceAll('"', '""')}"';
+  }
+
   Future<Result<String>> exportProgressCSV(String studentId) async {
     try {
       final statsResult = await getOverallStats(studentId);
@@ -626,24 +683,29 @@ class StudyProgressTracker {
 
       final csvLines = <String>[];
 
-      csvLines.add('"Date","Metric","Value"');
+      // Every section is padded to the same 4-field width so the whole
+      // file is one rectangular CSV (RFC 4180 parsers reject ragged rows).
+      // The first column is the student id (header fixed in #832).
+      csvLines.add('"Student ID","Metric","Value",""');
 
-      csvLines.add('"$studentId","totalAttempts","${stats['totalAttempts']}"');
-      csvLines.add('"$studentId","correctAttempts","${stats['correctAttempts']}"');
-      csvLines.add('"$studentId","accuracy","${stats['accuracy']}%"');
-      csvLines.add('"$studentId","avgTimePerQuestion","${stats['avgTimePerQuestion']}"');
-      csvLines.add('"$studentId","totalStudyTimeHours","${(stats['totalStudyTimeHours'] as num).toStringAsFixed(1)}"');
-      csvLines.add('"$studentId","weeklyActivity","${stats['weeklyActivity']}"');
-      csvLines.add('"$studentId","dailyActivity","${stats['dailyActivity']}"');
+      csvLines.add('${_csvField(studentId)},${_csvField('totalAttempts')},${_csvField(stats['totalAttempts'])},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('correctAttempts')},${_csvField(stats['correctAttempts'])},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('accuracy')},${_csvField(stats['accuracy'])},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('avgTimePerQuestion')},${_csvField(stats['avgTimePerQuestion'])},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('totalStudyTimeHours')},${_csvField((stats['totalStudyTimeHours'] as num).toStringAsFixed(1))},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('weeklyActivity')},${_csvField(stats['weeklyActivity'])},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('dailyActivity')},${_csvField(stats['dailyActivity'])},""');
 
-      csvLines.add('"Weekly Trend","Week","Attempts","Accuracy"');
+      csvLines.add('"Student ID","Week","Attempts","Accuracy"');
       for (var item in trend) {
-        csvLines.add('"$studentId",${item['week']}-W${item['weekNumber']},"${item['attempts']}" ,"${item['accuracy']}%"');
+        // The week token (`2026-W12`) is generated from integers, so it
+        // needs no quoting; the other fields go through _csvField.
+        csvLines.add('${_csvField(studentId)},${item['week']}-W${'${item['weekNumber']}'.padLeft(2, '0')},${_csvField(item['attempts'])},${_csvField(item['accuracy'])}');
       }
 
-      csvLines.add('"Badges","Badge Name","Date Unlocked"');
+      csvLines.add('"Student ID","Badge Name","Date Unlocked",""');
       for (var badge in badges) {
-        csvLines.add('"$studentId","${badge['name']}","${badge['unlockedAt']}"');
+        csvLines.add('${_csvField(studentId)},${_csvField(badge['name'])},${_csvField(badge['unlockedAt'])},""');
       }
 
       return Result.success(csvLines.join('\n'));
@@ -666,7 +728,7 @@ class StudyProgressTracker {
       csvLines.add('"Question ID","Student ID","Correct","Time (s)","Timestamp"');
 
       for (final attempt in attempts) {
-        csvLines.add('"${attempt.questionId}","$studentId","${attempt.isCorrect}","${attempt.timeSpentMs ~/ msPerSecond}","${attempt.timestamp.toIso8601String()}"');
+        csvLines.add('"${attempt.questionId}","$studentId","${attempt.isCorrect}","${attempt.timeSpentMs ~/ msPerSecond}","${formatExportTimestamp(attempt.timestamp)}"');
       }
 
       return Result.success(csvLines.join('\n'));
@@ -678,33 +740,40 @@ class StudyProgressTracker {
 
   Future<Result<String>> exportSessionHistoryCSV(String studentId) async {
     try {
-      final attemptsResult = await _attemptRepo.getByStudent(studentId);
-      if (attemptsResult.isFailure) {
-        _logger.w('exportSessionHistoryCSV failed', attemptsResult.error);
-        return Result.failure(attemptsResult.error);
+      final sessionRepo = _sessionRepo;
+      if (sessionRepo == null) {
+        _logger.w('exportSessionHistoryCSV failed: SessionRepository not configured');
+        return Result.failure(
+            'StudyProgressTracker.exportSessionHistoryCSV: SessionRepository not configured');
       }
-      final attempts = attemptsResult.data ?? [];
-      final masteryResult = await _masteryService.getAllTopicMastery(studentId);
-      if (masteryResult.isFailure) {
-        _logger.w('exportSessionHistoryCSV failed', masteryResult.error);
-        return Result.failure(masteryResult.error);
+      final sessionsResult = await sessionRepo.getByStudent(studentId);
+      if (sessionsResult.isFailure) {
+        _logger.w('exportSessionHistoryCSV failed', sessionsResult.error);
+        return Result.failure(sessionsResult.error);
       }
-      final masteryStates = masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
+      final sessions = [...(sessionsResult.data ?? [])]
+        ..sort((a, b) => a.startTime.compareTo(b.startTime));
 
       final csvLines = <String>[];
-      csvLines.add('"Topic ID","Total Attempts","Correct","Accuracy","Mastery Level","Last Practiced","Review Urgency"');
+      csvLines.add('"Session ID","Student ID","Subject ID","Type","Start Time","End Time","Duration (ms)","Questions Answered","Correct Answers","Accuracy"');
 
-      for (final ms in masteryStates) {
-        final level = _masteryLevelLabel(ms.masteryLevel);
-        final topicId = ms.topicId;
-        csvLines.add('"$topicId","${ms.totalAttempts}","${ms.correctAttempts}","${(ms.accuracy * 100).toStringAsFixed(1)}%","$level","${ms.lastAttempt.toIso8601String()}","${(ms.reviewUrgency * 100).toStringAsFixed(0)}%"');
-      }
-
-      csvLines.add('');
-      csvLines.add('"All Attempts (${attempts.length} total):","","","","","",""');
-      csvLines.add('"Question ID","Correct","Time (s)","Subject ID","Timestamp"');
-      for (final attempt in attempts) {
-        csvLines.add('"${attempt.questionId}","${attempt.isCorrect}","${attempt.timeSpentMs ~/ 1000}","${attempt.subjectId}","${attempt.timestamp.toIso8601String()}"');
+      for (final session in sessions) {
+        final accuracy = session.questionsAnswered > 0
+            ? (session.correctAnswers / session.questionsAnswered * 100)
+                .toStringAsFixed(1)
+            : '0.0';
+        csvLines.add([
+          _csvField(session.id),
+          _csvField(session.studentId),
+          _csvField(session.subjectId ?? ''),
+          _csvField(session.type.toString().split('.').last),
+          _csvField(formatExportTimestamp(session.startTime)),
+          _csvField(session.endTime == null ? '' : formatExportTimestamp(session.endTime!)),
+          _csvField(session.actualDurationMs),
+          _csvField(session.questionsAnswered),
+          _csvField(session.correctAnswers),
+          _csvField('$accuracy%'),
+        ].join(','));
       }
 
       return Result.success(csvLines.join('\n'));

@@ -63,8 +63,18 @@ void main() {
         },
       ));
 
+      // Accepting re-validates the topic before booking.
+      final topicRepo = FakeTopicRepository()
+        ..addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subj-1',
+          title: 'Physics',
+          description: '',
+          syllabusText: '',
+        ));
       await tester.pumpWidget(buildPlannerTestApp(
         pendingActionRepository: pendingRepo,
+        topicRepository: topicRepo,
         fixedStudentId: 'test-student',
       ));
       await tester.pumpAndSettle();
