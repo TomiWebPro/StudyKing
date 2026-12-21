@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/pending_action_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -64,6 +65,55 @@ void main() {
 
       expect(find.text('Plan adjustment suggested'), findsOneWidget);
       expect(find.byIcon(Icons.tune), findsOneWidget);
+    });
+
+    testWidgets('renders createPlan action with course and duration',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a11',
+            studentId: 's1',
+            actionType: 'createPlan',
+            topicTitle: 'Mathematics',
+            payload: {
+              'args': {
+                'course': 'Mathematics',
+                'daysValue': 7,
+                'hoursValue': 2,
+                'replaceExisting': false,
+              },
+              'expectedActivePlanId': '',
+            },
+          ),
+          onAccept: () {},
+          onDismiss: () {},
+        ),
+      ));
+
+      expect(find.text('Create study plan'), findsOneWidget);
+      expect(find.text('A 7-day plan for Mathematics'), findsOneWidget);
+      expect(find.byIcon(Icons.playlist_add), findsOneWidget);
+    });
+
+    testWidgets('createPlan falls back to topic title on malformed payload',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a12',
+            studentId: 's1',
+            actionType: 'createPlan',
+            topicTitle: 'Chemistry',
+            payload: const {'args': 'not-a-map'},
+          ),
+          onAccept: () {},
+          onDismiss: () {},
+        ),
+      ));
+
+      expect(find.text('Create study plan'), findsOneWidget);
+      expect(find.text('Chemistry'), findsOneWidget);
     });
 
     testWidgets('renders unknown action type with fallback', (tester) async {
@@ -171,13 +221,17 @@ void main() {
       ));
 
       final acceptButton = tester.widget<IconButton>(
-          find.widgetWithIcon(IconButton, Icons.check_circle));
+        find.ancestor(
+          of: find.byTooltip('Accept'),
+          matching: find.byType(IconButton),
+        ),
+      );
       final dismissButton = tester.widget<IconButton>(
           find.widgetWithIcon(IconButton, Icons.cancel_outlined));
       expect(acceptButton.onPressed, isNull);
       expect(dismissButton.onPressed, isNull);
 
-      await tester.tap(find.byIcon(Icons.check_circle));
+      await tester.tap(find.byTooltip('Accept'), warnIfMissed: false);
       await tester.pump();
       expect(accepted, isFalse);
       expect(dismissed, isFalse);
@@ -198,6 +252,85 @@ void main() {
 
       expect(find.byTooltip('Accept'), findsOneWidget);
       expect(find.byTooltip('Dismiss'), findsOneWidget);
+    });
+
+    testWidgets('reschedule card shows localized time and duration',
+        (tester) async {
+      final time = DateTime(2026, 6, 1, 10, 0);
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a12',
+            studentId: 's1',
+            actionType: 'reschedule',
+            topicTitle: 'Algebra',
+            payload: {
+              'scheduledTime': time.toIso8601String(),
+              'durationMinutes': 45,
+            },
+          ),
+          onAccept: () {},
+          onDismiss: () {},
+        ),
+      ));
+
+      expect(find.text('Reschedule lesson'), findsOneWidget);
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(
+        find.textContaining(localizedDateTime(time, 'en')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('45 minutes'), findsOneWidget);
+    });
+
+    testWidgets('disables accept button while accepting', (tester) async {
+      var accepted = 0;
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a10',
+            studentId: 's1',
+            actionType: 'schedule',
+          ),
+          isAccepting: true,
+          onAccept: () => accepted++,
+          onDismiss: () {},
+        ),
+      ));
+
+      final acceptButton = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Accept'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(acceptButton.onPressed, isNull);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.tap(find.byTooltip('Accept'), warnIfMissed: false);
+      expect(accepted, 0);
+    });
+
+    testWidgets('accept button is enabled when not accepting', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a11',
+            studentId: 's1',
+            actionType: 'schedule',
+          ),
+          onAccept: () {},
+          onDismiss: () {},
+        ),
+      ));
+
+      final acceptButton = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Accept'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(acceptButton.onPressed, isNotNull);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
     });
   });
 }

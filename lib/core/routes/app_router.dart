@@ -120,6 +120,16 @@ class DashboardArgs {
   const DashboardArgs({required this.studentId});
 }
 
+/// Route arguments for [AppRoutes.settings].
+class SettingsScreenArgs {
+  /// Opens the existing Backup & Restore import picker after the first
+  /// frame - the restore entry offered after a confirmed local-data reset
+  /// (#3403).
+  final bool openBackupImport;
+
+  const SettingsScreenArgs({this.openBackupImport = false});
+}
+
 class TutorArgs {
   final String topicId;
   final String topicTitle;
@@ -138,7 +148,16 @@ class TutorArgs {
   /// question the student was stuck on.
   final String? contextQuestionId;
 
+  /// Optional id of an already-opened lesson (e.g. from the lesson detail
+  /// screen) that the tutor session should reuse instead of creating a new
+  /// one. When set, the lesson recap produced at lesson end is stored under
+  /// this id, so the detail screen can read it back (#1853).
+  final String? lessonId;
+
+  final bool byCall;
+
   const TutorArgs({
+    this.byCall = false,
     required this.topicId,
     required this.topicTitle,
     required this.subjectId,
@@ -146,6 +165,7 @@ class TutorArgs {
     this.scheduledSessionId,
     this.initialPrompt,
     this.contextQuestionId,
+    this.lessonId,
   });
 }
 
@@ -170,7 +190,14 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
   final service = studentIdService ?? StudentIdService.shared;
   switch (routeSettings.name) {
     case AppRoutes.settings:
-      return _materialPageRoute(const SettingsScreen(), routeSettings);
+      final settingsArgs = routeSettings.arguments;
+      return _materialPageRoute(
+        SettingsScreen(
+          openBackupImport: settingsArgs is SettingsScreenArgs &&
+              settingsArgs.openBackupImport,
+        ),
+        routeSettings,
+      );
     case AppRoutes.profile:
       return _materialPageRoute(const ProfileScreen(), routeSettings);
     case AppRoutes.apiConfig:
@@ -259,6 +286,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
       if (args is TutorArgs) {
         return _materialPageRoute(
           TutorScreen(
+            byCall: args.byCall,
             topicId: args.topicId,
             topicTitle: args.topicTitle,
             subjectId: args.subjectId,
@@ -266,6 +294,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
             scheduledSessionId: args.scheduledSessionId,
             initialPrompt: args.initialPrompt,
             contextQuestionId: args.contextQuestionId,
+            lessonId: args.lessonId,
           ),
           routeSettings,
         );
@@ -306,28 +335,29 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
         routeSettings,
       );
     case AppRoutes.contentLibrary:
-      final subjectId = routeSettings.arguments as String?;
+      final subjectId = routeSettings.arguments;
+      if (subjectId is! String?) return _errorRoute(routeSettings);
       return _materialPageRoute(
         ContentLibraryScreen(preselectedSubjectId: subjectId),
         routeSettings,
       );
     case AppRoutes.sourceDetail:
-      final sourceId = routeSettings.arguments as String?;
-      if (sourceId != null) {
-        return _materialPageRoute(
-          SourceDetailScreen(sourceId: sourceId),
-          routeSettings,
-        );
-      }
-      return _errorRoute(routeSettings);
+      final sourceId = routeSettings.arguments;
+      if (sourceId is! String) return _errorRoute(routeSettings);
+      return _materialPageRoute(
+        SourceDetailScreen(sourceId: sourceId),
+        routeSettings,
+      );
     case AppRoutes.questionBank:
-      final initialQuestionId = routeSettings.arguments as String?;
+      final initialQuestionId = routeSettings.arguments;
+      if (initialQuestionId is! String?) return _errorRoute(routeSettings);
       return _materialPageRoute(
         QuestionBankScreen(initialQuestionId: initialQuestionId),
         routeSettings,
       );
     case AppRoutes.flashcards:
-      final subjectId = routeSettings.arguments as String?;
+      final subjectId = routeSettings.arguments;
+      if (subjectId is! String?) return _errorRoute(routeSettings);
       return _materialPageRoute(
         FlashcardReviewScreen(subjectId: subjectId),
         routeSettings,

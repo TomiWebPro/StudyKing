@@ -17,6 +17,11 @@ class _FakeStringBox implements Box<String> {
   }
 
   @override
+  Future<void> delete(dynamic key) async {
+    _storage.remove(key.toString());
+  }
+
+  @override
   Map<dynamic, String> toMap() => Map<dynamic, String>.from(_storage);
 
   @override
@@ -113,6 +118,50 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data?.data, isNull);
         expect(result.data?.failedKeys, isEmpty);
+      });
+    });
+
+    group('retention (#2036)', () {
+      late _FakeStringBox box;
+      late FocusSessionRepository repo;
+
+      FocusSession session(String id, String studentId, DateTime start) =>
+          FocusSession(id: id, studentId: studentId, startTime: start);
+
+      setUp(() {
+        box = _FakeStringBox();
+        repo = FocusSessionRepository(maxSessionsPerStudent: 2)
+          ..attachBox(box);
+      });
+
+      test('prunes the oldest sessions beyond the per-student cap', () async {
+        await repo.save(session('a-old', 'student-a', DateTime(2025, 1, 1)));
+        await repo.save(session('a-mid', 'student-a', DateTime(2025, 1, 2)));
+        await repo.save(session('a-new', 'student-a', DateTime(2025, 1, 3)));
+
+        expect(box.containsKey('a-old'), isFalse);
+        expect(box.containsKey('a-mid'), isTrue);
+        expect(box.containsKey('a-new'), isTrue);
+      });
+
+      test('does not prune another student\'s sessions', () async {
+        await repo.save(session('b-1', 'student-b', DateTime(2025, 1, 1)));
+        await repo.save(session('a-1', 'student-a', DateTime(2025, 1, 1)));
+        await repo.save(session('a-2', 'student-a', DateTime(2025, 1, 2)));
+        await repo.save(session('a-3', 'student-a', DateTime(2025, 1, 3)));
+
+        expect(box.containsKey('b-1'), isTrue);
+        expect(box.length, 3);
+      });
+
+      test('leaves undecodable entries alone', () async {
+        await box.put('corrupt', '{not json');
+        await repo.save(session('a-1', 'student-a', DateTime(2025, 1, 1)));
+        await repo.save(session('a-2', 'student-a', DateTime(2025, 1, 2)));
+        await repo.save(session('a-3', 'student-a', DateTime(2025, 1, 3)));
+
+        expect(box.containsKey('corrupt'), isTrue);
+        expect(box.length, 3);
       });
     });
 

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 
 class InMemoryFlutterSecureStorage extends FlutterSecureStorage {
@@ -83,6 +84,28 @@ void main() {
     setUp(() {
       storage = InMemoryFlutterSecureStorage();
       service = SecureApiKeyService(storage: storage);
+    });
+
+    test('per-service key has its own slot, is removable and is wiped by '
+        'clearAll without touching the primary key', () async {
+      await service.saveApiKey('primary');
+      await service.saveBackupApiKey('backup');
+      await service.saveForService('jev', 'decision');
+      expect((await service.getForService('jev')).data, 'decision');
+      // Saving a per-service credential must not overwrite the active key.
+      expect((await service.getApiKey()).data, 'primary');
+      expect((await service.getBackupApiKey()).data, 'backup');
+      await service.saveForService('jev', '');
+      expect((await service.getForService('jev')).data ?? '', isEmpty);
+      await service.saveForService('jev', 'again');
+      await service.clearAll();
+      expect((await service.getForService('jev')).data ?? '', isEmpty);
+    });
+
+    test('default service still reads and writes the primary key', () async {
+      await service.saveForService('default', 'main');
+      expect((await service.getApiKey()).data, 'main');
+      expect((await service.getForService('default')).data, 'main');
     });
 
     group('saveApiKey', () {
@@ -175,6 +198,56 @@ void main() {
         expect((await service.getApiKey()).data, '');
         expect((await service.getBackupApiKey()).data, '');
       });
+    });
+  });
+
+  group('ApiCredential.resolve', () {
+    const previous = ApiCredential('previous-key');
+
+    test('keeps the previous credential when the read fails', () {
+      final resolved = ApiCredential.resolve(
+        Result<String?>.failure('keyring locked'),
+        previous,
+      );
+
+      expect(resolved.reveal(), 'previous-key');
+    });
+
+    test('clears the credential when the read succeeds empty', () {
+      final resolved = ApiCredential.resolve(
+        Result<String?>.success(''),
+        previous,
+      );
+
+      expect(resolved.isEmpty, isTrue);
+    });
+
+    test('treats a successful null read as absent', () {
+      final resolved = ApiCredential.resolve(
+        Result<String?>.success(null),
+        previous,
+      );
+
+      expect(resolved.isEmpty, isTrue);
+    });
+
+    test('replaces the credential when the read succeeds with a value', () {
+      final resolved = ApiCredential.resolve(
+        Result<String?>.success('stored-key'),
+        previous,
+      );
+
+      expect(resolved.reveal(), 'stored-key');
+    });
+
+    test('keeps the previous credential when the read fails with no '
+        'previous value', () {
+      final resolved = ApiCredential.resolve(
+        Result<String?>.failure('keyring locked'),
+        const ApiCredential(''),
+      );
+
+      expect(resolved.isEmpty, isTrue);
     });
   });
 }
