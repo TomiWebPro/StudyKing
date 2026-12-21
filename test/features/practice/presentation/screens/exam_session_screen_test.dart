@@ -91,6 +91,24 @@ Question _typedQuestion({String id = 'q1', String topicId = 't1', int difficulty
   );
 }
 
+/// Question without an answer key: submitting it records a *skipped*
+/// result, which is exactly what the #750 restart branch must ignore.
+Question _noKeyQuestion({String id = 'q1'}) {
+  final now = DateTime(2024, 1, 1);
+  return Question(
+    id: id,
+    text: 'Text question $id?',
+    type: QuestionType.typedAnswer,
+    difficulty: 1,
+    subjectId: 'sub1',
+    topicId: 't1',
+    markscheme: null,
+    options: [],
+    createdAt: now,
+    updatedAt: now,
+  );
+}
+
 class _FakeQuestionRepository extends QuestionRepository {
   final List<Question> _questions;
 
@@ -1494,6 +1512,76 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('Done'), findsOneWidget);
           expect(find.text('Practice Again'), findsOneWidget);
+        });
+
+        testWidgets(
+            'Practice Again restarts a perfect exam with a full timer and no stale results (#750)',
+            (tester) async {
+          await completeOneQuestion(tester);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Practice Again'));
+          await tester.pump();
+
+          // Restarted in place: question screen, full timer, no sheet.
+          expect(find.bySemanticsLabel('Exam progress: 1 of 1'), findsOneWidget);
+          expect(find.text('30m 0s'), findsOneWidget);
+          expect(find.text('Redo Incorrect Questions'), findsNothing);
+
+          // Finish the restarted exam: the first run's result must not be
+          // persisted a second time.
+          await _answerQuestion(tester, 'Answer q1');
+          await _goNext(tester);
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(find.text('Text question q1?'), findsOneWidget);
+        });
+
+        testWidgets(
+            'Practice Again opens the review sheet and Redo restarts when there are mistakes (#750)',
+            (tester) async {
+          await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion()]));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+          await _answerQuestion(tester, 'definitely wrong');
+          await _goNext(tester);
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 500));
+
+          await tester.tap(find.text('Practice Again'));
+          await tester.pumpAndSettle();
+          expect(find.text('Redo Incorrect Questions'), findsOneWidget);
+          expect(find.text('Dismiss'), findsOneWidget);
+
+          final redo = find.text('Redo Incorrect Questions');
+          await tester.ensureVisible(redo);
+          await tester.pump();
+          await tester.tap(redo);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Redo Incorrect Questions'), findsNothing);
+          expect(find.bySemanticsLabel('Exam progress: 1 of 1'), findsOneWidget);
+          expect(find.text('30m 0s'), findsOneWidget);
+        });
+
+        testWidgets(
+            'Practice Again restarts directly when every answer was skipped (#750)',
+            (tester) async {
+          await tester.pumpWidget(_buildTestApp(questions: [_noKeyQuestion()]));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+          await _answerQuestion(tester, 'anything');
+          await _goNext(tester);
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 500));
+
+          await tester.tap(find.text('Practice Again'));
+          await tester.pump();
+
+          // Skipped answers are not mistakes: no sheet, direct restart.
+          expect(find.text('Redo Incorrect Questions'), findsNothing);
+          expect(find.bySemanticsLabel('Exam progress: 1 of 1'), findsOneWidget);
+          expect(find.text('30m 0s'), findsOneWidget);
         });
       });
 

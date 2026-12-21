@@ -555,6 +555,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     if (_questions.isEmpty) return;
     _examService.startExam(_config!);
     setState(() {
+      // A restart from the results screen must not inherit the previous
+      // run: stale results would be persisted again on the next finish and
+      // the finished flags would keep the results screen on top (#750).
+      _results.clear();
+      _examResult = null;
+      _examFinished = false;
       _isExamActive = true;
       _currentIndex = 0;
       _currentAnswer = null;
@@ -826,7 +832,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     await _clearExamDraft();
   }
 
-  void _showMistakeReview() {
+  /// Results-screen "Practice Again": restart the exam in place when there
+  /// is nothing to review, otherwise open the mistake sheet whose Redo
+  /// restarts it. The button must always do what its label says (#750).
+  void _practiceAgain() {
     final mistakes = _results
         .where((r) => !r.isCorrect && !r.wasSkipped)
         .map((r) => MistakeEntry(
@@ -835,10 +844,21 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
               explanation: r.question.explanation,
             ))
         .toList();
-    if (mistakes.isEmpty) return;
+    if (mistakes.isEmpty) {
+      if (_pool.isEmpty) {
+        _loadQuestions();
+      } else {
+        _startExam();
+      }
+      return;
+    }
     MistakeReviewWidget.show(
       context,
       mistakes: mistakes,
+      onRedo: () {
+        Navigator.pop(context);
+        _startExam();
+      },
       onDismiss: () => Navigator.pop(context),
     );
   }
@@ -1408,7 +1428,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                 const SizedBox(width: 12),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _showMistakeReview,
+                    onPressed: _practiceAgain,
                     icon: const Icon(Icons.refresh),
                     label: Text(l10n.practiceAgain),
                   ),
