@@ -12,7 +12,6 @@ import 'package:studyking/core/services/prep_budget_repository.dart';
 >>>>>>> 15d6392a6 (func(#2005,#2007,#2009,#2171,#2402): LLM task manager UI truthfulness)
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/core/errors/result.dart';
 
 class _FakeMeter extends LlmUsageMeter {
   final Map<String, int> _perTaskTypeTokens;
