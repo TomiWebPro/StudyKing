@@ -2766,6 +2766,10 @@
   "@errorOccurred": {
     "description": "Generic error message"
   },
+  "remainingTopics": "Remaining",
+  "@remainingTopics": {
+    "description": "Label for syllabus topics that are neither mastered nor weak"
+  },
   "inProgress": "In Progress",
   "@inProgress": {
     "description": "Status label for in-progress items"

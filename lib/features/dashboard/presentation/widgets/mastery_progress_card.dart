@@ -69,11 +69,16 @@ class MasteryProgressCard extends StatelessWidget {
     final weakTopics = filtered
         ? masteryStates.where(isWeak).length
         : data.weakTopics;
-    // A syllabus total includes never-attempted topics, and a topic can be
-    // both mastered and weak, so subtraction would miscount (even below zero).
-    final inProgressTopics = filtered
-        ? masteryStates.where((m) => !isMastered(m) && !isWeak(m)).length
-        : math.max(0, data.totalTopics - masteredTopics - weakTopics);
+    // A topic can be both mastered and weak, so count it once: subtracting
+    // the two tiles could go below zero. A syllabus total also includes
+    // never-attempted topics, hence "Remaining" rather than "In Progress".
+    final otherTopics = math.max(
+      0,
+      filtered
+          ? totalTopics -
+              masteryStates.where((m) => isMastered(m) || isWeak(m)).length
+          : data.totalTopics - masteredTopics - weakTopics,
+    );
     final avgAccuracy = filtered
         ? (masteryStates.isNotEmpty
               ? masteryStates.fold<double>(0, (s, m) => s + m.accuracy) /
@@ -193,8 +198,8 @@ class MasteryProgressCard extends StatelessWidget {
             Expanded(
               child: _statColumn(
                 context,
-                '$inProgressTopics',
-                l10n.inProgress,
+                '$otherTopics',
+                filtered ? l10n.remainingTopics : l10n.inProgress,
                 Theme.of(context).colorScheme.tertiary,
               ),
             ),

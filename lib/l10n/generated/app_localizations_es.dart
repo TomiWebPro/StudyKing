@@ -2226,6 +2226,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get errorOccurred => 'Ocurrió un error. Intente de nuevo.';
 
   @override
+  String get remainingTopics => 'Pendientes';
+
+  @override
   String get inProgress => 'En progreso';
 
   @override
