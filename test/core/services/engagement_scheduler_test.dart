@@ -1100,6 +1100,22 @@ void main() {
         // Regression (#879): at the 21:00 evening check a session running
         // since 16:00 is persisted with actualDurationMs == 0, so summing
         // persisted durations contributed 0h and no nudge ever fired.
+        // The row is actually running in this process (#1884): a Hive
+        // in-progress row alone is a crashed/paused orphan and must not
+        // count its downtime, so register it like StudyTimerService does.
+        final runningSessionRepo = _StoredSessionRepo(
+          [
+            Session(
+              id: 'running-1',
+              studentId: 'test-student',
+              startTime: DateTime(2024, 6, 15, 16, 0),
+              endTime: null,
+              actualDurationMs: 0,
+              status: SessionStatus.inProgress,
+            ),
+          ],
+          fixedNow: DateTime(2024, 6, 15, 21, 0),
+        )..registerLiveSession('running-1', at: DateTime(2024, 6, 15, 16, 0));
         final runningScheduler = EngagementScheduler(
           tracker: _OverworkTracker(0),
           masteryService: masteryService,
@@ -1107,19 +1123,7 @@ void main() {
           nudgeRepository: nudgeRepo,
           adherenceRepository: adherenceRepo,
           planOrchestrator: planOrchestrator,
-          sessionRepository: _StoredSessionRepo(
-            [
-              Session(
-                id: 'running-1',
-                studentId: 'test-student',
-                startTime: DateTime(2024, 6, 15, 16, 0),
-                endTime: null,
-                actualDurationMs: 0,
-                status: SessionStatus.inProgress,
-              ),
-            ],
-            fixedNow: DateTime(2024, 6, 15, 21, 0),
-          ),
+          sessionRepository: runningSessionRepo,
           config: const EngagementSchedulerConfig(
             checkHour: 9,
             checkMinute: 0,

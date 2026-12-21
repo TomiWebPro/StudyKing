@@ -896,7 +896,10 @@ class DataBackupService {
       await deleteBackupFile(File(filePath));
       return Result.success(null);
     } catch (e) {
-      _logger.w('Could not delete auto-backup file $filePath', e);
+      _logger.w(
+        'Could not delete auto-backup file ${redactPath(filePath)}',
+        e,
+      );
       return Result.failure(e.toString());
     }
   }
