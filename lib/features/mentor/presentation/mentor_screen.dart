@@ -76,6 +76,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   String _studentId = '';
   List<Session> _upcomingLessons = [];
   bool _isLoadingUpcoming = false;
+  bool _upcomingError = false;
   Timer? _throttleTimer;
   // Defense-in-depth re-entrancy guard for the reschedule entry paths; the
   // service-side idempotency in MentorScheduleHandler is authoritative.
@@ -341,16 +342,26 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     setState(() => _isLoadingUpcoming = true);
     try {
       final lessonsResult = await _mentorService.getUpcomingLessons();
+      if (lessonsResult.isFailure) {
+        _logger.w('Failed to load upcoming lessons', lessonsResult.error);
+      }
       if (mounted) {
         setState(() {
-          _upcomingLessons = lessonsResult.data ?? [];
+          // A failed read keeps the last list and offers a retry (#4037).
+          if (lessonsResult.isSuccess) {
+            _upcomingLessons = lessonsResult.data ?? [];
+          }
+          _upcomingError = lessonsResult.isFailure;
           _isLoadingUpcoming = false;
         });
       }
     } catch (e) {
       _logger.w('Failed to load upcoming lessons', e);
       if (mounted) {
-        setState(() => _isLoadingUpcoming = false);
+        setState(() {
+          _upcomingError = true;
+          _isLoadingUpcoming = false;
+        });
       }
     }
   }
@@ -1021,7 +1032,24 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     _messages.any((item) => item.message.role == MessageRole.student))
                   _buildSuggestedActionCard(l10n)
                 else if (_suggestedActionError)
-                  _buildSuggestedActionError(l10n),
+                  _buildLoadError(
+                    l10n,
+                    onRetry: () {
+                      setState(() => _suggestedActionError = false);
+                      _loadSuggestedAction();
+                    },
+                    onDismiss: () =>
+                        setState(() => _suggestedActionError = false),
+                  ),
+                if (_upcomingError)
+                  _buildLoadError(
+                    l10n,
+                    onRetry: () {
+                      setState(() => _upcomingError = false);
+                      _loadUpcomingLessons();
+                    },
+                    onDismiss: () => setState(() => _upcomingError = false),
+                  ),
                 if (_pendingRetryText != null) _buildRetryBanner(l10n),
                 if (!_isLoadingUpcoming && _upcomingLessons.isNotEmpty)
                   _buildRescheduleSection(l10n),
@@ -1244,7 +1272,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     );
   }
 
-  Widget _buildSuggestedActionError(AppLocalizations l10n) {
+  Widget _buildLoadError(
+    AppLocalizations l10n, {
+    required VoidCallback onRetry,
+    required VoidCallback onDismiss,
+  }) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: ResponsiveUtils.screenPadding(context),
@@ -1269,10 +1301,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                   ),
                   TextButton.icon(
                     style: TextButton.styleFrom(foregroundColor: cs.onErrorContainer),
-                    onPressed: () {
-                      setState(() => _suggestedActionError = false);
-                      _loadSuggestedAction();
-                    },
+                    onPressed: onRetry,
                     icon: const Icon(Icons.refresh),
                     label: Text(l10n.retry),
                   ),
@@ -1280,8 +1309,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                     color: cs.onErrorContainer,
                     icon: const Icon(Icons.close),
                     tooltip: l10n.dismiss,
-                    onPressed: () =>
-                        setState(() => _suggestedActionError = false),
+                    onPressed: onDismiss,
                   ),
                 ],
               ),
@@ -1618,7 +1646,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 children: [
                   Icon(Icons.analytics, color: theme.colorScheme.primary),
                   const SizedBox(width: 8),
-                  Text(l10n.progressReport),
+                  Flexible(child: Text(l10n.progressReport)),
                 ],
               ),
               content: SingleChildScrollView(
