@@ -114,8 +114,10 @@ void main() {
 
     testWidgets('failing SR config read falls back to the defaults',
         (tester) async {
-      fakeRepo.failAuxiliaryRead = true;
-      addTearDown(() => fakeRepo.failAuxiliaryRead = false);
+      // SR config is part of the settings record (#2773), so a failing read
+      // is a failing settings load: the screen keeps the defaults.
+      fakeRepo.setThrowOnGetSettings(true);
+      addTearDown(() => fakeRepo.setThrowOnGetSettings(false));
 
       await pumpWithSettings(tester, initialSettings: SettingsBox());
 
@@ -126,8 +128,10 @@ void main() {
 
     testWidgets('failing SR config write is surfaced and keeps the sheet open',
         (tester) async {
-      fakeRepo.failAuxiliaryWrite = true;
-      addTearDown(() => fakeRepo.failAuxiliaryWrite = false);
+      // SR config is written through the settings record (#2773), so the
+      // record write is what must fail here.
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
 
       await pumpWithSettings(tester, initialSettings: SettingsBox());
 

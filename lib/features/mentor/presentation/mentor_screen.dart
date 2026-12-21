@@ -68,6 +68,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   bool _isInitialized = false;
   bool _initError = false;
   bool _isRetrying = false;
+  // True once _mentorService was assigned. The service provider can rebuild
+  // before the first assignment (e.g. a settings change while initialization
+  // is still failing); adopting then would read the uninitialized late field.
+  bool _mentorServiceReady = false;
   bool _throttleWasActive = false;
   String? _pendingRetryText;
   MentorAction? _suggestedAction;
@@ -173,6 +177,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ref.read(studentIdServiceProvider).getStudentId().data ?? '';
       _studentId = studentId;
       _mentorService = ref.read(mentorServiceProvider(studentId));
+      _mentorServiceReady = true;
 
       final initResult = await _mentorService.initialize();
       if (initResult.isFailure) {
@@ -240,6 +245,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     if (identical(_mentorService, next)) return;
     final previous = _mentorService;
     _mentorService = next;
+    _mentorServiceReady = true;
     final initResult = await next.initialize();
     if (initResult.isFailure) {
       _logger.w('Mentor re-initialization failed', initResult.error);
@@ -946,6 +952,10 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     // disposes the old LlmService; adopt the rebuilt instance so later sends
     // never use the disposed one (#1469).
     ref.listen<MentorService>(mentorServiceProvider(_studentId), (_, next) {
+      // Until _initializeMentor assigned the service there is nothing to
+      // carry over; adopting here crashed with a LateInitializationError
+      // when initialization had failed (mentor init error path).
+      if (!_mentorServiceReady) return;
       unawaited(_adoptRebuiltMentorService(next));
     });
 

@@ -52,26 +52,38 @@ final spacedRepetitionServiceProvider = Provider<SpacedRepetitionService>((ref) 
   final attemptRepo = ref.watch(attemptRepositoryProvider);
   final srEngine = ref.watch(spacedRepetitionEngineProvider);
   // One source of truth for SR settings (#2773): the settings record,
-  // exposed through settingsProvider (never the Hive box directly).
-  final settings = ref.watch(settingsProvider);
+  // exposed through settingsProvider (never the Hive box directly). Only the
+  // value actually used is selected: watching the whole record rebuilt the
+  // service on every unrelated settings notification.
+  final dailyReviewLimit = ref.watch(
+    settingsProvider.select((settings) => settings.srDailyReviewLimit),
+  );
   return SpacedRepetitionService(
     questionRepo: questionRepo,
     attemptRepo: attemptRepo,
     srEngine: srEngine,
-    dailyReviewLimit: settings.srDailyReviewLimit,
+    dailyReviewLimit: dailyReviewLimit,
   );
 });
 
 final spacedRepetitionEngineProvider = Provider<SpacedRepetitionEngine>((ref) {
   // Wire the Settings-screen SR values into the engine (#2773): before
   // this the engine always used its built-in 200-day/1.3 defaults and
-  // the settings UI was dead. Watching settingsProvider rebuilds the
-  // engine as soon as the settings record changes, no restart needed.
-  final settings = ref.watch(settingsProvider);
+  // the settings UI was dead. Selecting only the SR fields rebuilds the
+  // engine when one of them changes, not on every settings notification.
+  final sr = ref.watch(
+    settingsProvider.select(
+      (settings) => (
+        settings.srMinIntervalDays,
+        settings.srMaxIntervalDays,
+        settings.srMinEaseFactor,
+      ),
+    ),
+  );
   return SpacedRepetitionEngine(
-    minInterval: Duration(days: settings.srMinIntervalDays),
-    maxInterval: Duration(days: settings.srMaxIntervalDays),
-    minEaseFactor: settings.srMinEaseFactor,
+    minInterval: Duration(days: sr.$1),
+    maxInterval: Duration(days: sr.$2),
+    minEaseFactor: sr.$3,
   );
 });
 
