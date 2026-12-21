@@ -304,6 +304,17 @@ class ConversationManager {
   }
 
   List<ConversationMessage> get messages => _memory.getHistory();
+
+  /// Import spoken turns without triggering another inference or grading.
+  Future<Result<void>> recordCall(Iterable<({bool student, String text})> turns) async {
+    for (final turn in turns) {
+      final result = turn.student
+          ? await _memory.addUserMessage(turn.text)
+          : await _memory.addAssistantMessage(turn.text);
+      if (result.isFailure) return result;
+    }
+    return Result.success(null);
+  }
   String get capturedExerciseQuestion => _lastExerciseQuestion;
 
   static final Logger _logger = const Logger('ConversationManager');
@@ -653,6 +664,7 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      _logger.w('Tutor turn failed; partial content preserved', e);
       // #1446: a failed exercise-request turn never captured its question, so
       // return to the phase the turn started from instead of leaving the
       // tutor in exercise phase to grade the next chat message.
@@ -814,6 +826,9 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      _logger.w('Image analysis turn failed; partial content preserved', e);
+      // Partial content is already persisted above; the failure itself must
+      // still surface (never complete a failed turn as plain success).
       rethrow;
     }
 
@@ -1139,9 +1154,10 @@ class ConversationManager {
     String studentAnswer,
     EvaluationResult result, {
     bool evaluable = true,
+    String? questionText,
   }) {
     _evaluatedExercises.add(EvaluatedExercise(
-      questionText: _lastExerciseQuestion,
+      questionText: questionText ?? _lastExerciseQuestion,
       studentAnswer: studentAnswer,
       result: result,
       evaluatedAt: _clock.now(),
@@ -1354,6 +1370,45 @@ class ConversationManager {
     exerciseCount++;
     _consecutiveIncorrect++;
     adaptivePace = max(adaptivePace - _paceIncrement, _minPace);
+  }
+
+  /// Records an answer submitted from the slides deck as an in-lesson
+  /// exercise.
+  ///
+  /// The slides deck renders the same lesson blocks as the chat, but its
+  /// submissions bypassed the evaluation pipeline: the card showed a verdict
+  /// while no attempt, mastery or session outcome was written (#3775). The
+  /// answer key is local, so the grade is deterministic. [isCorrect] null
+  /// means the answer could not be graded; it is recorded as a non-evaluable
+  /// exercise, exactly like a failed LLM evaluation, so it counts as an
+  /// answer for pacing but never reaches the mastery pipeline.
+  void recordSlideAnswer({
+    required String questionText,
+    required String studentAnswer,
+    required bool? isCorrect,
+  }) {
+    final l10n = lookupAppLocalizations(Locale(localeName));
+    final result = isCorrect == null
+        ? EvaluationResult(score: 0.5, explanation: l10n.slideAnswerUngraded)
+        : EvaluationResult(
+            score: isCorrect ? 1.0 : 0.0,
+            explanation: isCorrect
+                ? l10n.slideAnswerCorrect
+                : l10n.slideAnswerIncorrect,
+          );
+    _recordEvaluatedExercise(
+      studentAnswer,
+      result,
+      evaluable: isCorrect != null,
+      questionText: questionText,
+    );
+    if (isCorrect == null) {
+      exerciseCount++;
+    } else if (isCorrect) {
+      recordCorrectAnswer();
+    } else {
+      recordIncorrectAnswer();
+    }
   }
 
   double get confidenceRating {
