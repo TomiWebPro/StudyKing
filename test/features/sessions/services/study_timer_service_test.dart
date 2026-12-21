@@ -99,7 +99,7 @@ class FakeSessionRepository extends SessionRepository {
 class TestableStudyTimerService extends StudyTimerService {
   int _dailyCapMinutes = 0;
 
-  TestableStudyTimerService({required super.repository, super.studentIdService, super.fixedStudentId});
+  TestableStudyTimerService({required super.repository, super.studentIdService, super.fixedStudentId, super.clock});
 
   void setDailyCapMinutes(int value) => _dailyCapMinutes = value;
 
@@ -564,6 +564,13 @@ void main() {
       });
 
       test('cancels with zero elapsedMs', () async {
+        // A stopped clock: with the real one a loaded machine can spend a
+        // millisecond between start and cancel.
+        service = TestableStudyTimerService(
+          repository: repository,
+          fixedStudentId: 'student-1',
+          clock: _FakeClock(DateTime(2026, 1, 1, 10)),
+        );
         await service.startSession(plannedDurationMinutes: 25);
         final result = await service.cancelSession();
         expect(result.isSuccess, true);
