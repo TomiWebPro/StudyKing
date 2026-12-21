@@ -79,6 +79,7 @@ void main() {
           PendingActionType.schedule,
           PendingActionType.reschedule,
           PendingActionType.planAdjustment,
+          PendingActionType.createPlan,
         ]);
       });
     });
@@ -101,12 +102,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = PendingActionModel(
-          id: id, studentId: studentId, actionType: actionType,
-        );
-        expect(a.hashCode, a.hashCode);
-      });
     });
 
     group('serialization', () {
@@ -132,6 +127,15 @@ void main() {
         expect(restored.payload, original.payload);
         expect(restored.createdAt, original.createdAt);
         expect(restored.status, original.status);
+      });
+
+      test('fromJson without createdAt uses epoch sentinel, not now', () {
+        final restored = PendingActionModel.fromJson({
+          'id': 'missing-ts',
+          'studentId': 'student-1',
+          'actionType': 'schedule',
+        });
+        expect(restored.createdAt, DateTime.fromMillisecondsSinceEpoch(0));
       });
 
       test('toJson/fromJson round-trip with defaults', () {
