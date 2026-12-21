@@ -9,6 +9,8 @@ import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/study_time.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 
 class StudyTimerService {
   static final Logger _logger = const Logger('StudyTimerService');
@@ -153,17 +155,24 @@ class StudyTimerService {
       if (capResult.isFailure) return Result.failure(capResult.error);
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(false);
+      final now = _clock.now();
       // Daily cap counts all study time: explicit all-types (type: null, #2686).
       final todayStatsResult = await _repository.getTodayStats(studentId: studentId, type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final totalMs = (todayStatsResult.data!['totalMs'] as int? ?? 0);
-      // getTodayStats sums actualDurationMs of persisted sessions; the
-      // in-progress session is persisted with actualDurationMs == 0 at
-      // startSession, so totalMs already excludes its live elapsed time.
-      // Add the current session's elapsed time (mirrors isDailyCapReached's
-      // `todayMinutes + additionalMinutes`) instead of subtracting it, which
-      // double-removes it and delays the daily-limit dialog.
-      final withCurrent = totalMs + _elapsedMs;
+      // getTodayStats folds the canonical credited time, so a running
+      // session's wall-clock elapsed time (pauses included) is already in
+      // totalMs. The timer's _elapsedMs is the authoritative active time of
+      // that session, so replace the row's wall-clock credit with it instead
+      // of adding on top of it: the old sum counted the running time twice
+      // and let a paused session advance the check by wall clock (#3859).
+      final running = _currentSession;
+      var runningCreditedMs = 0;
+      if (running != null && running.startTime.dateOnly == now.dateOnly) {
+        runningCreditedMs = creditedStudyDurationMs(running, now);
+      }
+      final activeMs = running == null ? 0 : _elapsedMs;
+      final withCurrent = totalMs - runningCreditedMs + activeMs;
       return Result.success((withCurrent ~/ msPerMinute) >= capMinutes);
     } catch (e) {
       _logger.w('Failed to check mid-session cap', e);
