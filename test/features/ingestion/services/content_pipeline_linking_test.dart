@@ -189,7 +189,7 @@ class _FakeSubjectRepository extends SubjectRepository {
   _FakeSubjectRepository(this.subjects);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success(subjects);
