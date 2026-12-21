@@ -1,5 +1,6 @@
 import '../errors/result.dart';
 import '../utils/logger.dart';
+import '../utils/secret_redaction.dart';
 import '../utils/study_utils.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
@@ -104,7 +105,7 @@ class PlanAdherenceOrchestrator {
       final plan = planResult.data;
       if (planResult.isFailure) {
         _logger.w(
-          'checkAdherence could not load the plan for $studentId',
+          'checkAdherence could not load the plan for ${redactIdentifier(studentId)}',
           planResult.error,
         );
       }
