@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,9 +12,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-final _logger = const Logger('SubjectLessonsTab');
-
-class SubjectLessonsTab extends ConsumerWidget {
+class SubjectLessonsTab extends ConsumerStatefulWidget {
   final String subjectId;
   final LessonRepository? lessonRepository;
 
@@ -24,30 +23,79 @@ class SubjectLessonsTab extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = AppLocalizations.of(context)!;
-    final lessonRepo =
-        (lessonRepository ?? ref.read(lessonRepositoryProvider))!;
+  ConsumerState<SubjectLessonsTab> createState() => _SubjectLessonsTabState();
+}
 
-    Future<List<Lesson>> loadLessons() async {
-      try {
-        final lessonsResult = await lessonRepo.getAll();
-        final lessons = lessonsResult.data ?? [];
-        return lessons.where((l) => l.subjectId == subjectId).toList();
-      } catch (e) {
-        _logger.w('Failed to load subject lessons', e);
-        return [];
-      }
+class _SubjectLessonsTabState extends ConsumerState<SubjectLessonsTab> {
+  static final Logger _logger = const Logger('SubjectLessonsTab');
+
+  /// The lessons read is cached per (subjectId, repository): a plain parent
+  /// rebuild (locale/theme change, tab switch, ...) must not start another
+  /// Hive read and flash the FutureBuilder back to loading (#1787).
+  ///
+  /// The read result is kept as a [Result] so a failed read can be rendered
+  /// as an error state instead of the "No lessons yet" empty state (#3819).
+  late Future<Result<List<Lesson>>> _lessonsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _lessonsFuture = _loadLessons();
+  }
+
+  @override
+  void didUpdateWidget(covariant SubjectLessonsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.subjectId != widget.subjectId ||
+        oldWidget.lessonRepository != widget.lessonRepository) {
+      _lessonsFuture = _loadLessons();
     }
+  }
 
-    return FutureBuilder<List<Lesson>>(
-      future: loadLessons(),
+  Future<Result<List<Lesson>>> _loadLessons() async {
+    try {
+      final LessonRepository lessonRepo =
+          widget.lessonRepository ?? ref.read(lessonRepositoryProvider);
+      // Read only this subject's lessons instead of pulling the whole box
+      // and filtering client-side.
+      final lessonsResult = await lessonRepo.getBySubject(widget.subjectId);
+      if (lessonsResult.isFailure) {
+        _logger.w('Failed to load subject lessons: ${lessonsResult.error}');
+      }
+      return lessonsResult;
+    } catch (e) {
+      _logger.w('Failed to load subject lessons', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  void _reloadLessons() {
+    setState(() {
+      _lessonsFuture = _loadLessons();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+
+    return FutureBuilder<Result<List<Lesson>>>(
+      future: _lessonsFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const LoadingIndicator();
         }
 
-        final subjectLessons = snapshot.data ?? [];
+        final lessonsResult = snapshot.data;
+        if (lessonsResult == null || lessonsResult.isFailure) {
+          return ErrorRetryWidget(
+            message: l10n.somethingWentWrong,
+            retryLabel: l10n.retry,
+            onRetry: _reloadLessons,
+          );
+        }
+
+        final subjectLessons = lessonsResult.data ?? [];
 
         if (subjectLessons.isEmpty) {
           return Center(
@@ -105,16 +153,24 @@ class SubjectLessonsTab extends ConsumerWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 trailing: DirectionalChevron(),
-                onTap: () => Navigator.pushNamed(
-                  context,
-                  AppRoutes.lessonDetail,
-                  arguments: LessonDetailArgs(
-                    lessonId: lesson.id,
-                    topicId: lesson.topicId,
-                    topicTitle: lesson.title,
-                    subjectId: subjectId,
-                  ),
-                ),
+                onTap: () async {
+                  await Navigator.pushNamed(
+                    context,
+                    AppRoutes.lessonDetail,
+                    arguments: LessonDetailArgs(
+                      lessonId: lesson.id,
+                      topicId: lesson.topicId,
+                      topicTitle: lesson.title,
+                      subjectId: widget.subjectId,
+                    ),
+                  );
+                  // Lessons created or approved from the detail/tutor flow
+                  // must appear on return without rebuilding the whole tab
+                  // (#3819).
+                  if (mounted) {
+                    _reloadLessons();
+                  }
+                },
               ),
             );
           },

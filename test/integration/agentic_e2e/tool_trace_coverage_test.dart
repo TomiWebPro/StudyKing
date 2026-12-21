@@ -12,6 +12,7 @@ library;
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -131,7 +132,7 @@ class FakeQuestionRepoWithGet extends tool_fakes.FakeQuestionRepository {
 /// Fake [LessonAgentService] that returns a canned lesson without calling the
 /// LLM or persisting — used to isolate prep-tool trace coverage.
 class FakeLessonAgentServicePrep extends LessonAgentService {
-  Future<Lesson?> Function({
+  Future<Result<Lesson>> Function({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -170,18 +171,16 @@ class FakeLessonAgentServicePrep extends LessonAgentService {
     String feature = 'lesson_agent',
     String? taskType,
   }) async {
-    final lesson = onGenerateLesson != null
-        ? await onGenerateLesson!(
-            subjectId: subjectId,
-            topicId: topicId,
-            topicTitle: topicTitle,
-            localeName: localeName,
-            feature: feature,
-          )
-        : null;
-    return lesson == null
-        ? Result.failure('Failed to generate lesson')
-        : Result.success(lesson);
+    if (onGenerateLesson != null) {
+      return onGenerateLesson!(
+        subjectId: subjectId,
+        topicId: topicId,
+        topicTitle: topicTitle,
+        localeName: localeName,
+        feature: feature,
+      );
+    }
+    return Result.failure('Failed to generate lesson');
   }
 }
 
@@ -234,6 +233,11 @@ class FakeSourceRepository extends SourceRepository {
 
 void main() {
   setUpAll(() async {
+    // The mentor tools format dates for the student with intl DateFormat
+    // (schedule_rest_day_tool applied message). Production always has the
+    // localization delegates, which initialize intl date symbols; these
+    // integration tests build the tools directly, so initialize 'en' here.
+    await initializeDateFormatting('en');
     await initializeHiveForIntegrationTests();
   });
 
@@ -841,7 +845,7 @@ void main() {
           String localeName = 'en',
           String feature = 'lesson_agent',
         }) async {
-          return Lesson(
+          return Result.success(Lesson(
             id: 'lesson-123',
             subjectId: subjectId,
             title: topicTitle,
@@ -858,7 +862,7 @@ void main() {
             ],
             generatedBy: GeneratedBy.ai,
             createdAt: DateTime.now(),
-          );
+          ));
         };
 
         final tool = PreGenerateLessonTool(
@@ -2214,7 +2218,7 @@ void main() {
         // registered in llmAgentToolsProvider (llm_agent_providers.dart),
         // including search_sources, read_source_content, revisit_sources,
         // and reconstruct_chart (Vision Next-Term §24).
-        expect(registeredToolNames, hasLength(27));
+        expect(registeredToolNames, hasLength(28));
         // Verify no duplicate registration by checking the set size.
         expect(registeredToolNames.length, registeredToolNames.toSet().length);
       });

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/routes/tab_navigator.dart';
+import 'package:studyking/core/widgets/not_found_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../helpers/navigator_observer_helper.dart';
 
@@ -171,6 +172,37 @@ void main() {
 
       expect(find.text('Default Root'), findsOneWidget);
       expect(key.currentState, isNotNull);
+    });
+
+    testWidgets(
+        'custom generator returning null renders NotFoundScreen instead of crashing',
+        (tester) async {
+      final key = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TabNavigator(
+            navigatorKey: key,
+            rootScreen: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => Navigator.pushNamed(context, '/missing'),
+                  child: const Text('Push Missing'),
+                ),
+              ),
+            ),
+            // A generator that declines the route (nullable API) must not
+            // hand Navigator a null route (#1286).
+            customOnGenerateRoute: (_) => null,
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Push Missing'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(NotFoundScreen), findsOneWidget);
+      expect(key.currentState?.canPop(), isTrue);
     });
 
     testWidgets('works without observers (defaults to empty list)',

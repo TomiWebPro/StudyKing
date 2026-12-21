@@ -1,3 +1,7 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmTaskManagerProvider, llmUsageMeterProvider, systemMonitorServiceProvider;
@@ -64,7 +68,10 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
   ref.listen<PrepBudget>(prepBudgetSettingsProvider, (_, next) {
     executor.updatePrepBudget(next);
   });
-  executor.init();
+  // Fire-and-forget by design: the executor's shared InitGate serializes
+  // pending work behind init (see initComplete), so this is an explicit
+  // unawaited call instead of a discarded future.
+  unawaited(executor.init());
   executor.startIdleMonitoring();
   ref.onDispose(() {
     if (taskManager.onRetry == executor.retryOwnedTask) {

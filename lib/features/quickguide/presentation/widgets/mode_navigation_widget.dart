@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -131,7 +132,10 @@ class ModeNavigationWidget extends StatelessWidget {
     return Semantics(
       button: true,
       label: '$title: $subtitle',
-      explicitChildNodes: true,
+      onTap: onTap,
+      // One node carries both the label and the tap action; the InkWell's
+      // own (unlabeled) node is excluded (#1368).
+      excludeSemantics: true,
       child: Card(
         elevation: 0,
         shape: RoundedRectangleBorder(
