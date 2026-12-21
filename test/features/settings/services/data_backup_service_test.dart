@@ -17,6 +17,7 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
@@ -888,6 +889,47 @@ void main() {
       });
 
       test(
+        'round trips wellbeing reminders and the legacy profile language',
+        () async {
+          final settings = await Hive.openBox(HiveBoxNames.settings);
+          final profile = await Hive.openBox(HiveBoxNames.profile);
+          final reminders = [
+            {'reminderType': 'bedtime', 'enabled': true, 'time': '22:00'},
+            {
+              'reminderType': 'study',
+              'enabled': false,
+              'time': '18:00',
+              'note': 'exam week',
+            },
+          ];
+          await settings.put(SettingsService.wellbeingRemindersKey, reminders);
+          await profile.put('language', 'es');
+          await profile.put('current_profile', 'student-1');
+
+          final data = service.collectAllBoxData().data!.boxData;
+          final exported = await service.exportAllData(boxData: data);
+          expect(exported.isSuccess, isTrue);
+
+          await settings.delete(SettingsService.wellbeingRemindersKey);
+          await profile.delete('language');
+          final restored = await service.restoreData(exported.data!);
+          expect(restored.isSuccess, isTrue);
+          final applied = await service.applyRestore(
+            restored.data!,
+            merge: false,
+            deserialize: (_, record) => record,
+          );
+          expect(applied.error, isNull, reason: '${applied.error}');
+          expect(
+            settings.get(SettingsService.wellbeingRemindersKey),
+            reminders,
+          );
+          expect(profile.get('language'), 'es');
+          expect(profile.get('current_profile'), 'student-1');
+        },
+      );
+
+      test(
         'round trips mastery improvement metrics (#974 restore regression)',
         () async {
           if (!Hive.isAdapterRegistered(31)) {
@@ -1667,10 +1709,19 @@ void main() {
           HiveBoxNames.profile: [
             {'_backupKey': 'current_profile', '_backupValue': '{"id":"u1"}'},
             {'_backupKey': 'agent_prefs', '_backupValue': '{"theme":"dark"}'},
+            {'_backupKey': 'language', '_backupValue': 'es'},
           ],
         }, merge: false, deserialize: (_, record) => record);
         expect(accepted.error, isNull);
         expect(profile.get('current_profile'), '{"id":"u1"}');
+        expect(profile.get('language'), 'es');
+
+        final badLanguage = await service.applyRestore({
+          HiveBoxNames.profile: [
+            {'_backupKey': 'language', '_backupValue': 42},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(badLanguage.isFailure, isTrue);
 
         final badCurrent = await service.applyRestore({
           HiveBoxNames.profile: [
@@ -1718,6 +1769,19 @@ void main() {
         expect(settings.get('customThing'), {'a': 1});
         await restoreOne('customList', [1, 2], succeeds: false);
         expect(settings.get('customList'), isNull);
+
+        await restoreOne(SettingsService.wellbeingRemindersKey, [
+          {'reminderType': 'bedtime', 'enabled': true, 'time': '22:00'},
+        ], succeeds: true);
+        expect(settings.get(SettingsService.wellbeingRemindersKey), [
+          {'reminderType': 'bedtime', 'enabled': true, 'time': '22:00'},
+        ]);
+        await restoreOne(SettingsService.wellbeingRemindersKey, ['not-a-map'],
+            succeeds: false);
+        expect(
+          settings.get(SettingsService.wellbeingRemindersKey),
+          isA<List>(),
+        );
 
         await restoreOne(42, 'x', succeeds: false);
       });

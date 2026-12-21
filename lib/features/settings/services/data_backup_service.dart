@@ -25,6 +25,8 @@ import 'package:studyking/core/data/models/student_attempt_model.dart'
     show StudentAttempt;
 import 'package:studyking/core/data/models/subject_model.dart' show Subject;
 import 'package:studyking/core/data/models/topic_model.dart' show Topic;
+import 'package:studyking/core/services/settings_service.dart'
+    show SettingsService;
 import 'package:studyking/features/dashboard/data/models/badge_model.dart'
     show BadgeModel;
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
@@ -676,6 +678,10 @@ class DataBackupService {
           (key is String && key.startsWith('agent_'))) {
         return value is String;
       }
+      // Legacy scalar keys that consumers still read directly. The locale
+      // provider reads `language` as a String (shared_providers.dart), so a
+      // restored backup carrying it must not be rejected wholesale.
+      if (key == 'language') return value is String;
       return value is UserProfile;
     },
     HiveBoxNames.settings: _acceptsSettingsValue,
@@ -696,6 +702,12 @@ class DataBackupService {
 
   static bool _acceptsSettingsValue(Object? key, Object? value) {
     if (key == 'settings') return value is Map;
+    // SettingsService stores the wellbeing reminders as a List of Maps and
+    // tolerates malformed entries when reading, so the list itself is the
+    // shape every consumer expects (settings_service.dart).
+    if (key == SettingsService.wellbeingRemindersKey) {
+      return value is List && value.every((entry) => entry is Map);
+    }
     if (key is! String) return false;
     if (_settingsIntKeys.contains(key)) return value is int;
     if (_settingsNumKeys.contains(key)) return value is num;
