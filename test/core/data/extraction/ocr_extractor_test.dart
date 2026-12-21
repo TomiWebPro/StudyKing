@@ -552,6 +552,41 @@ void main() {
       extractor.dispose();
     });
 
+    test('aborts a slow-drip image download at the wall-clock deadline',
+        () async {
+      // One chunk every 5ms: each gap is far below the per-chunk timeout,
+      // so only the wall-clock deadline can stop the read.
+      final chunk = Uint8List.fromList(List.filled(1024, 0xFF));
+      final client = _CappedFakeHttpClient(
+        contentLength: null,
+        chunks: List.filled(1000, chunk),
+        chunkDelay: const Duration(milliseconds: 5),
+      );
+      final extractor = OcrExtractor(
+        mode: OcrMode.fast,
+        mlKitEngine: FakeOcrEngine('ml_kit', (_) => Result.failure('unavailable')),
+        llmEngine: FakeOcrEngine('llm'),
+        modelId: 'm',
+        localeName: 'en',
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+        downloadTimeout: const Duration(seconds: 1),
+        downloadDeadline: const Duration(milliseconds: 50),
+      );
+
+      final stopwatch = Stopwatch()..start();
+      await extractor.extractText(
+        rawContent: 'https://example.com/slow-drip.png',
+        sourceUrl: null,
+      );
+      stopwatch.stop();
+
+      // Cut off long before the whole 1000-chunk body was consumed.
+      expect(client.consumedBytes, lessThan(1000 * chunk.length));
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      extractor.dispose();
+    });
+
     test('downloads an image within the ceiling', () async {
       final mlKitResult = OcrEngineResult(
         text: 'seen',
@@ -757,6 +792,9 @@ class _CappedFakeHttpClient extends http.BaseClient {
   final int? contentLength;
   final List<Uint8List> chunks;
   final List<_FakeResponse> queue;
+
+  /// Delay between chunks, so a slow-drip server can be simulated.
+  final Duration chunkDelay;
   int consumedBytes = 0;
   final List<Uri> requestedUrls = [];
   final List<bool> requestedFollowRedirects = [];
@@ -766,6 +804,7 @@ class _CappedFakeHttpClient extends http.BaseClient {
     required this.contentLength,
     required this.chunks,
     this.queue = const [],
+    this.chunkDelay = Duration.zero,
   });
 
   @override
@@ -774,7 +813,14 @@ class _CappedFakeHttpClient extends http.BaseClient {
     requestedFollowRedirects.add(request.followRedirects);
     final scripted = _queueIndex < queue.length ? queue[_queueIndex++] : null;
     final responseChunks = scripted?.chunks ?? chunks;
-    final stream = Stream<List<int>>.fromIterable(responseChunks).map((chunk) {
+    Stream<List<int>> stream = Stream<List<int>>.fromIterable(responseChunks);
+    if (chunkDelay > Duration.zero) {
+      stream = stream.asyncMap((chunk) async {
+        await Future<void>.delayed(chunkDelay);
+        return chunk;
+      });
+    }
+    stream = stream.map((chunk) {
       consumedBytes += chunk.length;
       return chunk;
     });

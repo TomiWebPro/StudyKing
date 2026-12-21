@@ -74,12 +74,15 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   /// late completion write) can never overwrite a newer status.
   ///
   /// - `pending` -> `executing` (claim) or `rejected` (dismiss)
-  /// - `executing` -> `pending` (revert a failed attempt) or `completed`
+  /// - `executing` -> `pending` (revert a failed attempt), `completed`, or
+  ///   `executed-unconfirmed` (side effects happened, completion write failed)
+  /// - `executed-unconfirmed` -> `rejected` (manual resolution after review)
   ///
   /// `completed` and `rejected` are terminal.
   static const Map<String, Set<String>> _legalTransitions = {
     'pending': {'executing', 'rejected'},
-    'executing': {'pending', 'completed'},
+    'executing': {'pending', 'completed', 'executed-unconfirmed'},
+    'executed-unconfirmed': {'rejected'},
   };
 
   /// Marks a claimed (`executing`) action as `completed` after its side
@@ -104,6 +107,16 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   /// execution's status.
   Future<Result<void>> markRejected(String id) =>
       _transitionStatus(id, toStatus: 'rejected');
+
+  /// Terminal state for an action whose side effects already happened
+  /// but whose completion write failed.
+  ///
+  /// Never revert such an action to `pending` (nor release its claim):
+  /// a retry would execute it a second time. `executed-unconfirmed` is
+  /// not claimable by any accept path, and it must be resolved manually
+  /// (e.g. dismissed as rejected after checking the booked lesson).
+  Future<Result<void>> markExecutedUnconfirmed(String id) =>
+      _transitionStatus(id, toStatus: 'executed-unconfirmed');
 
   Future<Result<void>> _transitionStatus(
     String id, {
@@ -136,6 +149,55 @@ class PendingActionRepository extends Repository<PendingActionModel> {
       return result;
     } catch (e) {
       _logger.w('Failed to set pending action $id to $toStatus', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Atomically claims a pending action for execution.
+  ///
+  /// Only a `pending` action transitions to `executing`; returns
+  /// `success(false)` when the action is missing or already handled, so a
+  /// second accept of the same action can never re-execute it.
+  Future<Result<bool>> claimPendingAction(String id) async {
+    try {
+      final action = box.get(id);
+      if (action == null || action.status != 'pending') {
+        return Result.success(false);
+      }
+      final result =
+          await super.save(id, action.copyWith(status: 'executing'));
+      if (result.isFailure) {
+        _logger.w('Failed to claim pending action $id', result.error);
+        return Result.failure(result.error);
+      }
+      return Result.success(true);
+    } catch (e) {
+      _logger.w('Failed to claim pending action $id', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Releases a previously claimed action back to `pending` so a failed
+  /// execution can be retried. No-op unless the action is `executing`.
+  ///
+  /// Only for failures that happened BEFORE any side effect. Once the
+  /// action has executed, never release its claim: use
+  /// [markExecutedUnconfirmed] instead, otherwise a retry would execute
+  /// it a second time.
+  Future<Result<void>> releaseClaim(String id) async {
+    try {
+      final action = box.get(id);
+      if (action == null || action.status != 'executing') {
+        return Result.success(null);
+      }
+      final result =
+          await super.save(id, action.copyWith(status: 'pending'));
+      if (result.isFailure) {
+        _logger.w('Failed to release claim on pending action $id', result.error);
+      }
+      return result;
+    } catch (e) {
+      _logger.w('Failed to release claim on pending action $id', e);
       return Result.failure(e.toString());
     }
   }

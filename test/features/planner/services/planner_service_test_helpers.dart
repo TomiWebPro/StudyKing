@@ -229,7 +229,8 @@ class FakePendingActionRepository extends PendingActionRepository {
 
   static const Map<String, Set<String>> _legalTransitions = {
     'pending': {'executing', 'rejected'},
-    'executing': {'pending', 'completed'},
+    'executing': {'pending', 'completed', 'executed-unconfirmed'},
+    'executed-unconfirmed': {'rejected'},
   };
 
   Result<void> _transition(String id, String toStatus) {
@@ -266,6 +267,20 @@ class FakePendingActionRepository extends PendingActionRepository {
   @override
   Future<Result<void>> markPending(String id) async =>
       _transition(id, 'pending');
+
+  @override
+  Future<Result<void>> markExecutedUnconfirmed(String id) async {
+    final action = _actions[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _actions[id] = action.copyWith(status: 'executed-unconfirmed');
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> markRejected(String id) async {
