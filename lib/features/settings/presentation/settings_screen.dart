@@ -85,8 +85,8 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/features/settings/presentation/about_version_resolver.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   /// Opens the Backup & Restore import picker once after the first frame.
@@ -2446,19 +2446,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
 enum _SignOutResult { cancelled, signOutOnly, signOutAndClear, signOutBackupAndClear }
 
-final Logger _aboutDialogLogger = const Logger('SettingsScreen');
+final AboutVersionResolver _aboutVersionResolver = AboutVersionResolver();
 
 void _showAboutDialog(BuildContext context) async {
   final l10n = AppLocalizations.of(context)!;
-  String version = l10n.aboutVersion;
-  try {
-    final info = await getPackageInfo().timeout(const Duration(milliseconds: 200));
-    if (info.version.isNotEmpty) {
-      version = '${info.version}+${info.buildNumber}';
-    }
-  } catch (e) {
-    _aboutDialogLogger.w('Failed to get package info: $e');
-  }
+  // Never fabricate a version (#1877): the resolver shows a neutral label
+  // while package info is unavailable and caches the real value once the
+  // platform lookup completes.
+  final version = await _aboutVersionResolver.resolve(l10n.aboutVersion);
   if (!context.mounted) return;
   showDialog(
     context: context,
@@ -2469,8 +2464,6 @@ void _showAboutDialog(BuildContext context) async {
     ),
   );
 }
-
-Future<PackageInfo> getPackageInfo() => PackageInfo.fromPlatform();
 
 class _AiModelLoadingSheet extends StatefulWidget {
   final String apiKey;
