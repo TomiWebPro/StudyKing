@@ -62,6 +62,10 @@ class FakeLlmService extends LlmService {
   bool shouldThrowOnChat = false;
   bool shouldThrowStream = false;
 
+  /// When true, [chatStream] yields [streamChunks] and then throws,
+  /// simulating a mid-stream provider failure with partial content.
+  bool shouldThrowAfterChunks = false;
+
   /// Mock token counts passed to [onTokenUsage], simulating API-returned
   /// usage data so ConversationManager.totalTokensUsed can be validated
   /// against real counts rather than the chars/4 heuristic.
@@ -134,6 +138,7 @@ class FakeLlmService extends LlmService {
       for (final chunk in streamChunks!) {
         yield chunk;
       }
+      if (shouldThrowAfterChunks) throw Exception('Simulated mid-stream error');
       // Simulate onTokenUsage invoked from _recordCompletion after the
       // streaming response completes.
       onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
@@ -412,6 +417,17 @@ void main() {
       );
     });
 
+    test('call turns enter lesson history without grading', () async {
+      final result = await manager.recordCall([
+        (student: true, text: 'Can you repeat?'),
+        (student: false, text: 'Divide both sides.'),
+      ]);
+      expect(result.isSuccess, isTrue);
+      expect(manager.messages.map((m) => m.role), [MessageRole.student, MessageRole.tutor]);
+      expect(manager.messages.last.content, 'Divide both sides.');
+      expect(manager.exerciseCount, 0);
+    });
+
     group('initial state', () {
       test('starts with default values', () {
         expect(manager.messages, isEmpty);
@@ -438,6 +454,54 @@ void main() {
         manager.markSlidesUsed();
         manager.markSlidesUsed();
         expect(manager.slidesUsed, isTrue);
+      });
+    });
+
+    group('slide answers', () {
+      test('records a graded correct answer for lesson-end write-through', () {
+        manager.recordSlideAnswer(
+          questionText: 'Capital of France?',
+          studentAnswer: 'Paris',
+          isCorrect: true,
+        );
+
+        expect(manager.exerciseCount, equals(1));
+        expect(manager.correctCount, equals(1));
+        final recorded = manager.evaluatedExercises.single;
+        expect(recorded.questionText, equals('Capital of France?'));
+        expect(recorded.studentAnswer, equals('Paris'));
+        expect(recorded.isCorrect, isTrue);
+        expect(recorded.evaluable, isTrue);
+        // Attribution follows the scope the answer was given in (#3307).
+        expect(recorded.subjectId, equals('math'));
+        expect(recorded.topicId, equals('topic-1'));
+      });
+
+      test('records a wrong answer without counting it correct', () {
+        manager.recordSlideAnswer(
+          questionText: 'Capital of France?',
+          studentAnswer: 'Rome',
+          isCorrect: false,
+        );
+
+        expect(manager.exerciseCount, equals(1));
+        expect(manager.correctCount, equals(0));
+        expect(manager.evaluatedExercises.single.isCorrect, isFalse);
+        expect(manager.evaluatedExercises.single.evaluable, isTrue);
+      });
+
+      test('records an ungraded answer as non-evaluable', () {
+        manager.recordSlideAnswer(
+          questionText: 'Explain your reasoning.',
+          studentAnswer: 'Because it follows.',
+          isCorrect: null,
+        );
+
+        expect(manager.exerciseCount, equals(1));
+        expect(manager.correctCount, equals(0));
+        final recorded = manager.evaluatedExercises.single;
+        expect(recorded.evaluable, isFalse);
+        expect(recorded.result.score, equals(0.5));
       });
     });
 
@@ -630,6 +694,19 @@ void main() {
 
         expect(manager.phase, equals(ConversationPhase.teaching));
         expect(manager.messages.length, equals(2));
+
+        // #3473: the failed reply is kept and re-classified once on the next
+        // turn instead of being treated as a confident no-match.
+        intentResolver.throwOnTutorReply = false;
+        llmService.streamResponse = 'Anything else?';
+        await manager.sendMessage('Next').toList();
+
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Mock tutor response'),
+          hasLength(2),
+        );
+        expect(manager.phase, equals(ConversationPhase.teaching));
       });
 
       test('yields stream chunks to the caller', () async {
@@ -696,9 +773,31 @@ void main() {
       test('throws when LLM stream fails during sendMessage', () async {
         llmService.shouldThrowStream = true;
 
+        // Nothing arrived to preserve, so the failure surfaces to the
+        // caller (TutorScreen shows its init-error/retry UI, #1011)
+        // instead of silently ending an empty turn.
         expect(
           () => manager.sendMessage('Hello').toList(),
           throwsA(isA<Exception>()),
+        );
+      });
+
+      test(
+          'preserves partial content but surfaces the failure when LLM '
+          'stream fails mid-reply', () async {
+        llmService.streamChunks = ['Partial reply'];
+        llmService.shouldThrowAfterChunks = true;
+
+        // Partial content is preserved in memory, but the failure still
+        // surfaces: a failed turn must never look like a successful
+        // completion (failure-as-empty).
+        await expectLater(
+          manager.sendMessage('Hello').toList(),
+          throwsA(isA<Exception>()),
+        );
+        expect(
+          manager.messages.map((m) => m.content).join(),
+          contains('Partial reply'),
         );
       });
 
@@ -1833,6 +1932,25 @@ void main() {
         );
       });
 
+      test(
+          'preserves partial content but surfaces the failure when image '
+          'stream fails mid-reply', () async {
+        llmService.streamChunks = ['Partial image reply'];
+        llmService.shouldThrowAfterChunks = true;
+
+        // Partial content is preserved in memory, but the failure still
+        // surfaces: a failed turn must never look like a successful
+        // completion (failure-as-empty).
+        await expectLater(
+          manager.processImage('fakeBase64Data').toList(),
+          throwsA(isA<Exception>()),
+        );
+        expect(
+          manager.messages.map((m) => m.content).join(),
+          contains('Partial image reply'),
+        );
+      });
+
       test('attributes image-analysis tokens under the tutor task type', () async {
         // processImage is visual tutoring; its chatStream call must pass a
         // feature that classifies as LlmTaskType.tutor (Vision Next-Term §0:
@@ -2476,6 +2594,82 @@ void main() {
 
         expect(manager.phase, equals(ConversationPhase.teaching));
         expect(manager.capturedExerciseQuestion, equals(''));
+      });
+    });
+
+    group('failed tutor-reply classification defers one re-classification (#3473)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('grades the next answer when the deferred reply is confirmed as an exercise',
+          () async {
+        llmService.streamResponse = 'Solve this: what is 3 + 4?';
+        intentResolver.failTutorReplyTimes = 1;
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        // A failed resolution is not "no exercise": nothing is captured yet,
+        // but the reply is kept for one re-classification.
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+
+        llmService.streamResponse = 'Go ahead and answer when ready.';
+        intentResolver
+            .scriptTutorReply(decided(ConversationIntent.posesExercise));
+        await manager.sendMessage('7').toList();
+
+        // The deferred reply was re-classified once and the answer graded
+        // against it instead of silently dropping mastery.
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Solve this: what is 3 + 4?'),
+          hasLength(2),
+        );
+        expect(exerciseEvaluator.recordedQuestions,
+            equals(['Solve this: what is 3 + 4?']));
+        expect(manager.evaluatedExercises, hasLength(1));
+      });
+
+      test('drops the deferred reply after a second failure (bounded, never guessed)',
+          () async {
+        llmService.streamResponse = 'Solve this: what is 3 + 4?';
+        intentResolver.failTutorReplyTimes = 2;
+
+        await manager.sendMessage('Teach me fractions').toList();
+        llmService.streamResponse = 'Take your time.';
+        await manager.sendMessage('7').toList();
+
+        // The second failure clears the candidate; the message was not graded.
+        expect(exerciseEvaluator.recordedQuestions, isEmpty);
+        expect(manager.evaluatedExercises, isEmpty);
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Solve this: what is 3 + 4?'),
+          hasLength(2),
+        );
+
+        // No third attempt on later turns.
+        await manager.sendMessage('Hello').toList();
+        expect(
+          intentResolver.tutorReplies
+              .where((r) => r == 'Solve this: what is 3 + 4?'),
+          hasLength(2),
+        );
+      });
+
+      test('does not promote when the re-classification resolves to no exercise',
+          () async {
+        llmService.streamResponse = 'Solve this: what is 3 + 4?';
+        intentResolver.failTutorReplyTimes = 1;
+
+        await manager.sendMessage('Teach me fractions').toList();
+        intentResolver.scriptTutorReply(ConversationIntentDecision.none);
+        await manager.sendMessage('7').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(exerciseEvaluator.recordedQuestions, isEmpty);
+        expect(manager.evaluatedExercises, isEmpty);
       });
     });
 
