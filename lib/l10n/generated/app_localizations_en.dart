@@ -2990,6 +2990,12 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get milestoneStatusOverdue => 'Overdue';
+
+  @override
+  String get milestoneStatusUpcoming => 'Upcoming';
+
+  @override
   String get enableNotifications => 'Enable Notifications';
 
   @override

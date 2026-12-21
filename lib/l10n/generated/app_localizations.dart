@@ -87,9 +87,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -4971,6 +4969,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{title} - Due {deadline}'**
   String milestoneOfWithDeadline(String title, String deadline);
+
+  /// No description provided for @milestoneStatusOverdue.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get milestoneStatusOverdue;
+
+  /// No description provided for @milestoneStatusUpcoming.
+  ///
+  /// In en, this message translates to:
+  /// **'Upcoming'**
+  String get milestoneStatusUpcoming;
 
   /// Toggle to enable notifications
   ///

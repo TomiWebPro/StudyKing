@@ -3797,6 +3797,8 @@
     }
   },
   "milestoneOfWithDeadline": "{title} - Due {deadline}",
+  "milestoneStatusOverdue": "Overdue",
+  "milestoneStatusUpcoming": "Upcoming",
   "@milestoneOfWithDeadline": {
     "description": "Milestone with deadline",
     "placeholders": {

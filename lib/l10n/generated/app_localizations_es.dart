@@ -3023,6 +3023,12 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get milestoneStatusOverdue => 'Atrasado';
+
+  @override
+  String get milestoneStatusUpcoming => 'Próximo';
+
+  @override
   String get enableNotifications => 'Habilitar notificaciones';
 
   @override
