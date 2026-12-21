@@ -38,6 +38,71 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
       ResponsiveUtils.breakpointOf(context).isMobile &&
       MediaQuery.textScalerOf(context).scale(16) > 20;
 
+  /// Width reserved by one app-bar action target (IconButton or overflow).
+  static const double _actionExtent = 48;
+
+  /// Extra room kept between the measured title and the actions so a few
+  /// dp of TextPainter/layout disagreement cannot produce an ellipsis.
+  static const double _titleSafety = 8;
+
+  /// The first [Text] inside [title], used for width measurement.
+  /// Production titles are [Text] (DashboardHeader wraps it in [Semantics]).
+  static Text? _titleText(Widget title) {
+    if (title is Text) return title;
+    if (title is Semantics) {
+      final child = title.child;
+      return child == null ? null : _titleText(child);
+    }
+    return null;
+  }
+
+  /// Whether the title renders without exceeding [maxLines] at [available]
+  /// width, using the same style, scaler clamp and text direction as build.
+  bool _titleFits(BuildContext context, double available, int maxLines) {
+    final text = _titleText(title);
+    if (text == null || available <= 0) return false;
+    final style = (Theme.of(context).textTheme.titleLarge ?? const TextStyle())
+        .merge(text.style);
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text.data ?? text.textSpan?.toPlainText(),
+        style: style,
+      ),
+      maxLines: maxLines,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2),
+      locale: Localizations.maybeLocaleOf(context),
+    )..layout(maxWidth: available);
+    final fits = !painter.didExceedMaxLines;
+    painter.dispose();
+    return fits;
+  }
+
+  /// Degrades primary actions one at a time (2 -> 1 -> 0) while at least one
+  /// still fits beside the measured title. Falls back to the overflow-only
+  /// header when the title cannot be measured.
+  List<AppBarAction> _fitActions(
+    BuildContext context,
+    double maxWidth,
+    double inset,
+    bool canPop,
+  ) {
+    final primaries = commands
+        .where((action) => action.primary)
+        .take(2)
+        .toList();
+    final maxLines = toolbarHeight > kToolbarHeight ? 2 : 1;
+    final leading = canPop ? inset + _actionExtent : inset;
+    for (var count = primaries.length; count >= 0; count--) {
+      final shown = primaries.take(count).toList();
+      final hasMenu = commands.length > shown.length;
+      final trailing = _actionExtent * (count + (hasMenu ? 1 : 0)) + inset;
+      final available = maxWidth - leading - trailing - _titleSafety;
+      if (_titleFits(context, available, maxLines)) return shown;
+    }
+    return const [];
+  }
+
   static double heightFor(BuildContext context) {
     final scaler = MediaQuery.textScalerOf(context);
     if (_largeMobile(context)) {
@@ -56,15 +121,25 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
   final List<Widget>? actions;
   final List<AppBarAction> commands;
 
-  List<Widget>? _actions(BuildContext context) {
+  List<Widget>? _actions(
+    BuildContext context, {
+    required BoxConstraints constraints,
+    required double inset,
+    required bool canPop,
+  }) {
     if (commands.isEmpty) return actions;
     final compact = ResponsiveUtils.breakpointOf(context).isMobile;
-    // Keep a single overflow target when the enlarged title needs the row.
-    final visible = _largeMobile(context) && commands.length > 1
-        ? <AppBarAction>[]
-        : compact
-        ? commands.where((action) => action.primary).take(2).toList()
-        : commands;
+    final List<AppBarAction> visible;
+    if (!compact) {
+      visible = commands;
+    } else if (!_largeMobile(context)) {
+      visible = commands.where((action) => action.primary).take(2).toList();
+    } else if (actions == null || actions!.isEmpty) {
+      visible = _fitActions(context, constraints.maxWidth, inset, canPop);
+    } else {
+      // Custom actions have unknown width; keep the conservative collapse.
+      visible = const [];
+    }
     final menu = commands.where((action) => !visible.contains(action)).toList();
     return [
       ...?actions,
@@ -144,7 +219,12 @@ class ScreenAppBar extends StatelessWidget implements PreferredSizeWidget {
           ),
           titleTextStyle: Theme.of(context).textTheme.titleLarge,
           actionsPadding: EdgeInsetsDirectional.only(end: inset),
-          actions: _actions(context),
+          actions: _actions(
+            context,
+            constraints: constraints,
+            inset: inset,
+            canPop: canPop,
+          ),
           bottom: bottom,
         );
       },
