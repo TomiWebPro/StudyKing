@@ -450,6 +450,94 @@ void main() {
     expect(tester.getSize(content).width, closeTo(maxWidth, 1));
   });
 
+  testWidgets('banner visible: banner starts below the top inset and the tab '
+      'AppBar adds no extra top gap (#2667)', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 800);
+    addTearDown(tester.view.reset);
+    const topInset = 24.0;
+    const bannerHeight = 48.0;
+    const bannerKey = ValueKey('shell-banner');
+    const contentKey = ValueKey('shell-content');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(375, 800),
+            padding: EdgeInsets.only(top: topInset),
+            viewPadding: EdgeInsets.only(top: topInset),
+          ),
+          child: StudyKingShell(
+            selectedIndex: 0,
+            onSelected: (_) {},
+            banner: const SizedBox(key: bannerKey, height: bannerHeight),
+            bodyContent: Scaffold(
+              appBar: AppBar(title: const Text('Heading')),
+              body: const SizedBox(key: contentKey),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The banner consumes the status-bar inset exactly once...
+    expect(tester.getTopLeft(find.byKey(bannerKey)).dy, topInset);
+    // ...and the tab AppBar starts right below it with no second inset.
+    expect(tester.getTopLeft(find.byType(AppBar)).dy, topInset + bannerHeight);
+    expect(find.byKey(contentKey), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'banner hidden: tab AppBar still accounts for the top inset (#2667)',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 800);
+      addTearDown(tester.view.reset);
+      const topInset = 24.0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(375, 800),
+              padding: EdgeInsets.only(top: topInset),
+              viewPadding: EdgeInsets.only(top: topInset),
+            ),
+            child: StudyKingShell(
+              selectedIndex: 0,
+              onSelected: (_) {},
+              bodyContent: Scaffold(
+                appBar: AppBar(title: const Text('Heading')),
+                body: const SizedBox(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // No banner: the inset is left in the subtree for the tab AppBar,
+      // which folds it into its own height exactly once (the AppBar widget
+      // itself sits at the top and pads its toolbar internally).
+      expect(
+        tester.getSize(find.byType(AppBar)).height,
+        kToolbarHeight + topInset,
+      );
+      expect(
+        tester.getTopLeft(find.text('Heading')).dy,
+        greaterThanOrEqualTo(topInset),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('large rail labels stay visible with full tap targets', (
     tester,
   ) async {

@@ -9295,6 +9295,15 @@
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
   },
+  "prepBudgetTotalShare": "Total asignado: {percent}% del presupuesto de preparación",
+  "@prepBudgetTotalShare": {
+    "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
   "prepQueuedSectionTitle": "Preparación en cola",
   "@prepQueuedSectionTitle": {
     "description": "Section title listing off-period prep jobs that are waiting to run"
@@ -9600,6 +9609,9 @@
   "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
   "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
   "restoreBackup": "Restaurar copia",
+  "reorderTopic": "Reordenar tema",
+  "moveTopicUp": "Mover hacia arriba",
+  "moveTopicDown": "Mover hacia abajo",
   "insertMathSymbol": "Insertar {name}",
   "@insertMathSymbol": {
     "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",
