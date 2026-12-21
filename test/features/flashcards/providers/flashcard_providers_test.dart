@@ -217,6 +217,44 @@ void main() {
       );
     });
 
+    test('flashcardDueCountProvider refreshes after a review when invalidated '
+        '(as the review screen does)', () async {
+      final fakeRepo = _RecordingFakeFlashcardRepository();
+      Flashcard dueCard(String id) => Flashcard(
+        id: id,
+        sourceId: 'src1',
+        topicId: 't1',
+        subjectId: 'sub1',
+        front: 'Q-$id',
+        back: 'A-$id',
+        createdAt: DateTime(2020),
+        updatedAt: DateTime(2020),
+      );
+      await fakeRepo.create(dueCard('fc1'));
+      await fakeRepo.create(dueCard('fc2'));
+
+      final container = ProviderContainer(
+        overrides: [flashcardRepoProvider.overrideWithValue(fakeRepo)],
+      );
+      addTearDown(container.dispose);
+
+      expect(await container.read(flashcardDueCountProvider.future), 2);
+
+      final service = container.read(flashcardReviewServiceProvider);
+      final review = await service.recordReview(flashcardId: 'fc1', grade: 5);
+      expect(review.isSuccess, isTrue);
+
+      container.invalidate(flashcardDueCountProvider);
+
+      expect(
+        await container.read(flashcardDueCountProvider.future),
+        1,
+        reason:
+            'the reviewed card is scheduled in the future, so only one '
+            'card remains due after invalidation',
+      );
+    });
+
     test('flashcardDueCountProvider degrades to 0 when the repository fails '
         'instead of throwing into the dashboard', () async {
       final fakeRepo = _FailingFakeFlashcardRepository();
