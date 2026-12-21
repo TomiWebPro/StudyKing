@@ -177,10 +177,14 @@ class PrepBudget {
   }) {
     return PrepBudget(
       enabled: enabled ?? this.enabled,
-      caps: caps ?? Map<PrepCategory, int>.of(this.caps),
+      // Always copy the collections (even caller-provided ones): PrepBudget is
+      // treated as an immutable value, so a caller mutating the map/set it
+      // passed must never change live budget state without a copyWith, save or
+      // notification (issue #2121).
+      caps: Map<PrepCategory, int>.of(caps ?? this.caps),
       quietHoursStart: quietHoursStart ?? this.quietHoursStart,
       quietHoursEnd: quietHoursEnd ?? this.quietHoursEnd,
-      disabledSubjects: disabledSubjects ?? Set<String>.of(this.disabledSubjects),
+      disabledSubjects: Set<String>.of(disabledSubjects ?? this.disabledSubjects),
       window: window ?? this.window,
     );
   }
@@ -262,6 +266,76 @@ class PrepBudget {
   }
 }
 
+/// Shared ledger of in-flight preparation token reservations (issue #1933).
+///
+/// [PrepBudgetService.canSpend] checks recorded meter spend only, so two
+/// concurrent prep tasks (the idle queue and a mentor prep tool, or two PDF
+/// ingestions) can both pass the cap check before either has recorded usage
+/// and together exceed the category cap. A reservation is taken atomically
+/// with the check ([PrepBudgetService.tryReserve]) and released when the task
+/// finishes, so the second task sees the first one's estimate as already
+/// spent.
+///
+/// Every service metering the same [LlmUsageMeter] shares one ledger
+/// ([forMeter]) - the meter is the app-wide spend source of truth, so
+/// reservations must be shared alongside it, across separately constructed
+/// [PrepBudgetService] instances.
+class PrepReservationLedger {
+  static final Expando<PrepReservationLedger> _byMeter =
+      Expando<PrepReservationLedger>('PrepReservationLedger');
+
+  /// The ledger shared by every [PrepBudgetService] metering [meter].
+  static PrepReservationLedger forMeter(LlmUsageMeter meter) =>
+      _byMeter[meter] ??= PrepReservationLedger();
+
+  final Map<String, int> _reserved = {};
+
+  PrepReservationLedger();
+
+  /// Tokens currently reserved in [taskTypeKey] by in-flight prep tasks.
+  int reservedFor(String taskTypeKey) => _reserved[taskTypeKey] ?? 0;
+
+  /// Snapshot of the outstanding reservations, keyed by task type.
+  Map<String, int> get reservedByTaskType => Map<String, int>.unmodifiable(_reserved);
+
+  PrepReservation _reserve(String taskTypeKey, int tokens) {
+    if (tokens > 0) {
+      _reserved[taskTypeKey] = reservedFor(taskTypeKey) + tokens;
+    }
+    return PrepReservation._(this, taskTypeKey, tokens);
+  }
+
+  void _release(String taskTypeKey, int tokens) {
+    if (tokens <= 0) return;
+    final remaining = reservedFor(taskTypeKey) - tokens;
+    if (remaining > 0) {
+      _reserved[taskTypeKey] = remaining;
+    } else {
+      _reserved.remove(taskTypeKey);
+    }
+  }
+}
+
+/// Lease on tokens reserved in a [PrepReservationLedger] for one in-flight
+/// prep task. Callers must [release] it on completion, failure and deferral.
+class PrepReservation {
+  final PrepReservationLedger _ledger;
+  final String _taskTypeKey;
+  final int tokens;
+  bool _released = false;
+
+  PrepReservation._(this._ledger, this._taskTypeKey, this.tokens);
+
+  bool get isReleased => _released;
+
+  /// Returns the reserved tokens to the ledger. Idempotent.
+  void release() {
+    if (_released) return;
+    _released = true;
+    _ledger._release(_taskTypeKey, tokens);
+  }
+}
+
 /// Enforces a [PrepBudget] against live spend recorded in [LlmUsageMeter].
 ///
 /// This is the minimal, testable solidification of vision §4.2/§4.4: it
@@ -283,12 +357,19 @@ class PrepBudgetService {
   final PrepBudget budget;
   final DateTime Function() _now;
 
+  /// In-flight reservations counted against the caps by [canSpend],
+  /// [remainingFor] and [tryReserve] (issue #1933). Defaults to the ledger
+  /// shared by every service metering the same [LlmUsageMeter].
+  final PrepReservationLedger reservations;
+
   PrepBudgetService({
     required LlmUsageMeter meter,
     this.budget = PrepBudget.defaults,
     DateTime Function()? now,
+    PrepReservationLedger? reservations,
   })  : _meter = meter,
-        _now = now ?? DateTime.now;
+        _now = now ?? DateTime.now,
+        reservations = reservations ?? PrepReservationLedger.forMeter(meter);
 
   /// Inclusive start of the current rolling budget window.
   DateTime get windowStart => budget.windowStart(_now());
@@ -296,6 +377,16 @@ class PrepBudgetService {
   /// Tokens per task type within the rolling window only.
   Map<String, int> _windowedTokensPerTaskType() =>
       _meter.getTotalTokensPerTaskTypeSince(windowStart);
+
+  /// Meter spend within the window plus outstanding in-flight reservations,
+  /// i.e. the effective spend a cap check must compare against.
+  Map<String, int> _effectiveTokensPerTaskType() {
+    final spent = Map<String, int>.of(_windowedTokensPerTaskType());
+    for (final entry in reservations.reservedByTaskType.entries) {
+      spent[entry.key] = (spent[entry.key] ?? 0) + entry.value;
+    }
+    return spent;
+  }
 
   /// Estimated cost per task type within the rolling window only.
   Map<String, double> _windowedCostPerTaskType() =>
@@ -364,11 +455,10 @@ class PrepBudgetService {
     return total;
   }
 
-  /// Tokens remaining in [category] against the live meter, counting only
-  /// spend inside the rolling window — a category capped by old spend
-  /// becomes spendable again once that spend ages out of the window.
+  /// Tokens remaining in [category] against the live meter and any in-flight
+  /// reservations, counting only spend inside the rolling window.
   int remainingFor(PrepCategory category) =>
-      budget.remainingFor(category, _windowedTokensPerTaskType());
+      budget.remainingFor(category, _effectiveTokensPerTaskType());
 
   /// Whether the "Prepare while I'm away" master switch is on. The
   /// [IdleExecutor] consults this independently of any per-task token
@@ -377,9 +467,25 @@ class PrepBudgetService {
   bool get isEnabled => budget.enabled;
 
   /// Whether [tokens] more can be spent in [category] without exceeding its
-  /// rolling-window cap (and only when the budget is enabled).
+  /// rolling-window cap, counting in-flight reservations (and only when the
+  /// budget is enabled). Read-only: it does not reserve - use [tryReserve]
+  /// for an atomic check-and-reserve.
   bool canSpend(PrepCategory category, int tokens) =>
-      budget.canSpend(category, tokens, _windowedTokensPerTaskType());
+      budget.canSpend(category, tokens, _effectiveTokensPerTaskType());
+
+  /// Atomically checks the [category] cap and reserves [tokens] for an
+  /// in-flight task, returning the lease to [PrepReservation.release] on
+  /// completion/failure, or null when the cap (meter spend plus outstanding
+  /// reservations) does not allow it (issue #1933).
+  PrepReservation? tryReserve(PrepCategory category, int tokens) {
+    if (!budget.enabled || tokens < 0) return null;
+    if (tokens > 0) {
+      final cap = budget.caps[category] ?? 0;
+      final used = _effectiveTokensPerTaskType()[category.taskTypeKey] ?? 0;
+      if (cap - used < tokens) return null;
+    }
+    return reservations._reserve(category.taskTypeKey, tokens);
+  }
 
   /// Whether the student has configured quiet hours and [now] falls within
   /// the quiet window. Delegates to [PrepBudget.shouldDeferForQuietHours]
