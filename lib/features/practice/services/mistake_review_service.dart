@@ -78,6 +78,14 @@ class MistakeReviewService {
         processedQuestions.add(attempt.questionId);
 
         final questionResult = await _questionRepo.get(attempt.questionId);
+        if (questionResult.isFailure) {
+          // A failed read must not silently drop a mistake (#1892).
+          _logger.w(
+            'Failed to load question ${attempt.questionId} for mistake review',
+            questionResult.error,
+          );
+          return Result.failure(questionResult.error);
+        }
         final question = questionResult.data;
         if (question == null) continue;
 

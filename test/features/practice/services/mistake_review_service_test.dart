@@ -475,7 +475,7 @@ void main() {
         expect(mistakes.isFailure, isTrue);
       });
 
-      test('getMistakesFromSession handles questionRepo failure', () async {
+      test('getMistakesFromSession propagates questionRepo failure', () async {
         attemptRepo.addAttempt(StudentAttempt(
           id: 'a1',
           studentId: 's1',
@@ -494,8 +494,7 @@ void main() {
           studentId: 's1',
           subjectId: 'sub1',
         );
-        expect(mistakes.isSuccess, isTrue);
-        expect(mistakes.data, isEmpty);
+        expect(mistakes.isFailure, isTrue);
       });
 
       test('getPendingMistakes propagates questionRepo failure', () async {
