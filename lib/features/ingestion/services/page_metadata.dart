@@ -1,5 +1,6 @@
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive/hive.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 /// Metadata extracted from a fetched web page.
@@ -180,22 +181,29 @@ class HiveScrapeCache implements ScrapeCache {
   static Future<Box<dynamic>> _defaultOpenBox(String name) =>
       HiveInitializer.box<dynamic>(name);
 
-  Future<Box> _ensureBox() async {
-    if (_disposed) throw StateError('scrape cache disposed');
+  /// The cache box, or null when the cache is disposed or paused after
+  /// repeated storage failures - callers then skip the operation instead of
+  /// treating it as a fresh failure.
+  Future<Box?> _ensureBox() async {
+    if (_disposed) {
+      _logger.w('Scrape cache disposed; skipping operation');
+      return null;
+    }
     final pausedUntil = _pausedUntil;
     if (pausedUntil != null) {
       if (DateTime.now().isBefore(pausedUntil)) {
-        throw StateError('scrape cache paused after repeated failures');
+        return null;
       }
       // Retry window elapsed: start a fresh attempt.
       _pausedUntil = null;
       _consecutiveFailures = 0;
     }
-    if (_box != null && _box!.isOpen) return _box!;
+    if (_box != null && _box!.isOpen) return _box;
     final box = await _openBox(boxName);
     if (_disposed) {
       await box.close();
-      throw StateError('scrape cache disposed');
+      _logger.w('Scrape cache disposed while opening its box; closed it');
+      return null;
     }
     _box = box;
     return box;
@@ -240,16 +248,16 @@ class HiveScrapeCache implements ScrapeCache {
     }
   }
 
-  /// Decodes one stored entry. Throws [FormatException] when the entry does
+  /// Decodes one stored entry. Returns a failed [Result] when the entry does
   /// not match the written schema so the caller can quarantine it.
-  ScrapedPage _decodeEntry(Map raw) {
+  Result<ScrapedPage> _decodeEntry(Map raw) {
     final expiresAt = raw['expiresAt'];
     if (expiresAt is! int) {
-      throw const FormatException('missing or invalid expiresAt');
+      return Result.failure('missing or invalid expiresAt');
     }
     final content = raw['content'];
     if (content != null && content is! String) {
-      throw const FormatException('invalid content');
+      return Result.failure('invalid content');
     }
     final metaRaw = raw['metadata'];
     final PageMetadata metadata;
@@ -259,15 +267,17 @@ class HiveScrapeCache implements ScrapeCache {
       try {
         metadata = PageMetadata.fromMap(Map<String, dynamic>.from(metaRaw));
       } catch (e) {
-        throw FormatException('invalid metadata: $e');
+        return Result.failure('invalid metadata: $e');
       }
     } else {
-      throw const FormatException('invalid metadata');
+      return Result.failure('invalid metadata');
     }
-    return ScrapedPage(
-      content: content as String? ?? '',
-      metadata: metadata,
-      fromCache: true,
+    return Result.success(
+      ScrapedPage(
+        content: content as String? ?? '',
+        metadata: metadata,
+        fromCache: true,
+      ),
     );
   }
 
@@ -275,7 +285,9 @@ class HiveScrapeCache implements ScrapeCache {
   Future<ScrapedPage?> get(String url) async {
     final Box box;
     try {
-      box = await _ensureBox();
+      final opened = await _ensureBox();
+      if (opened == null) return null;
+      box = opened;
     } catch (e) {
       _recordFailure('read', e);
       return null;
@@ -305,12 +317,16 @@ class HiveScrapeCache implements ScrapeCache {
     }
 
     final ScrapedPage page;
-    try {
-      page = _decodeEntry(raw);
-    } on FormatException catch (e) {
-      await _dropCorruptEntry(box, url, e);
+    final decoded = _decodeEntry(raw);
+    if (decoded.isFailure) {
+      await _dropCorruptEntry(
+        box,
+        url,
+        FormatException(decoded.error ?? 'invalid cache entry'),
+      );
       return null;
     }
+    page = decoded.data as ScrapedPage;
 
     final expiresAt = raw['expiresAt'] as int;
     if (DateTime.now().millisecondsSinceEpoch >= expiresAt) {
@@ -329,6 +345,7 @@ class HiveScrapeCache implements ScrapeCache {
   Future<void> put(String url, ScrapedPage page) async {
     try {
       final box = await _ensureBox();
+      if (box == null) return;
       await box.put(url, {
         'content': page.content,
         'metadata': page.metadata.toMap(),
@@ -344,6 +361,7 @@ class HiveScrapeCache implements ScrapeCache {
   Future<void> clear() async {
     try {
       final box = await _ensureBox();
+      if (box == null) return;
       await box.clear();
       _recordSuccess();
     } catch (e) {
