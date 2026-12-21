@@ -20,6 +20,7 @@ import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
@@ -709,7 +710,17 @@ class DocumentExtractor {
           if (isZip) {
             final extension = _extensionOf(filePath);
             try {
-              final (text, figures) = _extractFromZip(bytes, extension);
+              final extracted = _extractFromZip(bytes, extension);
+              if (extracted.isFailure) {
+                final error = extracted.error ?? 'unknown archive error';
+                _logger.w('Rejected $extension archive: $error');
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: '${extension}_too_large',
+                  errorMessage: error,
+                );
+              }
+              final (text, figures) = extracted.data!;
               if (text.isNotEmpty) {
                 final chunks = _chunkContent(text);
                 return ExtractionResult(
@@ -1586,30 +1597,26 @@ class DocumentExtractor {
     return null;
   }
 
-  (String, List<SourceFigure>) _extractFromZip(List<int> bytes, String extension) {
+  Result<(String, List<SourceFigure>)> _extractFromZip(
+      List<int> bytes, String extension) {
     final archive = ZipDecoder().decodeBytes(bytes);
+    // #941: the declared-size ceiling is a failure of this extraction, not an
+    // exception - the caller turns it into a student-readable error like every
+    // other archive parse failure.
     final sizeError = archiveDeclaredSizeError(archive);
-    if (sizeError != null) throw FormatException(sizeError);
-    switch (extension) {
-      case 'docx':
-        return _extractDocx(archive);
-      case 'epub':
-        return _extractEpub(archive);
-      case 'xlsx':
-        return _extractXlsx(archive);
-      case 'pptx':
-        return _extractPptx(archive);
-      case 'odt':
-        return _extractOdt(archive);
-      case 'pages':
-        return _extractIwork(archive, 'pages');
-      case 'numbers':
-        return _extractIwork(archive, 'numbers');
-      case 'key':
-        return _extractIwork(archive, 'keynote');
-      default:
-        return ('', const []);
-    }
+    if (sizeError != null) return Result.failure(sizeError);
+    final (String, List<SourceFigure>) extracted = switch (extension) {
+      'docx' => _extractDocx(archive),
+      'epub' => _extractEpub(archive),
+      'xlsx' => _extractXlsx(archive),
+      'pptx' => _extractPptx(archive),
+      'odt' => _extractOdt(archive),
+      'pages' => _extractIwork(archive, 'pages'),
+      'numbers' => _extractIwork(archive, 'numbers'),
+      'key' => _extractIwork(archive, 'keynote'),
+      _ => ('', const <SourceFigure>[]),
+    };
+    return Result.success(extracted);
   }
 
   (String, List<SourceFigure>) _extractDocx(Archive archive) {
