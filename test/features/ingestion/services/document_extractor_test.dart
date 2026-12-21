@@ -3558,9 +3558,12 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        final outcome = await extractor.extractText(
           rawContent: 'file://$path',
           sourceType: SourceType.document,
+        );
+        return outcome.requireData(
+          context: 'DocumentExtractor.extractArchive test helper',
         );
       } finally {
         await dir.delete(recursive: true);
