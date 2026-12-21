@@ -1175,6 +1175,34 @@ void main() {
         expect(planContext.get('old-student'), isNull);
       });
 
+      test('plan_context records for other students keep distinct keys on remap', () async {
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+
+        const remap = (
+          previousId: 'old-student',
+          currentId: 'current-student',
+        );
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'old-student', '_backupValue': 'plan-current'},
+              {'_backupKey': 'other-student', '_backupValue': 'plan-other'},
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => record,
+          studentIdRemap: remap,
+        );
+
+        expect(result.error, isNull);
+        expect(planContext.get('current-student'), 'plan-current');
+        expect(planContext.get('other-student'), 'plan-other');
+        expect(planContext.get('old-student'), isNull);
+        expect(planContext.length, 2);
+      });
+
       test(
         'remaps availability and mastery keys when record studentId is stale (#1609)',
         () async {

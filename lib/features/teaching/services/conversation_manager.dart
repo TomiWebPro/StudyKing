@@ -662,6 +662,7 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      _logger.w('Tutor turn failed; partial content preserved', e);
       // #1446: a failed exercise-request turn never captured its question, so
       // return to the phase the turn started from instead of leaving the
       // tutor in exercise phase to grade the next chat message.
@@ -823,6 +824,9 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      _logger.w('Image analysis turn failed; partial content preserved', e);
+      // Partial content is already persisted above; the failure itself must
+      // still surface (never complete a failed turn as plain success).
       rethrow;
     }
 
