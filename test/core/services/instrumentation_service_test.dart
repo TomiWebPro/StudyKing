@@ -65,7 +65,7 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   });
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async => Result.success(QuestionEvaluation(questionId: questionId, correctAnswer: ''));
@@ -630,6 +630,44 @@ void main() {
     });
   });
 
+  group('InstrumentationService - shared tracker (#2448)', () {
+    test('a fresh service instance sharing the tracker persists the metric',
+        () async {
+      final changingRepo = _ChangingAccuracyRepository();
+      final tracker = MasteryImprovementTracker();
+      await tracker.init();
+
+      // First session: the tracker only remembers accuracy 0.5.
+      final first = InstrumentationService(
+        repository: changingRepo,
+        improvementTracker: tracker,
+      );
+      await first.init();
+      final firstResult =
+          await first.trackMasteryImprovement('student1', 'topic1');
+      expect(firstResult.isSuccess, isTrue);
+      expect(first.getImprovementHistory('student1').data, isEmpty);
+
+      // Second session builds a fresh service (as the screen does per
+      // session) but reads the same long-lived tracker from the provider,
+      // so the previous state is still there and the change 0.5 -> 0.8 is
+      // persisted instead of silently dropped.
+      final second = InstrumentationService(
+        repository: changingRepo,
+        improvementTracker: tracker,
+      );
+      await second.init();
+      final secondResult =
+          await second.trackMasteryImprovement('student1', 'topic1');
+      expect(secondResult.isSuccess, isTrue);
+
+      final improvements = second.getImprovementHistory('student1').data!;
+      expect(improvements, hasLength(1));
+      expect(improvements.single.previousAccuracy, 0.5);
+      expect(improvements.single.currentAccuracy, 0.8);
+    });
+  });
+
   group('InstrumentationService - trackMasteryImprovement failure', () {
     test('returns failure when repository fails', () async {
       final failingRepo = FakeMasteryGraphRepository();
@@ -862,6 +900,59 @@ void main() {
         _capturedLogs.any((l) => l.contains('[W]') && l.contains('exportInstrumentationData')),
         isTrue,
       );
+    });
+  });
+
+  group('MasteryImprovementTracker - reload', () {
+    test('metrics recorded by another instance appear without restart and without duplicates', () async {
+      final dashboardTracker = MasteryImprovementTracker();
+      await dashboardTracker.init();
+      expect(dashboardTracker.getImprovements('student1'), isEmpty);
+
+      // The session tracker records through its own instance/box handle.
+      final sessionTracker = MasteryImprovementTracker();
+      await sessionTracker.init();
+      var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
+      state = state.copyWith(accuracy: 0.5);
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+      state = state.copyWith(accuracy: 0.7);
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+
+      // Direct read on the long-lived instance sees the new metric.
+      expect(dashboardTracker.getImprovements('student1'), hasLength(1));
+
+      // Pull-to-refresh path: re-init reloads instead of no-oping, and
+      // must not duplicate the already-known metric.
+      await dashboardTracker.init();
+      expect(dashboardTracker.getImprovements('student1'), hasLength(1));
+      expect(dashboardTracker.getRecentImprovements('student1', days: 7), hasLength(1));
+    });
+
+    test('dashboard reads see metrics recorded after the service was initialized', () async {
+      final svc = InstrumentationService(repository: FakeMasteryGraphRepository());
+      await svc.init();
+
+      var before = await svc.getInstrumentationDashboard('student1');
+      expect(before.isSuccess, isTrue);
+      expect((before.data!['masteryImprovement'] as Map)['recentImprovementsCount'], equals(0));
+
+      final sessionTracker = MasteryImprovementTracker();
+      await sessionTracker.init();
+      var state = MasteryState.initial(studentId: 'student1', topicId: 'topic1');
+      state = state.copyWith(accuracy: 0.5);
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+      state = state.copyWith(accuracy: 0.7);
+      await sessionTracker.trackImprovement(currentState: state, studentId: 'student1');
+
+      final after = await svc.getInstrumentationDashboard('student1');
+      expect(after.isSuccess, isTrue);
+      expect((after.data!['masteryImprovement'] as Map)['recentImprovementsCount'], equals(1));
+
+      // Refreshing through init() keeps exactly one metric.
+      await svc.init();
+      final refreshed = await svc.getInstrumentationDashboard('student1');
+      expect((refreshed.data!['masteryImprovement'] as Map)['recentImprovementsCount'], equals(1));
+      expect(svc.getImprovementHistory('student1').data, hasLength(1));
     });
   });
 }
