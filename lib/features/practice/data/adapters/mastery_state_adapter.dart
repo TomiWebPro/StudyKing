@@ -28,7 +28,7 @@ class MasteryStateAdapter extends TypeAdapter<MasteryState> {
       bestStreak: fields[12] as int? ?? 0,
       recentConfidence: (fields[13] as List?)?.cast<int>() ?? [],
       recentAccuracy: (fields[14] as List?)?.map((e) => (e as num).toDouble()).toList() ?? [],
-      masteryLevel: AdapterDecodeUtils.enumByIndex((
+      masteryLevel: AdapterDecodeUtils.enumByIndex(
         MasteryLevel.values,
         fields[15],
         fallback: MasteryLevel.novice,

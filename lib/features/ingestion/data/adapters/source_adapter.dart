@@ -16,7 +16,7 @@ class SourceAdapter extends TypeAdapter<Source> {
     return Source(
       id: fields[0] as String,
       title: fields[1] as String,
-      type: AdapterDecodeUtils.enumByIndex((
+      type: AdapterDecodeUtils.enumByIndex(
         SourceType.values,
         fields[2],
         fallback: SourceType.pdf,

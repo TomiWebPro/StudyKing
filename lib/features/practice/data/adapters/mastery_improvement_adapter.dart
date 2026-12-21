@@ -22,13 +22,13 @@ class MasteryImprovementMetricAdapter extends TypeAdapter<MasteryImprovementMetr
       accuracyDelta: fields[5] as double,
       previousMasteryLevel: fields[6] as double,
       currentMasteryLevel: fields[7] as double,
-      previousLevel: AdapterDecodeUtils.enumByIndex((
+      previousLevel: AdapterDecodeUtils.enumByIndex(
         MasteryLevel.values,
         fields[8],
         fallback: MasteryLevel.novice,
         context: 'MasteryImprovementMetric.previousLevel',
       ),
-      currentLevel: AdapterDecodeUtils.enumByIndex((
+      currentLevel: AdapterDecodeUtils.enumByIndex(
         MasteryLevel.values,
         fields[9],
         fallback: MasteryLevel.novice,
