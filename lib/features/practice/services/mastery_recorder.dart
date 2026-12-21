@@ -107,6 +107,14 @@ class MasteryRecorder {
         _evaluator = evaluator,
         _studentIdService = studentIdService;
 
+  /// Records one graded answer: attempt row, SM-2 data and mastery graph.
+  ///
+  /// [attemptId] is an optional idempotency key. When supplied and an
+  /// attempt with that id already exists for the question, the call is a
+  /// no-op success: the answer was already recorded, so SM-2 and mastery
+  /// must not advance a second time (#3927). Callers that can retry the
+  /// same logical answer after a process death (exam resume) pass a
+  /// deterministic id; everything else keeps the random uuid.
   Future<Result<void>> recordAttempt({
     required String studentId,
     required String questionId,
@@ -117,6 +125,7 @@ class MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     return _persistAttempt(
       studentId: studentId,
@@ -128,6 +137,7 @@ class MasteryRecorder {
       confidence: confidence,
       userAnswer: userAnswer,
       timestamp: timestamp,
+      attemptId: attemptId,
     );
   }
 
@@ -276,7 +286,32 @@ class MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
+    // Idempotency check before anything is written: a retry of the same
+    // logical answer (same attempt id) must not create a second attempt or
+    // advance SM-2/mastery twice (#3927). A read failure is propagated
+    // rather than treated as "no duplicate": guessing here would either
+    // double-count or silently drop a mastery event.
+    if (attemptId != null) {
+      final existingAttempts = await _attemptRepo.getByQuestion(questionId);
+      if (existingAttempts.isFailure) {
+        _logger.w(
+          'Failed to check for an existing attempt $attemptId on question $questionId',
+          existingAttempts.error,
+        );
+        return Result.failure(
+          existingAttempts.error,
+          errorKind: existingAttempts.errorKind,
+        );
+      }
+      if (existingAttempts.data!.any((attempt) => attempt.id == attemptId)) {
+        _logger.w(
+          'Attempt $attemptId already recorded for question $questionId; skipping duplicate SM-2/mastery write',
+        );
+        return Result.success(null);
+      }
+    }
     final now = timestamp ?? DateTime.now();
 
     // Phase 1: read + pure SM-2 computation. Nothing is persisted here, so
@@ -377,9 +412,11 @@ class MasteryRecorder {
     try {
       // A timestamp-derived id collides when two attempts for the same
       // question land in the same millisecond and the repository `put`
-      // overwrites the first one. A v4 uuid is unique per attempt.
+      // overwrites the first one. A v4 uuid is unique per attempt. Callers
+      // that retry the same logical answer pass a deterministic id instead
+      // so the check above can recognise the replay (#3927).
       final attempt = StudentAttempt(
-        id: const Uuid().v4(),
+        id: attemptId ?? const Uuid().v4(),
         studentId: studentId,
         questionId: questionId,
         subjectId: subjectId,

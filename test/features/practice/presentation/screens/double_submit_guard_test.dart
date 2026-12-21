@@ -59,6 +59,7 @@ class _ControllableMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     attemptedQuestionIds.add(questionId);
     await _writeGate.future;

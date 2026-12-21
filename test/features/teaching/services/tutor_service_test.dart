@@ -386,6 +386,7 @@ class FakeMasteryRecorder extends MasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     if (shouldFailRecordAttempt) {
       return Result.failure('Simulated mastery write failure');
@@ -869,6 +870,7 @@ class Sm2LikeMasteryRecorder extends FakeMasteryRecorder {
     required int confidence,
     required String userAnswer,
     DateTime? timestamp,
+    String? attemptId,
   }) async {
     await super.recordAttempt(
       studentId: studentId,
