@@ -1,6 +1,5 @@
 
 import 'package:studyking/core/utils/answer_comparator.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 
 class CurriculumSeedEntry {
   final String curriculumName;
@@ -620,87 +619,130 @@ const curriculumSeedData = <CurriculumSeedEntry>[
   ),
 ];
 
+/// Exact lookup: returns the seed entry whose [curriculumName] equals
+/// [curriculumName] after normalization, or `null` when none matches.
+///
+/// Deliberately exact (#1694, architect marker
+/// `keyword-intent-curriculum-match`): free text must never be
+/// keyword-scored into a curriculum guess (AGENTS.md: no regex/keyword
+/// matching for user intent). "Math AA" does not select a curriculum
+/// here; on no match (or an ambiguous one) the caller falls back to
+/// placeholder topics and the student picks a curriculum explicitly.
 CurriculumSeedEntry? findSeedEntry(String curriculumName) {
-  for (final entry in curriculumSeedData) {
-    if (AnswerComparator.areEquivalent(entry.curriculumName, curriculumName)) {
-      return entry;
-    }
-  }
-  return null;
+  final matches = curriculumSeedData
+      .where(
+        (entry) =>
+            AnswerComparator.areEquivalent(entry.curriculumName, curriculumName),
+      )
+      .toList();
+  return matches.length == 1 ? matches.single : null;
 }
 
-/// Fuzzy lookup: returns the seed entry whose [curriculumName] best
-/// matches [keyword] (case-insensitive, trimmed).
+/// Common curriculum and exam-board names offered by the subject-name
+/// autocomplete.
 ///
-/// Entries are scored by how many keyword tokens they contain, so a
-/// more specific name such as "A Level Chemistry" resolves to
-/// "A-Level Chemistry" instead of the earlier-declared "IB Chemistry"
-/// merely because both contain "chemistry". Ties prefer an entry whose
-/// normalized name starts with the normalized keyword, then the entry
-/// with the shortest extra length. Qualifier tokens (`ib`, `ap`, `hl`,
-/// `sl`) are meaningful, but at least one substantive (>= 3 chars)
-/// token must match so a qualifier alone cannot select a curriculum.
-///
-/// This lets an empty-start student type "Chemistry" or "biology" and
-/// receive a real curriculum (e.g. "IB Chemistry", "A-Level Biology")
-/// instead of placeholder topics.  Returns `null` when no seed
-/// curriculum is a match.
-CurriculumSeedEntry? findSeedEntryByKeyword(String keyword) {
-  final normalized = keyword.normalized;
-  if (normalized.isEmpty) return null;
+/// These are proper nouns and stay untranslated;
+/// [syllabusAutocompleteSuggestions] merges them with the seeded curriculum
+/// names.
+const commonSyllabusNames = <String>[
+  // Advanced Placement (AP)
+  'AP Biology',
+  'AP Chemistry',
+  'AP Physics 1',
+  'AP Physics 2',
+  'AP Physics C: Mechanics',
+  'AP Physics C: E&M',
+  'AP Calculus AB',
+  'AP Calculus BC',
+  'AP Statistics',
+  'AP English Language',
+  'AP English Literature',
+  'AP US History',
+  'AP World History',
+  'AP European History',
+  'AP Economics (Macro)',
+  'AP Economics (Micro)',
+  'AP Psychology',
+  'AP Computer Science A',
+  'AP Computer Science Principles',
+  'AP Environmental Science',
+  'AP Human Geography',
+  'AP Spanish Language',
+  'AP French Language',
+  'AP Art History',
+  'AP Music Theory',
+  // A-Levels (UK)
+  'A-Level Biology',
+  'A-Level Chemistry',
+  'A-Level Physics',
+  'A-Level Mathematics',
+  'A-Level Further Mathematics',
+  'A-Level English Literature',
+  'A-Level History',
+  'A-Level Economics',
+  'A-Level Geography',
+  'A-Level Psychology',
+  'A-Level Computer Science',
+  'A-Level French',
+  'A-Level Spanish',
+  'A-Level German',
+  'A-Level Business Studies',
+  'A-Level Law',
+  'A-Level Art & Design',
+  // GCSE / IGCSE
+  'GCSE Biology',
+  'GCSE Chemistry',
+  'GCSE Physics',
+  'GCSE Mathematics',
+  'GCSE English Language',
+  'GCSE English Literature',
+  'GCSE History',
+  'GCSE Geography',
+  'GCSE French',
+  'GCSE Spanish',
+  'GCSE Computer Science',
+  'IGCSE Biology',
+  'IGCSE Chemistry',
+  'IGCSE Physics',
+  'IGCSE Mathematics',
+  'IGCSE English',
+  'IGCSE Economics',
+  'IGCSE Business Studies',
+  // International Baccalaureate (IB)
+  'IB Biology',
+  'IB Chemistry',
+  'IB Physics',
+  'IB Mathematics: Analysis & Approaches',
+  'IB Mathematics: Applications & Interpretation',
+  'IB English A: Literature',
+  'IB English A: Language & Literature',
+  'IB History',
+  'IB Economics',
+  'IB Psychology',
+  'IB Computer Science',
+  'IB Environmental Systems & Societies',
+  'IB French B',
+  'IB Spanish B',
+  'IB German B',
+  'IB Chinese B',
+  'IB Visual Arts',
+  'IB Theory of Knowledge',
+  // Standardized Tests
+  'SAT Math',
+  'SAT Reading & Writing',
+  'ACT',
+  'GRE',
+  'GMAT',
+  'MCAT',
+  'LSAT',
+  'DAT',
+];
 
-  const qualifiers = {'ib', 'ap', 'hl', 'sl'};
-  List<String> tokenize(String value) => value
-      .normalized
-      .split(RegExp(r'[^a-z0-9]+'))
-      .where((token) => token.isNotEmpty)
-      .toList();
-
-  final tokens = tokenize(normalized);
-  final meaningful = tokens
-      .where((token) => token.length >= 3 || qualifiers.contains(token))
-      .toList();
-  if (meaningful.isEmpty) return null;
-  final keywordJoined = tokens.join(' ');
-
-  CurriculumSeedEntry? best;
-  var bestScore = 0;
-  var bestStartsWith = false;
-  var bestExtraLength = 0;
-
-  for (final entry in curriculumSeedData) {
-    final entryNormalized = entry.curriculumName.normalized;
-    final entryTokens = tokenize(entryNormalized).toSet();
-
-    var score = 0;
-    var substantiveScore = 0;
-    for (final token in meaningful) {
-      final matched = qualifiers.contains(token)
-          ? entryTokens.contains(token)
-          : entryNormalized.contains(token);
-      if (matched) {
-        score++;
-        if (token.length >= 3) substantiveScore++;
-      }
-    }
-    if (score == 0 || substantiveScore == 0) continue;
-
-    final entryJoined = tokenize(entryNormalized).join(' ');
-    final startsWith = entryJoined.startsWith(keywordJoined);
-    final extraLength = (entryNormalized.length - normalized.length).abs();
-
-    final isBetter = score > bestScore ||
-        (score == bestScore && startsWith && !bestStartsWith) ||
-        (score == bestScore &&
-            startsWith == bestStartsWith &&
-            best != null &&
-            extraLength < bestExtraLength);
-    if (best == null || isBetter) {
-      best = entry;
-      bestScore = score;
-      bestStartsWith = startsWith;
-      bestExtraLength = extraLength;
-    }
-  }
-  return best;
-}
+/// Subject-name autocomplete suggestions: [commonSyllabusNames] merged with
+/// the [curriculumSeedData] names, first occurrence wins.
+final List<String> syllabusAutocompleteSuggestions = List<String>.unmodifiable(
+  <String>{
+    ...commonSyllabusNames,
+    ...curriculumSeedData.map((entry) => entry.curriculumName),
+  },
+);
