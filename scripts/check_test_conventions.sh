@@ -89,16 +89,53 @@ fi
 echo "--- 4. Checking source files have corresponding test files ---"
 MISSING=0
 
+# Marker-only interfaces have no behaviour to test, so a mirror test for them
+# could never fail when the named behaviour breaks (AGENTS.md). They are
+# excluded explicitly and reviewed: delete an entry as soon as the type gains
+# behaviour, and test that behaviour (e.g. an adapter round-trip on real data)
+# instead of asserting construction.
+MARKER_ONLY_EXCLUDED=(
+  "lib/core/data/legacy_type_30.dart"
+)
+
+_is_marker_only() {
+  local excluded
+  for excluded in "${MARKER_ONLY_EXCLUDED[@]}"; do
+    if [ "$excluded" = "$1" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 _check_file() {
   local src="$1"
   local expected="$2"
-  if [ ! -f "$expected" ]; then
-    echo "  MISSING: $expected (for $src)"
-    MISSING=$((MISSING + 1))
+  if [ -f "$expected" ]; then
+    return 0
   fi
+  # A source file may be covered by a split suite instead of one mirror file:
+  # `<base>_<topic>_test.dart` next to the expected path. Master dropped the
+  # aggregator test files (#1018) because they re-registered the same tests,
+  # so split suites are the supported shape. Any split test counts as
+  # coverage; the exact mirror is still preferred when it exists.
+  local dir base splits
+  dir=$(dirname "$expected")
+  base=$(basename "$expected" _test.dart)
+  splits=$(find "$dir" -maxdepth 1 -name "${base}_*_test.dart" -type f 2>/dev/null | sort)
+  if [ -n "$splits" ]; then
+    echo "  SPLIT: $src covered by $(echo "$splits" | wc -l | tr -d ' ') split test file(s) instead of $expected"
+    return 0
+  fi
+  echo "  MISSING: $expected (for $src)"
+  MISSING=$((MISSING + 1))
 }
 
 while IFS= read -r src; do
+  if _is_marker_only "$src"; then
+    echo "  EXCLUDED (marker-only interface, reviewed): $src"
+    continue
+  fi
   case "$src" in
     lib/features/*/services/*.dart)
       base="test/${src#lib/}"
@@ -150,7 +187,11 @@ while IFS= read -r src; do
       expected="${base%.dart}_test.dart"
       _check_file "$src" "$expected"
       ;;
-    lib/core/data/**/*.dart)
+    # `*` in a case pattern also matches `/`, so this arm covers direct
+    # children and every nested path under lib/core/data/. The previous
+    # `lib/core/data/**/*.dart` pattern required a literal slash (globstar is
+    # off) and silently skipped files directly under lib/core/data/.
+    lib/core/data/*.dart)
       base="test/${src#lib/}"
       expected="${base%.dart}_test.dart"
       _check_file "$src" "$expected"
@@ -162,6 +203,7 @@ if [ "$MISSING" -eq 0 ]; then
   echo "  PASS: All source files have corresponding test files."
 else
   echo "  FAIL: $MISSING source file(s) missing test files."
+  EXIT_CODE=1
 fi
 
 # ---- Summary ----

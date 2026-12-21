@@ -18,6 +18,13 @@ Every source file must have a corresponding test file following these convention
 | `lib/core/utils/*.dart` | `test/core/utils/*_test.dart` |
 | `lib/core/data/**/*.dart` | `test/core/data/**/*_test.dart` |
 
+A split suite also satisfies this rule: when a source file is covered by
+several focused files (`<base>_<topic>_test.dart`) instead of one mirror
+file, any of them counts. Aggregator test files that re-register the same
+tests were dropped (#1018), so splitting is the supported shape; the exact
+mirror file is still preferred. `scripts/check_test_conventions.sh` enforces
+this and reports split coverage as `SPLIT:`.
+
 ## Unit vs Widget Tests
 
 | Test Type | Scope | File Rule |

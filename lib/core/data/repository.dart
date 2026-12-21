@@ -16,10 +16,14 @@ class Repository<T> {
     _boxName = boxName;
   }
 
-  bool get isOpen => _box?.isOpen == true;
+  /// Whether this repository can read right now: either its own handle is
+  /// open, or the named box is already open globally and [_requireBox] can
+  /// attach to it lazily.
+  bool get isOpen =>
+      _box?.isOpen == true || (_boxName != null && Hive.isBoxOpen(_boxName!));
 
   Box<T> _requireBox() {
-    if (isOpen) return _box!;
+    if (_box?.isOpen == true) return _box!;
     if (_boxName != null && Hive.isBoxOpen(_boxName!)) {
       _box = Hive.box<T>(_boxName!);
       return _box!;

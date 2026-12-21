@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -36,6 +37,62 @@ Widget visualApp(Widget child, Locale locale, ThemeMode mode, double scale) {
       child: child!,
     ),
     home: Scaffold(body: child),
+  );
+}
+
+/// The app-like [MaterialApp] used by screen golden builders.
+///
+/// [pushed] mounts [screen] as a pushed route, the shape production uses for
+/// non-tab screens, so chrome derived from [ModalRoute.impliesAppBarDismissal]
+/// (the `ScreenAppBar` leading back/close control, its hit target and the
+/// title gutter) is part of the golden. The default mounts [screen] as the
+/// root route, matching tab roots.
+///
+/// [themeData] overrides the theme derived from [theme] for variants such as
+/// high contrast or large touch targets; [boldText] mirrors the accessibility
+/// media query. [routes] and [initialRoute] allow a shallow extra route (for
+/// example a settings page pushed over the screen).
+Widget screenGoldenApp(
+  Widget screen, {
+  required Locale locale,
+  required ThemeMode theme,
+  double textScale = 1,
+  bool pushed = false,
+  bool fullscreenDialog = false,
+  ThemeData? themeData,
+  bool boldText = false,
+  Map<String, WidgetBuilder> routes = const <String, WidgetBuilder>{},
+  String? initialRoute,
+}) {
+  final resolvedTheme =
+      themeData ??
+      (theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme());
+  return MaterialApp(
+    debugShowCheckedModeBanner: false,
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    theme: resolvedTheme,
+    darkTheme: resolvedTheme,
+    themeMode: theme,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(textScale),
+        boldText: boldText,
+      ),
+      child: child!,
+    ),
+    initialRoute: initialRoute ?? (pushed ? '/screen' : null),
+    onGenerateRoute: pushed
+        ? (settings) => MaterialPageRoute<void>(
+            settings: settings,
+            fullscreenDialog: fullscreenDialog && settings.name == '/screen',
+            builder: (_) =>
+                settings.name == '/screen' ? screen : const SizedBox.shrink(),
+          )
+        : null,
+    routes: routes,
+    home: pushed ? null : screen,
   );
 }
 
@@ -303,15 +360,18 @@ Future<void> _loadFont(String family, Uri directory, List<String> names) async {
   await loader.load();
 }
 
-final _comparator = _createComparator();
+/// Package root found by walking up from the current working directory.
+/// Kept next to the comparator so the baseline existence check resolves
+/// against the same root the comparator uses.
+final _packageRoot = _findPackageRoot();
+final _comparator =
+    LocalFileComparator(_packageRoot.uri.resolve('.goldens_root_placeholder'));
 
-LocalFileComparator _createComparator() {
+Directory _findPackageRoot() {
   var directory = Directory.current;
   while (true) {
     if (File.fromUri(directory.uri.resolve('pubspec.yaml')).existsSync()) {
-      return LocalFileComparator(
-        directory.uri.resolve('.goldens_root_placeholder'),
-      );
+      return directory;
     }
     if (directory.path == directory.parent.path) {
       throw StateError('Run the golden tests from the StudyKing project.');
@@ -332,7 +392,12 @@ Future<void> expectVisualGolden(Uint8List png, String relativePath) async {
   }
 
   final uri = _comparator.getTestUri(path, null);
-  if (!autoUpdateGoldenFiles && !File.fromUri(uri).existsSync()) {
+  // getTestUri returns the key unchanged and LocalFileComparator resolves
+  // it against its basedir (the package root), so the existence check must
+  // resolve against that same root: a bare File.fromUri(uri) uses the cwd
+  // and silently skips every golden when tests run from a subdirectory.
+  if (!autoUpdateGoldenFiles &&
+      !File.fromUri(_packageRoot.uri.resolveUri(uri)).existsSync()) {
     // Golden PNGs are untracked fixtures (see test/goldens/.gitignore),
     // regenerated locally via `flutter test --update-goldens`. A clean
     // checkout (e.g. CI) has none, so there is nothing to compare against.
