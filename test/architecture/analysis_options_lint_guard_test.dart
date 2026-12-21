@@ -97,6 +97,22 @@ Set<String> enabledRules(
   return rules;
 }
 
+/// Every lint rule enabled by the `include:` chain of [file], excluding the
+/// rules [file] itself declares. The guard checks the file's own entries, so
+/// they must not leak into the set of "known" rules or the check is vacuous
+/// (a bogus entry would vouch for itself).
+Set<String> includedRules(File file, Map<String, Uri> roots) {
+  final seen = <String>{file.absolute.path};
+  final rules = <String>{};
+  for (final uri in includeUrisOf(loadYaml(file.readAsStringSync()))) {
+    final included = resolveInclude(uri, file, roots);
+    if (included != null) {
+      rules.addAll(enabledRules(included, roots, visited: seen));
+    }
+  }
+  return rules;
+}
+
 void main() {
   group('analysis_options.yaml lint guard (#3843)', () {
     final optionsFile = File('analysis_options.yaml');
@@ -116,7 +132,9 @@ void main() {
 
     test('every configured rule is a known lint and is a plain name', () {
       final doc = loadYaml(optionsFile.readAsStringSync());
-      final known = enabledRules(optionsFile, packageRootsByPackage)
+      // Only the included rule sets and the documented extras count as
+      // known: the file's own entries must not vouch for themselves.
+      final known = includedRules(optionsFile, packageRootsByPackage)
         ..addAll(extraKnownSdkLints.keys);
       final entries = ruleEntriesOf(doc);
       for (final entry in entries) {
@@ -146,10 +164,19 @@ void main() {
     });
 
     test('the inert use_directional_edge_insets entry stays removed', () {
-      final names = ruleEntriesOf(
-        loadYaml(optionsFile.readAsStringSync()),
-      ).whereType<String>();
-      expect(names, isNot(contains('use_directional_edge_insets')));
+      final entries = ruleEntriesOf(loadYaml(optionsFile.readAsStringSync()));
+      // Check raw entries (string or map form) so a re-entry such as
+      // `- use_directional_edge_insets: true` is caught too.
+      final mentions = entries.where(
+        (entry) =>
+            entry == 'use_directional_edge_insets' ||
+            (entry is Map && entry.containsKey('use_directional_edge_insets')),
+      );
+      expect(
+        mentions,
+        isEmpty,
+        reason: 'use_directional_edge_insets is not a lint rule (#3843)',
+      );
     });
   });
 }
