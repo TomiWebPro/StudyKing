@@ -3767,6 +3767,7 @@
     }
   },
   "milestoneOfWithDeadline": "{title} - Vence {deadline}",
+  "toggleSlideControls": "Mostrar u ocultar los controles de las diapositivas",
   "milestoneStatusOverdue": "Atrasado",
   "milestoneStatusUpcoming": "Próximo",
   "@milestoneOfWithDeadline": {

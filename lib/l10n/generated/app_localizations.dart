@@ -4970,6 +4970,12 @@ abstract class AppLocalizations {
   /// **'{title} - Due {deadline}'**
   String milestoneOfWithDeadline(String title, String deadline);
 
+  /// No description provided for @toggleSlideControls.
+  ///
+  /// In en, this message translates to:
+  /// **'Show or hide slide controls'**
+  String get toggleSlideControls;
+
   /// No description provided for @milestoneStatusOverdue.
   ///
   /// In en, this message translates to:

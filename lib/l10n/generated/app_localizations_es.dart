@@ -3023,6 +3023,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get toggleSlideControls =>
+      'Mostrar u ocultar los controles de las diapositivas';
+
+  @override
   String get milestoneStatusOverdue => 'Atrasado';
 
   @override

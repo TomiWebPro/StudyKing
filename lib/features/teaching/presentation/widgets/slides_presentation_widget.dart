@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -154,6 +155,28 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   }
 
   Widget _buildPresentationView(AppLocalizations l10n) {
+    // Hiding the bars removes every button, so keyboard and screen reader
+    // users need their own way back (#3862).
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f10): _toggleControls,
+      },
+      child: FocusScope(
+        autofocus: true,
+        child: Semantics(
+          container: true,
+          explicitChildNodes: true,
+          customSemanticsActions: {
+            CustomSemanticsAction(label: l10n.toggleSlideControls):
+                _toggleControls,
+          },
+          child: _buildSlides(l10n),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSlides(AppLocalizations l10n) {
     return GestureDetector(
       onTap: _toggleControls,
       child: SafeArea(

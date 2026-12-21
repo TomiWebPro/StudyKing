@@ -2990,6 +2990,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get toggleSlideControls => 'Show or hide slide controls';
+
+  @override
   String get milestoneStatusOverdue => 'Overdue';
 
   @override
