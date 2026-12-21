@@ -22,6 +22,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/presentation/widgets/ingestion_progress_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class UploadScreen extends ConsumerStatefulWidget {
@@ -295,6 +296,23 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   ContentPipeline _getPipeline() {
     if (widget.pipeline != null) return widget.pipeline!;
     return ref.read(contentPipelineProvider);
+  }
+
+  /// Cancels the running upload pipeline. Keeps the upload in flight until
+  /// the run actually ends (#484): only then does its continuation clear the
+  /// progress card.
+  void _cancelProcessing() {
+    setState(() {
+      _userCancelled = true;
+      _isCancelling = true;
+    });
+    final runToken = _runToken;
+    final pipeline = _getPipeline();
+    if (runToken != null) {
+      pipeline.cancelRun(runToken);
+    } else {
+      pipeline.cancel();
+    }
   }
 
   BulkIngestionService? _getBulkIngestionService() {
@@ -630,7 +648,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         }
 
         List<String> possibleTopics = [];
-        if (_selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
+        // Syllabus uploads extract their own topics in the pipeline (#935);
+        // passing the subject's existing topics would classify the whole
+        // document into a single existing topic instead.
+        if (!_isSyllabus && _selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
           try {
             final topicRepo = TopicRepository();
             await topicRepo.init();
@@ -1053,7 +1074,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${_selectedFiles.length} file(s) selected',
+                        l10n.selectedFilesCount(_selectedFiles.length),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 8),
@@ -1287,73 +1308,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               if (_isUploading && _processingStage != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 16),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          LinearProgressIndicator(
-                            value: _processingTotalStages > 0
-                                ? (_processingStageIndex + 1) / _processingTotalStages
-                                : null,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '${l10n.progressStageLabel(_processingStageIndex + 1, _processingTotalStages)} — $_processingStageDescription',
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            l10n.processingElapsed(_processingStopwatch.elapsed.inSeconds),
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              ResponsiveUtils.loaderInTouchTarget(size: 16),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  _processingStageDescription,
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                              ),
-                              TextButton.icon(
-                                icon: const Icon(Icons.close, size: 18),
-                                label: Text(
-                                  _isCancelling ? l10n.cancelling : l10n.cancel,
-                                ),
-                                onPressed: _isCancelling
-                                    ? null
-                                    : () {
-                                        // Keep the upload in flight until the
-                                        // run actually ends (#484): only then
-                                        // does its continuation clear the
-                                        // progress card.
-                                        setState(() {
-                                          _userCancelled = true;
-                                          _isCancelling = true;
-                                        });
-                                        final runToken = _runToken;
-                                        final pipeline = _getPipeline();
-                                        if (runToken != null) {
-                                          pipeline.cancelRun(runToken);
-                                        } else {
-                                          pipeline.cancel();
-                                        }
-                                      },
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+                  child: IngestionProgressCard(
+                    stageIndex: _processingStageIndex,
+                    totalStages: _processingTotalStages,
+                    stageDescription: _processingStageDescription,
+                    elapsedSeconds: _processingStopwatch.elapsed.inSeconds,
+                    isCancelling: _isCancelling,
+                    onCancel: _isCancelling ? null : _cancelProcessing,
                   ),
                 ),
               // Background ingestion jobs — always visible when a service

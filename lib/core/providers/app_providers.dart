@@ -100,6 +100,12 @@ final displayNameResolverProvider = Provider<DisplayNameResolver>((ref) {
   );
 });
 
+/// The single EngagementScheduler owned by this provider.
+///
+/// The widget tree must use this configured instance for manual
+/// "check nudges now" runs: a second, lazily-created scheduler never receives
+/// settings or `init()`, so it would ignore the notification toggles and
+/// reuse notification ids / timestamp nudge ids owned by the real scheduler.
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
@@ -139,13 +145,22 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
 });
 
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return NotificationService(
+  final service = NotificationService(
     // #1221: the master "Enable Notifications" switch must gate every
     // delivery path, not only the scheduler's per-channel checks. Read
     // lazily so toggling the switch takes effect without rebuilding the
     // service (and so construction touches no Hive box).
     isDeliveryEnabled: () => ref.read(settingsProvider).studyRemindersEnabled,
   );
+  service.setAppLocalizations(ref.watch(l10nProvider) ?? (() {
+    _appProvidersLogger.w(
+        'l10nProvider returned null for notificationServiceProvider, using English fallback');
+    return lookupAppLocalizations(const Locale('en'));
+  })());
+  ref.listen(l10nProvider, (_, next) {
+    if (next != null) service.setAppLocalizations(next);
+  });
+  return service;
 });
 
 final badgeRepositoryProvider = Provider<BadgeRepository>((ref) {
