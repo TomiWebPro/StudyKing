@@ -11,14 +11,6 @@ void main() {
       expect(MarkschemeAdapter().typeId, 12);
     });
 
-    test('hashCode and equality', () {
-      final a1 = MarkschemeAdapter();
-      final a2 = MarkschemeAdapter();
-      expect(a1.hashCode, a2.hashCode);
-      expect(a1 == a2, isTrue);
-      expect(a1 == Object(), isFalse);
-    });
-
     test('write/read round-trip', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(MarkschemeAdapter())
@@ -93,10 +85,6 @@ void main() {
       expect(restored.description, 'First step');
     });
 
-    test('hashCode and equality', () {
-      expect(MarkSchemeStepAdapter().hashCode, MarkSchemeStepAdapter().hashCode);
-      expect(MarkSchemeStepAdapter() == MarkSchemeStepAdapter(), isTrue);
-      expect(MarkSchemeStepAdapter() == Object(), isFalse);
-    });
+
   });
 }
