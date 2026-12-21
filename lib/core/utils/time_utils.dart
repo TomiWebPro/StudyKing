@@ -108,6 +108,15 @@ String formatDateFromContext(BuildContext context, DateTime? date) {
   return formatDate(date, l10n: l10n);
 }
 
+/// Serializes a timestamp for data exports (CSV/JSON/backup artifacts).
+///
+/// Exports are data, not display: they always carry an explicit UTC
+/// offset (`Z`) so an artifact shared off-device stays unambiguous,
+/// regardless of the device timezone it was produced in. Localized
+/// rendering (PDF, UI) must keep using [formatDate]/[localizedDateTime].
+String formatExportTimestamp(DateTime value) =>
+    value.toUtc().toIso8601String();
+
 /// Adds [days] calendar days to [date] using local wall-clock
 /// arithmetic, so the result names the calendar day that is
 /// [days] days after [date]'s local date — even across a DST

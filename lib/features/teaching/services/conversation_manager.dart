@@ -327,6 +327,17 @@ class ConversationManager {
   }
 
   List<ConversationMessage> get messages => _memory.getHistory();
+
+  /// Import spoken turns without triggering another inference or grading.
+  Future<Result<void>> recordCall(Iterable<({bool student, String text})> turns) async {
+    for (final turn in turns) {
+      final result = turn.student
+          ? await _memory.addUserMessage(turn.text)
+          : await _memory.addAssistantMessage(turn.text);
+      if (result.isFailure) return result;
+    }
+    return Result.success(null);
+  }
   String get capturedExerciseQuestion => _lastExerciseQuestion;
 
   static final Logger _logger = const Logger('ConversationManager');
@@ -676,6 +687,7 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      _logger.w('Tutor turn failed; partial content preserved', e);
       // #1446: a failed exercise-request turn never captured its question, so
       // return to the phase the turn started from instead of leaving the
       // tutor in exercise phase to grade the next chat message.
@@ -837,6 +849,9 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      _logger.w('Image analysis turn failed; partial content preserved', e);
+      // Partial content is already persisted above; the failure itself must
+      // still surface (never complete a failed turn as plain success).
       rethrow;
     }
 
