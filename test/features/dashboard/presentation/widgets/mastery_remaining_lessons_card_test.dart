@@ -35,4 +35,32 @@ void main() {
 
     expect(find.text('No lessons left to reach mastery'), findsOneWidget);
   });
+
+  testWidgets('renders the lessons range when the pace is uncertain',
+      (tester) async {
+    await tester.pumpWidget(_buildTestApp(
+      const RemainingLessonsEstimate(
+        6,
+        0.5,
+        lessonsRemainingMin: 4,
+        lessonsRemainingMax: 6,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('~4-6 lessons'), findsOneWidget);
+  });
+
+  testWidgets('labels the assumed pace for new learners', (tester) async {
+    await tester.pumpWidget(_buildTestApp(
+      const RemainingLessonsEstimate(8, 0.5, paceIsAssumed: true),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Assuming a typical pace - practice more for a personal '
+          'estimate'),
+      findsOneWidget,
+    );
+  });
 }

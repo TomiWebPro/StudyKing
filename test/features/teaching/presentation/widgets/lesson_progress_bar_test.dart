@@ -708,5 +708,51 @@ void main() {
       final theme = ThemeData();
       expect(icon.color, theme.colorScheme.onSurfaceVariant);
     });
+
+    testWidgets('zero planned duration renders an empty bar, not a full one (#2563)', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        wrapApp(
+          const LessonProgressBar(
+            elapsedMinutes: 0,
+            plannedDurationMinutes: 0,
+            exerciseCount: 0,
+            correctCount: 0,
+            topicTitle: 'Math',
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      final progressBar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(progressBar.value, 0.0);
+      expect(find.text('0 min remaining'), findsOneWidget);
+    });
+
+    testWidgets('negative planned duration never throws and renders an empty bar (#2563)', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        wrapApp(
+          const LessonProgressBar(
+            elapsedMinutes: 10,
+            plannedDurationMinutes: -5,
+            exerciseCount: 0,
+            correctCount: 0,
+            topicTitle: 'Math',
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      final progressBar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(progressBar.value, 0.0);
+      expect(find.text('0 min remaining'), findsOneWidget);
+    });
   });
 }
