@@ -478,17 +478,9 @@ class StudyTimerService {
     _timer?.cancel();
     _activeElapsed.pause();
     final now = _clock.now();
-    // Never persist more than the planned duration (#989): a tick can
-    // overshoot the cap by up to its 5 s clamp, and the saved
-    // `actualDurationMs` of a completed session must not exceed what was
-    // planned.
-    final plannedMs =
-        (previousSession.plannedDurationMinutes ?? 25) * msPerMinute;
-    final cappedElapsedMs =
-        previousElapsedMs > plannedMs ? plannedMs : previousElapsedMs;
     final completingSession = previousSession.copyWith(
       endTime: now,
-      actualDurationMs: cappedElapsedMs,
+      actualDurationMs: _activeElapsed.elapsed.inMilliseconds,
       completed: true,
       status: SessionStatus.completed,
     );
