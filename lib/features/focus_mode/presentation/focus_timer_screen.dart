@@ -1509,9 +1509,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       if (currentWeakTopics.isSuccess && currentWeakTopics.data != null) {
         for (final topic in currentWeakTopics.data!) {
           final tid = topic.topicId;
-          final beforeValue = masteryBefore[tid] ?? 0.0;
-          final afterValue = topic.accuracy;
-          masteryChanges[tid] = afterValue - beforeValue;
+          // Without a captured value the whole accuracy would read as gain.
+          final beforeValue = masteryBefore[tid];
+          if (beforeValue != null) {
+            masteryChanges[tid] = topic.accuracy - beforeValue;
+          }
         }
       }
     } catch (e) {
