@@ -150,7 +150,7 @@ class SyllabusProgressCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     goal.subjectTitle.isNotEmpty
-                        ? '${goal.subjectTitle} ${l10n.syllabusLabel}'
+                        ? l10n.subjectSyllabus(goal.subjectTitle)
                         : l10n.syllabusLabel,
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
                       fontWeight: AppWeight.emphasis,

@@ -1813,6 +1813,15 @@
   "@syllabusLabel": {
     "description": "Label for syllabus source type"
   },
+  "subjectSyllabus": "{subject} syllabus",
+  "@subjectSyllabus": {
+    "description": "Title of the syllabus progress card, combining the subject name with the syllabus label",
+    "placeholders": {
+      "subject": {
+        "type": "String"
+      }
+    }
+  },
   "textbookLabel": "Textbook",
   "@textbookLabel": {
     "description": "Label for textbook source type"

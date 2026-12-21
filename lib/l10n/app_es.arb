@@ -1807,6 +1807,10 @@
   "@syllabusLabel": {
     "description": "Label for syllabus source type"
   },
+  "subjectSyllabus": "Plan de estudios de {subject}",
+  "@subjectSyllabus": {
+    "description": "Título de la tarjeta de progreso del plan de estudios, combinando el nombre de la materia"
+  },
   "textbookLabel": "Libro de texto",
   "@textbookLabel": {
     "description": "Label for textbook source type"

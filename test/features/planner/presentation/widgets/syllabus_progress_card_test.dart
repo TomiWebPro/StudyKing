@@ -191,8 +191,72 @@ void main() {
         ),
       ));
 
-      expect(find.text('Mathematics Syllabus'), findsOneWidget);
+      expect(find.text('Mathematics syllabus'), findsOneWidget);
       expect(find.byIcon(Icons.menu_book), findsOneWidget);
+    });
+
+    testWidgets('falls back to the bare syllabus label without a subject',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        SyllabusProgressCard(
+          studentId: 'student-1',
+          goal: const SyllabusGoal(subjectId: 'math-101', subjectTitle: ''),
+          masteryStatesOverride: const [],
+          totalTopicsOverride: 1,
+        ),
+      ));
+
+      expect(find.text('Syllabus'), findsOneWidget);
+    });
+
+    testWidgets('localizes the subject syllabus title at 375px and 2.0x (#246)',
+        (tester) async {
+      tester.view.physicalSize = const Size(375, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.now();
+      final states = [
+        MasteryState(
+          studentId: 'student-1',
+          topicId: 'topic-1',
+          masteryLevel: MasteryLevel.novice,
+          lastAttempt: now,
+          lastUpdated: now,
+        ),
+      ];
+
+      for (final (locale, subject, expected) in [
+        (const Locale('en'), 'Physics', 'Physics syllabus'),
+        (const Locale('es'), 'Física', 'Plan de estudios de Física'),
+      ]) {
+        await tester.pumpWidget(buildApp(
+          Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: const TextScaler.linear(2.0),
+              ),
+              child: SyllabusProgressCard(
+                studentId: 'student-1',
+                goal: SyllabusGoal(subjectId: 'subj-1', subjectTitle: subject),
+                masteryStatesOverride: states,
+                totalTopicsOverride: 1,
+              ),
+            ),
+          ),
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+
+        final title = find.text(expected);
+        expect(title, findsOneWidget);
+        // The title wraps instead of truncating: no maxLines/ellipsis is set,
+        // and the 375px/2.0x pump above would surface any row overflow.
+        final text = tester.widget<Text>(title);
+        expect(text.maxLines, isNull);
+        expect(text.overflow, isNull);
+        expect(tester.takeException(), isNull);
+      }
     });
   });
 

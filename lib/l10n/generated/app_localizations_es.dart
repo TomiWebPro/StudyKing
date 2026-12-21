@@ -1515,6 +1515,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get syllabusLabel => 'Plan de estudios';
 
   @override
+  String subjectSyllabus(String subject) {
+    return 'Plan de estudios de $subject';
+  }
+
+  @override
   String get textbookLabel => 'Libro de texto';
 
   @override
