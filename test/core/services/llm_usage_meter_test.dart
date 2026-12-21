@@ -151,6 +151,15 @@ void main() {
       await meter.init();
     });
 
+    // Saves are fire-and-forget on an ordered per-instance chain. A save left
+    // over from an earlier test can land after the next test's setUp clear and
+    // resurrect stale records (the "clear persists to the box" reload then
+    // sees them). Closing the shared box makes those leftovers no-op; draining
+    // the chain instead would block on the 1000-record cap test's long chain.
+    tearDown(() async {
+      await Hive.box(HiveBoxNames.llmUsageRecords).close();
+    });
+
     test('starts empty', () {
       expect(meter.getTotalCost(), equals(0.0));
       expect(meter.getTotalTokens(), equals(0));
