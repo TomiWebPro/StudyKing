@@ -11,6 +11,7 @@ import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/widgets/section_header.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/date_utils.dart';
@@ -685,22 +686,28 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               if (topics.isEmpty)
                 Text(l10n.mentorNoSubjects)
               else
-                DropdownButtonFormField<MentorTopicCandidate>(
-                  initialValue: selectedTopic,
-                  decoration: InputDecoration(
-                    labelText: l10n.mentorSchedulePickTopic,
-                    border: const OutlineInputBorder(),
-                  ),
-                  items: [
-                    for (final topic in topics)
-                      DropdownMenuItem(
-                        value: topic,
-                        child: Text(topic.title),
-                      ),
-                  ],
-                  onChanged: (topic) =>
-                      setDialogState(() => selectedTopic = topic),
-                ),
+                Builder(builder: (context) {
+                  final dropdown = safeDropdown<MentorTopicCandidate>(
+                    items: [
+                      for (final topic in topics)
+                        DropdownMenuItem(
+                          value: topic,
+                          child: Text(topic.title),
+                        ),
+                    ],
+                    current: selectedTopic,
+                  );
+                  return DropdownButtonFormField<MentorTopicCandidate>(
+                    initialValue: dropdown.value,
+                    decoration: InputDecoration(
+                      labelText: l10n.mentorSchedulePickTopic,
+                      border: const OutlineInputBorder(),
+                    ),
+                    items: dropdown.items,
+                    onChanged: (topic) =>
+                        setDialogState(() => selectedTopic = topic),
+                  );
+                }),
             ],
           ),
           actions: [

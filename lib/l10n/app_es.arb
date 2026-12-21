@@ -2231,6 +2231,22 @@
   "@thisWeek": {
     "description": "Label for this week stat"
   },
+  "lowAdherenceDays": "Días bajos",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "Tendencia de 7 días",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
+  },
+  "lowAdherenceDays": "Días bajos",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "Tendencia de 7 días",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
+  },
   "totalTopics": "Temas totales",
   "@totalTopics": {
     "description": "Label for total topics stat"
@@ -9160,6 +9176,14 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
+  "pipelineErrorEncryptedFile": "Este documento está protegido con contraseña o cifrado, por lo que no se puede leer su contenido.",
+  "@pipelineErrorEncryptedFile": {
+    "description": "Content pipeline error: encrypted source file"
+  },
+  "pipelineErrorNoTextFound": "No se encontró texto legible en este archivo. Puede ser un documento escaneado o solo de imágenes.",
+  "@pipelineErrorNoTextFound": {
+    "description": "Content pipeline error: file has no extractable text"
+  },
   "pipelineErrorDuplicate": "Este contenido ya se había subido. No se volvió a subir.",
   "@pipelineErrorDuplicate": {
     "description": "Content pipeline error: duplicate upload with no known title"
@@ -9286,6 +9310,15 @@
   "prepBudgetDisabled": "El presupuesto de preparación está desactivado; las tareas de preparación están pausadas",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetTotalShare": "Total asignado: {percent}% del presupuesto de preparación",
+  "@prepBudgetTotalShare": {
+    "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
   },
   "prepQueuedSectionTitle": "Preparación en cola",
   "@prepQueuedSectionTitle": {
@@ -9592,6 +9625,9 @@
   "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
   "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
   "restoreBackup": "Restaurar copia",
+  "reorderTopic": "Reordenar tema",
+  "moveTopicUp": "Mover hacia arriba",
+  "moveTopicDown": "Mover hacia abajo",
   "insertMathSymbol": "Insertar {name}",
   "@insertMathSymbol": {
     "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",

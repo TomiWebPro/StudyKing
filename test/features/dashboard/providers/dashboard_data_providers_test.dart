@@ -47,7 +47,7 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 
 class _FakeMasteryGraphService extends MasteryGraphService {
@@ -196,14 +196,17 @@ class _FakePlanAdherenceRepo extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _weeklyRecords;
   final bool failAverage;
   final bool failWeekly;
+  final List<PlanAdherenceModel> _records;
 
   _FakePlanAdherenceRepo({
     double avgAdherence = 0.0,
     List<PlanAdherenceModel> weeklyRecords = const [],
     this.failAverage = false,
     this.failWeekly = false,
+    List<PlanAdherenceModel> records = const [],
   })  : _avgAdherence = avgAdherence,
-        _weeklyRecords = weeklyRecords;
+        _weeklyRecords = weeklyRecords,
+        _records = records;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -218,6 +221,38 @@ class _FakePlanAdherenceRepo extends PlanAdherenceRepository {
   Future<Result<List<PlanAdherenceModel>>> getWeekly(String studentId) async {
     if (failWeekly) return Result.failure('weekly unavailable');
     return Result.success(_weeklyRecords);
+  }
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async =>
+      Result.success(_records.where((m) => m.studentId == studentId).toList());
+
+  @override
+  Future<Result<double>> getAverageAdherenceForPlan(
+      String studentId, String planId) async {
+    final metrics = _records
+        .where((m) =>
+            m.studentId == studentId &&
+            PlanAdherenceRepository.matchesPlan(m, planId))
+        .toList();
+    if (metrics.isEmpty) return Result.success(0.0);
+    return Result.success(
+        metrics.fold<double>(0.0, (s, m) => s + m.adherenceScore) /
+            metrics.length);
+  }
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getWeeklyForPlan(
+      String studentId, String planId) async {
+    final now = DateTime.now();
+    final weekAgo = now.subtract(const Duration(days: 7));
+    return Result.success(_records
+        .where((m) =>
+            m.studentId == studentId &&
+            PlanAdherenceRepository.matchesPlan(m, planId) &&
+            m.date.isAfter(weekAgo) &&
+            m.date.isBefore(now.add(const Duration(seconds: 1))))
+        .toList());
   }
 }
 
@@ -319,8 +354,11 @@ ProviderContainer _createContainer({
         sourceRepositoryProvider.overrideWithValue(sourceRepo),
       if (nudgeRepo != null)
         engagementNudgeRepoProvider.overrideWithValue(nudgeRepo),
-      if (plannerServiceParam != null)
-        plannerServiceProvider.overrideWithValue(plannerServiceParam),
+      // Default to a null-plan stub: dashboardAdherenceDataProvider
+      // resolves the active plan through plannerService, and the real
+      // service would open Hive boxes this unit test never initialised.
+      plannerServiceProvider
+          .overrideWithValue(plannerServiceParam ?? _FakePlannerService()),
       if (learningAnalytics != null)
         learningMethodAnalyticsServiceProvider
             .overrideWithValue(learningAnalytics),
@@ -915,7 +953,6 @@ void main() {
       expect(result.averageAdherence, 0.5);
       expect(result.weeklyAdherence, 0.0);
     });
-
     test('surfaces average adherence failure as a retryable async error',
         () async {
       final container = _createContainer(
@@ -940,6 +977,39 @@ void main() {
       await expectLater(container.read(provider.future), throwsStateError);
       expect(container.read(provider).hasError, isTrue);
       expect(container.read(provider).hasValue, isFalse);
+    });
+
+    test('scopes average and weekly to the active plan (#1800)', () async {
+      final now = DateTime.now();
+      final adherenceRepo = _FakePlanAdherenceRepo(
+        records: [
+          PlanAdherenceModel(
+            id: 'a1', studentId: 's1', planId: 'plan-a', date: now,
+            adherenceScore: 0.9,
+          ),
+          PlanAdherenceModel(
+            id: 'a2', studentId: 's1', planId: 'plan-a', date: now,
+            adherenceScore: 0.7,
+          ),
+          PlanAdherenceModel(
+            id: 'b1', studentId: 's1', planId: 'plan-b', date: now,
+            adherenceScore: 0.1,
+          ),
+          PlanAdherenceModel(
+            id: 'legacy', studentId: 's1', date: now,
+            adherenceScore: 0.5,
+          ),
+        ],
+      );
+      final container = _createContainer(adherenceRepo: adherenceRepo);
+      addTearDown(container.dispose);
+      container.read(activePlanIdProvider.notifier).state = 'plan-a';
+
+      final result =
+          await container.read(dashboardAdherenceDataProvider('s1').future);
+      // plan-a + legacy only: (0.9 + 0.7 + 0.5) / 3.
+      expect(result.averageAdherence, closeTo(0.7, 0.001));
+      expect(result.weeklyAdherence, closeTo(0.7, 0.001));
     });
   });
 
