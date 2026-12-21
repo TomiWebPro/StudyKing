@@ -11609,6 +11609,18 @@ abstract class AppLocalizations {
   /// **'Could not read this file. Make sure it\'s a valid PDF or document.'**
   String get pipelineErrorUnreadableFile;
 
+  /// Content pipeline error: encrypted source file
+  ///
+  /// In en, this message translates to:
+  /// **'This document is password-protected or encrypted, so its content cannot be read.'**
+  String get pipelineErrorEncryptedFile;
+
+  /// Content pipeline error: file has no extractable text
+  ///
+  /// In en, this message translates to:
+  /// **'No readable text was found in this file. It may be a scanned or image-only document.'**
+  String get pipelineErrorNoTextFound;
+
   /// Content pipeline error: duplicate upload with no known title
   ///
   /// In en, this message translates to:

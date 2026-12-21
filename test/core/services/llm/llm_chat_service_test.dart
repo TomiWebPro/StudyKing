@@ -2492,6 +2492,41 @@ void main() {
         await sub.cancel();
       });
 
+      test('consumer stop after a chunk meters the spent tokens once (#170)',
+          () async {
+        final client = _GatedStreamHttpClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+          usageMeter: usageMeter,
+        );
+
+        // The agent loop breaks out of the stream once it has what it
+        // needs; the generator is suspended at a yield, so the break
+        // cancels it and its finally must meter the spent tokens.
+        final chunks = <String>[];
+        await for (final chunk
+            in service.chatStream(message: 'Hi', modelId: 'm', feature: 'abandon-stream')) {
+          chunks.add(chunk);
+          if (chunks.length == 1) break;
+        }
+        expect(chunks, ['Hello']);
+
+        expect(usageMeter.getRecords(), hasLength(1));
+        expect(usageMeter.getRecords().first.outputTokens, greaterThan(0));
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.first.status, LlmTaskStatus.cancelled);
+      });
+
       test('portal cancel aborts an in-flight non-streaming request', () async {
         final client = _FakeHttpClient();
         final never = Completer<http.Response>();
