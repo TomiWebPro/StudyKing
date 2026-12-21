@@ -651,6 +651,15 @@ class StudyProgressTracker {
     };
   }
 
+  /// Quotes a single CSV field (RFC 4180): embedded quotes are doubled.
+  ///
+  /// CSV output is data, not display, so numeric/time values stay in
+  /// invariant `en` format regardless of the user's locale.
+  String _csvField(Object? value) {
+    final text = value?.toString() ?? '';
+    return '"${text.replaceAll('"', '""')}"';
+  }
+
   Future<Result<String>> exportProgressCSV(String studentId) async {
     try {
       final statsResult = await getOverallStats(studentId);
@@ -674,24 +683,29 @@ class StudyProgressTracker {
 
       final csvLines = <String>[];
 
-      csvLines.add('"Student ID","Metric","Value"');
+      // Every section is padded to the same 4-field width so the whole
+      // file is one rectangular CSV (RFC 4180 parsers reject ragged rows).
+      // The first column is the student id (header fixed in #832).
+      csvLines.add('"Student ID","Metric","Value",""');
 
-      csvLines.add('"$studentId","totalAttempts","${stats['totalAttempts']}"');
-      csvLines.add('"$studentId","correctAttempts","${stats['correctAttempts']}"');
-      csvLines.add('"$studentId","accuracy","${stats['accuracy']}"');
-      csvLines.add('"$studentId","avgTimePerQuestion","${stats['avgTimePerQuestion']}"');
-      csvLines.add('"$studentId","totalStudyTimeHours","${(stats['totalStudyTimeHours'] as num).toStringAsFixed(1)}"');
-      csvLines.add('"$studentId","weeklyActivity","${stats['weeklyActivity']}"');
-      csvLines.add('"$studentId","dailyActivity","${stats['dailyActivity']}"');
+      csvLines.add('${_csvField(studentId)},${_csvField('totalAttempts')},${_csvField(stats['totalAttempts'])},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('correctAttempts')},${_csvField(stats['correctAttempts'])},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('accuracy')},${_csvField(stats['accuracy'])},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('avgTimePerQuestion')},${_csvField(stats['avgTimePerQuestion'])},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('totalStudyTimeHours')},${_csvField((stats['totalStudyTimeHours'] as num).toStringAsFixed(1))},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('weeklyActivity')},${_csvField(stats['weeklyActivity'])},""');
+      csvLines.add('${_csvField(studentId)},${_csvField('dailyActivity')},${_csvField(stats['dailyActivity'])},""');
 
       csvLines.add('"Student ID","Week","Attempts","Accuracy"');
       for (var item in trend) {
-        csvLines.add('"$studentId",${item['week']}-W${'${item['weekNumber']}'.padLeft(2, '0')},"${item['attempts']}","${item['accuracy']}"');
+        // The week token (`2026-W12`) is generated from integers, so it
+        // needs no quoting; the other fields go through _csvField.
+        csvLines.add('${_csvField(studentId)},${item['week']}-W${'${item['weekNumber']}'.padLeft(2, '0')},${_csvField(item['attempts'])},${_csvField(item['accuracy'])}');
       }
 
-      csvLines.add('"Student ID","Badge Name","Date Unlocked"');
+      csvLines.add('"Student ID","Badge Name","Date Unlocked",""');
       for (var badge in badges) {
-        csvLines.add('"$studentId","${badge['name']}","${badge['unlockedAt']}"');
+        csvLines.add('${_csvField(studentId)},${_csvField(badge['name'])},${_csvField(badge['unlockedAt'])},""');
       }
 
       return Result.success(csvLines.join('\n'));
@@ -714,7 +728,7 @@ class StudyProgressTracker {
       csvLines.add('"Question ID","Student ID","Correct","Time (s)","Timestamp"');
 
       for (final attempt in attempts) {
-        csvLines.add('"${attempt.questionId}","$studentId","${attempt.isCorrect}","${attempt.timeSpentMs ~/ msPerSecond}","${attempt.timestamp.toIso8601String()}"');
+        csvLines.add('"${attempt.questionId}","$studentId","${attempt.isCorrect}","${attempt.timeSpentMs ~/ msPerSecond}","${formatExportTimestamp(attempt.timestamp)}"');
       }
 
       return Result.success(csvLines.join('\n'));
@@ -726,33 +740,40 @@ class StudyProgressTracker {
 
   Future<Result<String>> exportSessionHistoryCSV(String studentId) async {
     try {
-      final attemptsResult = await _attemptRepo.getByStudent(studentId);
-      if (attemptsResult.isFailure) {
-        _logger.w('exportSessionHistoryCSV failed', attemptsResult.error);
-        return Result.failure(attemptsResult.error);
+      final sessionRepo = _sessionRepo;
+      if (sessionRepo == null) {
+        _logger.w('exportSessionHistoryCSV failed: SessionRepository not configured');
+        return Result.failure(
+            'StudyProgressTracker.exportSessionHistoryCSV: SessionRepository not configured');
       }
-      final attempts = attemptsResult.data ?? [];
-      final masteryResult = await _masteryService.getAllTopicMastery(studentId);
-      if (masteryResult.isFailure) {
-        _logger.w('exportSessionHistoryCSV failed', masteryResult.error);
-        return Result.failure(masteryResult.error);
+      final sessionsResult = await sessionRepo.getByStudent(studentId);
+      if (sessionsResult.isFailure) {
+        _logger.w('exportSessionHistoryCSV failed', sessionsResult.error);
+        return Result.failure(sessionsResult.error);
       }
-      final masteryStates = masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
+      final sessions = [...(sessionsResult.data ?? [])]
+        ..sort((a, b) => a.startTime.compareTo(b.startTime));
 
       final csvLines = <String>[];
-      csvLines.add('"Topic ID","Total Attempts","Correct","Accuracy","Mastery Level","Last Practiced","Review Urgency"');
+      csvLines.add('"Session ID","Student ID","Subject ID","Type","Start Time","End Time","Duration (ms)","Questions Answered","Correct Answers","Accuracy"');
 
-      for (final ms in masteryStates) {
-        final level = _masteryLevelLabel(ms.masteryLevel);
-        final topicId = ms.topicId;
-        csvLines.add('"$topicId","${ms.totalAttempts}","${ms.correctAttempts}","${(ms.accuracy * 100).toStringAsFixed(1)}%","$level","${ms.lastAttempt.toIso8601String()}","${(ms.reviewUrgency * 100).toStringAsFixed(0)}%"');
-      }
-
-      csvLines.add('');
-      csvLines.add('"All Attempts (${attempts.length} total):","","","","","",""');
-      csvLines.add('"Question ID","Correct","Time (s)","Subject ID","Timestamp"');
-      for (final attempt in attempts) {
-        csvLines.add('"${attempt.questionId}","${attempt.isCorrect}","${attempt.timeSpentMs ~/ 1000}","${attempt.subjectId}","${attempt.timestamp.toIso8601String()}"');
+      for (final session in sessions) {
+        final accuracy = session.questionsAnswered > 0
+            ? (session.correctAnswers / session.questionsAnswered * 100)
+                .toStringAsFixed(1)
+            : '0.0';
+        csvLines.add([
+          _csvField(session.id),
+          _csvField(session.studentId),
+          _csvField(session.subjectId ?? ''),
+          _csvField(session.type.toString().split('.').last),
+          _csvField(formatExportTimestamp(session.startTime)),
+          _csvField(session.endTime == null ? '' : formatExportTimestamp(session.endTime!)),
+          _csvField(session.actualDurationMs),
+          _csvField(session.questionsAnswered),
+          _csvField(session.correctAnswers),
+          _csvField('$accuracy%'),
+        ].join(','));
       }
 
       return Result.success(csvLines.join('\n'));

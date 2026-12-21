@@ -930,6 +930,58 @@ void main() {
       });
     });
 
+    group('hardening (#1294/#1522/#1631/#1632)', () {
+      test('indirect /Kids array extracts its pages (#1522)', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectKidsAndFont(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloIndirectKids'));
+        expect(data.pageCount, 1);
+      });
+
+      test('repeated /Pages node does not explode (#1631)', () async {
+        final stopwatch = Stopwatch()..start();
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithRepeatedPages(),
+        );
+        stopwatch.stop();
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.pageCount, 1);
+        expect(data.text.split('RepeatedPagesText').length - 1, 1);
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 10)));
+      });
+
+      test('catalog inside an object stream extracts text (#1294)', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithObjectStreams(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('ObjectStreamText'));
+        expect(data.pageCount, 1);
+      });
+
+      test(
+        'many object markers with no endobj finishes bounded (#1632)',
+        () async {
+          final stopwatch = Stopwatch()..start();
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithManyUnterminatedObjects(),
+          );
+          stopwatch.stop();
+          expect(result.isFailure, isTrue);
+          expect(
+            result.fold((_) => '', (e) => e),
+            contains('extraction_failed'),
+          );
+          expect(stopwatch.elapsed, lessThan(const Duration(seconds: 10)));
+        },
+      );
+    });
+
     group('CID/Type0 fonts (#817)', () {
       test('decodes CID text through its /ToUnicode CMap', () async {
         final result = await extractor.extractFromBytes(
@@ -1720,6 +1772,96 @@ Uint8List _buildPdfWithMixedSimpleAndUnmappedCidText() {
         '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
         '/Supplement 0 >> /CIDToGIDMap /Identity >>',
   ]);
+}
+
+/// One-page PDF whose `/Pages` node references its kids indirectly via
+/// `/Kids 8 0 R`, where object 8 is the array `[3 0 R]` (#1522).
+Uint8List _buildPdfWithIndirectKidsAndFont() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids 8 0 R /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (HelloIndirectKids) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< >>',
+    '<< >>',
+    '[3 0 R]',
+  ]);
+}
+
+/// PDF whose page tree is a chain of [depth] `/Pages` nodes, each listing
+/// the next node twice in `/Kids`. Without a visited set the single leaf
+/// page would be extracted 2^depth times (#1631).
+Uint8List _buildPdfWithRepeatedPages({int depth = 20}) {
+  final bodies = <String>[
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 1 >>',
+  ];
+  for (var i = 0; i < depth; i++) {
+    final nextNum = 4 + i;
+    bodies.add('<< /Type /Pages /Kids [$nextNum 0 R $nextNum 0 R] /Count 1 >>');
+  }
+  final pageNum = 3 + depth;
+  final contentNum = pageNum + 1;
+  final fontNum = contentNum + 1;
+  bodies.add(
+    '<< /Type /Page /Parent 2 0 R /Contents $contentNum 0 R '
+    '/Resources << /Font << /F1 $fontNum 0 R >> >> >>',
+  );
+  bodies.add(
+    _streamBody('', 'BT /F1 12 Tf (RepeatedPagesText) Tj ET'.codeUnits),
+  );
+  bodies.add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  return _wrapPdf(bodies);
+}
+
+/// Header plus a flood of `1 0 obj` markers and no `endobj` at all: the
+/// old per-marker `indexOf('endobj')` restart made this quadratic (#1632).
+Uint8List _buildPdfWithManyUnterminatedObjects({int markers = 50000}) {
+  final buffer = StringBuffer('%PDF-1.4\n')..write('1 0 obj\n' * markers);
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// PDF whose catalog (1), pages node (2) and page (3) live only inside
+/// the Flate-compressed object stream in object 5; the content stream
+/// (4) and font (6) are top-level, and object 7 is an xref stream whose
+/// dictionary carries `/Root 1 0 R` (no classic `trailer`) (#1294).
+Uint8List _buildPdfWithObjectStreams() {
+  const containedBodies = <String>[
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 6 0 R >> >> >>',
+  ];
+  final offset1 = containedBodies[0].length + 1;
+  final offset2 = offset1 + containedBodies[1].length + 1;
+  final header = '1 0 2 $offset1 3 $offset2';
+  final first = header.length + 1;
+  final decoded = '$header\n${containedBodies.join('\n')}';
+  final compressed = const ZLibEncoder().encode(decoded.codeUnits);
+  const content = 'BT /F1 12 Tf (ObjectStreamText) Tj ET';
+
+  final parts = <int>[];
+  void addStr(String s) => parts.addAll(s.codeUnits);
+
+  addStr('%PDF-1.5\n');
+  addStr('4 0 obj\n<< /Length ${content.length} >>\nstream\n$content\n');
+  addStr('endstream\nendobj\n');
+  addStr(
+    '5 0 obj\n<< /Type /ObjStm /N 3 /First $first '
+    '/Length ${compressed.length} /Filter /FlateDecode >>\nstream\n',
+  );
+  parts.addAll(compressed);
+  addStr('\nendstream\nendobj\n');
+  addStr('6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\n');
+  addStr('endobj\n');
+  addStr(
+    '7 0 obj\n<< /Type /XRef /Size 8 /Root 1 0 R /Length 0 >>\nstream\n\n',
+  );
+  addStr('endstream\nendobj\n');
+  addStr('startxref\n0\n%%EOF\n');
+  return Uint8List.fromList(parts);
 }
 
 /// One-page PDF with a simple font whose `/Encoding` entry is
