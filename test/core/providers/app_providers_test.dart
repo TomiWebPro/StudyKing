@@ -919,7 +919,7 @@ class _SchedulerAdherenceRepo extends PlanAdherenceRepository {
 
   @override
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = 0.5}) async {
+      {double threshold = 0.5, Set<DateTime> restDays = const {}}) async {
     return Result.success(0);
   }
 

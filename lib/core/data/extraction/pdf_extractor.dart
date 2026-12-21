@@ -68,7 +68,7 @@ class PdfExtractionResult {
   /// True when some CID/Type0 text in the document had no `/ToUnicode`
   /// mapping and was dropped instead of being reported as garbage text.
   /// When *no* mappable text remains at all, extraction fails with
-  /// `no_text_found` instead of returning success.
+  /// [ResultErrorKind.noTextFound] instead of returning success.
   final bool hasUnmappedCidText;
 
   const PdfExtractionResult({
@@ -92,8 +92,12 @@ class PdfExtractionResult {
 /// reading) so large documents do not need to be fully decoded up-front.
 ///
 /// Scanned/image-only PDFs cannot yield text here (no OCR engine is bundled),
-/// so extraction reports `no_text_found` as a [Result.failure] rather than
-/// crashing or silently returning garbage.
+/// so extraction fails with [ResultErrorKind.noTextFound] rather than
+/// crashing or silently returning garbage. Encrypted PDFs (a `/Encrypt`
+/// entry in the trailer or xref-stream dictionary) fail with
+/// [ResultErrorKind.encryptedFile] instead, since their streams are
+/// ciphertext (#1087). Callers branch on [Result.errorKind], never on the
+/// human-readable message.
 class PdfExtractor {
   static final Logger _logger = const Logger('PdfExtractor');
 
@@ -127,7 +131,10 @@ class PdfExtractor {
       return await extractFromBytes(bytes);
     } catch (e, st) {
       _logger.w('Failed to read PDF file: $filePath', e, st);
-      return Result.failure('Failed to read PDF file: $e');
+      return Result.failure(
+        'Failed to read PDF file: $e',
+        errorKind: ResultErrorKind.unreadableFile,
+      );
     }
   }
 
@@ -145,11 +152,29 @@ class PdfExtractor {
           'Input is not a PDF document (no %PDF- header in first '
           '$_headerSearchWindowBytes bytes)',
         );
-        return Result.failure('extraction_failed: not a PDF document');
+        return Result.failure(
+          'not a PDF document',
+          errorKind: ResultErrorKind.unreadableFile,
+        );
       }
 
       final bodyBytes = headerOffset == 0 ? bytes : bytes.sublist(headerOffset);
       final parser = _PdfParser(bodyBytes);
+      // Encrypted PDFs carry ciphertext streams: parsing them yields no
+      // text and would be misreported as a scanned document. Surface the
+      // distinct encrypted failure first (#1087). The failure is typed via
+      // [ResultErrorKind], never encoded in the message or method.
+      if (parser.isEncrypted()) {
+        _logger.w(
+          'PDF is encrypted (/Encrypt in trailer); its content streams '
+          'cannot be extracted without decryption',
+        );
+        return Result.failure(
+          'PDF is encrypted and cannot be extracted without the '
+          'document password',
+          errorKind: ResultErrorKind.encryptedFile,
+        );
+      }
       final parsed = parser.parse();
 
       if (parsed.text.trim().isEmpty) {
@@ -159,15 +184,17 @@ class PdfExtractor {
             'mapping; refusing to report undecoded garbage as text',
           );
           return Result.failure(
-            'no_text_found: CID/Type0 text has no /ToUnicode mapping '
-            'and cannot be decoded; OCR not available',
+            'CID/Type0 text has no /ToUnicode mapping and cannot be '
+            'decoded; OCR not available',
+            errorKind: ResultErrorKind.noTextFound,
           );
         }
         _logger.w(
           'No extractable text found in PDF (likely scanned/image-only)',
         );
         return Result.failure(
-          'no_text_found: no extractable text; OCR not available',
+          'no extractable text; OCR not available',
+          errorKind: ResultErrorKind.noTextFound,
         );
       }
 
@@ -190,7 +217,10 @@ class PdfExtractor {
       );
     } catch (e, st) {
       _logger.w('PDF text extraction failed', e, st);
-      return Result.failure('extraction_failed: $e');
+      return Result.failure(
+        e.toString(),
+        errorKind: ResultErrorKind.unreadableFile,
+      );
     }
   }
 }
@@ -523,6 +553,37 @@ class _PdfParser {
     }
   }
 
+  /// True when the document declares encryption: an `/Encrypt` entry in
+  /// the trailer dictionary (classic files) or in the xref-stream
+  /// dictionary (`/Type /XRef`, modern files). Only the trailer/xref
+  /// dictionaries are inspected, so the word inside document content
+  /// cannot cause a false positive. Encryption dictionaries themselves
+  /// never contain an `/Encrypt` key, so this cannot self-trigger
+  /// (#1087).
+  bool isEncrypted() {
+    final trailerIdx = _src.lastIndexOf('trailer');
+    if (trailerIdx != -1) {
+      final startxrefIdx = _src.indexOf('startxref', trailerIdx);
+      final sliceEnd = startxrefIdx != -1 ? startxrefIdx : _src.length;
+      final slice = _src.substring(trailerIdx, sliceEnd);
+      if (_hasEncryptEntry(slice)) return true;
+    }
+    _indexObjects();
+    for (final obj in _objects.values) {
+      // NOTE: checked via the parsed dictionary rather than `_hasType`,
+      // whose generic branch builds its pattern from a raw string, so
+      // the type name is never interpolated into it.
+      final parsed = _parseDict(obj.dict);
+      if (_nameValue(parsed['/Type']) == 'XRef' &&
+          parsed.containsKey('/Encrypt')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _hasEncryptEntry(String span) =>
+      RegExp(r'/Encrypt(?![\w])').hasMatch(span);
   /// Finds the end of the object body starting at [bodyStart] with the
   /// same lexical rules as [_indexObjects]: strings, comments and a
   /// `stream` payload (by direct `/Length` when available, otherwise to
@@ -1258,72 +1319,135 @@ class _PdfParser {
       return;
     }
     _FontInfo? activeFont;
-    final tokenRe = RegExp(
-      // `\\[\s\S]` (not `\\.`) so a backslash-EOL line continuation
-      // inside a literal string still tokenises (#1976).
-      r'\((?:[^()\\]|\\[\s\S])*\)\s*Tj'
-      r'|<[0-9A-Fa-f\s]*>\s*Tj'
-      r'|\[[\s\S]*?\]\s*TJ'
-      // `'` (move to next line and show) and `"` (set spacing and show)
-      // (#1295). For `"` the aw/ac numbers precede the string, so the
-      // match starts at the string and the numbers are simply skipped.
-      r"|(?:\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>)\s*'(?![A-Za-z])"
-      r'|(?:\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>)\s*"(?![A-Za-z])'
-      r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+[+-]?[\d.]+\s+Tf(?![A-Za-z])'
-      r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+Do(?![A-Za-z])',
-    );
-
-    for (final m in tokenRe.allMatches(content)) {
-      final tfName = m.group(1);
-      if (tfName != null) {
-        activeFont = _fontForName(_decodePdfName(tfName), resources);
+    // Depth-aware scanner instead of one flat regex: literal strings may
+    // contain balanced nested parentheses (#1107), and `TJ` arrays are
+    // walked in order so kerning adjustments can become word spaces
+    // (#1106). Backslash-EOL continuations are consumed by
+    // `_scanLiteralStringEnd`, so they never truncate a string (#1976).
+    var i = 0;
+    while (i < content.length) {
+      final c = content[i];
+      if (c == '(') {
+        final end = _scanLiteralStringEnd(content, i);
+        if (end == -1) {
+          i++;
+          continue;
+        }
+        final after = _skipPdfWhitespace(content, end);
+        final showOp = _stringShowOperatorAt(content, after);
+        if (showOp != null) {
+          final decoded = _decodeStringToken(
+            content.substring(i, end),
+            activeFont,
+          );
+          if (decoded.trim().isNotEmpty) buffer.writeln(decoded);
+          i = after + showOp.length;
+        } else {
+          i = end;
+        }
         continue;
       }
-      final doName = m.group(2);
-      if (doName != null) {
-        final decodedName = _decodePdfName(doName);
-        // #1297: record the object this `Do` actually paints (resolved
-        // in the current, possibly form-local, resources) so image
-        // extraction can skip XObjects that are only listed.
-        final xobjects = _xObjectMap(resources);
-        final ref = xobjects == null ? null : xobjects['/$decodedName'];
-        if (ref is int) {
-          invokedXObjects.putIfAbsent(ref, () => decodedName);
+      if (c == '<') {
+        if (i + 1 < content.length && content[i + 1] == '<') {
+          i += 2;
+          continue;
         }
-        _appendFormText(
-          decodedName,
-          resources,
-          visitedForms,
-          invokedXObjects,
-          depth,
-          buffer,
-        );
+        final close = content.indexOf('>', i + 1);
+        if (close == -1) {
+          i++;
+          continue;
+        }
+        final after = _skipPdfWhitespace(content, close + 1);
+        final showOp = _stringShowOperatorAt(content, after);
+        if (showOp != null) {
+          final decoded = _decodeStringToken(
+            content.substring(i, close + 1),
+            activeFont,
+          );
+          if (decoded.trim().isNotEmpty) buffer.writeln(decoded);
+          i = after + showOp.length;
+        } else {
+          i = close + 1;
+        }
         continue;
       }
-      final token = m.group(0)!;
-      if (token.trim().endsWith('TJ')) {
-        final inner = token.substring(
-          token.indexOf('[') + 1,
-          token.lastIndexOf(']'),
-        );
-        final innerStrings = _allStringTokens(inner);
-        final decoded = innerStrings
-            .map((t) => _decodeStringToken(t, activeFont))
-            .join();
-        if (decoded.trim().isNotEmpty) {
-          buffer.writeln(decoded);
+      if (c == '[') {
+        final end = _scanArrayEnd(content, i);
+        if (end == -1) {
+          i++;
+          continue;
         }
-      } else {
-        // `Tj`, `'` and `"` each show a single string operand (#1295);
-        // decode the first (only) string token in the match exactly as
-        // the `Tj` branch did.
-        final strings = _allStringTokens(token);
-        if (strings.isEmpty) continue;
-        final decoded = _decodeStringToken(strings.first, activeFont);
-        if (decoded.trim().isNotEmpty) {
-          buffer.writeln(decoded);
+        final after = _skipPdfWhitespace(content, end + 1);
+        if (_isOperatorAt(content, after, 'TJ')) {
+          final decoded = _decodeTjArray(
+            content.substring(i + 1, end),
+            activeFont,
+          );
+          if (decoded.trim().isNotEmpty) buffer.writeln(decoded);
+          i = after + 2;
+        } else {
+          i = end + 1;
         }
+        continue;
       }
+      if (c == '/') {
+        var j = i + 1;
+        while (j < content.length && !_isNameDelimiter(content[j])) {
+          j++;
+        }
+        if (j == i + 1) {
+          i++;
+          continue;
+        }
+        final name = content.substring(i + 1, j);
+        final afterName = _skipPdfWhitespace(content, j);
+        if (_isOperatorAt(
+          content,
+          afterName,
+          'Do',
+          requireNonLetterAfter: true,
+        )) {
+          final decodedName = _decodePdfName(name);
+          // #1297: record the object this `Do` actually paints (resolved
+          // in the current, possibly form-local, resources) so image
+          // extraction can skip XObjects that are only listed.
+          final xobjects = _xObjectMap(resources);
+          final ref = xobjects == null ? null : xobjects['/$decodedName'];
+          if (ref is int) {
+            invokedXObjects.putIfAbsent(ref, () => decodedName);
+          }
+          _appendFormText(
+            decodedName,
+            resources,
+            visitedForms,
+            invokedXObjects,
+            depth,
+            buffer,
+          );
+          i = afterName + 2;
+          continue;
+        }
+        // `/Name size Tf`: a number must follow the name.
+        final numberMatch = RegExp(
+          r'[+-]?[\d.]+',
+        ).matchAsPrefix(content, afterName);
+        if (numberMatch != null) {
+          final afterNumber = _skipPdfWhitespace(content, numberMatch.end);
+          if (_isOperatorAt(
+            content,
+            afterNumber,
+            'Tf',
+            requireNonLetterAfter: true,
+          )) {
+            activeFont = _fontForName(_decodePdfName(name), resources);
+            i = afterNumber + 2;
+            continue;
+          }
+        }
+        i = j;
+        continue;
+      }
+      i++;
     }
   }
 
@@ -1373,15 +1497,173 @@ class _PdfParser {
     }
   }
 
-  List<String> _allStringTokens(String inner) {
-    final tokens = <String>[];
-    // `\\[\s\S]` so backslash-EOL line continuations are part of the
-    // string token instead of truncating it (#1976).
-    final re = RegExp(r'\((?:[^()\\]|\\[\s\S])*\)|<[0-9A-Fa-f\s]*>');
-    for (final m in re.allMatches(inner)) {
-      tokens.add(m.group(0)!);
+  /// Decodes the inside of a `TJ` array in element order (#1106, #1107).
+  ///
+  /// String elements (literal — balanced nested parentheses included —
+  /// or hex) are decoded in order; numeric elements are kerning
+  /// adjustments in thousandths of an em. A large negative adjustment
+  /// (`<= -100`) means the glyphs are spread by at least a word-space
+  /// width, so a single space is inserted — the heuristic viewers and
+  /// pdftotext use. Small adjustments (ordinary kerning) insert nothing.
+  String _decodeTjArray(String inner, _FontInfo? font) {
+    final buf = StringBuffer();
+    String? lastChar;
+
+    void writeSegment(String segment) {
+      if (segment.isEmpty) return;
+      buf.write(segment);
+      lastChar = segment[segment.length - 1];
     }
-    return tokens;
+
+    var i = 0;
+    while (i < inner.length) {
+      final c = inner[i];
+      if (c == '(') {
+        final end = _scanLiteralStringEnd(inner, i);
+        if (end == -1) {
+          i++;
+          continue;
+        }
+        writeSegment(_decodeStringToken(inner.substring(i, end), font));
+        i = end;
+        continue;
+      }
+      if (c == '<') {
+        if (i + 1 < inner.length && inner[i + 1] == '<') {
+          i += 2;
+          continue;
+        }
+        final close = inner.indexOf('>', i + 1);
+        if (close == -1) {
+          i++;
+          continue;
+        }
+        writeSegment(_decodeStringToken(inner.substring(i, close + 1), font));
+        i = close + 1;
+        continue;
+      }
+      if (c == '-' || c == '+' || _isDigit(c)) {
+        var j = i;
+        if (inner[j] == '-' || inner[j] == '+') j++;
+        final digitsStart = j;
+        while (j < inner.length && (_isDigit(inner[j]) || inner[j] == '.')) {
+          j++;
+        }
+        if (j == digitsStart) {
+          i++;
+          continue;
+        }
+        final adjustment = double.tryParse(inner.substring(i, j));
+        if (adjustment != null && adjustment <= -100) {
+          if (lastChar != null &&
+              lastChar != ' ' &&
+              lastChar != '\t' &&
+              lastChar != '\n' &&
+              lastChar != '\r') {
+            writeSegment(' ');
+          }
+        }
+        i = j;
+        continue;
+      }
+      i++;
+    }
+    return buf.toString();
+  }
+
+  /// Index just past the `)` closing the literal string starting at
+  /// [start] (`(`), honouring `\` escapes and *balanced nested*
+  /// parentheses (PDF 32000-1 §7.3.4.2), or -1 when unterminated (#1107).
+  static int _scanLiteralStringEnd(String s, int start) {
+    var depth = 0;
+    var i = start;
+    while (i < s.length) {
+      final c = s[i];
+      if (c == '\\') {
+        i += 2;
+        continue;
+      }
+      if (c == '(') {
+        depth++;
+      } else if (c == ')') {
+        depth--;
+        if (depth == 0) return i + 1;
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  /// Index of the `]` closing the array starting at [start] (`[`), or -1
+  /// when unterminated. Brackets inside literal/hex strings are ignored
+  /// (#1107).
+  static int _scanArrayEnd(String s, int start) {
+    var depth = 0;
+    var i = start;
+    while (i < s.length) {
+      final c = s[i];
+      if (c == '(') {
+        final end = _scanLiteralStringEnd(s, i);
+        if (end == -1) return -1;
+        i = end;
+        continue;
+      }
+      if (c == '<' && i + 1 < s.length && s[i + 1] != '<') {
+        final close = s.indexOf('>', i + 1);
+        if (close == -1) return -1;
+        i = close + 1;
+        continue;
+      }
+      if (c == '[') {
+        depth++;
+      } else if (c == ']') {
+        depth--;
+        if (depth == 0) return i;
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  static int _skipPdfWhitespace(String s, int pos) {
+    var i = pos;
+    while (i < s.length) {
+      final c = s[i];
+      if (c == ' ' ||
+          c == '\t' ||
+          c == '\n' ||
+          c == '\r' ||
+          c == '\f' ||
+          c.codeUnitAt(0) == 0) {
+        i++;
+      } else {
+        break;
+      }
+    }
+    return i;
+  }
+
+  /// The string-showing operator at [pos], if any: `Tj`, `'` (move to the
+  /// next line and show) or `"` (set word/char spacing and show) (#1295).
+  static String? _stringShowOperatorAt(String s, int pos) {
+    for (final op in const ['Tj', "'", '"']) {
+      if (_isOperatorAt(s, pos, op, requireNonLetterAfter: true)) return op;
+    }
+    return null;
+  }
+
+  static bool _isOperatorAt(
+    String s,
+    int pos,
+    String op, {
+    bool requireNonLetterAfter = false,
+  }) {
+    if (pos < 0 || pos + op.length > s.length) return false;
+    if (!s.startsWith(op, pos)) return false;
+    if (requireNonLetterAfter && pos + op.length < s.length) {
+      if (_isLetter(s[pos + op.length])) return false;
+    }
+    return true;
   }
 
   String _decodeStringToken(String token, _FontInfo? font) {
