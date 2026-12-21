@@ -4,6 +4,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -94,7 +95,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       final result = await getByStudent(studentId);
       if (result.isFailure) {
         _logger.w(
-          'getByPlan failed to read adherence records for $studentId',
+          'getByPlan failed to read adherence records for ${redactIdentifier(studentId)}',
           result.error,
         );
         return Result.failure(
@@ -106,7 +107,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
             .toList(),
       );
     } catch (e) {
-      _logger.w('getByPlan failed for $studentId', e);
+      _logger.w('getByPlan failed for ${redactIdentifier(studentId)}', e);
       return Result.failure(e.toString());
     }
   }
@@ -130,7 +131,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
             .toList(),
       );
     } catch (e) {
-      _logger.w('getByDateRangeForPlan failed for $studentId', e);
+      _logger.w('getByDateRangeForPlan failed for ${redactIdentifier(studentId)}', e);
       return Result.failure(e.toString());
     }
   }
@@ -310,7 +311,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       ));
     } catch (e) {
       _logger.w(
-          'getConsecutiveLowAdherenceDaysForPlan failed for $studentId', e);
+          'getConsecutiveLowAdherenceDaysForPlan failed for ${redactIdentifier(studentId)}', e);
       return Result.failure(e.toString());
     }
   }
