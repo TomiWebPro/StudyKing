@@ -70,6 +70,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   bool _isRetrying = false;
   bool _throttleWasActive = false;
   String? _pendingRetryText;
+  Set<String> _failedTurnIds = const {};
   MentorAction? _suggestedAction;
   bool _suggestedActionError = false;
   bool _didInit = false;
@@ -455,6 +456,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       if (!mounted) return;
       final l10n = _localizations(context);
       _pendingRetryText = text;
+      _failedTurnIds = {userMsg.id, mentorMsg.id};
       setState(() {
         _messages[replyIndex] = ChatMessageData(
           message: _messages[replyIndex].message.copyWith(
@@ -507,6 +509,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     if (text == null || text.isEmpty || _isSending) return;
     _pendingRetryText = null;
     _textController.text = text;
+    // The retry takes the failed turn's place (#3674).
+    setState(() => _messages
+        .removeWhere((m) => _failedTurnIds.contains(m.message.id)));
     _sendMessage();
   }
 
