@@ -141,26 +141,34 @@ class _ReportedFeedbackTile extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Chip(
-                      label: Text(targetLabel),
-                      avatar: const Icon(Icons.flag_outlined, size: AppIconSize.small),
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    Flexible(
+                      child: Chip(
+                        label: Text(targetLabel, overflow: TextOverflow.ellipsis),
+                        avatar: const Icon(Icons.flag_outlined, size: AppIconSize.small),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                     ),
                     if (item.starRating > 0) ...[
                       const SizedBox(width: 4),
-                      Row(
-                        children: List.generate(5, (i) {
-                          return Icon(
-                            i < item.starRating
-                                ? Icons.star_rounded
-                                : Icons.star_outline_rounded,
-                            size: AppIconSize.small,
-                            color: i < item.starRating
-                                ? Colors.amber
-                                : theme.colorScheme.onSurfaceVariant,
-                          );
-                        }),
+                      Semantics(
+                        container: true,
+                        label: l10n.feedbackStars(item.starRating),
+                        excludeSemantics: true,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: List.generate(5, (i) {
+                            return Icon(
+                              i < item.starRating
+                                  ? Icons.star_rounded
+                                  : Icons.star_outline_rounded,
+                              size: AppIconSize.small,
+                              color: i < item.starRating
+                                  ? Colors.amber
+                                  : theme.colorScheme.onSurfaceVariant,
+                            );
+                          }),
+                        ),
                       ),
                     ],
                   ],

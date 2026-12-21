@@ -106,6 +106,67 @@ void main() {
     expect(find.byIcon(Icons.star_rounded), findsNWidgets(2));
   });
 
+  testWidgets('star rating is announced once with its value (#3873)',
+      (tester) async {
+    final handle = tester.ensureSemantics();
+    final item = makeReported(starRating: 3);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          lessonFeedbackRepositoryProvider
+              .overrideWithValue(FakeLessonFeedbackRepository([item])),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: ReportedFeedbackPanel()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // One node carries the whole rating - the icons add nothing on their own.
+    expect(find.bySemanticsLabel('3 out of 5 stars'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'out of 5 stars')), findsOneWidget);
+    handle.dispose();
+  });
+
+  testWidgets('chip and stars fit at 2.0x text scale without overflow (#3873)',
+      (tester) async {
+    tester.view.physicalSize = const Size(375, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final item = makeReported(
+      targetType: 'explanation',
+      starRating: 5,
+      comment: 'A long enough comment to keep the tile realistic',
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          lessonFeedbackRepositoryProvider
+              .overrideWithValue(FakeLessonFeedbackRepository([item])),
+        ],
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2.0)),
+            child: child!,
+          ),
+          home: const Scaffold(body: ReportedFeedbackPanel()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byIcon(Icons.star_rounded), findsNWidgets(5));
+  });
+
   testWidgets('shows the error state, not the empty state, when the read fails',
       (tester) async {
     await tester.pumpWidget(
