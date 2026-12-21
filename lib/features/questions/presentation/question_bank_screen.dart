@@ -180,6 +180,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   }
 
   List<Question> get _filteredQuestions {
+    final query = _searchQuery.searchFold;
     return _allQuestions.where((q) {
       if (_subjectFilter.isNotEmpty && q.subjectId != _subjectFilter)
         return false;
@@ -189,10 +190,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         return false;
       if (_modelFilter != null && _modelFilter! == _isAiGenerated(q))
         return false;
-      if (_searchQuery.isNotEmpty) {
-        final query = _searchQuery.normalized;
-        if (!q.text.normalized.contains(query)) return false;
-      }
+      if (query.isNotEmpty && !q.text.searchFold.contains(query)) return false;
       return true;
     }).toList();
   }
