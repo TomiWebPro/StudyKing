@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -234,9 +235,16 @@ class _FakeSettingsRepository extends SettingsRepository {
 /// keeps per-provider slots in memory for the provider-switch controller
 /// tests (#417).
 class _FakeSecureApiKeyService extends SecureApiKeyService {
+  /// Serves [scriptedKey] from every read (the #2500 stored-settings path)
+  /// while the mutable fields below keep the #2125/#417 persistence
+  /// assertions working.
+  _FakeSecureApiKeyService([this.scriptedKey]);
+
+  final String? scriptedKey;
   String? savedKey;
   String? savedBackupKey;
   bool failServiceWrites = false;
+  bool failReads = false;
   final Map<String, String> services = {};
 
   @override
@@ -246,7 +254,9 @@ class _FakeSecureApiKeyService extends SecureApiKeyService {
   }
 
   @override
-  Future<Result<String>> getApiKey() async => Result.success(savedKey ?? '');
+  Future<Result<String>> getApiKey() async => failReads
+      ? Result.failure('secure storage unavailable')
+      : Result.success(scriptedKey ?? savedKey ?? '');
 
   @override
   Future<Result<void>> saveBackupApiKey(String key) async {
@@ -268,8 +278,9 @@ class _FakeSecureApiKeyService extends SecureApiKeyService {
   }
 
   @override
-  Future<Result<String?>> getForService(String service) async =>
-      Result.success(services[service]);
+  Future<Result<String?>> getForService(String service) async => failReads
+      ? Result.failure('secure storage unavailable')
+      : Result.success(scriptedKey ?? services[service]);
 }
 
 class _FakePrepBudgetRepository extends PrepBudgetRepository {
@@ -296,6 +307,7 @@ Future<void> _drainBudgetLoad() async {
 
 ProviderContainer _createContainer({
   String apiKey = '',
+  String storedApiKey = '',
   LlmProvider provider = LlmProvider.openRouter,
   String baseUrl = '',
   MasteryGraphService? masteryService,
@@ -356,7 +368,9 @@ ProviderContainer _createContainer({
         (ref) => settingsRepository ?? _FakeSettingsRepository(),
       ),
       secureApiKeyServiceProvider.overrideWith(
-        (ref) => secureApiKeyService ?? _FakeSecureApiKeyService(),
+        (ref) => secureApiKeyService ??
+            _FakeSecureApiKeyService(
+                storedApiKey.isEmpty ? null : storedApiKey),
       ),
       questionVariantServiceProvider.overrideWith((ref) => QuestionVariantService(
         questionRepo: ref.watch(questionRepositoryProvider),
@@ -837,7 +851,8 @@ void main() {
 
     test('switching provider without baseUrl resets the previous endpoint',
         () async {
-      final container = _createContainer(apiKey: 'old-key');
+      final container = _createContainer(
+          apiKey: 'old-key', storedApiKey: 'sk-new-openai-key');
       addTearDown(() => container.dispose());
       container.read(apiKeyProvider.notifier).state =
           const ApiCredential('old-key');
@@ -845,9 +860,9 @@ void main() {
           'https://my-proxy.example';
       container.read(llmProviderProvider.notifier).state = LlmProvider.custom;
 
+      // No key in args (#2500): the stored settings key is applied.
       final result = await switchTool(container).execute({
         'provider': 'openAI',
-        'apiKey': 'sk-new-openai-key',
       });
 
       expect(result['success'], isTrue);
@@ -860,7 +875,8 @@ void main() {
 
     test('switching to custom without baseUrl clears the previous endpoint',
         () async {
-      final container = _createContainer(apiKey: 'old-key');
+      final container = _createContainer(
+          apiKey: 'old-key', storedApiKey: 'sk-new-custom-key');
       addTearDown(() => container.dispose());
       container.read(apiBaseUrlProvider.notifier).state =
           ApiConfig.openAIDefaultUrl;
@@ -868,7 +884,6 @@ void main() {
 
       final result = await switchTool(container).execute({
         'provider': 'custom',
-        'apiKey': 'sk-new-custom-key',
       });
 
       expect(result['success'], isTrue);
@@ -878,12 +893,12 @@ void main() {
     });
 
     test('explicit baseUrl is honored on switch', () async {
-      final container = _createContainer(apiKey: 'old-key');
+      final container = _createContainer(
+          apiKey: 'old-key', storedApiKey: 'sk-new-custom-key');
       addTearDown(() => container.dispose());
 
       final result = await switchTool(container).execute({
         'provider': 'custom',
-        'apiKey': 'sk-new-custom-key',
         'baseUrl': 'https://models.example',
       });
 
@@ -894,7 +909,8 @@ void main() {
     test(
         'switching provider without a model applies the provider default '
         'model (#960)', () async {
-      final container = _createContainer(apiKey: 'old-key');
+      final container = _createContainer(
+          apiKey: 'old-key', storedApiKey: 'sk-new-openai-key');
       addTearDown(() => container.dispose());
       // Stale model from the previous (ollama) provider.
       container.read(selectedModelProvider.notifier).state = 'llama3';
@@ -902,7 +918,6 @@ void main() {
 
       final result = await switchTool(container).execute({
         'provider': 'openAI',
-        'apiKey': 'sk-new-openai-key',
       });
 
       expect(result['success'], isTrue);
@@ -915,7 +930,8 @@ void main() {
 
     test('insecure baseUrl aborts the switch without mutating state',
         () async {
-      final container = _createContainer(apiKey: 'old-key');
+      final container = _createContainer(
+          apiKey: 'old-key', storedApiKey: 'sk-new-openai-key');
       addTearDown(() => container.dispose());
       container.read(apiKeyProvider.notifier).state =
           const ApiCredential('old-key');
@@ -926,7 +942,6 @@ void main() {
 
       final result = await switchTool(container).execute({
         'provider': 'openAI',
-        'apiKey': 'sk-new-openai-key',
         'baseUrl': 'ftp://insecure.example/models',
       });
 
@@ -939,10 +954,57 @@ void main() {
       expect(container.read(apiKeyProvider).reveal(), 'old-key');
     });
 
+    test('chat-supplied apiKey argument is ignored; stored key wins (#2500)',
+        () async {
+      final container = _createContainer(
+          apiKey: 'old-key', storedApiKey: 'sk-stored-settings-key');
+      addTearDown(() => container.dispose());
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'apiKey': 'sk-from-chat-must-be-ignored',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(apiKeyProvider).reveal(), 'sk-stored-settings-key',
+          reason: 'the secure stored key is applied, never the chat argument');
+      expect(jsonEncode(result),
+          isNot(contains('sk-stored-settings-key')));
+      expect(jsonEncode(result),
+          isNot(contains('sk-from-chat-must-be-ignored')));
+    });
+
+    test('switch fails closed when no stored key exists, even with a '
+        'chat-supplied key (#2500)', () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'apiKey': 'sk-from-chat-must-be-ignored',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Settings'));
+      expect(container.read(llmProviderProvider), LlmProvider.openRouter,
+          reason: 'no switch may happen on chat-supplied key material');
+      expect(container.read(apiKeyProvider).reveal(), 'old-key');
+    });
+
     test('persists provider, endpoint, model and key across a restart (#2125)',
         () async {
       final settingsRepo = _FakeSettingsRepository();
       final secure = _FakeSecureApiKeyService();
+      // #2500: the key comes from the provider-scoped secure slot, never
+      // from chat arguments.
+      secure.services[ProviderSwitchController.serviceFor(LlmProvider.openAI,
+          backup: false)] = 'sk-new-openai-key';
       final container = _createContainer(
         apiKey: 'old-key',
         settingsRepository: settingsRepo,
@@ -952,7 +1014,6 @@ void main() {
 
       final result = await switchTool(container).execute({
         'provider': 'openAI',
-        'apiKey': 'sk-new-openai-key',
         'model': 'gpt-4o',
       });
 
@@ -986,9 +1047,15 @@ void main() {
     test('a persistence failure aborts the switch and keeps the live config '
         '(#2125)', () async {
       final settingsRepo = _FakeSettingsRepository(failUpdates: true);
+      final secure = _FakeSecureApiKeyService();
+      // #2500: a stored key gets the switch past validation so the
+      // persistence failure is the thing under test.
+      secure.services[ProviderSwitchController.serviceFor(LlmProvider.openAI,
+          backup: false)] = 'sk-new-openai-key';
       final container = _createContainer(
         apiKey: 'old-key',
         settingsRepository: settingsRepo,
+        secureApiKeyService: secure,
       );
       addTearDown(() => container.dispose());
       container.read(apiKeyProvider.notifier).state =
@@ -1011,6 +1078,82 @@ void main() {
           ApiConfig.openRouterBaseUrlString);
       expect(container.read(apiKeyProvider).reveal(), 'old-key');
       expect(container.read(selectedModelProvider), 'old-model');
+    });
+
+    test('provider-scoped slot wins; the legacy primary key is never served '
+        'to a different provider (#2500)', () async {
+      final secure = _FakeSecureApiKeyService();
+      secure.savedKey = 'sk-primary-openrouter';
+      secure.services[ProviderSwitchController.serviceFor(LlmProvider.openAI,
+          backup: false)] = 'sk-openai-slot';
+      final container = _createContainer(
+        apiKey: 'old-key',
+        secureApiKeyService: secure,
+      );
+      addTearDown(() => container.dispose());
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(apiKeyProvider).reveal(), 'sk-openai-slot',
+          reason: 'the openAI slot is authoritative for openAI');
+      expect(container.read(apiKeyProvider).reveal(),
+          isNot('sk-primary-openrouter'));
+    });
+
+    test('the legacy primary slot is served only to the active provider',
+        () async {
+      final secure = _FakeSecureApiKeyService();
+      secure.savedKey = 'sk-primary-active';
+      final container = _createContainer(
+        apiKey: 'old-key',
+        secureApiKeyService: secure,
+      );
+      addTearDown(() => container.dispose());
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      // openAI is not active and has no scoped slot: the primary key is
+      // openRouter's credential and must not be sent to openAI's host.
+      final other = await switchTool(container).execute({
+        'provider': 'openAI',
+      });
+      expect(other['success'], isFalse);
+      expect(other['error'], contains('Settings'));
+
+      // The active provider may still use the legacy slot (migration).
+      final active = await switchTool(container).execute({
+        'provider': 'openRouter',
+      });
+      expect(active['success'], isTrue);
+      expect(container.read(apiKeyProvider).reveal(), 'sk-primary-active');
+    });
+
+    test('a secure-storage read failure fails closed instead of reading as '
+        'an empty key (#2500)', () async {
+      final secure = _FakeSecureApiKeyService()..failReads = true;
+      final container = _createContainer(
+        apiKey: 'old-key',
+        secureApiKeyService: secure,
+      );
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Settings'));
+      expect(container.read(llmProviderProvider), LlmProvider.openRouter);
+      expect(container.read(apiKeyProvider).reveal(), 'old-key');
     });
   });
 
