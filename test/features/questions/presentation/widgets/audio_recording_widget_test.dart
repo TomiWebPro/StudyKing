@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +25,7 @@ class FakePendingRecordPlatform extends RecordPlatform {
   final Completer<bool> _hasPermission = Completer<bool>();
   final Completer<void> _start = Completer<void>();
   final Completer<String?> _stop = Completer<String?>();
+  int hasPermissionCalls = 0;
 
   void completeHasPermission(bool granted) => _hasPermission.complete(granted);
 
@@ -38,8 +40,10 @@ class FakePendingRecordPlatform extends RecordPlatform {
   Future<bool> hasPermission(
     String recorderId, {
     bool request = true,
-  }) =>
-      _hasPermission.future;
+  }) {
+    hasPermissionCalls++;
+    return _hasPermission.future;
+  }
 
   @override
   Future<void> start(
@@ -227,6 +231,43 @@ void main() {
       });
     });
 
+    group('re-entrancy guard', () {
+      testWidgets('double tap during a pending start requests the mic once',
+          (tester) async {
+        final previousPlatform = RecordPlatform.instance;
+        final fakeRecord = FakePendingRecordPlatform();
+        RecordPlatform.instance = fakeRecord;
+        try {
+          await tester.pumpWidget(
+            buildApp(
+              AudioRecordingWidget(
+                currentAnswer: null,
+                isSubmitted: false,
+                onAnswerChanged: (_) {},
+              ),
+            ),
+          );
+
+          // Two taps before the first frame rebuild: the second must be
+          // dropped by the shared in-flight guard, so only one start path
+          // ever reaches the recorder.
+          await tester.tap(find.widgetWithText(OutlinedButton, 'Start recording'));
+          await tester.tap(find.widgetWithText(OutlinedButton, 'Start recording'));
+          await tester.pump();
+
+          expect(fakeRecord.hasPermissionCalls, 1);
+
+          // Finish after unmount (as the dispose tests below do) so the
+          // plugin's global call semaphore drains.
+          await tester.pumpWidget(const SizedBox());
+          fakeRecord.completeHasPermission(true);
+          await tester.pump();
+        } finally {
+          RecordPlatform.instance = previousPlatform;
+        }
+      });
+    });
+
     group('dispose mid-flight', () {
       testWidgets('skips setState when disposed while requesting mic permission',
           (tester) async {
@@ -289,6 +330,9 @@ void main() {
         final previousPlatform = RecordPlatform.instance;
         final fakeRecord = FakePendingRecordPlatform();
         RecordPlatform.instance = fakeRecord;
+        final recordingsDir =
+            Directory.systemTemp.createTempSync('audio_dispose_test_');
+        addTearDown(() => recordingsDir.deleteSync(recursive: true));
         try {
           String? changedAnswer;
           await tester.pumpWidget(
@@ -297,6 +341,7 @@ void main() {
                 currentAnswer: null,
                 isSubmitted: false,
                 onAnswerChanged: (value) => changedAnswer = value,
+                recordingDirectoryResolver: () async => recordingsDir,
               ),
             ),
           );
@@ -332,5 +377,6 @@ void main() {
         }
       });
     });
+
   });
 }
