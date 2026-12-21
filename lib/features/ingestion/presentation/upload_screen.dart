@@ -611,10 +611,19 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       // scrape now and submit the page text. A failed/empty scrape rejects
       // the submit instead of sending the bare URL as content. File picks
       // never scrape (their content is the file path, handled below).
+      // Media URLs are exempt: image/audio/video links go straight to their
+      // OCR/ASR/video extractor, and the scraper rejects non-text content
+      // types, so scraping here would block a valid media submit
+      // (#498/#2605).
       var effectiveContent = content;
       final submittingFile =
           _useFilePicker && _selectedFiles.isNotEmpty;
-      if (_useUrlInput && !submittingFile && !hasScrapedForUrl) {
+      final submittingMediaUrl =
+          _useUrlInput && _isMediaSourceType(sourceType);
+      if (_useUrlInput &&
+          !submittingFile &&
+          !hasScrapedForUrl &&
+          !submittingMediaUrl) {
         final scrapeResult = await pipeline.fetchAndScrapeUrl(urlText);
         if (!mounted) return;
         final scraped = scrapeResult.data?.trim() ?? '';

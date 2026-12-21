@@ -2544,6 +2544,40 @@ void main() {
         });
       }
 
+      testWidgets(
+          'does not scrape a media URL on submit; submits the URL as content',
+          (tester) async {
+        // A failed scrape must not reject a media URL: image/audio/video
+        // links go straight to their extractor, never through the page
+        // scraper (#498/#2605).
+        final pipeline = _FakeContentPipeline()
+          ..fetchAndScrapeReturnsSuccess = false;
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Video Notes');
+        await tester.pump();
+        const url = 'https://cdn.example.com/lecture.m3u8';
+        await enterTextInLastField(tester, url);
+
+        final saveOnlyButton =
+            find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pump();
+
+        expect(pipeline.fetchAndScrapeUrlCalled, isFalse);
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastSourceType, SourceType.video);
+        expect(pipeline.lastContent, url);
+        expect(pipeline.lastSourceUrl, url);
+      });
+
       testWidgets('keeps plain web URLs on the web page path',
           (tester) async {
         final pipeline = _FakeContentPipeline();
