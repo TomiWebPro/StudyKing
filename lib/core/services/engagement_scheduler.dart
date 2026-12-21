@@ -122,6 +122,7 @@ class EngagementScheduler {
   final Clock _clock;
 
   Timer? _proactiveTimer;
+  Duration? _proactiveInterval;
   final Set<String> _sentProactiveKeys = {};
 
   /// Reads the student's configured daily study cap in minutes
@@ -1943,7 +1944,13 @@ class EngagementScheduler {
     }
     try {
       if (_disposed) return Result.success(null);
+      // The app root calls this on every rebuild; restarting the timer each
+      // time would keep pushing the next check away (#3758).
+      if (_proactiveTimer?.isActive == true && _proactiveInterval == interval) {
+        return Result.success(null);
+      }
       _proactiveTimer?.cancel();
+      _proactiveInterval = interval;
       _proactiveTimer = Timer.periodic(interval, (_) async {
         await sendProactiveTriggerNudges();
         await armProactiveLessonReminders();
