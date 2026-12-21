@@ -43,12 +43,23 @@ final syllabusProgressProvider =
 
     final adherenceResult = await service.getAdherenceRecords();
     final adherenceRecords = adherenceResult.data ?? [];
+    // Adherence records are written per finished session, so a day can hold
+    // several records: aggregate to one mean score per calendar day (as in
+    // plan_providers.dart and adherence_providers.dart) before deciding
+    // completion, so a single good record cannot mask several bad ones.
+    final recordsByDay = <DateTime, List<double>>{};
+    for (final r in adherenceRecords) {
+      recordsByDay.putIfAbsent(r.date.dateOnly, () => []).add(r.adherenceScore);
+    }
+    final scoresByDay = <DateTime, double>{
+      for (final entry in recordsByDay.entries)
+        entry.key: entry.value.fold<double>(0, (sum, s) => sum + s) /
+            entry.value.length,
+    };
     final completedTopicIds = <String>{};
     for (final day in plan.dailyPlans) {
-      final matched = adherenceRecords.where(
-        (r) => r.date.dateOnly == day.date.dateOnly && r.adherenceScore >= 0.5,
-      );
-      if (matched.isNotEmpty) {
+      final dayScore = scoresByDay[day.date.dateOnly];
+      if (dayScore != null && dayScore >= 0.5) {
         completedTopicIds.addAll(day.priorityTopics.map((t) => t.topicId));
       }
     }

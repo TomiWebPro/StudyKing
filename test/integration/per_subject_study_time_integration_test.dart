@@ -57,10 +57,10 @@ class _PerSubjectSessionRepo extends SessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(_todayTotalMs);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(_todayTotalMs);
 
   @override
-  Future<Result<Map<String, int>>> getTodayDurationBySubject() async =>
+  Future<Result<Map<String, int>>> getTodayDurationBySubject(String studentId) async =>
       Result.success(Map.from(_todayBySubject));
 
   @override
@@ -70,7 +70,7 @@ class _PerSubjectSessionRepo extends SessionRepository {
   Future<Result<Session?>> get(String key) async => Result.success(null);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async =>
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async =>
       Result.success(const []);
 
   @override
@@ -82,7 +82,7 @@ class _PerSubjectSessionRepo extends SessionRepository {
       Result.success(const []);
 
   @override
-  Future<Result<List<Session>>> getActive() async => Result.success(const []);
+  Future<Result<List<Session>>> getActive(String studentId) async => Result.success(const []);
 
   @override
   Future<Result<bool>> hasSchedulingConflict(
@@ -92,7 +92,7 @@ class _PerSubjectSessionRepo extends SessionRepository {
       Result.success(false);
 
   @override
-  Future<Result<List<Session>>> getScheduledLessons() async =>
+  Future<Result<List<Session>>> getScheduledLessons(String studentId) async =>
       Result.success(const []);
 
   @override
