@@ -1911,16 +1911,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (restoreMethod == null || !mounted) return;
 
       // Check for studentId mismatch (M2)
-      String? backupStudentId;
-      for (final records in filteredData.values) {
-        for (final record in records) {
-          if (record.containsKey('studentId') && record['studentId'] is String) {
-            backupStudentId = record['studentId'] as String;
-            break;
-          }
-        }
-        if (backupStudentId != null) break;
-      }
+      final backupStudentId = DataBackupService.backupOwnerId(filteredData);
       final currentStudentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
       final idMismatch = backupStudentId != null && backupStudentId != currentStudentId;
 
@@ -1959,14 +1950,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
         if (reconcileStudentId != true || !mounted) return;
 
-        // Rewrite all studentId fields to current ID
-        for (final records in filteredData.values) {
-          for (final record in records) {
-            if (record.containsKey('studentId') && record['studentId'] is String) {
-              record['studentId'] = currentStudentId;
-            }
-          }
-        }
+        DataBackupService.reassignOwner(
+          filteredData,
+          ownerId: backupStudentId,
+          currentId: currentStudentId,
+        );
       }
 
       // A legacy settings record may still carry plaintext API keys: older

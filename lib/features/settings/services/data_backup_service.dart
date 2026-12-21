@@ -511,6 +511,42 @@ class DataBackupService {
         '${record['previousAccuracy']}_${record['currentAccuracy']}';
   }
 
+  /// The student a backup belongs to: the id most of its records carry, `''`
+  /// when records have only empty ids, null when none has an id at all.
+  static String? backupOwnerId(
+    Map<String, List<Map<String, dynamic>>> data,
+  ) {
+    final counts = <String, int>{};
+    var sawEmpty = false;
+    for (final record in data.values.expand((records) => records)) {
+      final id = record['studentId'];
+      if (id is! String) continue;
+      if (id.isEmpty) {
+        sawEmpty = true;
+      } else {
+        counts[id] = (counts[id] ?? 0) + 1;
+      }
+    }
+    if (counts.isEmpty) return sawEmpty ? '' : null;
+    return counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+  }
+
+  /// Moves the owner's records, and unowned ones, to [currentId]. Records of
+  /// other students keep their id: rewriting them too collapses two profiles
+  /// onto the same storage keys (#4024).
+  static void reassignOwner(
+    Map<String, List<Map<String, dynamic>>> data, {
+    required String ownerId,
+    required String currentId,
+  }) {
+    for (final record in data.values.expand((records) => records)) {
+      final id = record['studentId'];
+      if (id is String && (id == ownerId || id.isEmpty)) {
+        record['studentId'] = currentId;
+      }
+    }
+  }
+
   /// Rewrites a validated restore [storedKey] from the previous student id to
   /// the current one for boxes whose keys embed the student id:
   /// `studentAvailability` and `learningPreferences` (key = student id),
