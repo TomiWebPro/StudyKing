@@ -2037,6 +2037,14 @@
   "@apiKeyCannotBeEmpty": {
     "description": "Error message when API key is empty"
   },
+  "customProviderBaseUrlRequired": "Se requiere una URL base para un proveedor personalizado.",
+  "@customProviderBaseUrlRequired": {
+    "description": "Error when saving a custom provider without a base URL"
+  },
+  "customBackupProviderBaseUrlRequired": "Se requiere una URL base para un proveedor de respaldo personalizado.",
+  "@customBackupProviderBaseUrlRequired": {
+    "description": "Error when saving a custom backup provider without a base URL"
+  },
   "apiKeysSavedSuccessfully": "Claves API guardadas exitosamente",
   "@apiKeysSavedSuccessfully": {
     "description": "Success message when API keys are saved"

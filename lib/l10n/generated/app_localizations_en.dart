@@ -1677,6 +1677,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apiKeyCannotBeEmpty => 'API key cannot be empty';
 
   @override
+  String get customProviderBaseUrlRequired =>
+      'Base URL is required for a custom provider.';
+
+  @override
+  String get customBackupProviderBaseUrlRequired =>
+      'Base URL is required for a custom backup provider.';
+
+  @override
   String get apiKeysSavedSuccessfully => 'API keys saved successfully';
 
   @override

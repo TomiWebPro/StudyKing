@@ -3995,6 +3995,130 @@ void main() {
       });
     });
 
+    group('custom provider routing (#985, #1030)', () {
+      test('custom without base URL sends no request and fails closed (chat)',
+          () async {
+        final client = _FakeHttpClient();
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'sk-custom-secret',
+        );
+        final service = LlmService(config: config, httpClient: client);
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Base URL required'));
+        expect(client.callCount, 0,
+            reason: 'The custom key must never be sent to a substituted '
+                'host such as api.openai.com');
+      });
+
+      test('custom without base URL sends no request (stream)', () async {
+        final client = _FakeHttpClient();
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'sk-custom-secret',
+        );
+        final service = LlmService(config: config, httpClient: client);
+
+        final events = await service
+            .chatStreamEvents(message: 'Hi', modelId: 'm')
+            .toList();
+        expect(events, hasLength(1));
+        expect(
+          (events.single as LlmStreamSetupError).issue,
+          LlmProviderSetupIssue.missingCustomBaseUrl,
+        );
+        expect(client.callCount, 0);
+      });
+
+      test('custom at http localhost without a key performs the request (#1030)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.url.scheme, 'http');
+          expect(request.url.host, 'localhost');
+          expect(request.url.port, 1234);
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'Local OK'}}
+              ]
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          baseUrl: 'http://localhost:1234/v1',
+        );
+        final service = LlmService(config: config, httpClient: client);
+
+        final result = await service.chat(message: 'Hi', modelId: 'local-model');
+
+        expect(result.data, 'Local OK');
+        expect(client.callCount, 1);
+        expect(client.lastHeaders?.containsKey('Authorization'), isFalse,
+            reason: 'A keyless local endpoint is sent no Bearer header');
+      });
+
+      test('custom localhost stream without a key performs the request',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+              'data: ${jsonEncode({"choices": [{"delta": {"content": "OK"}}]})}\n'
+              'data: [DONE]\n'
+              '\n',
+              200,
+            );
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          baseUrl: 'http://localhost:1234/v1',
+        );
+        final service = LlmService(config: config, httpClient: client);
+
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'local-model'),
+          emits('OK'),
+        );
+        expect(client.callCount, 1);
+      });
+
+      test('custom at a public plaintext host is still rejected', () async {
+        final client = _FakeHttpClient();
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          apiKey: 'sk-custom-secret',
+          baseUrl: 'http://example.com/v1',
+        );
+        final service = LlmService(config: config, httpClient: client);
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Insecure or invalid provider endpoint'));
+        expect(client.callCount, 0);
+      });
+
+      test('custom at a public https host without a key still requires a key',
+          () async {
+        final client = _FakeHttpClient();
+        const config = LlmConfiguration(
+          provider: LlmProvider.custom,
+          baseUrl: 'https://example.com/v1',
+        );
+        final service = LlmService(config: config, httpClient: client);
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('API key is empty'));
+        expect(client.callCount, 0);
+      });
+    });
+
     group('streaming usage meter for all providers', () {
       test('Ollama streaming records usage', () async {
         final client = _FakeHttpClient();
