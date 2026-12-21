@@ -73,7 +73,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   Map<String, dynamic>? _todayStats;
   int _weeklyMs = 0;
   List<Session> _recentSessions = [];
-  int _lastTickMs = 0;
 
   List<Subject> _subjects = [];
   Map<String, int> _dueCounts = {};
@@ -115,35 +114,27 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _service.hasActiveSession) {
-      unawaited(_reconcileBackgroundTime());
+    if (state == AppLifecycleState.resumed) {
+      if (_service.hasActiveSession) {
+        // Lifts only the lifecycle pause: a student's explicit pause is
+        // never cleared by returning to the foreground (#204).
+        _service.resumeFromLifecycle();
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      // One semantics for study time (canonical-suspended-study-time):
+      // leaving the foreground pauses the clock instead of letting
+      // suspended time accrue and reconciling it back on resume.
+      if (_service.hasActiveSession) {
+        _service.pauseForLifecycle();
+      }
     }
     if (state == AppLifecycleState.paused && _inBreak) {
       _breakTimer?.cancel();
     } else if (state == AppLifecycleState.resumed && _inBreak && _breakRemaining > 0) {
       _startBreakTimer();
     }
-  }
-
-  Future<void> _reconcileBackgroundTime() async {
-    if (!_service.hasActiveSession || _lastTickMs <= 0) return;
-    final expectedMs = DateTime.now().millisecondsSinceEpoch - _lastTickMs;
-    if (expectedMs <= 2000) return;
-    final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
-    final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
-    _service.reconcileElapsedMs(clampedMs);
-    if (_service.elapsedMs >= maxPlannedMs) {
-      // The completion persists the session: surface a failed save like
-      // every other call site instead of discarding the Result.
-      final result = await _service.completeSession();
-      if (result.isFailure && mounted) {
-        final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.failedToSaveSession(result.error ?? ''))),
-        );
-      }
-    }
-    _checkMidSessionCap();
   }
 
   Future<void> _initService() async {
@@ -444,7 +435,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   void _onTick(int elapsedMs) {
     if (mounted) {
-      _lastTickMs = DateTime.now().millisecondsSinceEpoch;
       setState(() {});
       if (elapsedMs - _lastMidSessionCapCheckMs >= msPerMinute) {
         _lastMidSessionCapCheckMs = elapsedMs;
