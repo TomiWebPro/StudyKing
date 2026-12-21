@@ -71,6 +71,7 @@ class PlannerState {
   /// completion - and never persisted on the plan days themselves (#566).
   final Set<DateTime> completedDays;
   final int activeTab;
+  final Set<String> acceptingActionIds;
 
   const PlannerState({
     this.plan,
@@ -86,6 +87,7 @@ class PlannerState {
     this.adherenceDeviation,
     this.completedDays = const {},
     this.activeTab = 0,
+    this.acceptingActionIds = const {},
   });
 
   /// Sentinel for [_replace] so `null` can mean "clear" instead of its
@@ -106,6 +108,7 @@ class PlannerState {
     AdherenceDeviation? adherenceDeviation,
     Set<DateTime>? completedDays,
     int? activeTab,
+    Set<String>? acceptingActionIds,
   }) {
     return PlannerState(
       plan: plan ?? this.plan,
@@ -123,6 +126,7 @@ class PlannerState {
       adherenceDeviation: adherenceDeviation ?? this.adherenceDeviation,
       completedDays: completedDays ?? this.completedDays,
       activeTab: activeTab ?? this.activeTab,
+      acceptingActionIds: acceptingActionIds ?? this.acceptingActionIds,
     );
   }
 
@@ -184,6 +188,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   void clearMessages() {
     state = state.clearMessages();
+  }
+
+  /// Drops only the error, keeping an unshown success message (#3675).
+  void clearError() {
+    state = state.clearError();
   }
 
   Future<void> loadInitialData() async {
@@ -257,6 +266,15 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     }
   }
 
+  /// Drops a stale banner after a successful load (#3675), keeping a failure
+  /// of the other planner load: a roadmaps success says nothing about the
+  /// plan, so only that load's own retry may clear its error.
+  PlannerState _stateAfterSuccessfulLoad({required String otherLoadError}) {
+    final error = state.error;
+    if (error == null || error == otherLoadError) return state;
+    return state.clearError();
+  }
+
   Future<void> loadExistingPlan() async {
     try {
       final planResult = await _service.loadExistingPlan();
@@ -269,7 +287,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (plan == null) {
         // No plan exists (deleted or switched away): drop the stale one
         // instead of leaving the previous plan on screen (#2052).
-        state = state.clearPlan();
+        state = _stateAfterSuccessfulLoad(
+          otherLoadError: 'failedToLoadRoadmaps',
+        ).clearPlan();
         return;
       }
       final recordsResult = await _service.getAdherenceRecords();
@@ -280,7 +300,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       // Completion is derived once here from the adherence records (the
       // single source) into one day lookup; the plan days themselves stay
       // exactly as stored (#566).
-      state = state.copyWith(
+      // Re-read state after the last await so a concurrent update is not
+      // clobbered by a snapshot taken before it (#3675).
+      state = _stateAfterSuccessfulLoad(
+        otherLoadError: 'failedToLoadRoadmaps',
+      ).copyWith(
         plan: plan,
         completedDays: completedPlanDays(
           records: records,
@@ -299,7 +323,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
     try {
       final roadmapsResult = await _service.loadRoadmaps();
-      state = state.copyWith(
+      // Only a successful read dismisses a stale banner (#3675).
+      final loaded = roadmapsResult.isSuccess
+          ? _stateAfterSuccessfulLoad(otherLoadError: 'failedToLoadPlan')
+          : state;
+      state = loaded.copyWith(
         roadmaps: roadmapsResult.data ?? [],
         isLoadingRoadmaps: false,
       );
@@ -594,6 +622,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   }
 
   Future<void> acceptPendingAction(String actionId, AppLocalizations l10n) async {
+    // Drop double-taps while an accept is in flight so one action can never
+    // execute twice; the service adds its own claim for the same reason.
+    if (state.acceptingActionIds.contains(actionId)) return;
+    state = state.copyWith(
+      acceptingActionIds: {...state.acceptingActionIds, actionId},
+    );
     try {
       final successResult = await _service.acceptPendingAction(actionId);
       await loadPendingActions();
@@ -610,6 +644,17 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     } catch (e) {
       _logger.w('Failed to accept pending action', e);
       state = state.copyWith(error: l10n.failedToAcceptAction);
+    } finally {
+      // copyWith clears messages when they are not passed; preserve them.
+      final error = state.error;
+      final successMessage = state.successMessage;
+      state = state.copyWith(
+        error: error,
+        successMessage: successMessage,
+        acceptingActionIds: state.acceptingActionIds
+            .where((id) => id != actionId)
+            .toSet(),
+      );
     }
   }
 
