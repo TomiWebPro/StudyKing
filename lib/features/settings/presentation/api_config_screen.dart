@@ -276,12 +276,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                   apiKey: apiKey,
                   apiBaseUrl: baseUrl,
                   selectedModel: model,
+                  llmProviderName: _selectedProvider.name,
                   backupLlmProviderName: _selectedBackupProvider.name,
                   backupApiKey: backupApiKey,
                   backupBaseUrl: backupBaseUrl,
                   backupModel: backupModel,
                 ),
-                llmProvider: _selectedProvider,
               );
       if (settingsSaved.isFailure) {
         _logger.w('Failed to save API settings', settingsSaved.error);
