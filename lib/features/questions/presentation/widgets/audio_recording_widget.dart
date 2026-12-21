@@ -104,7 +104,11 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
       try {
         final path = await _audioRecorder.stop();
         if (!mounted) return;
-        await _amplitudeSubscription?.cancel();
+        // The subscription cancel is cleanup only: awaiting it delayed the
+        // answer callback past the widget's pump window (gate-1/gate-3
+        // REWORK at e27e05d9). Master cancels it unawaited for the same
+        // reason; the answer path must not depend on it.
+        unawaited(_amplitudeSubscription?.cancel());
         _amplitudeSubscription = null;
         setState(() => _isRecording = false);
         if (path != null && path.isNotEmpty) {
