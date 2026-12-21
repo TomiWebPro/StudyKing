@@ -760,6 +760,42 @@ void main() {
         expect(result.data!.indexOf('a'), lessThan(result.data!.indexOf('b')));
         expect(result.data!.indexOf('a'), lessThan(result.data!.indexOf('c')));
       });
+
+      test('excludes topics outside the requested set', () async {
+        final result = await repo.getTopologicalOrder(
+          ['t1'],
+          {'t2': ['t1']},
+        );
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ['t1']);
+      });
+
+      test('orders topic with unrequested prerequisite', () async {
+        final result = await repo.getTopologicalOrder(
+          ['t2'],
+          {'t2': ['t1']},
+        );
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ['t2']);
+      });
+
+      test('ignores edges leaving and entering the set', () async {
+        final result = await repo.getTopologicalOrder(
+          ['t2', 't3'],
+          {'t2': ['t1'], 't3': ['t2'], 't4': ['t3']},
+        );
+        expect(result.isSuccess, isTrue);
+        expect(result.data, hasLength(2));
+        expect(result.data, isNot(contains('t1')));
+        expect(result.data, isNot(contains('t4')));
+        expect(result.data!.indexOf('t2'), lessThan(result.data!.indexOf('t3')));
+      });
+
+      test('deduplicates requested ids', () async {
+        final result = await repo.getTopologicalOrder(['t1', 't1'], {});
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ['t1']);
+      });
     });
 
     group('getDownstreamTopicIds', () {

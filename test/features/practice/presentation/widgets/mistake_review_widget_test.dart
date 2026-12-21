@@ -1,9 +1,12 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -34,12 +37,13 @@ MistakeEntry _createMistake({
   String? topic = 'Algebra',
   String topicId = 't1',
   List<String> variantIds = const [],
+  QuestionType type = QuestionType.typedAnswer,
 }) {
   return MistakeEntry(
     question: Question(
       id: 'q1',
       text: questionText,
-      type: QuestionType.typedAnswer,
+      type: type,
       subjectId: 's1',
       topicId: topicId,
       topic: topic,
@@ -86,6 +90,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('What is 2+2?'), findsOneWidget);
       expect(find.text('What is 3+3?'), findsOneWidget);
+    });
+
+    testWidgets('drawing answers render a placeholder, never the payload (#3798)', (tester) async {
+      final png = base64Encode([137, 80, 78, 71, 13, 10, 26, 10, 1, 2]);
+      final mistakes = [
+        _createMistake(
+          questionText: 'Draw the graph',
+          userAnswer: png,
+          type: QuestionType.graphDrawing,
+        ),
+      ];
+      _sizeView(tester);
+      await tester.pumpWidget(_buildTestApp(
+        MistakeReviewWidget(mistakes: mistakes),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('iVBOR'), findsNothing);
+      expect(find.text('Drawing or image answer'), findsOneWidget);
     });
 
     testWidgets('shows redo button when mistakes are present', (tester) async {
@@ -464,6 +486,27 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Try Variant'), findsOneWidget);
       expect(find.text('Schedule Lesson'), findsOneWidget);
+    });
+
+    testWidgets('renders structured multi choice answers readably',
+        (tester) async {
+      _sizeView(tester);
+      await tester.pumpWidget(_buildTestApp(
+        MistakeReviewWidget(
+          mistakes: [
+            _createMistake(
+              type: QuestionType.multiChoice,
+              correctAnswer: MultiAnswerCodec.encode(const ['A, B', 'C']),
+              userAnswer: MultiAnswerCodec.encode(const ['A, B']),
+            ),
+          ],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Structured keys are decoded for display, never shown as JSON.
+      expect(find.text('A, B, C'), findsOneWidget);
+      expect(find.text('["A, B","C"]'), findsNothing);
     });
   });
 }
