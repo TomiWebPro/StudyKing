@@ -231,6 +231,15 @@ class PersonalLearningPlanService {
     if (syllabusGoals != null) {
       for (final goal in syllabusGoals) {
         final topicsResult = await _topicRepository.getBySubject(goal.subjectId);
+        if (topicsResult.isFailure) {
+          _logger.w(
+            'Failed to load syllabus topics for subject ${goal.subjectId}',
+            topicsResult.error,
+          );
+          return Result.failure(
+            topicsResult.error ?? 'Failed to load syllabus topics',
+          );
+        }
         final topics = topicsResult.data ?? [];
         for (final topic in topics) {
           allTopics[topic.id] = topic;
@@ -264,6 +273,22 @@ class PersonalLearningPlanService {
       _addSyllabusRecommendations(
         recommendations: recommendations,
         syllabusTopicIds: allTopics.keys.toSet(),
+      );
+    }
+
+    // A non-empty syllabus goal that resolves to no topics and has no
+    // mastery recommendations must not yield a successful all-empty plan.
+    if (syllabusGoals != null &&
+        syllabusGoals.isNotEmpty &&
+        allTopics.isEmpty &&
+        recommendations.isEmpty) {
+      _logger.w(
+        'Syllabus plan requested for ${syllabusGoals.length} subject(s) '
+        'but no topics resolved and no mastery recommendations exist',
+      );
+      return Result.failure(
+        'No topics could be loaded for the syllabus subjects; '
+        'cannot generate a plan with no topics.',
       );
     }
 
@@ -330,6 +355,21 @@ class PersonalLearningPlanService {
     );
 
     final linkedPlans = await _linkQuestionsToDailyPlans(dailyPlans);
+
+    // Never report a syllabus plan that schedules nothing as generated.
+    if (syllabusGoals != null &&
+        syllabusGoals.isNotEmpty &&
+        linkedPlans.every((d) => d.priorityTopics.isEmpty)) {
+      _logger.w(
+        'Syllabus plan generation produced no scheduled topics '
+        'for ${syllabusGoals.length} subject(s)',
+      );
+      return Result.failure(
+        'No topics could be scheduled for the syllabus subjects; '
+        'cannot generate a plan with no topics.',
+      );
+    }
+
     final totalSyllabusTopics = allTopics.isNotEmpty
         ? allTopics.length
         : topicMastery.length;
@@ -1318,6 +1358,12 @@ class PersonalLearningPlanService {
     final uniqueTopicIds = sortedRecs.map((r) => r.topicId).toSet();
     final topicData = await _prefetchTopicData(uniqueTopicIds, studentId);
 
+    // Topics not yet scheduled stay pending across days instead of being
+    // consumed permanently (the day loop cycles `sortedRecs`), and topics
+    // scheduled on earlier generated days count as satisfying prerequisites
+    // for later days.
+    final plannedCompletedTopicIds = <String>{...completedTopicIds};
+
     for (var day = 1; day <= config.planDurationDays; day++) {
       final isRestDay = config.includeRestDays && day % config.restDayFrequency == 0;
 
@@ -1349,6 +1395,11 @@ class PersonalLearningPlanService {
       var rejected = 0;
       final scheduledToday = <String>{};
 
+      // Prerequisites satisfied by real completion or by topics scheduled
+      // on earlier generated days. Topics scheduled today only unblock
+      // dependents from tomorrow, so snapshot at the start of the day.
+      final completedForToday = Set<String>.from(plannedCompletedTopicIds);
+
       while (questionsToday < config.targetQuestionsPerDay &&
              minutesToday < config.targetMinutesPerDay &&
              sortedRecs.isNotEmpty &&
@@ -1361,13 +1412,18 @@ class PersonalLearningPlanService {
         final dependency = dependencyMap[rec.topicId];
 
         final readinessScore = topicData[rec.topicId]?.readinessScore ?? 0.5;
+        // Do not gate a topic on its own readiness: an unstudied topic
+        // (readiness 0.0, or 0.5 when no mastery state exists) is exactly
+        // what the plan should schedule. Passing null keeps only the
+        // prerequisite check, matching get_syllabus_structure_tool.
         final isReady = dependency?.isReady(
-              completedTopicIds.toList(),
-              readinessScore,
+              completedForToday.toList(),
+              null,
             ) ??
             true;
 
         if (!isReady) {
+          // Deferred, not dropped: reconsider on a later day.
           recommendationIndex++;
           rejected++;
           continue;
@@ -1445,6 +1501,10 @@ class PersonalLearningPlanService {
         targetMinutes: minutesToday.round(),
         focus: _generateFocus(priorityTopics, courseName: courseName),
       ));
+
+      plannedCompletedTopicIds.addAll(
+        priorityTopics.map((t) => t.topicId),
+      );
     }
 
     return dailyPlans;
