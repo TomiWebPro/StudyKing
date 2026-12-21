@@ -922,7 +922,18 @@ Future<void> f() async {
       // <MasteryState>[])` (captured.isFailure/result == null return at
       // :620-622 and result.isFailure at :623-629). llm_answer_evaluator.dart
       // meanwhile dropped from 4 to 2 sites.
-      const libBaseline = 55;
+      //
+      // Raised to the measured post-merge count (57) on the merge with
+      // master 1c65f086 (remote head re-verified; the count is 57 on that
+      // master alone too) for two more guarded sites master added since
+      // d23a9904, both unreachable on a failed read:
+      // onboarding_service.dart `Result.success(!(completedResult.data ??
+      // false))` (completedResult.isFailure returns at :54-57) and
+      // tutor_service.dart `Result.success(result.data)` (inside
+      // `if (result.isSuccess && result.data != null)` at :1438-1440).
+      // Re-measure after merging master and justify each raise: never raise
+      // it for an unguarded site.
+      const libBaseline = 57;
 
       test('no new Result.success(... .data) masked failures', () {
         final violations = <String>[];
