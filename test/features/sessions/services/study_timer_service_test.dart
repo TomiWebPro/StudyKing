@@ -35,8 +35,8 @@ class FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
-    final list = _store.values.where((s) => s.studentId == studentId).toList();
-    return Result.success(list);
+    return Result.success(
+        _store.values.where((s) => s.studentId == studentId).toList());
   }
 
   @override
@@ -99,7 +99,7 @@ class FakeSessionRepository extends SessionRepository {
 class TestableStudyTimerService extends StudyTimerService {
   int _dailyCapMinutes = 0;
 
-  TestableStudyTimerService({required super.repository, super.studentIdService});
+  TestableStudyTimerService({required super.repository, super.studentIdService, super.fixedStudentId});
 
   void setDailyCapMinutes(int value) => _dailyCapMinutes = value;
 
@@ -139,7 +139,10 @@ void main() {
 
     setUp(() async {
       repository = FakeSessionRepository();
-      service = TestableStudyTimerService(repository: repository);
+      service = TestableStudyTimerService(
+        repository: repository,
+        fixedStudentId: 'student-1',
+      );
     });
 
     tearDown(() async {
@@ -719,6 +722,77 @@ void main() {
         final recent = (await service.getRecentSessions()).data!;
         expect(recent.length, 10);
       });
+
+      test('type filter applies before the limit, newest first (#3395)',
+          () async {
+        // 10 newer practice rows would fill the default limit on their own.
+        for (var i = 0; i < 10; i++) {
+          await repository.save(
+            'p$i',
+            Session(
+              id: 'p$i',
+              studentId: 'student-1',
+              startTime: DateTime(2025, 1, 20, i),
+              type: SessionType.practice,
+            ),
+          );
+        }
+        for (var i = 0; i < 3; i++) {
+          await repository.save(
+            'f$i',
+            Session(
+              id: 'f$i',
+              studentId: 'student-1',
+              startTime: DateTime(2025, 1, 15, i),
+              type: SessionType.focus,
+            ),
+          );
+        }
+        // Another profile's newer focus row must not leak in (#2876).
+        await repository.save(
+          'other-student',
+          Session(
+            id: 'other-student',
+            studentId: 'student-2',
+            startTime: DateTime(2025, 1, 25),
+            type: SessionType.focus,
+          ),
+        );
+
+        final recent =
+            (await service.getRecentSessions(type: SessionType.focus)).data!;
+
+        expect(recent.map((s) => s.id), ['f2', 'f1', 'f0']);
+      });
+
+      test('type filter still honors an explicit limit', () async {
+        for (var i = 0; i < 5; i++) {
+          await repository.save(
+            'f$i',
+            Session(
+              id: 'f$i',
+              studentId: 'student-1',
+              startTime: DateTime(2025, 1, 15 + i),
+              type: SessionType.focus,
+            ),
+          );
+          await repository.save(
+            'p$i',
+            Session(
+              id: 'p$i',
+              studentId: 'student-1',
+              startTime: DateTime(2025, 2, 15 + i),
+              type: SessionType.practice,
+            ),
+          );
+        }
+
+        final recent = (await service.getRecentSessions(
+                type: SessionType.focus, limit: 2))
+            .data!;
+
+        expect(recent.map((s) => s.id), ['f4', 'f3']);
+      });
     });
 
     group('onTick callbacks', () {
@@ -1231,7 +1305,7 @@ void main() {
       });
 
       test('getRecentSessions returns failure when repository throws', () async {
-        throwingRepo.throwOnGetAll = true;
+        throwingRepo.throwOnGetByStudent = true;
         final result = await throwingService.getRecentSessions();
         expect(result.isFailure, isTrue);
       });
@@ -1300,7 +1374,7 @@ void main() {
       });
 
       test('getRecentSessions propagates inner failure', () async {
-        failingResultRepo.failOnGetAll = true;
+        failingResultRepo.failOnGetByStudent = true;
         final result = await failingResultService.getRecentSessions();
         expect(result.isFailure, isTrue);
       });
@@ -1636,6 +1710,7 @@ void main() {
 class _ThrowingFakeRepository extends SessionRepository {
   bool throwOnSave = false;
   bool throwOnGetAll = false;
+  bool throwOnGetByStudent = false;
   bool throwOnGetTodayDurationMs = false;
   bool throwOnGetWeeklyDurationMs = false;
   bool throwOnGetTodaySessionCount = false;
@@ -1651,6 +1726,12 @@ class _ThrowingFakeRepository extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async {
     if (throwOnGetAll) throw Exception('getAll failed');
+    return Result.success([]);
+  }
+
+  @override
+  Future<Result<List<Session>>> getByStudent(String studentId) async {
+    if (throwOnGetByStudent) throw Exception('getByStudent failed');
     return Result.success([]);
   }
 
@@ -1690,6 +1771,7 @@ class _ThrowingFakeRepository extends SessionRepository {
 
 class _FailingResultRepository extends SessionRepository {
   bool failOnGetAll = false;
+  bool failOnGetByStudent = false;
   bool failOnGetTodayDurationMs = false;
   bool failOnGetWeeklyDurationMs = false;
   bool failOnGetTodaySessionCount = false;
@@ -1699,6 +1781,12 @@ class _FailingResultRepository extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async {
     if (failOnGetAll) return Result.failure('getAll failed');
+    return Result.success([]);
+  }
+
+  @override
+  Future<Result<List<Session>>> getByStudent(String studentId) async {
+    if (failOnGetByStudent) return Result.failure('getByStudent failed');
     return Result.success([]);
   }
 

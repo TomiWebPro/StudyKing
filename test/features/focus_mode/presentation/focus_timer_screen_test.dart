@@ -150,7 +150,7 @@ class FakeStudyTimerService extends StudyTimerService {
   Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async => Result.success(0);
 
   @override
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async => Result.success([]);
+  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async => Result.success([]);
 
   @override
   Future<Result<Session>> startSession({
@@ -506,6 +506,9 @@ class _FakeStartErrorService extends FakeStudyTimerService {
 }
 
 class _FakeStatsService extends FakeStudyTimerService {
+  SessionType? lastRecentType;
+  bool failRecent = false;
+
   @override
   Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async {
     return Result.success({
@@ -525,7 +528,9 @@ class _FakeStatsService extends FakeStudyTimerService {
   Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async => Result.success(9000000);
 
   @override
-  Future<Result<List<Session>>> getRecentSessions({int limit = 10}) async {
+  Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async {
+    lastRecentType = type;
+    if (failRecent) return Result.failure('recent sessions failed');
     return Result.success([
       Session(
         id: 's1',
@@ -2126,6 +2131,46 @@ void main() {
       expect(find.text('2h 0m 0s'), findsNothing);
       expect(find.text('2/3'), findsOneWidget);
       expect(find.text('Recent Sessions'), findsOneWidget);
+    });
+
+    testWidgets('asks the service for focus sessions and renders the newest',
+        (tester) async {
+      final statsService = _FakeStatsService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: statsService,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The type filter must happen in the service, before its row limit
+      // (#3395); filtering in the screen after the limit hid older focus
+      // sessions behind newer non-focus ones.
+      expect(statsService.lastRecentType, SessionType.focus);
+      // Newest focus row (14:00) is rendered on the tab.
+      expect(find.textContaining('2:00'), findsOneWidget);
+    });
+
+    testWidgets('failed recent-sessions read shows the error card, not []',
+        (tester) async {
+      final statsService = _FakeStatsService()..failRecent = true;
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: statsService,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.widgetWithText(TextButton, 'Retry'), findsOneWidget);
+      expect(find.text('Recent Sessions'), findsNothing);
     });
 
     testWidgets(
