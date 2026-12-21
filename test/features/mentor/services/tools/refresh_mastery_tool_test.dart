@@ -52,9 +52,12 @@ void main() {
           masteryService: mastery,
           studentIdService: studentIdService,
         );
-        expect(tool.estimatedInputTokens, 500);
-        expect(tool.estimatedOutputTokens, 500);
-        expect(tool.estimatedTotalTokens, 1000);
+        final estimate = tool.estimateTokens({});
+        expect(estimate.input, greaterThan(0));
+        expect(estimate.output, equals(estimate.input),
+            reason: 'no explicit output payload: the shared answer-shape '
+                'rule prices the completion at the input size');
+        expect(estimate.total, equals(estimate.input + estimate.output));
       });
 
       test('cpuClass is light and needsNetwork is false', () {
@@ -169,6 +172,68 @@ void main() {
         await tool.execute({});
         expect(tm.tasks.any((t) => t.feature == 'mastery_refresh'), isTrue);
         expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isTrue);
+      });
+
+      test('completes with zero tokens (light tool, no LLM call)', () async {
+        final tm = LlmTaskManager();
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: studentIdService,
+          taskManager: tm,
+        );
+        await tool.execute({});
+        final task = tm.tasks.singleWhere(
+          (t) => t.feature == 'mastery_refresh',
+        );
+        expect(task.status, LlmTaskStatus.done);
+        expect(task.tokensUsed, 0);
+      });
+
+      test(
+        'fails the task instead of reporting success when a mastery read fails',
+        () async {
+          final tm = LlmTaskManager();
+          final failing = FakeMasteryGraphService(
+            weakTopicsFailure: 'mastery box unavailable',
+          );
+          final tool = RefreshMasteryTool(
+            masteryService: failing,
+            studentIdService: studentIdService,
+            taskManager: tm,
+          );
+
+          final result = await tool.execute({});
+
+          expect(result['success'], isFalse);
+          expect(result['error'], contains('mastery box unavailable'));
+          final task = tm.tasks.singleWhere(
+            (t) => t.feature == 'mastery_refresh',
+          );
+          expect(task.status, LlmTaskStatus.failed);
+          expect(task.tokensUsed, 0);
+          expect(task.error, contains('mastery box unavailable'));
+        },
+      );
+
+      test('fails the task when the at-risk read fails', () async {
+        final tm = LlmTaskManager();
+        final failing = FakeMasteryGraphService(
+          atRiskFailure: 'at-risk read failed',
+        );
+        final tool = RefreshMasteryTool(
+          masteryService: failing,
+          studentIdService: studentIdService,
+          taskManager: tm,
+        );
+
+        final result = await tool.execute({});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('at-risk read failed'));
+        final task = tm.tasks.singleWhere(
+          (t) => t.feature == 'mastery_refresh',
+        );
+        expect(task.status, LlmTaskStatus.failed);
       });
     });
 

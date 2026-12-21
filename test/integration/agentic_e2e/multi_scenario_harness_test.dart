@@ -94,7 +94,7 @@ void main() {
     PlannerService buildPlannerSvc(String studentId) => PlannerService(
       planRepo: FakePlanRepository(),
       masteryService: MasteryGraphService(),
-      topicRepository: FakeTopicRepository(),
+      topicRepository: seededTopicRepository({'chem-atoms': 'chem'}),
       fixedStudentId: studentId,
     );
 
@@ -149,7 +149,7 @@ void main() {
         script: [
           'TOOL_CALL: get_weak_topics\nARGUMENTS: {}',
           'TOOL_CALL: create_plan\nARGUMENTS: {"course": "Chemistry", "daysValue": 60, "hoursValue": 1}',
-          'TOOL_CALL: schedule_lesson\nARGUMENTS: {"topicId": "chem-atoms", "topicTitle": "Atoms", "subjectId": "chem", "scheduledTime": "2026-02-01T14:00:00Z", "durationMinutes": 30}',
+          'TOOL_CALL: schedule_lesson\nARGUMENTS: {"topicId": "chem-atoms", "topicTitle": "Atoms", "subjectId": "chem", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 30}',
           'TOOL_CALL: get_student_stats\nARGUMENTS: {}',
           'All done. Plan covers 60 days, lesson scheduled, stats shown.',
         ],
@@ -181,13 +181,17 @@ void main() {
         description: 'Four-tool sequence: weak->plan->schedule->stats',
       ),
       _ScenarioDef(
-        name: 'malformed_args_degradation',
+        name: 'malformed_args_rejected',
         script: [
           'TOOL_CALL: record\nARGUMENTS: {this is invalid json}',
           'Proceeding with empty arguments.',
         ],
         registryBuilder: () => ToolRegistry()..register(RecordingTool(name: 'record')),
-        passVerifier: (r) => r.toolCalls.isEmpty && r.content.isNotEmpty && r.error == null,
+        // #396: malformed args never execute; the model gets a parse-error
+        // observation and its retry turn becomes the final content.
+        passVerifier: (r) => r.toolCalls.isEmpty &&
+            r.content.contains('Proceeding with empty arguments.') &&
+            r.error == null,
         description: 'Malformed JSON args are not executed',
       ),
       _ScenarioDef(
@@ -214,8 +218,10 @@ void main() {
         name: 'max_iterations_guard',
         script: List.generate(AgentLoop.maxIterations + 1, (_) => 'TOOL_CALL: record\nARGUMENTS: {}'),
         registryBuilder: () => ToolRegistry()..register(RecordingTool(name: 'record')),
+        // #397: cap exhaustion reports the limit, not fabricated success.
         passVerifier: (r) => r.toolCalls.length == AgentLoop.maxIterations &&
-            r.content.contains('completed the required actions'),
+            r.content.contains('stopped after 10 tool steps without finishing') &&
+            !r.content.contains('completed the required actions'),
         description: 'Max iterations guard prevents infinite loops',
       ),
       _ScenarioDef(
