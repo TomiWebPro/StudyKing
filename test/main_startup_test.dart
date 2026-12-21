@@ -454,5 +454,156 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(resetCalls, 1);
     });
+
+    testWidgets(
+        'a timed-out reset keeps both actions disabled until it settles',
+        (tester) async {
+      var startupCalls = 0;
+      final pending = Completer<void>();
+      await pumpStartup(
+        tester,
+        initializer: () async {
+          startupCalls++;
+          throw const HiveKeyUnavailableException.missingKey();
+        },
+        storageResetter: () => pending.future,
+      );
+
+      await tester.tap(find.text('Reset local data'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'RESET');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Reset local data'));
+      await tester.pump();
+      // Let the dialog finish closing; the reset spinner never settles, so
+      // no pumpAndSettle while the reset is in flight.
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // The bounded wait times out while the reset itself keeps running.
+      await tester.pump(app.kStartupTimeout);
+      await tester.pump();
+
+      Finder retryButton() => find.ancestor(
+            of: find.text('Retry'),
+            matching: find.bySubtype<FilledButton>(),
+          );
+      Finder resetButton() => find.ancestor(
+            of: find.text('Reset local data'),
+            matching: find.bySubtype<TextButton>(),
+          );
+      // Retry must not reopen boxes the late reset would tear down (#3975).
+      expect(tester.widget<FilledButton>(retryButton()).onPressed, isNull);
+      expect(tester.widget<TextButton>(resetButton()).onPressed, isNull);
+      expect(startupCalls, 1);
+
+      // Only once the abandoned reset settles may startup retry.
+      pending.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(startupCalls, 2);
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'a timed-out reset that later fails re-enables the actions',
+        (tester) async {
+      var startupCalls = 0;
+      final pending = Completer<void>();
+      await pumpStartup(
+        tester,
+        initializer: () async {
+          startupCalls++;
+          throw const HiveKeyUnavailableException.missingKey();
+        },
+        storageResetter: () => pending.future,
+      );
+
+      await tester.tap(find.text('Reset local data'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'RESET');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Reset local data'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(app.kStartupTimeout);
+      await tester.pump();
+
+      // Still disabled while the abandoned reset runs (#3975).
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.ancestor(
+                of: find.text('Retry'),
+                matching: find.bySubtype<FilledButton>(),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      pending.completeError(StateError('late reset failure'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        find.text('Could not reset local data. Try again or restart the app.'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.ancestor(
+                of: find.text('Retry'),
+                matching: find.bySubtype<FilledButton>(),
+              ),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      // The late failure settles the reset; it never retries by itself.
+      expect(startupCalls, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a synchronous reset failure shows the error',
+        (tester) async {
+      var startupCalls = 0;
+      await pumpStartup(
+        tester,
+        initializer: () async {
+          startupCalls++;
+          throw const HiveKeyUnavailableException.missingKey();
+        },
+        storageResetter: () => throw StateError('resetter exploded'),
+      );
+
+      await tester.tap(find.text('Reset local data'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'RESET');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Reset local data'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.text('Could not reset local data. Try again or restart the app.'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.ancestor(
+                of: find.text('Retry'),
+                matching: find.bySubtype<FilledButton>(),
+              ),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      expect(startupCalls, 1);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
