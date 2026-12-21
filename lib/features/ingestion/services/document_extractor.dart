@@ -680,7 +680,6 @@ class DocumentExtractor {
 
           if (!isZip) {
             final pdfResult = await _pdfExtractor.extractFromFile(filePath);
-            String? pdfFailure;
             final extracted = pdfResult.fold<ExtractionResult?>(
               (data) {
                 if (data.text.isNotEmpty) {
@@ -695,24 +694,25 @@ class DocumentExtractor {
                 }
                 return null;
               },
-              (e) {
-                pdfFailure = e;
-                return null;
-              },
+              (_) => null,
             );
             if (extracted != null) return extracted;
             // An encrypted PDF must surface as an error, never fall
             // through to decoding the raw (ciphertext) file as text
-            // below (#1087).
-            if (pdfFailure != null && pdfFailure!.startsWith('pdf_encrypted')) {
+            // below (#1087). Branch on the typed failure kind: the
+            // human-readable message is not a protocol.
+            final pdfErrorKind = pdfResult.errorKind;
+            if (pdfErrorKind == ResultErrorKind.encryptedFile) {
               _logger.w(
                 'PDF extraction reported an encrypted document; '
                 'not falling back to raw file text',
               );
               return ExtractionResult(
                 text: '',
-                extractionMethod: 'pdf_encrypted',
-                errorMessage: pdfFailure,
+                extractionMethod: 'pdf',
+                errorKind: pdfErrorKind,
+                errorMessage: pdfResult.error ??
+                    'The PDF is password-protected and cannot be read.',
               );
             }
           }
@@ -736,6 +736,7 @@ class DocumentExtractor {
               text: '',
               extractionMethod:
                   '${extension.isEmpty ? 'file' : extension}_no_text',
+              errorKind: ResultErrorKind.noTextFound,
               errorMessage: 'No readable text could be extracted from this '
                   '$label. It may be a scanned or image-only document. Try a '
                   'text-based file or a clearer scan.',
@@ -769,6 +770,7 @@ class DocumentExtractor {
       return ExtractionResult(
         text: '',
         extractionMethod: 'file_unreadable',
+        errorKind: ResultErrorKind.unreadableFile,
         errorMessage: 'The file could not be read. It may be missing, empty, '
             'or in an unsupported format.',
       );

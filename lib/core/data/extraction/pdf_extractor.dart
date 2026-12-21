@@ -68,7 +68,7 @@ class PdfExtractionResult {
   /// True when some CID/Type0 text in the document had no `/ToUnicode`
   /// mapping and was dropped instead of being reported as garbage text.
   /// When *no* mappable text remains at all, extraction fails with
-  /// `no_text_found` instead of returning success.
+  /// [ResultErrorKind.noTextFound] instead of returning success.
   final bool hasUnmappedCidText;
 
   const PdfExtractionResult({
@@ -217,7 +217,10 @@ class PdfExtractor {
       );
     } catch (e, st) {
       _logger.w('PDF text extraction failed', e, st);
-      return Result.failure(e.toString(), errorKind: classifyResultError(e));
+      return Result.failure(
+        e.toString(),
+        errorKind: ResultErrorKind.unreadableFile,
+      );
     }
   }
 }

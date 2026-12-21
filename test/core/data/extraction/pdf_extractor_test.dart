@@ -398,19 +398,19 @@ void main() {
         expect(data.text, contains('World'));
       });
 
-      test('reports no_text_found as failure for image-only PDF', () async {
+      test('reports noTextFound as failure for image-only PDF', () async {
         // Content stream with no text-showing operators -> scanned-like PDF.
         final bytes = _buildPdfWithoutText();
         final result = await extractor.extractFromBytes(bytes);
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.errorKind, ResultErrorKind.noTextFound);
       });
 
-      test('reports extraction_failed for non-PDF bytes', () async {
+      test('reports unreadableFile for non-PDF bytes', () async {
         final bytes = Uint8List.fromList('just some plain text'.codeUnits);
         final result = await extractor.extractFromBytes(bytes);
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('extraction_failed'));
+        expect(result.errorKind, ResultErrorKind.unreadableFile);
       });
     });
 
@@ -690,7 +690,7 @@ void main() {
           ),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.errorKind, ResultErrorKind.noTextFound);
       });
 
       test('image with a filter array is decoded, never raw bytes', () async {
@@ -914,20 +914,20 @@ void main() {
         },
       );
 
-      test('cyclic /Contents terminates with no_text_found', () async {
+      test('cyclic /Contents terminates with noTextFound', () async {
         final result = await extractor.extractFromBytes(
           _buildPdfWithIndirectContentsArray(cyclic: true),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.errorKind, ResultErrorKind.noTextFound);
       });
 
-      test('missing /Contents object terminates with no_text_found', () async {
+      test('missing /Contents object terminates with noTextFound', () async {
         final result = await extractor.extractFromBytes(
           _buildPdfWithMissingContents(),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.errorKind, ResultErrorKind.noTextFound);
       });
     });
 
@@ -974,10 +974,7 @@ void main() {
           );
           stopwatch.stop();
           expect(result.isFailure, isTrue);
-          expect(
-            result.fold((_) => '', (e) => e),
-            contains('extraction_failed'),
-          );
+          expect(result.errorKind, ResultErrorKind.unreadableFile);
           expect(stopwatch.elapsed, lessThan(const Duration(seconds: 10)));
         },
       );
@@ -1003,7 +1000,7 @@ void main() {
             _buildPdfWithCidText(withToUnicode: false),
           );
           expect(result.isFailure, isTrue);
-          expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+          expect(result.errorKind, ResultErrorKind.noTextFound);
         },
       );
 
@@ -1235,10 +1232,7 @@ void main() {
           ]);
           final result = await extractor.extractFromBytes(bytes);
           expect(result.isFailure, isTrue);
-          expect(
-            result.fold((_) => '', (e) => e),
-            contains('extraction_failed'),
-          );
+          expect(result.errorKind, ResultErrorKind.unreadableFile);
         },
       );
     });
@@ -1383,7 +1377,7 @@ void main() {
             ),
           );
           expect(result.isFailure, isTrue);
-          expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+          expect(result.errorKind, ResultErrorKind.noTextFound);
         },
       );
 
@@ -1406,7 +1400,7 @@ void main() {
           ),
         );
         expect(result.isFailure, isTrue);
-        expect(result.fold((_) => '', (e) => e), contains('no_text_found'));
+        expect(result.errorKind, ResultErrorKind.noTextFound);
       });
     });
 
@@ -1447,7 +1441,6 @@ void main() {
       expect(result.isFailure, isTrue);
       expect(result.errorKind, ResultErrorKind.encryptedFile);
       expect(result.error, contains('encrypted'));
-      expect(result.error, isNot(contains('no_text_found')));
     });
 
     test('xref-stream /Encrypt fails with encryptedFile kind', () async {
@@ -2155,16 +2148,5 @@ Uint8List _buildPdfWithXrefEncrypt() {
     '<< /Type /XRef /Size 6 /Root 1 0 R /Encrypt 6 0 R /W [1 4 2] '
         '/Length 4 >>\nstream\nabcd\nendstream',
     '<< /Filter /Standard /V 2 /R 3 /Length 128 /P -3904 >>',
-  ]);
-}
-
-/// One-page PDF with a page but no text-showing operators (#1087).
-Uint8List _buildPdfWithoutText() {
-  return _wrapPdf([
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
-    _streamBody('', 'BT /F1 12 Tf 72 720 Td ET'.codeUnits),
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ]);
 }
