@@ -1180,6 +1180,11 @@ class LlmService {
     }
   }
 
+  /// [cacheable] is the structured "this turn may execute tools" signal from
+  /// the caller: the agent loop passes false, so tool-call turns are never
+  /// served from or written to the transport cache regardless of how the
+  /// reply spells a call (#2749). Text-shape guards in the cache stay as
+  /// defense-in-depth, never as the mechanism.
   Future<Result<String>> chat({
     required String message,
     required String modelId,
@@ -1190,6 +1195,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) {
     return _chat(
       message: message,
@@ -1201,6 +1207,7 @@ class LlmService {
       feature: feature,
       taskType: taskType,
       sessionId: sessionId,
+      cacheable: cacheable,
     );
   }
 
@@ -1248,6 +1255,7 @@ class LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async {
     // One capability decision on the configuration: keyless local
     // providers (Ollama) need no API key, cloud providers do, and a custom
@@ -1283,7 +1291,13 @@ class LlmService {
 
     // Retry must re-evaluate uncertain or malformed grades. The transport
     // cache cannot tell a usable verdict from a review-only response.
-    final cache = feature == 'evaluation' || feature == 'teaching_evaluation' ? null : _cache;
+    // Agent turns are never cached either: the reply may execute tools, so
+    // neither a stored reply nor a replayed legacy entry is safe (#2749).
+    final cache = !cacheable ||
+            feature == 'evaluation' ||
+            feature == 'teaching_evaluation'
+        ? null
+        : _cache;
     final cached = cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit for feature=$feature, model=$modelId');
@@ -1418,6 +1432,7 @@ class LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     // Mirrors chat(): the same capability decision from the configuration.
     // The reason travels as a typed event; localizing it is the UI's job
@@ -1438,7 +1453,10 @@ class LlmService {
         systemPrompt ?? defaultSystemPromptForLocale(localeName);
 
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
-    final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
+    // Same #2749 boundary as chat(): an agent turn may execute tools, so it
+    // neither reads nor writes the transport cache.
+    final cache = cacheable ? _cache : null;
+    final cached = cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
       yield LlmStreamContent(cached);
@@ -1547,8 +1565,8 @@ class LlmService {
         !usedBackup &&
         finishReason != 'length' &&
         isSafeToCacheLlmResponse(response)) {
-      final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
-      _cache?.set(
+      final ttl = cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
+      cache?.set(
         modelId,
         effectiveSystemPrompt,
         cacheMessage,
@@ -1574,6 +1592,7 @@ class LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) {
     return chatStreamEvents(
       message: message,
@@ -1586,6 +1605,7 @@ class LlmService {
       taskType: taskType,
       sessionId: sessionId,
       imageDataUrl: imageDataUrl,
+      cacheable: cacheable,
     ).map((event) => switch (event) {
           LlmStreamContent(:final text) => text,
           // This view has no typed channel, so it localizes the setup

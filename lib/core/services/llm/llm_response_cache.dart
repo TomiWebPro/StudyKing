@@ -125,7 +125,6 @@ class LlmResponseCache with InitGate {
     String response, {
     Duration ttl = const Duration(minutes: 10),
   }) {
-    if (_box == null || !_box!.isOpen) return;
     // Never store an empty answer (#580): it would be replayed as the
     // canonical reply for the whole TTL.
     if (response.isEmpty) return;

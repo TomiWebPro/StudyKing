@@ -120,6 +120,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     chatCalls++;
     if (forcedResult != null) return forcedResult!;

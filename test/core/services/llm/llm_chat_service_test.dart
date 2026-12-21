@@ -3503,6 +3503,133 @@ void main() {
             reason: 'ordinary response must replay from cache');
       });
 
+      test(
+        'agent turn neither reads nor writes the cache, even when the reply '
+        'is inline JSON with a non-apiKey argument name (#2749)',
+        () async {
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          var callCount = 0;
+          const inlineJsonCall = '{"tool":"switch_provider","arguments":'
+              '{"provider":"openAI","credential":"plain-token-1"}}';
+          client.handler = (_) async {
+            callCount++;
+            return http.Response(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {
+                      'content':
+                          callCount == 1 ? 'Ordinary answer' : inlineJsonCall,
+                    },
+                  },
+                ],
+              }),
+              200,
+            );
+          };
+          final service = LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openAI,
+              apiKey: 'key',
+            ),
+            httpClient: client,
+            cache: cache,
+          );
+          // A non-agent caller primes the cache for this exact message.
+          expect(
+            (await service.chat(message: 'agent-2749', modelId: 'test-model'))
+                .data,
+            'Ordinary answer',
+          );
+          expect(callCount, 1);
+
+          // The agent loop declares that its turn may execute tools: the
+          // primed entry must not be replayed...
+          final agentReply = await service.chat(
+            message: 'agent-2749',
+            modelId: 'test-model',
+            cacheable: false,
+          );
+          expect(agentReply.data, inlineJsonCall);
+          expect(callCount, 2);
+
+          // ...and the inline-JSON reply must not be persisted. The value
+          // sits under a non-apiKey name and has no sk- shape, so only the
+          // structured signal - not the text guards - prevents it.
+          final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted =
+              box.values.map((entry) => entry['response'].toString()).join('\n');
+          expect(persisted, isNot(contains('plain-token-1')));
+          expect(persisted, isNot(contains('"tool":"switch_provider"')));
+
+          // Every further agent turn still reaches the provider.
+          await service.chat(
+            message: 'agent-2749',
+            modelId: 'test-model',
+            cacheable: false,
+          );
+          expect(callCount, 3);
+        },
+      );
+
+      test(
+        'agent streaming turn neither reads nor writes the cache (#2749)',
+        () async {
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          var callCount = 0;
+          client.handler = (_) async {
+            callCount++;
+            final sse =
+                'data: ${jsonEncode({
+                  'choices': [
+                    {
+                      'delta': {'content': 'Streamed answer $callCount'},
+                    },
+                  ],
+                })}\n'
+                'data: [DONE]\n';
+            return http.Response(sse, 200);
+          };
+          final service = LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openAI,
+              apiKey: 'key',
+            ),
+            httpClient: client,
+            cache: cache,
+          );
+          // Prime the cache from a non-agent stream.
+          expect(
+            await service
+                .chatStream(message: 'agent-stream-2749', modelId: 'test-model')
+                .join(),
+            'Streamed answer 1',
+          );
+          expect(callCount, 1);
+          // Agent turns neither read...
+          expect(
+            await service
+                .chatStream(
+                  message: 'agent-stream-2749',
+                  modelId: 'test-model',
+                  cacheable: false,
+                )
+                .join(),
+            'Streamed answer 2',
+          );
+          expect(callCount, 2);
+          // ...nor write.
+          final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted =
+              box.values.map((entry) => entry['response'].toString()).join('\n');
+          expect(persisted, isNot(contains('Streamed answer 2')));
+        },
+      );
+
       test('network failure closes each failed non-streaming task', () async {
         final taskManager = LlmTaskManager();
         final client = _FakeHttpClient();

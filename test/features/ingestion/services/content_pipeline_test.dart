@@ -74,6 +74,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     return Result.success(response);
   }
@@ -117,6 +118,7 @@ class ModelCapturingLlmService extends FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     capturedModelIds.add(modelId);
     prompts.add(message);

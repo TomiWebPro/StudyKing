@@ -134,6 +134,7 @@ class _IntegrationFakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'This is an integration test response about ${message.split(" ").last}.';
   }
@@ -150,6 +151,7 @@ class _IntegrationFakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield LlmStreamContent(
       'This is an integration test response about ${message.split(" ").last}.',
