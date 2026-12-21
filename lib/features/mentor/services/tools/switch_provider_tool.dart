@@ -13,10 +13,11 @@ import 'package:studyking/core/utils/string_extensions.dart';
 ///
 /// The tool validates the provider name and optional arguments, then delegates
 /// the actual configuration update to [onSwitch] — a callback that, in production,
-/// updates the Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
-/// `apiBaseUrlProvider`, `selectedModelProvider`) and persists to Hive via
-/// `SettingsController.updateSettings`. In tests this callback is a simple
-/// recording stub.
+/// persists provider/endpoint/model via `SettingsController.updateSettings`,
+/// saves the API key through `SecureApiKeyService`, and then updates the
+/// Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
+/// `apiBaseUrlProvider`, `selectedModelProvider`) so the switch survives a
+/// restart (#2125). In tests this callback is a simple recording stub.
 ///
 /// Ollama (local) does not require an API key; all other providers require one.
 class SwitchProviderTool extends AgentTool {
@@ -44,7 +45,8 @@ class SwitchProviderTool extends AgentTool {
       'and optionally update the API key, base URL, and model. Use this only '
       'after the student explicitly confirms they want to switch providers. '
       'Ollama is local and does not require an API key; all other providers do. '
-      'After switching, the new configuration takes effect for subsequent chats.';
+      'After switching, the new configuration takes effect from the next turn '
+      'onwards; the current reply finishes with the previous provider.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -106,9 +108,9 @@ class SwitchProviderTool extends AgentTool {
     final baseUrl = args['baseUrl'] as String?;
     final model = args['model'] as String?;
 
-    // Ollama is local and does not require an API key.
-    // All other providers require a non-empty API key.
-    if (provider != LlmProvider.ollama) {
+    // One capability rule from LlmConfiguration: keyless local providers
+    // (Ollama) need no API key; every other provider needs a non-empty one.
+    if (LlmConfiguration.requiresApiKeyFor(provider)) {
       if (apiKey == null || apiKey.normalized.isEmpty) {
         _logger.w('Provider switch to $providerName rejected: API key required');
         return {
@@ -129,7 +131,7 @@ class SwitchProviderTool extends AgentTool {
       provider: provider,
       apiKey: apiKey,
       baseUrl: baseUrl,
-      model: model,
+      model: effectiveModel,
     );
 
     return {
@@ -140,7 +142,8 @@ class SwitchProviderTool extends AgentTool {
       // persisted to conversation memory, so only a presence flag is safe.
       'apiKeySet': apiKey != null && apiKey.isNotEmpty,
       if (result.isSuccess)
-        'message': 'Switched to $providerName with model $effectiveModel.'
+        'message': 'Switched to $providerName with model $effectiveModel. '
+            'The new provider takes effect from the next turn.'
       else
         'error': result.error ?? 'Unknown error switching provider.',
     };

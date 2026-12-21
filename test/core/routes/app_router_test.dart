@@ -27,6 +27,7 @@ void main() {
     test('contentLibrary', () => expect(AppRoutes.contentLibrary, '/content-library'));
     test('sourceDetail', () => expect(AppRoutes.sourceDetail, '/source-detail'));
     test('questionBank', () => expect(AppRoutes.questionBank, '/question-bank'));
+    test('topicList', () => expect(AppRoutes.topicList, '/topic-list'));
   });
 
   group('Subject', () {
@@ -220,6 +221,23 @@ void main() {
       );
       expect(args.scheduledSessionId, 'session-123');
     });
+
+    test('lessonId defaults to null and can be set', () {
+      final defaults = const TutorArgs(
+        topicId: 't1',
+        topicTitle: 'Algebra',
+        subjectId: 's1',
+      );
+      expect(defaults.lessonId, isNull);
+
+      final withLesson = const TutorArgs(
+        topicId: 't1',
+        topicTitle: 'Algebra',
+        subjectId: 's1',
+        lessonId: 'l9',
+      );
+      expect(withLesson.lessonId, 'l9');
+    });
   });
 
   group('LessonDetailArgs', () {
@@ -399,6 +417,33 @@ void main() {
         expect(route!.settings.name, AppRoutes.subjectSelection);
         expect(route, isA<PageRouteBuilder>());
       });
+    });
+
+    group('malformed string arguments (#1552)', () {
+      final routes = <String>[
+        AppRoutes.contentLibrary,
+        AppRoutes.sourceDetail,
+        AppRoutes.questionBank,
+        AppRoutes.flashcards,
+      ];
+      final malformed = <Object>[
+        42,
+        <String, dynamic>{'id': 'x'},
+      ];
+
+      for (final routeName in routes) {
+        for (final argument in malformed) {
+          test("$routeName with ${argument.runtimeType} does not throw", () {
+            expect(
+              () => onGenerateRoute(RouteSettings(
+                name: routeName,
+                arguments: argument,
+              )),
+              returnsNormally,
+            );
+          });
+        }
+      }
     });
 
     group('unknown route (default case)', () {
