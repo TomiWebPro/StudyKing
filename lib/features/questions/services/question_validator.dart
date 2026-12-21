@@ -1,6 +1,6 @@
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/utils/multi_answer_key.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Extra caller-supplied check over raw generated question data (#2746).
@@ -183,8 +183,10 @@ class QuestionValidator {
     if (type != QuestionType.multiChoice) {
       return options.contains(correctAnswer);
     }
-    return parseMultiAnswerKey(correctAnswer).every(
-      (label) => options.any((option) => option.normalized == label),
-    );
+    final labels = MultiAnswerCodec.answerSet(correctAnswer);
+    return labels.isNotEmpty &&
+        labels.every(
+          (label) => options.any((option) => option.normalized == label),
+        );
   }
 }

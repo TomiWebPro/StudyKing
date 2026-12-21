@@ -168,7 +168,7 @@ void main() {
         userAnswer: '10',
       ));
 
-      // q3 is correct then wrong: the newer mistake is unresolved (#1888:
+      // q3 is correct then wrong: the newer mistake is unresolved (#1888/#450:
       // only a correct attempt NEWER than the newest incorrect clears it),
       // so q3 stays pending.
       attemptRepo.addAttempt(StudentAttempt(
@@ -228,8 +228,8 @@ void main() {
       );
 
       // q1 and q2 are pending (last attempt incorrect, no correct since).
-      // q3 is pending (wrong after correct, #1888). q4 is cleared (correct
-      // after wrong).
+      // q3 is pending (wrong after correct, #1888/#450). q4 is cleared
+      // (correct after wrong).
       expect(pendingMistakes.data!.length, 3);
       final mistakeQuestionIds =
           pendingMistakes.data!.map((m) => m.question.id).toSet();

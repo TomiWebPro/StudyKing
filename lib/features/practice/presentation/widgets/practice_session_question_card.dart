@@ -5,6 +5,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -17,7 +18,6 @@ import 'package:studyking/features/questions/presentation/widgets/file_upload_wi
 import 'package:studyking/features/questions/presentation/widgets/audio_recording_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/utils/multi_answer_key.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show settingsProvider;
 import 'package:studyking/core/providers/service_providers.dart'
@@ -26,6 +26,7 @@ import 'package:studyking/features/practice/services/question_type_localizer.dar
 
 class PracticeSessionQuestionCard extends ConsumerWidget {
   final Question question;
+  final bool? isCorrect;
   final String? currentAnswer;
   final bool isSubmitted;
   final bool isFeedbackVisible;
@@ -34,6 +35,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
   const PracticeSessionQuestionCard({
     super.key,
     required this.question,
+    this.isCorrect,
     required this.currentAnswer,
     required this.isSubmitted,
     required this.isFeedbackVisible,
@@ -44,6 +46,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
     return _FreeTextAnswer(
       currentAnswer: currentAnswer,
       onAnswerSelected: onAnswerSelected,
+      isSubmitted: isSubmitted,
       minLines: 3,
       maxLines: 5,
     );
@@ -53,6 +56,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
     return _FreeTextAnswer(
       currentAnswer: currentAnswer,
       onAnswerSelected: onAnswerSelected,
+      isSubmitted: isSubmitted,
       minLines: 3,
       maxLines: 8,
       isEssay: true,
@@ -65,10 +69,10 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       return Text(AppLocalizations.of(context)!.noOptionsAvailable);
     }
 
-    // One canonical multi-answer encoding (','; accepts legacy '||'),
-    // resolved onto the current options so stored labels still bind after
-    // option case/whitespace drift.
-    final selected = resolveMultiAnswerSelection(currentAnswer, options);
+    // Restore the stored key onto the current options: the key may be
+    // canonical (','/JSON) or legacy ('||') and its labels may differ in
+    // case/outer whitespace from the option text that renders.
+    final selected = MultiAnswerCodec.resolveSelection(currentAnswer, options);
 
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -91,8 +95,11 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                       } else {
                         updated.remove(option);
                       }
-                      final encoded = serializeMultiAnswerKey(updated);
-                      onAnswerSelected(encoded.isEmpty ? null : encoded);
+                      onAnswerSelected(
+                        updated.isEmpty
+                            ? null
+                            : MultiAnswerCodec.encode(updated),
+                      );
                     },
               controlAffinity: ListTileControlAffinity.leading,
               contentPadding: EdgeInsets.zero,
@@ -194,6 +201,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
         return SingleAnswerWidget(
           options: question.options,
           correctAnswer: correctAnswer,
+          isCorrect: isCorrect,
           selectedAnswer: currentAnswer,
           isSubmitted: isSubmitted,
           isFeedbackVisible: isFeedbackVisible,
@@ -268,6 +276,7 @@ class _FreeTextAnswer extends StatefulWidget {
   final int minLines;
   final int maxLines;
   final bool isEssay;
+  final bool isSubmitted;
 
   const _FreeTextAnswer({
     required this.currentAnswer,
@@ -275,6 +284,7 @@ class _FreeTextAnswer extends StatefulWidget {
     required this.minLines,
     required this.maxLines,
     this.isEssay = false,
+    this.isSubmitted = false,
   });
 
   @override
@@ -329,6 +339,10 @@ class _FreeTextAnswerState extends State<_FreeTextAnswer> {
       label: widget.isEssay ? '${l10n.yourAnswer}, $charCount' : l10n.yourAnswer,
       child: TextField(
         controller: _controller,
+        // Freeze the field once the answer is graded: edits would change the
+        // visible answer while the graded/reviewed answer stays the submitted
+        // one (#1362).
+        enabled: !widget.isSubmitted,
         decoration: InputDecoration(
           labelText: widget.isEssay
               ? l10n.yourAnswerCharacters(charCount)

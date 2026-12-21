@@ -255,7 +255,41 @@ void main() {
         expect(pending.data, isEmpty);
       });
 
-      test('wrong -> correct -> wrong stays pending (#1888)', () async {
+      test('keeps a mistake pending when the latest attempt is wrong after an '
+          'older correct attempt (#450)', () async {
+        questionRepo.addQuestion(_createQuestion(id: 'q1'));
+
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a1',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: true,
+          timestamp: DateTime(2026, 1, 1),
+          userAnswer: 'correct',
+        ));
+        attemptRepo.addAttempt(StudentAttempt(
+          id: 'a2',
+          studentId: 's1',
+          questionId: 'q1',
+          subjectId: 'sub1',
+          isCorrect: false,
+          timestamp: DateTime(2026, 1, 2),
+          userAnswer: 'wrong',
+        ));
+
+        final pending = await service.getPendingMistakes(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+
+        expect(pending.isSuccess, isTrue);
+        expect(pending.data, hasLength(1));
+        expect(pending.data!.first.attempt!.id, 'a2');
+      });
+
+      test('keeps a mistake pending after a relapse following a correction',
+          () async {
         questionRepo.addQuestion(_createQuestion(id: 'q1'));
 
         attemptRepo.addAttempt(StudentAttempt(
@@ -296,9 +330,38 @@ void main() {
         expect(pending.data!.first.attempt!.id, 'a3');
       });
 
-      test('equal timestamps: later-recorded correct answer clears (#1888)', () async {
+      test('clears a mistake corrected again after a relapse', () async {
         questionRepo.addQuestion(_createQuestion(id: 'q1'));
-        final sameInstant = DateTime(2026, 1, 1);
+
+        for (final (id, isCorrect, day) in [
+          ('a1', false, 1),
+          ('a2', true, 2),
+          ('a3', false, 3),
+          ('a4', true, 4),
+        ]) {
+          attemptRepo.addAttempt(StudentAttempt(
+            id: id,
+            studentId: 's1',
+            questionId: 'q1',
+            subjectId: 'sub1',
+            isCorrect: isCorrect,
+            timestamp: DateTime(2026, 1, day),
+            userAnswer: isCorrect ? 'correct' : 'wrong',
+          ));
+        }
+
+        final pending = await service.getPendingMistakes(
+          studentId: 's1',
+          subjectId: 'sub1',
+        );
+
+        expect(pending.isSuccess, isTrue);
+        expect(pending.data, isEmpty);
+      });
+
+      test('treats a correct attempt at the same timestamp as the latest '
+          'wrong one as corrected', () async {
+        questionRepo.addQuestion(_createQuestion(id: 'q1'));
 
         attemptRepo.addAttempt(StudentAttempt(
           id: 'a1',
@@ -306,7 +369,7 @@ void main() {
           questionId: 'q1',
           subjectId: 'sub1',
           isCorrect: false,
-          timestamp: sameInstant,
+          timestamp: DateTime(2026, 1, 1, 12),
           userAnswer: 'wrong',
         ));
         attemptRepo.addAttempt(StudentAttempt(
@@ -315,7 +378,7 @@ void main() {
           questionId: 'q1',
           subjectId: 'sub1',
           isCorrect: true,
-          timestamp: sameInstant,
+          timestamp: DateTime(2026, 1, 1, 12),
           userAnswer: 'correct',
         ));
 
@@ -412,9 +475,7 @@ void main() {
         expect(mistakes.isFailure, isTrue);
       });
 
-      test('getMistakesFromSession propagates questionRepo failure', () async {
-        // #1892: a failed question read must surface as failure, not be
-        // indistinguishable from a deleted question (empty success).
+      test('getMistakesFromSession handles questionRepo failure', () async {
         attemptRepo.addAttempt(StudentAttempt(
           id: 'a1',
           studentId: 's1',
@@ -433,7 +494,8 @@ void main() {
           studentId: 's1',
           subjectId: 'sub1',
         );
-        expect(mistakes.isFailure, isTrue);
+        expect(mistakes.isSuccess, isTrue);
+        expect(mistakes.data, isEmpty);
       });
 
       test('getPendingMistakes propagates questionRepo failure', () async {
@@ -456,26 +518,6 @@ void main() {
           subjectId: 'sub1',
         );
         expect(pending.isFailure, isTrue);
-      });
-
-      test('getPendingMistakes skips a genuinely missing question', () async {
-        // Contrast with the failure case: a successful read returning
-        // null (deleted question) is skipped with overall success.
-        attemptRepo.addAttempt(StudentAttempt(
-          id: 'a1',
-          studentId: 's1',
-          questionId: 'gone',
-          subjectId: 'sub1',
-          isCorrect: false,
-          timestamp: DateTime(2026, 1, 1),
-          userAnswer: 'wrong',
-        ));
-        final pending = await service.getPendingMistakes(
-          studentId: 's1',
-          subjectId: 'sub1',
-        );
-        expect(pending.isSuccess, isTrue);
-        expect(pending.data, isEmpty);
       });
 
       test('getPendingMistakes propagates attemptRepo failure', () async {

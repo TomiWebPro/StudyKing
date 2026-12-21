@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -317,6 +318,13 @@ void main() {
         for (final size in [phone, desktop]) {
           tester.view.physicalSize = size;
           Future<void> show(_Screen screen, _State state) async {
+            // Unmount the previous shell first: home:-shaped apps
+            // (visualApp, root screenGoldenApp) and onGenerateRoute-shaped
+            // ones (pushed screenGoldenApp) cannot share one MaterialApp
+            // element session - WidgetsApp reuses the Navigator and its
+            // page-content closure would dereference a null `home`.
+            await tester.pumpWidget(const SizedBox());
+            await tester.pumpAndSettle();
             await tester.pumpWidget(
               _surface(screen, state, locale, ThemeMode.light, 1),
             );

@@ -10,9 +10,8 @@ import '../../../../core/utils/logger.dart';
 import '../../../../core/utils/responsive.dart';
 import '../../../../core/widgets/rich_content_renderer.dart';
 import '../../../../core/providers/service_providers.dart' show visionInterpretationServiceProvider;
-import 'package:studyking/core/utils/answer_comparator.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
-import 'package:studyking/core/utils/multi_answer_key.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'single_answer_widget.dart';
 import 'canvas_drawing_widget.dart';
 import 'graph_drawing_widget.dart';
@@ -23,6 +22,8 @@ class QuestionCardWidget extends StatefulWidget {
   final Question question;
   final String? currentAnswer;
   final bool isSubmitted;
+  /// Supplied by the grader. Null means no verdict yet.
+  final bool? isCorrect;
   final bool isFeedbackVisible;
   final ValueChanged<String?> onAnswerSubmitted;
   final ValueChanged<String?>? onAnswerChanged;
@@ -35,6 +36,7 @@ class QuestionCardWidget extends StatefulWidget {
     required this.question,
     this.currentAnswer,
     this.isSubmitted = false,
+    this.isCorrect,
     this.isFeedbackVisible = false,
     required this.onAnswerSubmitted,
     this.onAnswerChanged,
@@ -65,14 +67,6 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
     }
   }
 
-  /// Restores [_multiSelected] from a stored multi-answer key, binding each
-  /// label to the exact current option text through the shared encoding.
-  void _restoreMultiSelection(String? answer) {
-    _multiSelected
-      ..clear()
-      ..addAll(resolveMultiAnswerSelection(answer, widget.question.options));
-  }
-
   @override
   void didUpdateWidget(covariant QuestionCardWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -84,6 +78,18 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
         _restoreMultiSelection(widget.currentAnswer);
       }
     }
+  }
+
+  /// Restores a stored multi-choice key onto the current options.
+  ///
+  /// The key may be canonical (','/JSON) or legacy ('||'), and its labels may
+  /// differ in case or outer whitespace from the options that render:
+  /// [MultiAnswerCodec.resolveSelection] binds them normalized so a persisted
+  /// answer never restores zero checkboxes (#2442's read side).
+  void _restoreMultiSelection(String? answer) {
+    _multiSelected
+      ..clear()
+      ..addAll(MultiAnswerCodec.resolveSelection(answer, widget.question.options));
   }
 
   void _updateAnswer(String? value) {
@@ -131,10 +137,10 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
                     ),
                   ),
                   const Spacer(),
-                  if (widget.isSubmitted)
+                  if (widget.isSubmitted && widget.isCorrect != null)
                     Chip(
-                      label: Text(_isCurrentAnswerCorrect() ? l10n.correctFeedback : l10n.incorrectFeedback, overflow: TextOverflow.ellipsis),
-                      backgroundColor: _isCurrentAnswerCorrect()
+                      label: Text(widget.isCorrect! ? l10n.correctFeedback : l10n.incorrectFeedback, overflow: TextOverflow.ellipsis),
+                      backgroundColor: widget.isCorrect!
                           ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.2)
                           : Theme.of(context).colorScheme.error.withValues(alpha: 0.2),
                       shape: RoundedRectangleBorder(
@@ -243,6 +249,7 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
     return SingleAnswerWidget(
       options: widget.question.options,
       correctAnswer: _getCorrectAnswer(),
+      isCorrect: widget.isCorrect,
       selectedAnswer: _localAnswer,
       isSubmitted: widget.isSubmitted,
       isFeedbackVisible: widget.isFeedbackVisible,
@@ -282,7 +289,8 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
                         } else {
                           _multiSelected.remove(option);
                         }
-                        _localAnswer = serializeMultiAnswerKey(_multiSelected);
+                        _localAnswer =
+                            MultiAnswerCodec.encode(_multiSelected);
                       });
                       widget.onAnswerChanged?.call(_localAnswer);
                     },
@@ -473,15 +481,6 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
 
   String? _getCorrectAnswer() {
     return widget.question.markscheme?.correctAnswer;
-  }
-
-  bool _isCurrentAnswerCorrect() {
-    final correct = _getCorrectAnswer();
-    if (correct == null || _localAnswer == null) return false;
-    if (widget.question.type == QuestionType.multiChoice) {
-      return multiAnswerKeysEqual(_localAnswer, correct);
-    }
-    return AnswerComparator.areEquivalent(_localAnswer!, correct);
   }
 
   bool get _canSubmit {
