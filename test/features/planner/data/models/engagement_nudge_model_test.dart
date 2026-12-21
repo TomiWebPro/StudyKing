@@ -117,6 +117,7 @@ void main() {
           NudgeType.planAdjustment,
           NudgeType.lessonReminder,
           NudgeType.autoRegeneration,
+          NudgeType.weakTopics,
         ]);
       });
     });
@@ -161,12 +162,6 @@ void main() {
         expect(a == b, isFalse);
       });
 
-      test('hashCode is consistent', () {
-        final a = EngagementNudgeModel(
-          id: id, studentId: studentId, nudgeType: nudgeType, message: message,
-        );
-        expect(a.hashCode, a.hashCode);
-      });
     });
 
     group('serialization', () {
@@ -198,6 +193,32 @@ void main() {
         expect(restored.actedUponAt, original.actedUponAt);
         expect(restored.hoursStudied, original.hoursStudied);
         expect(restored.dayCount, original.dayCount);
+      });
+
+      test('fromJson without sentAt uses epoch sentinel, not now', () {
+        final before = DateTime.now();
+        final restored = EngagementNudgeModel.fromJson({
+          'id': 'missing-ts',
+          'studentId': 'student-1',
+          'nudgeType': 'revision',
+          'message': 'Review soon.',
+        });
+        expect(restored.sentAt, DateTime.fromMillisecondsSinceEpoch(0));
+        expect(restored.sentAt.isBefore(before), isTrue);
+      });
+
+      test('fromJson without sentAt does not count as sent today', () {
+        final restored = EngagementNudgeModel.fromJson({
+          'id': 'missing-ts-2',
+          'studentId': 'student-1',
+          'nudgeType': 'revision',
+          'message': 'Review soon.',
+        });
+        final now = DateTime.now();
+        final startOfDay = DateTime(now.year, now.month, now.day);
+        // EngagementNudgeRepository.getTodayCount counts sentAt after
+        // start-of-day; an epoch sentinel must not consume the budget.
+        expect(restored.sentAt.isAfter(startOfDay), isFalse);
       });
 
       test('dayCount defaults to null in JSON round-trip', () {

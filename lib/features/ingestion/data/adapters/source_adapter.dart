@@ -16,9 +16,9 @@ class SourceAdapter extends TypeAdapter<Source> {
     return Source(
       id: fields[0] as String,
       title: fields[1] as String,
-      type: AdapterDecodeUtils.enumAt(
+      type: AdapterDecodeUtils.enumByIndex((
         SourceType.values,
-        fields[2] as int?,
+        fields[2],
         fallback: SourceType.pdf,
         context: 'Source.type',
       ),
@@ -48,12 +48,16 @@ class SourceAdapter extends TypeAdapter<Source> {
       generatedConceptMapId: fields[22] as String? ?? '',
       figuresJson: fields[23] as String? ?? '',
       topicConfidence: fields[24] as String? ?? '',
+      topicClassifier: fields[25] as String? ?? '',
+      generatedLessonIds: fields[26] != null
+          ? List<String>.from(fields[26] as List)
+          : const [],
     );
   }
 
   @override
   void write(BinaryWriter writer, Source obj) {
-    writer.writeByte(25);
+    writer.writeByte(27);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -104,5 +108,9 @@ class SourceAdapter extends TypeAdapter<Source> {
     writer.write(obj.figuresJson);
     writer.writeByte(24);
     writer.write(obj.topicConfidence);
+    writer.writeByte(25);
+    writer.write(obj.topicClassifier);
+    writer.writeByte(26);
+    writer.write(obj.generatedLessonIds);
   }
 }

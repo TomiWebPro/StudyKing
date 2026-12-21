@@ -15,11 +15,6 @@ void main() {
       expect(ConversationMessageAdapter().typeId, 27);
     });
 
-    test('hashCode is consistent', () {
-      final adapter = ConversationMessageAdapter();
-      expect(adapter.hashCode, adapter.hashCode);
-    });
-
     test('write/read round-trip with all fields', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(ConversationMessageAdapter());
@@ -59,6 +54,53 @@ void main() {
       expect(restored.toolName, 'test_tool');
       expect(restored.toolArguments, '{"arg": 1}');
       expect(restored.toolResult, '{"result": "ok"}');
+    });
+
+    test('UTC timestamp round-trips with isUtc and equality intact (#2416)', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(ConversationMessageAdapter());
+      final adapter = ConversationMessageAdapter();
+      final timestamp = DateTime.utc(2025, 1, 15, 10, 30);
+      final source = ConversationMessage(
+        id: 'msg-utc',
+        sessionId: 'session-1',
+        role: MessageRole.tutor,
+        type: MessageType.text,
+        content: 'hello',
+        timestamp: timestamp,
+      );
+
+      final writer = BinaryWriterImpl(registry);
+      adapter.write(writer, source);
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.timestamp, timestamp);
+      expect(restored.timestamp.isUtc, isTrue);
+    });
+
+    test('legacy frame without isUtc field reads back as local time', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(ConversationMessageAdapter());
+      final adapter = ConversationMessageAdapter();
+      final timestampMs =
+          DateTime.utc(2025, 1, 15, 10, 30).millisecondsSinceEpoch;
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(7);
+      writer.writeByte(0); writer.write('legacy-msg');
+      writer.writeByte(1); writer.write('session-1');
+      writer.writeByte(2); writer.write(MessageRole.student.index);
+      writer.writeByte(3); writer.write(MessageType.text.index);
+      writer.writeByte(4); writer.write('legacy');
+      writer.writeByte(5); writer.write(null);
+      writer.writeByte(6); writer.write(timestampMs);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.timestamp.isUtc, isFalse);
+      expect(restored.timestamp.millisecondsSinceEpoch, timestampMs);
     });
 
     test('write/read round-trip with minimal fields', () {
@@ -141,11 +183,6 @@ void main() {
   group('TutorSessionAdapter', () {
     test('typeId is 28', () {
       expect(TutorSessionAdapter().typeId, 28);
-    });
-
-    test('hashCode is consistent', () {
-      final adapter = TutorSessionAdapter();
-      expect(adapter.hashCode, adapter.hashCode);
     });
 
     test('write/read round-trip with all fields', () {

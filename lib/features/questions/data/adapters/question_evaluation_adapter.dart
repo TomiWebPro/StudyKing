@@ -16,9 +16,9 @@ class QuestionEvaluationAdapter extends TypeAdapter<QuestionEvaluation> {
       questionId: fields[0] as String,
       correctAnswer: fields[1] as String,
       acceptableAnswers: (fields[2] as List?)?.cast<String>() ?? [],
-      evaluationType: AdapterDecodeUtils.enumAt(
+      evaluationType: AdapterDecodeUtils.enumByIndex((
         EvaluationType.values,
-        fields[3] as int?,
+        fields[3],
         fallback: EvaluationType.exactMatch,
         context: 'QuestionEvaluation.evaluationType',
       ),

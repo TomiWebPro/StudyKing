@@ -17,7 +17,7 @@ class LessonAdapter extends TypeAdapter<Lesson> {
     final rawGen = fields[6];
     final GeneratedBy gen;
     if (rawGen is int) {
-      gen = AdapterDecodeUtils.enumAt(
+      gen = AdapterDecodeUtils.enumByIndex((
         GeneratedBy.values,
         rawGen,
         fallback: GeneratedBy.manual,
@@ -45,7 +45,7 @@ class LessonAdapter extends TypeAdapter<Lesson> {
 
   static ValidationStatus _parseValidationStatus(dynamic raw) {
     if (raw is int) {
-      return AdapterDecodeUtils.enumAt(
+      return AdapterDecodeUtils.enumByIndex((
         ValidationStatus.values,
         raw,
         fallback: ValidationStatus.pending,

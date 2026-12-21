@@ -12,8 +12,6 @@ import 'package:studyking/core/utils/logger.dart';
 ///
 /// - lists keep only elements of the expected type (`whereType`),
 /// - maps are converted only when every key is a `String`,
-/// - enums are read by index with a documented fallback (#2578),
-/// - strings are read with a documented fallback (#2740),
 /// - anything else degrades to an empty list / `null` with a warning log,
 ///   so one corrupt record cannot crash a screen long after the read.
 abstract final class AdapterDecodeUtils {
@@ -42,6 +40,37 @@ abstract final class AdapterDecodeUtils {
     return result;
   }
 
+  /// Returns the [values] entry encoded by [raw], or [fallback] when the
+  /// payload cannot be resolved to exactly one entry.
+  ///
+  /// Hive stores enums as their `index` (there is no built-in enum
+  /// support), but older records may hold a raw enum instance (written
+  /// through a since-removed adapter) or the enum's `name`. All three are
+  /// accepted; a missing field, an out-of-range index or any other type
+  /// degrades to [fallback] with a warning log instead of throwing
+  /// [RangeError] during the box read.
+  static T enumByIndex<T extends Enum>(
+    List<T> values,
+    dynamic raw, {
+    required T fallback,
+    String context = '',
+  }) {
+    if (raw is T) return raw;
+    if (raw is int && raw >= 0 && raw < values.length) return values[raw];
+    if (raw is String) {
+      for (final value in values) {
+        if (value.name == raw) return value;
+      }
+    }
+    if (raw != null) {
+      _logger.w(
+        'Unrecognised enum value $raw (${raw.runtimeType}) for $context; '
+        'falling back to ${fallback.name}.',
+      );
+    }
+    return fallback;
+  }
+
   /// Returns [raw] as a `Map<String, dynamic>`, or `null` when [raw] is
   /// `null`, is not a [Map], or has any non-`String` key.
   static Map<String, dynamic>? safeStringMap(
@@ -68,28 +97,26 @@ abstract final class AdapterDecodeUtils {
     return Map<String, dynamic>.from(raw);
   }
 
-  /// Reads an enum persisted as its [index] into [values].
+  /// Reads an optional enum persisted as its [index] into [values].
   ///
-  /// Returns [fallback] when [index] is `null` (a field written before the
-  /// enum existed) or out of range (a frame written by another build with
-  /// renumbered/shrunk enums, or a corrupt record), instead of throwing a
-  /// `RangeError` out of the whole box read. An out-of-range index is logged
-  /// with [context] so the bad record stays observable.
-  static T enumAt<T>(
+  /// Returns `null` when [raw] is not a valid index, instead of throwing a
+  /// `RangeError` out of the whole box read. Used where "no value" is a
+  /// meaningful state (e.g. an absent slide type) and an out-of-range index
+  /// must not be guessed as an unrelated enum entry.
+  static T? enumOrNull<T extends Enum>(
     List<T> values,
-    int? index, {
-    required T fallback,
-    required String context,
+    dynamic raw, {
+    String context = '',
   }) {
-    if (index == null) return fallback;
-    if (index < 0 || index >= values.length) {
+    if (raw is T) return raw;
+    if (raw is int && raw >= 0 && raw < values.length) return values[raw];
+    if (raw != null) {
       _logger.w(
-        'Invalid enum index $index for $context '
-        '(valid: 0..${values.length - 1}); falling back to $fallback.',
+        'Unrecognised enum value $raw (${raw.runtimeType}) for $context; '
+        'falling back to null.',
       );
-      return fallback;
     }
-    return values[index];
+    return null;
   }
 
   /// Returns [raw] as a [String], or [fallback] when it is `null` or not a

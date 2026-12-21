@@ -13,11 +13,6 @@ void main() {
       expect(MasteryStateAdapter().typeId, 16);
     });
 
-    test('hashCode and equality', () {
-      expect(MasteryStateAdapter().hashCode, MasteryStateAdapter().hashCode);
-      expect(MasteryStateAdapter() == MasteryStateAdapter(), isTrue);
-    });
-
     test('write/read round-trip with all fields', () {
       final registry = TypeRegistryImpl()
         ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)

@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
-enum _Color { red, green, blue }
+enum _Sample { alpha, beta, gamma }
 
 void main() {
   group('AdapterDecodeUtils.filterTypedList (#2820)', () {
@@ -32,6 +32,75 @@ void main() {
     });
   });
 
+  group('AdapterDecodeUtils.enumByIndex (#785)', () {
+    test('resolves an in-range int index', () {
+      expect(
+        AdapterDecodeUtils.enumByIndex(
+          _Sample.values,
+          1,
+          fallback: _Sample.alpha,
+        ),
+        _Sample.beta,
+      );
+    });
+
+    test('accepts a legacy raw enum instance', () {
+      expect(
+        AdapterDecodeUtils.enumByIndex(
+          _Sample.values,
+          _Sample.gamma,
+          fallback: _Sample.alpha,
+        ),
+        _Sample.gamma,
+      );
+    });
+
+    test('accepts a persisted enum name', () {
+      expect(
+        AdapterDecodeUtils.enumByIndex(
+          _Sample.values,
+          'beta',
+          fallback: _Sample.alpha,
+        ),
+        _Sample.beta,
+      );
+    });
+
+    test('null and unknown names fall back', () {
+      expect(
+        AdapterDecodeUtils.enumByIndex(
+          _Sample.values,
+          null,
+          fallback: _Sample.alpha,
+        ),
+        _Sample.alpha,
+      );
+      expect(
+        AdapterDecodeUtils.enumByIndex(
+          _Sample.values,
+          'doesNotExist',
+          fallback: _Sample.gamma,
+        ),
+        _Sample.gamma,
+      );
+    });
+
+    test('out-of-range and wrong-typed values fall back instead of throwing',
+        () {
+      for (final corrupt in <dynamic>[-1, 3, 999, 1.5, <String>['beta']]) {
+        expect(
+          AdapterDecodeUtils.enumByIndex(
+            _Sample.values,
+            corrupt,
+            fallback: _Sample.gamma,
+          ),
+          _Sample.gamma,
+          reason: '$corrupt',
+        );
+      }
+    });
+  });
+
   group('AdapterDecodeUtils.safeStringMap (#2821)', () {
     test('converts a String-keyed map', () {
       expect(AdapterDecodeUtils.safeStringMap({'a': 1, 'b': 'x'}), {
@@ -56,50 +125,10 @@ void main() {
     });
   });
 
-  group('AdapterDecodeUtils.enumAt (#2578)', () {
-    test('returns the value at a valid index', () {
-      expect(
-        AdapterDecodeUtils.enumAt(_Color.values, 1,
-            fallback: _Color.red, context: 'test'),
-        _Color.green,
-      );
-    });
-
-    test('out-of-range index falls back instead of throwing RangeError', () {
-      expect(
-        AdapterDecodeUtils.enumAt(_Color.values, 99,
-            fallback: _Color.red, context: 'test'),
-        _Color.red,
-      );
-      expect(
-        AdapterDecodeUtils.enumAt(_Color.values, -1,
-            fallback: _Color.blue, context: 'test'),
-        _Color.blue,
-      );
-    });
-
-    test('null index (legacy frame without the field) falls back', () {
-      expect(
-        AdapterDecodeUtils.enumAt(_Color.values, null,
-            fallback: _Color.green, context: 'test'),
-        _Color.green,
-      );
-    });
-
-    test('supports a nullable fallback for optional enums', () {
-      expect(
-        AdapterDecodeUtils.enumAt<_Color?>(_Color.values, 99,
-            fallback: null, context: 'test'),
-        isNull,
-      );
-    });
-  });
-
   group('AdapterDecodeUtils.safeString (#2740)', () {
     test('returns a String unchanged', () {
       expect(
-        AdapterDecodeUtils.safeString('badge',
-            fallback: '', context: 'test'),
+        AdapterDecodeUtils.safeString('badge', fallback: '', context: 'test'),
         'badge',
       );
     });
@@ -120,6 +149,19 @@ void main() {
         AdapterDecodeUtils.safeString({'a': 1}, fallback: 'x', context: 'test'),
         'x',
       );
+    });
+  });
+
+  group('AdapterDecodeUtils.enumOrNull (#2578)', () {
+    test('returns the value at a valid index', () {
+      expect(AdapterDecodeUtils.enumOrNull(_Sample.values, 1), _Sample.beta);
+    });
+
+    test('out-of-range, null and wrong-typed values return null', () {
+      expect(AdapterDecodeUtils.enumOrNull(_Sample.values, 99), isNull);
+      expect(AdapterDecodeUtils.enumOrNull(_Sample.values, -1), isNull);
+      expect(AdapterDecodeUtils.enumOrNull(_Sample.values, null), isNull);
+      expect(AdapterDecodeUtils.enumOrNull(_Sample.values, 'beta'), isNull);
     });
   });
 }
