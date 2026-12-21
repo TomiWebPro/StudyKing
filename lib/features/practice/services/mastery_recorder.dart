@@ -284,20 +284,35 @@ class MasteryRecorder {
       // Single authoritative mastery write: the graph service applies
       // the topic and question updates (including the SM-2 next review)
       // exactly once for this answer.
-      final masteryResult = await _masteryGraphService.recordAttempt(
-        studentId: studentId,
-        topicId: topicId,
-        questionId: questionId,
-        isCorrect: isCorrect,
-        confidence: confidence,
-        timeSpentMs: timeSpentMs,
-        subjectId: subjectId,
-        sm2NextReview: srResult.nextReview,
-        now: now,
-      );
+      //
+      // #3782: without topic attribution there is no honest topic mastery
+      // row - MasteryState is keyed `${studentId}_${topicId}`, so writing it
+      // would merge every unattributed question into one shared row. The
+      // question-level mastery is keyed by questionId and is still recorded.
+      final masteryResult = topicId.isEmpty
+          ? await _masteryGraphService.recordQuestionAttempt(
+              studentId: studentId,
+              questionId: questionId,
+              isCorrect: isCorrect,
+              confidence: confidence,
+              timeSpentMs: timeSpentMs,
+              sm2NextReview: srResult.nextReview,
+              now: now,
+            )
+          : await _masteryGraphService.recordAttempt(
+              studentId: studentId,
+              topicId: topicId,
+              questionId: questionId,
+              isCorrect: isCorrect,
+              confidence: confidence,
+              timeSpentMs: timeSpentMs,
+              subjectId: subjectId,
+              sm2NextReview: srResult.nextReview,
+              now: now,
+            );
       if (masteryResult.isFailure) {
         _logger.w(
-          'MasteryGraphService.recordAttempt failed: ${masteryResult.error}',
+          'Mastery write failed: ${masteryResult.error}',
         );
         final deleted = await _deleteAttempt(attempt.id);
         final restoredResult = await _questionRepo.save(questionId, question);

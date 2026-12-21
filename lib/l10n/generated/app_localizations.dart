@@ -11636,6 +11636,18 @@ abstract class AppLocalizations {
   /// **'Topic extraction from the syllabus failed; no topics were created.'**
   String get pipelineErrorSyllabusTopicExtractionFailed;
 
+  /// Content pipeline error: syllabus topic extraction was skipped because no subject was selected
+  ///
+  /// In en, this message translates to:
+  /// **'No subject was selected, so topics could not be extracted from this syllabus; its questions have no topic attribution and will not update topic mastery.'**
+  String get pipelineErrorSyllabusTopicExtractionSkipped;
+
+  /// Content pipeline error: generated questions were persisted without topic attribution
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 generated question was saved without a topic} other{{count} generated questions were saved without a topic}}; they will not update topic mastery.'**
+  String pipelineErrorQuestionGenerationWithoutTopic(int count);
+
   /// Button label while a cancelled upload waits for its run to end
   ///
   /// In en, this message translates to:

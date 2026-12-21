@@ -19,6 +19,7 @@ import 'package:studyking/core/services/llm_answer_evaluator.dart';
 
 class _FakeMasteryGraphService extends MasteryGraphService {
   int recordAttemptCallCount = 0;
+  int recordQuestionAttemptCallCount = 0;
   String? lastStudentId;
   String? lastTopicId;
   String? lastQuestionId;
@@ -27,6 +28,25 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   DateTime? lastNow;
 
   _FakeMasteryGraphService() : super();
+
+  @override
+  Future<Result<void>> recordQuestionAttempt({
+    required String studentId,
+    required String questionId,
+    required bool isCorrect,
+    required int confidence,
+    required int timeSpentMs,
+    DateTime? sm2NextReview,
+    DateTime? now,
+  }) async {
+    recordQuestionAttemptCallCount++;
+    lastStudentId = studentId;
+    lastQuestionId = questionId;
+    lastIsCorrect = isCorrect;
+    lastSm2NextReview = sm2NextReview;
+    lastNow = now;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> recordAttempt({
@@ -255,6 +275,47 @@ void main() {
 
       final updatedQuestion = await fakeQuestionRepo.get('q1');
       expect(updatedQuestion.data?.nextReview, isNotNull);
+    });
+
+    test(
+        'empty topicId skips topic mastery but records question mastery, '
+        'attempt and SM-2', () async {
+      // #3782: MasteryState is keyed `${studentId}_${topicId}`, so writing
+      // mastery for an unattributed question would merge it into one shared
+      // row. The attempt and SM-2 payload are per question and must survive.
+      final question = Question(
+        id: 'q-empty-topic',
+        text: 'Test?',
+        type: QuestionType.singleChoice,
+        subjectId: 'sub1',
+        topicId: '',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+      );
+      await fakeQuestionRepo.save('q-empty-topic', question);
+
+      final result = await recorder.recordAttempt(
+        studentId: 's1',
+        questionId: 'q-empty-topic',
+        subjectId: 'sub1',
+        topicId: '',
+        isCorrect: true,
+        timeSpentMs: 5000,
+        confidence: 4,
+        userAnswer: 'correct answer',
+      );
+
+      expect(result.isSuccess, isTrue);
+      // The shared topic row is never written; the per-question mastery
+      // write (keyed by questionId) still records this attempt.
+      expect(fakeMasteryGraph.recordAttemptCallCount, 0);
+      expect(fakeMasteryGraph.recordQuestionAttemptCallCount, 1);
+      expect(fakeMasteryGraph.lastIsCorrect, isTrue);
+      expect(fakeMasteryGraph.lastSm2NextReview, isNotNull);
+      expect(fakeAttemptRepo.attempts, hasLength(1));
+      final updated = await fakeQuestionRepo.get('q-empty-topic');
+      expect(updated.data!.nextReview, isNotNull);
+      expect(fakeEngine.scheduleReviewCallCount, 1);
     });
 
     test('recordAttempt saves incorrect attempt correctly', () async {

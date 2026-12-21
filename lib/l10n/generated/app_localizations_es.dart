@@ -7255,6 +7255,21 @@ class AppLocalizationsEs extends AppLocalizations {
       'La extracción de temas del programa falló; no se creó ningún tema.';
 
   @override
+  String get pipelineErrorSyllabusTopicExtractionSkipped =>
+      'No se seleccionó ninguna asignatura, así que no se pudieron extraer temas de este programa; sus preguntas no tienen atribución de tema y no actualizarán el dominio por tema.';
+
+  @override
+  String pipelineErrorQuestionGenerationWithoutTopic(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count preguntas generadas se guardaron sin tema',
+      one: '1 pregunta generada se guardó sin tema',
+    );
+    return '$_temp0; no actualizarán el dominio por tema.';
+  }
+
+  @override
   String get cancelling => 'Cancelando...';
 
   @override

@@ -7174,6 +7174,21 @@ class AppLocalizationsEn extends AppLocalizations {
       'Topic extraction from the syllabus failed; no topics were created.';
 
   @override
+  String get pipelineErrorSyllabusTopicExtractionSkipped =>
+      'No subject was selected, so topics could not be extracted from this syllabus; its questions have no topic attribution and will not update topic mastery.';
+
+  @override
+  String pipelineErrorQuestionGenerationWithoutTopic(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count generated questions were saved without a topic',
+      one: '1 generated question was saved without a topic',
+    );
+    return '$_temp0; they will not update topic mastery.';
+  }
+
+  @override
   String get cancelling => 'Cancelling...';
 
   @override

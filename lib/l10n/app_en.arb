@@ -9272,6 +9272,19 @@
   "@pipelineErrorSyllabusTopicExtractionFailed": {
     "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
   },
+  "pipelineErrorSyllabusTopicExtractionSkipped": "No subject was selected, so topics could not be extracted from this syllabus; its questions have no topic attribution and will not update topic mastery.",
+  "@pipelineErrorSyllabusTopicExtractionSkipped": {
+    "description": "Content pipeline error: syllabus topic extraction was skipped because no subject was selected"
+  },
+  "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 generated question was saved without a topic} other{{count} generated questions were saved without a topic}}; they will not update topic mastery.",
+  "@pipelineErrorQuestionGenerationWithoutTopic": {
+    "description": "Content pipeline error: generated questions were persisted without topic attribution",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "cancelling": "Cancelling...",
   "@cancelling": {
     "description": "Button label while a cancelled upload waits for its run to end"

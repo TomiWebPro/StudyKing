@@ -9189,6 +9189,19 @@
   "@pipelineErrorSyllabusTopicExtractionFailed": {
     "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
   },
+  "pipelineErrorSyllabusTopicExtractionSkipped": "No se seleccionó ninguna asignatura, así que no se pudieron extraer temas de este programa; sus preguntas no tienen atribución de tema y no actualizarán el dominio por tema.",
+  "@pipelineErrorSyllabusTopicExtractionSkipped": {
+    "description": "Content pipeline error: syllabus topic extraction was skipped because no subject was selected"
+  },
+  "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 pregunta generada se guardó sin tema} other{{count} preguntas generadas se guardaron sin tema}}; no actualizarán el dominio por tema.",
+  "@pipelineErrorQuestionGenerationWithoutTopic": {
+    "description": "Content pipeline error: generated questions were persisted without topic attribution",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "cancelling": "Cancelando...",
   "@cancelling": {
     "description": "Button label while a cancelled upload waits for its run to end"
