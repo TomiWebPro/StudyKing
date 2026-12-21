@@ -161,10 +161,13 @@ void main() {
       expect(container.read(llmUsageRevisionProvider), 0);
     });
 
-    test('apiKeyProvider mirrors apiKeyProvider default', () {
+    test('apiKeyProvider defaults to empty and stores updates', () {
       final container = ProviderContainer();
       addTearDown(() => container.dispose());
-      expect(container.read(apiKeyProvider).reveal(), equals(container.read(apiKeyProvider).reveal()));
+      expect(container.read(apiKeyProvider).reveal(), isEmpty);
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('sk-test-key');
+      expect(container.read(apiKeyProvider).reveal(), 'sk-test-key');
     });
   });
 

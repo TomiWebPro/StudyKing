@@ -48,16 +48,10 @@ void main() {
       );
     });
 
-    test('is a singleton provider', () {
-      // NotificationService is instantiated per provider; verify provider singleton behavior
-      expect(NotificationService, isNotNull);
-      final service1 = NotificationService();
-      final service2 = NotificationService();
-      // Services are intentionally non-singleton to allow test isolation;
-      // verify they are distinct instances but same type
-      expect(service1, isA<NotificationService>());
-      expect(service2, isA<NotificationService>());
-    });
+    // The former 'is a singleton provider' test asserted only class literals
+    // (NotificationService isNotNull / isA<Type>): it could never fail and the
+    // service is deliberately non-singleton. Provider caching is framework
+    // behaviour; the real service behaviour is covered by the tests below.
 
     test('setAppLocalizations stores the l10n', () {
       final service = NotificationService();

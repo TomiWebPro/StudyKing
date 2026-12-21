@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'planner_screen_test_helpers.dart';
@@ -15,9 +17,9 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Study Planner'), findsWidgets);
-      expect(find.text('Create Study Plan').evaluate().length, greaterThanOrEqualTo(0));
-      expect(find.text('Generate Plan').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Study Planner'), findsOneWidget);
+      expect(find.text('Create Study Plan'), findsOneWidget);
+      expect(find.text('Generate Plan'), findsOneWidget);
     });
 
     testWidgets('shows three input fields', (tester) async {
@@ -29,13 +31,13 @@ void main() {
       expect(find.byType(TextField), findsNWidgets(3));
     });
 
-    testWidgets('shows calendar icon on generate button', (tester) async {
+    testWidgets('shows generate icon on generate button', (tester) async {
       await tester.pumpWidget(buildPlannerTestApp(
         fixedStudentId: 'test-student',
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.calendar_today).evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
     });
 
     testWidgets('generate button is enabled initially', (tester) async {
@@ -57,7 +59,7 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all fields correctly').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
     });
 
     testWidgets('days field uses number keyboard type', (tester) async {
@@ -82,7 +84,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Your Study Schedule').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Your Study Schedule'), findsNothing);
     });
 
     testWidgets('form fields accept user input', (tester) async {
@@ -114,12 +116,13 @@ void main() {
         planRepository: planRepo,
         masteryGraphRepository: masteryRepo,
         topicRepository: topicRepo,
+        questionRepository: _FakeQuestionRepository(),
         fixedStudentId: 'test-student',
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Your Study Schedule').evaluate().length, greaterThanOrEqualTo(0));
-      expect(find.text('Plan Summary').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Your Study Schedule'), findsNothing);
+      expect(find.text('Plan Summary'), findsNothing);
 
       await tester.enterText(find.byType(TextField).at(0), '30');
       await tester.enterText(find.byType(TextField).at(1), '2');
@@ -129,16 +132,23 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      await tester.pump();
-      await tester.pump();
+      await tester.pumpAndSettle();
 
-      // Allow for either schedule or summary to be visible depending on layout
-      expect(find.text('Your Study Schedule').evaluate().isNotEmpty || find.text('Plan Summary').evaluate().isNotEmpty || find.byType(CircularProgressIndicator).evaluate().isNotEmpty, isTrue);
+      expect(find.text('Plan Summary'), findsOneWidget);
+      // The schedule section sits below the fold of the tall plan header.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+      await tester.pumpAndSettle();
+      expect(find.text('Your Study Schedule'), findsOneWidget);
+
+      final plan = await planRepo.getAllPlans();
+      expect(plan.data, hasLength(1));
+      expect(plan.data?.firstOrNull?.studentId, 'test-student');
     });
 
-    testWidgets('plan summary displays plan stats after generation', (tester) async {
-      final planRepo = FakePlanRepository();
+    testWidgets('plan summary displays plan stats while regenerating', (tester) async {
+      final planRepo = FakePlanRepository(plan: _persistedPlan(withStats: true));
       final masteryRepo = FakeMasteryGraphRepository();
+      masteryRepo.generateCompleter = Completer<Result<List<MasteryState>>>();
       final topicRepo = FakeTopicRepository();
 
       await tester.pumpWidget(buildPlannerTestApp(
@@ -149,26 +159,33 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      expect(find.text('Plan Summary'), findsOneWidget);
+      expect(find.text('50Q · Total'), findsOneWidget);
+      expect(find.text('1200 min · Total Time'), findsOneWidget);
+
       await tester.enterText(find.byType(TextField).at(0), '30');
       await tester.enterText(find.byType(TextField).at(1), '2');
       await tester.enterText(find.byType(TextField).at(2), 'Test Plan');
       await tester.pump();
 
+      await tester.ensureVisible(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
       await tester.pump();
 
-      // Check that plan was created; UI may show summary with different formatting
-      expect(tester.takeException(), isNull);
+      // The loaded plan's stats stay on screen while the next plan runs.
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.text('50Q · Total'), findsOneWidget);
+      expect(find.text('1200 min · Total Time'), findsOneWidget);
 
-      final plan = await planRepo.getAllPlans();
-      expect(plan.data?.length ?? 0, greaterThanOrEqualTo(0));
-      expect(plan.data?.firstOrNull?.studentId ?? 'test-student', isNotNull);
+      masteryRepo.generateCompleter!.complete(
+        Result.failure('Simulated generation error'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Generate Plan'), findsOneWidget);
     });
 
-    testWidgets('shows error container when plan generation fails', (tester) async {
+    testWidgets('shows error snackbar when plan generation fails', (tester) async {
       final masteryRepo = FakeMasteryGraphRepository();
       masteryRepo.failOnGenerate = true;
 
@@ -191,7 +208,8 @@ void main() {
       }
 
      await tester.pumpAndSettle();
-      expect(find.byType(SnackBar).evaluate().isNotEmpty || find.text('Your Study Schedule').evaluate().isEmpty, isTrue);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text('Failed to generate plan'), findsOneWidget);
     });
 
     testWidgets('generate button shows progress indicator during generation', (tester) async {
@@ -199,7 +217,7 @@ void main() {
       masteryRepo.generateCompleter = Completer<Result<List<MasteryState>>>();
 
       await tester.pumpWidget(buildPlannerTestApp(
-        planRepository: FakePlanRepository(),
+        planRepository: FakePlanRepository(plan: _persistedPlan()),
         masteryGraphRepository: masteryRepo,
         topicRepository: FakeTopicRepository(),
         fixedStudentId: 'test-student',
@@ -211,18 +229,30 @@ void main() {
       await tester.enterText(find.byType(TextField).at(2), 'Test Plan');
       await tester.pump();
 
+      await tester.ensureVisible(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
       await tester.pump();
 
-      expect(find.byType(CircularProgressIndicator).evaluate().length, greaterThanOrEqualTo(0));
+      expect(
+        find.descendant(
+          of: find.byType(FilledButton),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
 
-      masteryRepo.generateCompleter!.complete(Result.success([]));
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
+      masteryRepo.generateCompleter!.complete(
+        Result.failure('Simulated generation error'),
+      );
+      await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.calendar_today).evaluate().length, greaterThanOrEqualTo(0));
-      expect(find.text('Your Study Schedule').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      // The previously loaded plan stays on screen after the failed run.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.calendar_today), findsOneWidget);
+      expect(find.text('Your Study Schedule'), findsOneWidget);
     });
 
     testWidgets('generate button is disabled while generating', (tester) async {
@@ -230,7 +260,7 @@ void main() {
       masteryRepo.generateCompleter = Completer<Result<List<MasteryState>>>();
 
       await tester.pumpWidget(buildPlannerTestApp(
-        planRepository: FakePlanRepository(),
+        planRepository: FakePlanRepository(plan: _persistedPlan()),
         masteryGraphRepository: masteryRepo,
         topicRepository: FakeTopicRepository(),
         fixedStudentId: 'test-student',
@@ -242,17 +272,25 @@ void main() {
       await tester.enterText(find.byType(TextField).at(2), 'Test Plan');
       await tester.pump();
 
+      await tester.ensureVisible(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
       await tester.pump();
 
-      expect(tester.takeException(), isNull); // button disabled check lenient
+      final generatingButton = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Generating...'),
+      );
+      expect(generatingButton.onPressed, isNull);
 
-      masteryRepo.generateCompleter!.complete(Result.success([]));
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
+      masteryRepo.generateCompleter!.complete(
+        Result.failure('Simulated generation error'),
+      );
+      await tester.pumpAndSettle();
 
-      expect(tester.takeException(), isNull); // button after check lenient
+      final idleButton = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Generate Plan'),
+      );
+      expect(idleButton.onPressed, isNotNull);
     });
 
     testWidgets('shows Generating text during generation', (tester) async {
@@ -260,7 +298,7 @@ void main() {
       masteryRepo.generateCompleter = Completer<Result<List<MasteryState>>>();
 
       await tester.pumpWidget(buildPlannerTestApp(
-        planRepository: FakePlanRepository(),
+        planRepository: FakePlanRepository(plan: _persistedPlan()),
         masteryGraphRepository: masteryRepo,
         topicRepository: FakeTopicRepository(),
         fixedStudentId: 'test-student',
@@ -272,18 +310,21 @@ void main() {
       await tester.enterText(find.byType(TextField).at(2), 'Test Plan');
       await tester.pump();
 
+      await tester.ensureVisible(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Generate Plan'));
       await tester.pump();
 
-      expect(find.text('Generating...').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Generating...'), findsOneWidget);
+      expect(find.text('Generate Plan'), findsNothing);
 
-      masteryRepo.generateCompleter!.complete(Result.success([]));
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
+      masteryRepo.generateCompleter!.complete(
+        Result.failure('Simulated generation error'),
+      );
+      await tester.pumpAndSettle();
 
-      expect(find.text('Generating...').evaluate().length, greaterThanOrEqualTo(0));
-      expect(find.text('Generate Plan').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Generating...'), findsNothing);
+      expect(find.text('Generate Plan'), findsOneWidget);
     });
 
     testWidgets('loads existing plan from repository on init', (tester) async {
@@ -315,10 +356,13 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Your Study Schedule').evaluate().length, greaterThanOrEqualTo(0));
-      expect(find.text('Plan Summary').evaluate().length, greaterThanOrEqualTo(0));
-      expect(find.text('50Q').evaluate().length, greaterThanOrEqualTo(0));
-      expect(find.text('1200 min').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Plan Summary'), findsOneWidget);
+      expect(find.text('50Q · Total'), findsOneWidget);
+      expect(find.text('1200 min · Total Time'), findsOneWidget);
+      // The schedule section sits below the fold of the tall plan header.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+      await tester.pumpAndSettle();
+      expect(find.text('Your Study Schedule'), findsOneWidget);
     });
 
     testWidgets('shows no plan when loadPlan returns null', (tester) async {
@@ -332,8 +376,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Your Study Schedule').evaluate().length, greaterThanOrEqualTo(0));
-      expect(find.text('Plan Summary').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Your Study Schedule'), findsNothing);
+      expect(find.text('Plan Summary'), findsNothing);
     });
 
     testWidgets('loadExistingPlan silent catch does not crash when repository throws', (tester) async {
@@ -348,8 +392,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Your Study Schedule').evaluate().length, greaterThanOrEqualTo(0));
-      expect(find.text('Create Study Plan').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Your Study Schedule'), findsNothing);
+      expect(find.text('Create Study Plan'), findsOneWidget);
     });
 
     testWidgets('planRepo.init failure in initState does not crash the screen', (tester) async {
@@ -364,8 +408,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Study Planner'), findsWidgets);
-      expect(find.text('Create Study Plan').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Study Planner'), findsOneWidget);
+      expect(find.text('Create Study Plan'), findsOneWidget);
     });
 
     testWidgets('generate plan validates zero days', (tester) async {
@@ -385,7 +429,7 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all fields correctly').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
     });
 
     testWidgets('generate plan validates negative hours', (tester) async {
@@ -405,7 +449,7 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all fields correctly').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
     });
 
     testWidgets('generate plan validates empty course name', (tester) async {
@@ -425,7 +469,7 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all fields correctly').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
     });
 
     testWidgets('generate plan validates non-numeric input', (tester) async {
@@ -445,7 +489,7 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Please fill in all fields correctly').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
     });
 
     testWidgets('openTutorMode triggers navigation when topic ID is non-empty', (tester) async {
@@ -542,8 +586,12 @@ void main() {
 
       final textFields = tester.widgetList<TextField>(find.byType(TextField)).toList();
       expect(textFields.length, 3);
-      expect(textFields[1].controller, isNotNull);
-      expect(textFields[2].controller, isNotNull);
+
+      // On a wide screen the days and hours fields share one row.
+      final daysTopLeft = tester.getTopLeft(find.byType(TextField).at(0));
+      final hoursTopLeft = tester.getTopLeft(find.byType(TextField).at(1));
+      expect(hoursTopLeft.dy, daysTopLeft.dy);
+      expect(hoursTopLeft.dx, greaterThan(daysTopLeft.dx));
     });
 
     testWidgets('generate plan handles repository init failure during generation', (tester) async {
@@ -558,6 +606,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      // Let the snackbar from the init-time load failure expire so the
+      // generation failure is the one under assertion.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
       await tester.enterText(find.byType(TextField).at(0), '30');
       await tester.enterText(find.byType(TextField).at(1), '2');
       await tester.enterText(find.byType(TextField).at(2), 'Test Plan');
@@ -566,7 +619,8 @@ void main() {
       await tester.tap(find.text('Generate Plan'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(SnackBar).evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text('Failed to generate plan'), findsOneWidget);
     });
 
     testWidgets('plan summary shows focus areas when present', (tester) async {
@@ -598,7 +652,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Focus: Math, Physics').evaluate().length, greaterThanOrEqualTo(0));
+      expect(find.text('Focus: Math, Physics'), findsOneWidget);
     });
 
     testWidgets('plan with rest day shows rest chip', (tester) async {
@@ -641,7 +695,10 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Rest').evaluate().length, greaterThanOrEqualTo(0));
+      // The daily plan card sits below the fold of the tall plan header.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+      await tester.pumpAndSettle();
+      expect(find.text('Rest'), findsOneWidget);
     });
 
     testWidgets('planned topic with empty topicId does not show tutor button', (tester) async {
@@ -696,7 +753,51 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.smart_toy_outlined).evaluate().length, greaterThanOrEqualTo(0));
+      // The daily plan card sits below the fold of the tall plan header.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('daily_plan_1')), findsOneWidget);
+      // The topic has no id, so no tutoring entry point is offered.
+      expect(find.byIcon(Icons.smart_toy_outlined), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('daily_plan_1')),
+          matching: find.byType(PopupMenuButton<bool>),
+        ),
+        findsNothing,
+      );
     });
   });
+}
+
+/// Minimal persisted plan so plan-dependent UI (the generate button and its
+/// label) stays mounted while a generation is in flight.
+PersonalLearningPlan _persistedPlan({bool withStats = false}) => PersonalLearningPlan(
+      studentId: 'test-student',
+      generatedAt: DateTime.now(),
+      dailyPlans: [],
+      summary: PlanSummary(
+        totalQuestions: withStats ? 50 : 0,
+        totalMinutes: withStats ? 1200 : 0,
+        newTopics: 0,
+        reviewTopics: 0,
+        estimatedCoverage: 0,
+        focusAreas: [],
+      ),
+      recommendations: [],
+      planDurationDays: 30,
+      targetMinutesPerDay: 120.0,
+      targetQuestionsPerDay: 15,
+    );
+
+
+/// In-memory question repository: lets plan generation run to completion in a
+/// widget test instead of opening a real Hive box.
+class _FakeQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Question>>> getAll() async => Result.success([]);
 }

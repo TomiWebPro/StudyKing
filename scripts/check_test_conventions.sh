@@ -7,6 +7,7 @@
 #   2. No test file contains both test( and testWidgets(.
 #   3. No Hive.init() outside *_hive_test.dart files.
 #   4. Every source file in key dirs has a corresponding test file.
+#   5. No always-true assertions (non-negative widget counts, Result disjunctions).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -177,6 +178,27 @@ if [ "$MISSING" -eq 0 ]; then
   echo "  PASS: All source files have corresponding test files."
 else
   echo "  FAIL: $MISSING source file(s) missing test files."
+  EXIT_CODE=1
+fi
+
+# ---- 5. No always-true assertions ----
+# A test that cannot fail for the behaviour in its name is false coverage
+# (#904). These two patterns are mechanically always true:
+#   expect(<finder>.evaluate().length, greaterThanOrEqualTo(0))  - counts are never negative
+#   expect(result.isFailure || result.isSuccess, isTrue)          - exhaustive for Result
+# The weaker-assertion class additionally lives in the vacuous-test gate
+# (#658/#1718/#1585); keep this check narrow so it cannot false-positive.
+echo "--- 5. Checking for always-true assertions ---"
+ALWAYS_TRUE=0
+while IFS= read -r hit; do
+  echo "  always-true assertion: $hit"
+  ALWAYS_TRUE=$((ALWAYS_TRUE + 1))
+done < <(grep -rnE 'evaluate\(\)\.length, *greaterThanOrEqualTo\(0\)|\.isFailure *\|\| *[A-Za-z0-9_.!]*\.isSuccess' test/ --include='*.dart' 2>/dev/null || true)
+
+if [ "$ALWAYS_TRUE" -eq 0 ]; then
+  echo "  PASS: No always-true assertions."
+else
+  echo "  FAIL: $ALWAYS_TRUE always-true assertion(s) - assert the expected widget or Result branch instead."
   EXIT_CODE=1
 fi
 

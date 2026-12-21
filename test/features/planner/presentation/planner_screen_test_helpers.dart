@@ -13,6 +13,7 @@ import 'package:studyking/features/planner/data/models/plan_adherence_model.dart
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
@@ -396,6 +397,7 @@ Widget buildPlannerTestApp({
   PlanAdherenceRepository? planAdherenceRepository,
   PlanContextRepository? planContextRepository,
   SubjectRepository? subjectRepository,
+  QuestionRepository? questionRepository,
   String? fixedStudentId,
   NavigatorObserver? navigatorObserver,
   RouteFactory? onGenerateRoute,
@@ -412,6 +414,8 @@ Widget buildPlannerTestApp({
     topicRepository: topicRepo,
     planRepository: fakePlanRepo,
     masteryService: fakeMasteryService,
+    subjectRepository: subjectRepo,
+    questionRepository: questionRepository,
   );
   final svc = PlannerService(
     planRepo: fakePlanRepo,

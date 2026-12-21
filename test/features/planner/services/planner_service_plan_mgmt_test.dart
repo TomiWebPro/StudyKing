@@ -1402,7 +1402,7 @@ void main() {
   group('linkDailyPlanToRoadmap', () {
     test('completes without error', () async {
       final result = await service.planService.linkDailyPlanToRoadmap(service.studentId, ['topic-1', 'topic-2']);
-      expect(result.isFailure || result.isSuccess, isTrue);
+      expect(result.isSuccess, isTrue);
     });
   });
 
