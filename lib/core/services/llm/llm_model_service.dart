@@ -4,6 +4,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
 import 'llm_chat_service.dart';
+import 'model_pricing_store.dart';
 
 /// Canonical identity of a model id in `<vendor>/<model>` form.
 ///
@@ -180,6 +181,22 @@ int registerCatalogPricing(Iterable<AiModel> models) {
     if (pricing == null) continue;
     TokenPricingConfig.registerModelPricing(model.id, (_) => pricing);
     registered++;
+  }
+  return registered;
+}
+
+/// [registerCatalogPricing] plus persistence: remembers the learned prices in
+/// [ModelPricingStore] so a restart does not forget them (#393).
+///
+/// Returns the number of models registered in the in-memory table. A failed
+/// persist only logs: the current process still prices correctly.
+Future<int> learnCatalogPricing(Iterable<AiModel> models) async {
+  final registered = registerCatalogPricing(models);
+  if (registered > 0) {
+    await ModelPricingStore.save({
+      for (final model in models)
+        if (model.pricing != null) model.id: model.pricing!,
+    });
   }
   return registered;
 }

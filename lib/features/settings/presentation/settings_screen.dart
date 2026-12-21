@@ -2549,6 +2549,13 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
+      // This sheet is the picker most students use, so the listing fetched
+      // here must teach the pricing table like the api-config path does.
+      // Discarding it left every model on the meter's default price: equal
+      // token counts cost the same for a cheap and a flagship model (#393).
+      // Persisting keeps the learned prices across restarts.
+      await learnCatalogPricing(models);
+      if (!mounted) return;
       final items = models.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
       setState(() {
         _models = items;
