@@ -380,6 +380,88 @@ void main() {
       expect(client.closeCount, 1);
     });
 
+    group('testConnection (#205)', () {
+      test('allowed https endpoint returns the measured latency', () async {
+        final client = _FakeHttpClient();
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+            baseUrl: 'https://openrouter.ai/api/v1',
+            model: 'test-model',
+          ),
+          httpClient: client,
+        );
+        addTearDown(service.dispose);
+
+        final result = await service.testConnection();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isA<int>());
+        expect(client.callCount, 1);
+        expect(client.lastUrl,
+            'https://openrouter.ai/api/v1/chat/completions');
+        expect(client.lastHeaders!['Authorization'], 'Bearer test-key');
+      });
+
+      test('http endpoint is rejected before any request carries the key',
+          () async {
+        final client = _FakeHttpClient();
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+            baseUrl: 'http://evil.example',
+          ),
+          httpClient: client,
+        );
+        addTearDown(service.dispose);
+
+        final result = await service.testConnection();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Blocked endpoint: http://evil.example');
+        expect(client.callCount, 0,
+            reason: 'the key must never reach a disallowed host');
+      });
+
+      test('ollama may probe http on localhost', () async {
+        final client = _FakeHttpClient();
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            baseUrl: 'http://localhost:11434',
+          ),
+          httpClient: client,
+        );
+        addTearDown(service.dispose);
+
+        final result = await service.testConnection();
+
+        expect(result.isSuccess, isTrue);
+        expect(client.lastUrl, 'http://localhost:11434/api/chat');
+        expect(client.lastHeaders!.containsKey('Authorization'), isFalse);
+      });
+
+      test('non-200 response reports the status code', () async {
+        final client = _FakeHttpClient()..statusCode = 401;
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+            baseUrl: 'https://openrouter.ai/api/v1',
+          ),
+          httpClient: client,
+        );
+        addTearDown(service.dispose);
+
+        final result = await service.testConnection();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'HTTP 401');
+      });
+    });
+
     test('chat with empty API key returns failure', () async {
       final config = const LlmConfiguration(
         provider: LlmProvider.openRouter,

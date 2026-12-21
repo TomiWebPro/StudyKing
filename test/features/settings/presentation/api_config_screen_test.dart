@@ -1852,6 +1852,32 @@ void main() {
 
         expect(find.widgetWithText(OutlinedButton, 'Test Connection'), findsOneWidget);
       });
+
+      testWidgets(
+          'blocked endpoint sends no request and records the failure (#205)',
+          (tester) async {
+        final recording = _RecordingHttpOverride();
+        HttpOverrides.global = recording;
+        addTearDown(() => HttpOverrides.global = null);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialApiKey: 'sk-test-key',
+          initialBaseUrl: 'http://evil.example',
+          initialSelectedModel: 'gpt-4o-mini',
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(recording.requests, isEmpty,
+            reason: 'the API key must never be sent to a disallowed endpoint');
+        expect(fakeApiRepo.settings.lastLlmError,
+            'Blocked endpoint: http://evil.example');
+        expect(find.textContaining('Connection failed'), findsOneWidget);
+      });
     });
 
     group('Persistence truthfulness (#1372, #1373)', () {

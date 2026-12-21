@@ -2,12 +2,10 @@
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -23,7 +21,6 @@ import 'package:studyking/core/providers/llm_agent_providers.dart'
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
-import 'package:studyking/core/constants/llm_defaults.dart';
 
 class ApiConfigScreen extends ConsumerStatefulWidget {
   const ApiConfigScreen({super.key});
@@ -405,7 +402,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final baseUrl = _baseUrlController.text.trim();
 
     final provider = _selectedProvider;
-    final isOllama = provider == LlmProvider.ollama;
     if (apiKey.isEmpty && LlmConfiguration.requiresApiKeyFor(provider)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
@@ -415,86 +411,45 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
     setState(() => _isTesting = true);
 
+    // The probe goes through LlmService so the API key never travels through
+    // a raw HTTP call in the UI layer: the service applies the shared
+    // endpoint guard before building the request (#205).
+    final service = LlmService(
+      config: LlmConfiguration(
+        provider: provider,
+        apiKey: apiKey,
+        baseUrl: baseUrl,
+        model: _selectedModel,
+      ),
+    );
     try {
-      final stopwatch = Stopwatch()..start();
-      final defaultUrl = switch (provider) {
-        LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
-        LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
-        LlmProvider.openAI || LlmProvider.custom => ApiConfig.openAIDefaultUrl,
-      };
-      final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
-          .replaceFirst(RegExp(r'/+$'), '');
-      // Never send the API key to an endpoint that fails the shared guard.
-      // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
-      if (!isAllowedEndpoint(endpoint, ollama: isOllama)) {
-        _logger.w('Connection test blocked: disallowed endpoint', endpoint);
-        await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
-            backgroundColor: errorColor,
-          ),
-        );
-        return;
-      }
-      final model = _selectedModel;
-      final response = await http.post(
-        Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
-        headers: {
-          'Content-Type': 'application/json',
-          if (!isOllama) 'Authorization': '${ApiConfig.bearerAuth}$apiKey',
-        },
-        body: jsonEncode({
-          'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
-          'messages': [
-            {'role': 'user', 'content': 'Reply with exactly: OK'},
-          ],
-          if (isOllama) ...{
-            'stream': false,
-            'options': {'num_predict': 10},
-          } else
-            'max_tokens': 10,
-        }),
-      ).timeout(Timeouts.apiCall);
-      stopwatch.stop();
-
+      final result = await service.testConnection();
       if (!mounted) return;
-
-      if (response.statusCode == 200) {
+      if (result.isSuccess) {
+        final latencyMs = result.data!;
         // Store the measured latency; '' clears a previous failure so the
         // health tile flips back to the success state.
-        await _recordConnectionTestResult(
-          latencyMs: stopwatch.elapsedMilliseconds,
-        );
+        await _recordConnectionTestResult(latencyMs: latencyMs);
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(l10n.connectionSuccessful(stopwatch.elapsedMilliseconds)),
+            content: Text(l10n.connectionSuccessful(latencyMs)),
             backgroundColor: successColor,
           ),
         );
       } else {
-        await _recordConnectionTestResult(error: 'HTTP ${response.statusCode}');
+        final error = result.error ?? l10n.somethingWentWrong;
+        await _recordConnectionTestResult(error: error);
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(l10n.connectionFailed('HTTP ${response.statusCode}')),
+            content: Text(l10n.connectionFailed(error)),
             backgroundColor: errorColor,
           ),
         );
       }
-    } catch (e) {
-      _logger.w('Connection test failed', e);
-      await _recordConnectionTestResult(error: e.toString());
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
-          backgroundColor: errorColor,
-        ),
-      );
     } finally {
+      service.dispose();
       if (mounted) setState(() => _isTesting = false);
     }
   }

@@ -517,13 +517,17 @@ class LlmService {
     _httpClient.close();
   }
 
-  String _baseUrl(String defaultUrl) {
-    final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
+  /// Validates [url] with the shared endpoint guard and drops the trailing
+  /// slash. Throws [FormatException] for a disallowed scheme, host or shape.
+  String _validatedBaseUrl(String url) {
     if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
       throw const FormatException('Insecure or invalid provider endpoint');
     }
     return url.replaceFirst(RegExp(r'/+$'),'');
   }
+
+  String _baseUrl(String defaultUrl) =>
+      _validatedBaseUrl(config.baseUrl.isEmpty?defaultUrl:config.baseUrl);
 
   String get _openRouterUrl => _baseUrl(
         ApiConfig.forEnvironment(BuildConfig.environment).openRouterBaseUrl.toString(),
@@ -532,6 +536,69 @@ class LlmService {
   Duration get _requestTimeout =>
       config.requestTimeout ??
       ApiConfig.forEnvironment(BuildConfig.environment).openRouterRequestTimeout;
+
+  /// Probes the configured endpoint with a minimal chat request and returns
+  /// the round-trip latency in milliseconds on HTTP 200.
+  ///
+  /// The API key only leaves the app through this service: the endpoint is
+  /// checked by the same guard as every real call ([_validatedBaseUrl])
+  /// before the request is built, so a disallowed scheme/host never receives
+  /// the key (#205).
+  Future<Result<int>> testConnection() async {
+    final stopwatch = Stopwatch()..start();
+    final attempted = (config.baseUrl.isEmpty
+            ? switch (config.provider) {
+                LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
+                LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
+                LlmProvider.openAI || LlmProvider.custom =>
+                  ApiConfig.openAIDefaultUrl,
+              }
+            : config.baseUrl)
+        .replaceFirst(RegExp(r'/+$'), '');
+    final String endpoint;
+    try {
+      endpoint = _validatedBaseUrl(attempted);
+    } on FormatException {
+      _logger.w('Connection probe blocked: disallowed endpoint', attempted);
+      return Result.failure('Blocked endpoint: $attempted');
+    }
+    final isOllama = config.provider == LlmProvider.ollama;
+    try {
+      final response = await _httpClient
+          .post(
+            Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
+            headers: {
+              'Content-Type': 'application/json',
+              if (!isOllama)
+                'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+            },
+            body: jsonEncode({
+              'model': config.model.isNotEmpty
+                  ? config.model
+                  : defaultModelForProvider(config.provider),
+              'messages': [
+                {'role': 'user', 'content': 'Reply with exactly: OK'},
+              ],
+              if (isOllama) ...{
+                'stream': false,
+                'options': {'num_predict': 10},
+              } else
+                'max_tokens': 10,
+            }),
+          )
+          .timeout(Timeouts.apiCall);
+      stopwatch.stop();
+      if (response.statusCode != 200) {
+        return Result.failure('HTTP ${response.statusCode}');
+      }
+      return Result.success(stopwatch.elapsedMilliseconds);
+    } on TimeoutException {
+      return Result.failure('Connection timed out');
+    } catch (e) {
+      _logger.w('Connection probe failed', e);
+      return Result.failure(e.toString());
+    }
+  }
 
   /// Status code to typed error mapping (B2)
   static String _errorForStatusCode(int code, String providerName) {
