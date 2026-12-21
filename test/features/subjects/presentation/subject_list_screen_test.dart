@@ -25,10 +25,14 @@ class _FakeSubjectBox {
 
 class _FakeSubjectRepository extends SubjectRepository {
   final _FakeSubjectBox _box;
+  int getAllCalls = 0;
   _FakeSubjectRepository(this._box);
 
   @override
-  Future<Result<List<Subject>>> getAll() async => Result.success(_box.values.toList());
+  Future<Result<List<Subject>>> getAll() async {
+    getAllCalls++;
+    return Result.success(_box.values.toList());
+  }
 
   @override
   Future<Result<Subject?>> get(String id) async => Result.success(_box.get(id));
@@ -75,6 +79,13 @@ class _ErrorSubjectRepository extends SubjectRepository {
   @override
   Future<Result<List<Subject>>> getAll() async {
     throw Exception('Failed to load subjects');
+  }
+}
+
+class _ResultFailureSubjectRepository extends SubjectRepository {
+  @override
+  Future<Result<List<Subject>>> getAll() async {
+    return Result.failure('box read failed');
   }
 }
 
@@ -180,6 +191,45 @@ void main() {
       expect(find.text('PHY101'), findsOneWidget);
     });
 
+    testWidgets('a rebuild does not re-read the subjects box (#2250)',
+        (tester) async {
+      final box = _FakeSubjectBox();
+      box.addSubject(_subject(id: '1', name: 'Mathematics'));
+      final repo = _FakeSubjectRepository(box);
+      late StateSetter rebuildHost;
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          onGenerateRoute: _testRoute,
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              rebuildHost = setState;
+              // Non-const on purpose: an identical const widget would let
+              // Flutter skip the child rebuild entirely.
+              // ignore: prefer_const_constructors
+              return SubjectListScreen();
+            },
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final callsAfterFirstBuild = repo.getAllCalls;
+      expect(callsAfterFirstBuild, greaterThan(0));
+
+      rebuildHost(() {});
+      await tester.pumpAndSettle();
+
+      expect(repo.getAllCalls, callsAfterFirstBuild);
+      expect(find.text('Mathematics'), findsOneWidget);
+    });
+
     testWidgets('displays subject cards with icons', (tester) async {
       final box = _FakeSubjectBox();
       box.addSubject(_subject(id: '1', name: 'Biology'));
@@ -250,6 +300,20 @@ void main() {
 
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       expect(find.text('Something went wrong'), findsOneWidget);
+    });
+
+    testWidgets('shows retry widget when repository returns Result.failure',
+        (tester) async {
+      final repo = _ResultFailureSubjectRepository();
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
     });
 
     testWidgets('shows subject name in card semantics', (tester) async {

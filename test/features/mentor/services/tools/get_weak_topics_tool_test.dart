@@ -142,5 +142,89 @@ void main() {
       expect(params['properties'], contains('subjectId'));
       expect(params['required'], isNot(contains('subjectId')));
     });
+
+    test('returns a tool error when the student id read fails (#2295)',
+        () async {
+      final mastery = FakeMasteryGraphService();
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: FakeStudentIdService('student-1', 'id read failed'),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student id'));
+      expect(result['error'], contains('id read failed'));
+      expect(result.containsKey('weakTopicCount'), isFalse);
+      expect(mastery.weakTopicsCallCount, equals(0));
+    });
+
+    test('never queries mastery with an empty student id (#2295)', () async {
+      final mastery = FakeMasteryGraphService();
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: FakeStudentIdService('   '),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('empty'));
+      expect(mastery.weakTopicsCallCount, equals(0));
+      expect(mastery.atRiskCallCount, equals(0));
+    });
+
+    test('returns a tool error when the weak-topics read fails (#2295)',
+        () async {
+      final mastery = FakeMasteryGraphService(
+        weakTopicsFailure: 'mastery box corrupt',
+      );
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('weak topics'));
+      expect(result['error'], contains('mastery box corrupt'));
+      expect(result.containsKey('weakTopicCount'), isFalse);
+      // The at-risk read is not attempted after an earlier failure.
+      expect(mastery.atRiskCallCount, equals(0));
+    });
+
+    test('returns a tool error when the at-risk read fails (#2295)',
+        () async {
+      final mastery = FakeMasteryGraphService(
+        atRiskFailure: 'at-risk box corrupt',
+      );
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('at-risk'));
+      expect(result['error'], contains('at-risk box corrupt'));
+      expect(result.containsKey('atRiskQuestionCount'), isFalse);
+    });
+
+    test('healthy reads still report success with real counts', () async {
+      final mastery = FakeMasteryGraphService();
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isTrue);
+      expect(result['weakTopicCount'], equals(0));
+      expect(result['atRiskQuestionCount'], equals(0));
+    });
   });
 }

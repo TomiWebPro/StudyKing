@@ -227,7 +227,7 @@ void main() {
         return PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'bio-1': 'bio'}),
           fixedStudentId: studentId,
         );
       }
@@ -247,7 +247,7 @@ void main() {
               'ARGUMENTS: {"course": "IB Biology", "daysValue": 45, "hoursValue": 2}',
               // Then schedules a lesson
               'TOOL_CALL: schedule_lesson\n'
-              'ARGUMENTS: {"topicId": "bio-1", "topicTitle": "Cell Biology", "subjectId": "bio", "scheduledTime": "2026-02-15T09:00:00Z", "durationMinutes": 60}',
+              'ARGUMENTS: {"topicId": "bio-1", "topicTitle": "Cell Biology", "subjectId": "bio", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 60}',
               // Final response
               'I\'ve created your 45-day IB Biology plan and scheduled your first lesson on Cell Biology. Let\'s get started!',
             ],
@@ -524,7 +524,7 @@ void main() {
         return PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'bio-1': 'bio'}),
           fixedStudentId: studentId,
         );
       }
@@ -541,7 +541,7 @@ void main() {
             'TOOL_CALL: create_plan\n'
             'ARGUMENTS: {"course": "IB Biology", "daysValue": 45, "hoursValue": 2}',
             'TOOL_CALL: schedule_lesson\n'
-            'ARGUMENTS: {"topicId": "bio-1", "topicTitle": "Cell Biology", "subjectId": "bio", "scheduledTime": "2026-02-15T09:00:00Z", "durationMinutes": 60}',
+            'ARGUMENTS: {"topicId": "bio-1", "topicTitle": "Cell Biology", "subjectId": "bio", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 60}',
             'I\'ve created your 45-day IB Biology plan and scheduled your first lesson on Cell Biology. Let\'s get started!',
           ],
         );
