@@ -2401,18 +2401,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
     if (!mounted) return;
 
-    if (result == _SignOutResult.signOutAndClear ||
-        result == _SignOutResult.signOutBackupAndClear) {
-      final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
-      if (!mounted) return;
-      if (cleared.isFailure) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
-        );
-        return;
-      }
-    }
-
+    // The steps that can be redone run first: study data is purged last, so a
+    // sign-out that stops part-way never costs the student their work.
     final keysCleared = await ref.read(secureApiKeyServiceProvider).clearAll();
     if (!mounted) return;
     if (keysCleared.isFailure) {
@@ -2437,6 +2427,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       return;
     }
     resetLlmConfig(ref);
+
+    if (result == _SignOutResult.signOutAndClear ||
+        result == _SignOutResult.signOutBackupAndClear) {
+      final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
+      if (!mounted) return;
+      if (cleared.isFailure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
+        );
+        return;
+      }
+    }
+
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
