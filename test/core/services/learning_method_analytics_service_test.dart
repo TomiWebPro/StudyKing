@@ -115,6 +115,57 @@ void main() {
       expect(pref.methodObservationCounts['quiz'], 3);
     });
 
+    test('preferredBlockType stays a real block type after slides and text lessons', () async {
+      // Slides lesson scores 1.0; the modality key gets the same observation.
+      await service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'visual',
+        quizScore: 1.0,
+      );
+      await service.recordVisualPreference(
+        studentId: 'stu1',
+        usedSlides: true,
+        quizScore: 1.0,
+      );
+      await service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'text',
+        quizScore: 0.0,
+      );
+      final pref = (await service.getPreference('stu1')).data!;
+      // The modality key ties the best block type; it must never be chosen.
+      expect(pref.preferredBlockType, 'visual');
+    });
+
+    test('preferredBlockType ignores modality and spaced-repetition scores above block scores', () async {
+      await service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'text',
+        quizScore: 0.3,
+      );
+      await service.recordVisualPreference(
+        studentId: 'stu1',
+        usedSlides: true,
+        quizScore: 1.0,
+      );
+      await service.recordSpacedRepetitionEffectiveness(
+        studentId: 'stu1',
+        usedSpacedRepetition: true,
+        retentionScore: 1.0,
+      );
+      // Recompute the preferred type after the analytics keys exist: the
+      // fold must stay restricted to block-type keys (#2455).
+      await service.recordBlockTypeEngagement(
+        studentId: 'stu1',
+        blockType: 'exercise',
+        quizScore: 0.2,
+      );
+      final pref = (await service.getPreference('stu1')).data!;
+      expect(pref.methodEffectivenessScores['visual_slides'], 1.0);
+      expect(pref.methodEffectivenessScores['sr_adherence'], 1.0);
+      expect(pref.preferredBlockType, 'text');
+    });
+
     test('observation counts persist across service instances', () async {
       await service.recordBlockTypeEngagement(
         studentId: 'stu1',

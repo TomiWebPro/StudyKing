@@ -409,7 +409,7 @@ void main() {
                 accuracy: 0.9,
               ),
             ],
-            syllabusTopicCount: 10,
+            syllabusTotalTopics: 10,
           ),
         ));
         await tester.pumpAndSettle();
@@ -423,21 +423,25 @@ void main() {
         expect(find.text('9'), findsOneWidget); // in progress = 10 - 1 - 0
       });
 
-      testWidgets('an empty syllabus still shows the no-data message',
+      testWidgets(
+          'no mastery records with a known topic count is 0%, not no-data',
           (tester) async {
         await tester.pumpWidget(_buildTestApp(
           const MasteryProgressCard(
             syllabusMastery: [],
-            syllabusTopicCount: 10,
+            syllabusTotalTopics: 10,
           ),
         ));
         await tester.pumpAndSettle();
 
         expect(
           find.text('No mastery data for this syllabus yet.'),
-          findsOneWidget,
+          findsNothing,
         );
-        expect(find.byType(LinearProgressIndicator), findsNothing);
+        final progress = tester.widget<LinearProgressIndicator>(
+          find.byType(LinearProgressIndicator),
+        );
+        expect(progress.value, 0.0);
       });
     });
   });

@@ -24,7 +24,14 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+import 'package:studyking/features/teaching/services/conversation_intent_resolver.dart';
+import 'package:studyking/features/teaching/services/conversation_phase.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
+import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
+import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
+import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
 
 class FakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _storage = {};
@@ -288,6 +295,20 @@ class FakePendingActionRepository extends PendingActionRepository {
           'Pending action $id is not executing (status: ${action.status})');
     }
     _storage[id] = action.copyWith(status: 'pending');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> markExecutedUnconfirmed(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'executed-unconfirmed');
     return Result.success(null);
   }
 
@@ -672,4 +693,143 @@ class FakeProgressTracker {
     getBadgesCalled = true;
     return Result.success([]);
   }
+}
+
+/// Hand-written fake [ConversationIntentResolver] returning scripted
+/// structured decisions per call (#2792). The LLM judgement/JSON parsing is
+/// exercised in conversation_intent_resolver_test.dart via a scripted fake
+/// LLM; manager tests only need the structured outcome.
+class FakeConversationIntentResolver implements ConversationIntentResolver {
+  final List<ConversationIntentDecision> _studentDecisions = [];
+  final List<ConversationIntentDecision> _tutorReplyDecisions = [];
+
+  /// Every student message classified, in call order.
+  final List<String> studentMessages = [];
+
+  /// Every tutor reply classified, in call order.
+  final List<String> tutorReplies = [];
+
+  int studentCallCount = 0;
+  int tutorReplyCallCount = 0;
+  ConversationPhase? lastPhase;
+  String? lastPendingExerciseQuestion;
+
+  /// When true, [classifyStudentMessage] throws instead of returning a
+  /// decision, exercising the manager's defensive catch (#2792).
+  bool throwOnStudentMessage = false;
+
+  /// When true, [classifyTutorReply] throws instead of returning a decision.
+  bool throwOnTutorReply = false;
+
+  /// Number of upcoming [classifyTutorReply] calls that return a failure
+  /// instead of a decision (#3473); decrements on each failed call.
+  int failTutorReplyTimes = 0;
+
+  /// Queues the decision the next student-message classification returns.
+  void scriptStudent(ConversationIntentDecision decision) =>
+      _studentDecisions.add(decision);
+
+  /// Queues the decision the next tutor-reply classification returns.
+  void scriptTutorReply(ConversationIntentDecision decision) =>
+      _tutorReplyDecisions.add(decision);
+
+  @override
+  Future<Result<ConversationIntentDecision>> classifyStudentMessage({
+    required String message,
+    required ConversationPhase phase,
+    String? pendingExerciseQuestion,
+    String localeName = 'en',
+  }) async {
+    studentCallCount++;
+    studentMessages.add(message);
+    lastPhase = phase;
+    lastPendingExerciseQuestion = pendingExerciseQuestion;
+    if (throwOnStudentMessage) {
+      throw StateError('student intent classification failed');
+    }
+    return Result.success(
+      _studentDecisions.isEmpty
+          ? ConversationIntentDecision.none
+          : _studentDecisions.removeAt(0),
+    );
+  }
+
+  @override
+  Future<Result<ConversationIntentDecision>> classifyTutorReply({
+    required String reply,
+    String localeName = 'en',
+  }) async {
+    tutorReplyCallCount++;
+    tutorReplies.add(reply);
+    if (failTutorReplyTimes > 0) {
+      failTutorReplyTimes--;
+      return Result.failure('Simulated tutor reply intent failure');
+    }
+    if (throwOnTutorReply) {
+      throw StateError('tutor reply intent classification failed');
+    }
+    return Result.success(
+      _tutorReplyDecisions.isEmpty
+          ? ConversationIntentDecision.none
+          : _tutorReplyDecisions.removeAt(0),
+    );
+  }
+}
+
+/// [MasteryGraphService] wired to in-memory repository fakes, so a widget
+/// test can construct and initialize it without opening any Hive box.
+///
+/// `MasteryGraphService()`'s nullable constructor parameters default to the
+/// real Hive-backed repositories (#1330), which makes suites slow,
+/// order-dependent and prone to box-type-mismatch failures (#154).
+class InMemoryMasteryGraphService extends MasteryGraphService {
+  InMemoryMasteryGraphService({
+    List<MasteryState> weakTopics = const [],
+    List<MasteryState> allTopicMastery = const [],
+  })  : _weakTopics = weakTopics,
+        _allTopicMastery = allTopicMastery,
+        super(
+          masteryStateRepo: _InMemoryMasteryStateRepository(),
+          questionMasteryRepo: _InMemoryQuestionMasteryStateRepository(),
+          topicDependencyRepo: _InMemoryTopicDependencyRepository(),
+          questionEvaluationRepo: _InMemoryQuestionEvaluationRepository(),
+        );
+
+  final List<MasteryState> _weakTopics;
+  final List<MasteryState> _allTopicMastery;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+          {String? subjectId}) async =>
+      Result.success(_weakTopics);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(
+          String studentId) async =>
+      Result.success(_allTopicMastery);
+}
+
+class _InMemoryMasteryStateRepository extends MasteryStateRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _InMemoryQuestionMasteryStateRepository
+    extends QuestionMasteryStateRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _InMemoryTopicDependencyRepository extends TopicDependencyRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+}
+
+class _InMemoryQuestionEvaluationRepository
+    extends QuestionEvaluationRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 }

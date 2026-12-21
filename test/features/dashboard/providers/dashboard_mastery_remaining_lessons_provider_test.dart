@@ -9,9 +9,11 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
+import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
+    show attemptRepositoryProvider, masteryGraphServiceProvider, spacedRepetitionServiceProvider;
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
@@ -42,6 +44,14 @@ class FakeMasteryGraphService extends MasteryGraphService {
       Future.value(Result.success(dueQuestions));
 }
 
+class FailingMasteryGraphService extends MasteryGraphService {
+  FailingMasteryGraphService() : super();
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) =>
+      Future.value(Result.failure('mastery read failed'));
+}
+
 class FakeSpacedRepetitionService extends SpacedRepetitionService {
   final List<Question> dueQuestions;
 
@@ -54,6 +64,18 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
   @override
   Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) =>
       Future.value(Result.success(dueQuestions));
+}
+
+class FakeAttemptsRepository extends AttemptRepository {
+  final List<StudentAttempt> attempts;
+
+  FakeAttemptsRepository(this.attempts);
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
+      Result.success(
+        attempts.where((a) => a.studentId == studentId).toList(),
+      );
 }
 
 class FakeTopicRepository extends TopicRepository {
@@ -138,28 +160,131 @@ void main() {
       container.dispose();
     });
 
-    test('a failed computation surfaces as an error instead of a 0 estimate',
-        () async {
+    test('propagates a mastery read failure as an async error, not a zero '
+        'estimate', () async {
       final container = ProviderContainer(overrides: [
         dashboardInitProvider.overrideWith((ref) => Future.value()),
-        masteryGraphServiceProvider.overrideWith(
-          (ref) => FakeMasteryGraphService([], [], throwOnMastery: true),
-        ),
+        masteryGraphServiceProvider
+            .overrideWith((ref) => FailingMasteryGraphService()),
         spacedRepetitionServiceProvider
             .overrideWith((ref) => FakeSpacedRepetitionService([])),
         topicRepositoryProvider.overrideWith((ref) => FakeTopicRepository(0)),
       ]);
-      addTearDown(container.dispose);
+
 
       final provider = dashboardMasteryRemainingLessonsProvider('s1');
       await expectLater(
         container.read(provider.future),
-        throwsA(isA<Exception>()),
+        throwsA(isA<StateError>()),
       );
-      // A failure must never be exposed as a successful 0 estimate (which the
-      // card would render as "No lessons left to reach mastery").
       expect(container.read(provider).hasError, isTrue);
       expect(container.read(provider).hasValue, isFalse);
+      container.dispose();
+    });
+
+    test('lesson duration changes the due-question conversion at a fixed pace',
+        () async {
+      final now = DateTime.now();
+      final state = MasteryState(
+        studentId: 's1',
+        topicId: 't1',
+        masteryLevel: MasteryLevel.developing,
+        accuracy: 0.5,
+        lastAttempt: now,
+        lastUpdated: now,
+      );
+      final dueQuestions = [
+        for (var i = 0; i < 40; i++)
+          Question(
+            id: 'q$i',
+            text: 'q',
+            type: QuestionType.singleChoice,
+            subjectId: 'sub1',
+            topicId: 't1',
+            createdAt: now,
+            updatedAt: now,
+          ),
+      ];
+      final attempts = [
+        for (var i = 0; i < 12; i++)
+          StudentAttempt(
+            id: 'a$i',
+            studentId: 's1',
+            questionId: 'q$i',
+            subjectId: 'sub1',
+            timeSpentMs: 60 * 1000,
+            timestamp: now,
+          ),
+      ];
+
+      Future<RemainingLessonsEstimate> estimateFor(int duration) {
+        final container = ProviderContainer(overrides: [
+          dashboardInitProvider.overrideWith((ref) => Future.value()),
+          masteryGraphServiceProvider
+              .overrideWith((ref) => FakeMasteryGraphService([state], [])),
+          spacedRepetitionServiceProvider
+              .overrideWith((ref) => FakeSpacedRepetitionService(dueQuestions)),
+          topicRepositoryProvider.overrideWith((ref) => FakeTopicRepository(1)),
+          attemptRepositoryProvider
+              .overrideWith((ref) => FakeAttemptsRepository(attempts)),
+          dashboardLessonDurationProvider.overrideWithValue(duration),
+        ]);
+        addTearDown(container.dispose);
+        return container
+            .read(dashboardMasteryRemainingLessonsProvider('s1').future);
+      }
+
+      final short = await estimateFor(15);
+      final long = await estimateFor(60);
+
+      // developing base 8 + low accuracy 2 + due questions:
+      // 15 min / 1 min per question = 15 per lesson -> ceil(40/15) = 3;
+      // 60 min -> 60 per lesson -> ceil(40/60) = 1.
+      expect(short.lessonsRemaining, 13);
+      expect(long.lessonsRemaining, 11);
+      expect(short.lessonsRemaining, greaterThan(long.lessonsRemaining));
+      expect(short.paceIsAssumed, isFalse);
+      expect(short.paceSampleSize, 12);
+    });
+
+    test('flags the assumed pace for a new learner', () async {
+      final now = DateTime.now();
+      final state = MasteryState(
+        studentId: 's1',
+        topicId: 't1',
+        masteryLevel: MasteryLevel.developing,
+        lastAttempt: now,
+        lastUpdated: now,
+      );
+      final container = ProviderContainer(overrides: [
+        dashboardInitProvider.overrideWith((ref) => Future.value()),
+        masteryGraphServiceProvider
+            .overrideWith((ref) => FakeMasteryGraphService([state], [])),
+        spacedRepetitionServiceProvider.overrideWith(
+          (ref) => FakeSpacedRepetitionService([
+            Question(
+              id: 'q1',
+              text: 'q',
+              type: QuestionType.singleChoice,
+              subjectId: 'sub1',
+              topicId: 't1',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          ]),
+        ),
+        topicRepositoryProvider.overrideWith((ref) => FakeTopicRepository(1)),
+        attemptRepositoryProvider
+            .overrideWith((ref) => FakeAttemptsRepository([])),
+        dashboardLessonDurationProvider.overrideWithValue(30),
+      ]);
+      addTearDown(container.dispose);
+
+      final estimate = await container
+          .read(dashboardMasteryRemainingLessonsProvider('s1').future);
+
+      expect(estimate.paceIsAssumed, isTrue);
+      expect(estimate.paceSampleSize, 0);
     });
   });
 }

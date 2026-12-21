@@ -61,24 +61,9 @@ Widget _buildMentorScreen(
   List<Session> lessons = const [],
   ThemeData? themeOverride,
 }) {
-  final themeData = themeOverride ??
-      (theme == ThemeMode.dark ? AppTheme.darkTheme() : AppTheme.lightTheme());
-  return MaterialApp(
-    debugShowCheckedModeBanner: false,
-    locale: locale,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    theme: themeData,
-    darkTheme: themeData,
-    themeMode: theme,
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(textScaler: TextScaler.linear(textScale)),
-      child: child!,
-    ),
+  return screenGoldenApp(
     // MentorScreen already contains its own Scaffold.
-    home: ProviderScope(
+    ProviderScope(
       overrides: [
         databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
         sourceRepositoryProvider.overrideWithValue(
@@ -115,6 +100,10 @@ Widget _buildMentorScreen(
       ],
       child: const MentorScreen(),
     ),
+    locale: locale,
+    theme: theme,
+    textScale: textScale,
+    themeData: themeOverride,
   );
 }
 

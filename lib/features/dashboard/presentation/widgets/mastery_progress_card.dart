@@ -32,21 +32,20 @@ class MasteryProgressCard extends StatelessWidget {
   /// (multi-syllabus support) instead of the overall snapshot. The
   /// [subjectTitle] is shown as a subtitle to make the active scope clear.
   final List<MasteryState>? syllabusMastery;
-  final String? subjectTitle;
 
-  /// Total number of topics in the selected syllabus. Used as the mastery
-  /// denominator when [syllabusMastery] is provided, because the tracked
-  /// states only cover topics that already have a saved [MasteryState] -
-  /// dividing by them alone reports 100% for a mostly-unseen syllabus.
-  final int? syllabusTopicCount;
+  /// Total number of topics in the selected syllabus. Mastery records only
+  /// exist for attempted topics, so without this the filtered card would use
+  /// the attempted count as denominator and inflate the mastery percentage.
+  final int? syllabusTotalTopics;
+  final String? subjectTitle;
 
   const MasteryProgressCard({
     super.key,
     this.snapshot,
     this.asOf,
     this.syllabusMastery,
+    this.syllabusTotalTopics,
     this.subjectTitle,
-    this.syllabusTopicCount,
   });
 
   @override
@@ -67,7 +66,7 @@ class MasteryProgressCard extends StatelessWidget {
     // only cover topics that already have a saved MasteryState. Never let the
     // denominator fall below the mastered count (e.g. a deleted topic keeps
     // its state) so the progress bar stays within 0..1.
-    final syllabusTopics = syllabusTopicCount ?? masteryStates.length;
+    final syllabusTopics = syllabusTotalTopics ?? masteryStates.length;
     final totalTopics = filtered
         ? (syllabusTopics > masteredTopics ? syllabusTopics : masteredTopics)
         : data.totalTopics;
@@ -98,7 +97,10 @@ class MasteryProgressCard extends StatelessWidget {
         ? _calendarDayDiff(asOf ?? DateTime.now(), lastUpdated)
         : -1;
 
-    if (filtered && masteryStates.isEmpty) {
+    // Only show the empty state when the syllabus itself has no topics.
+    // With a known topic count, zero mastery records is 0% of N - not
+    // "no data" - and must match the syllabus progress card.
+    if (filtered && masteryStates.isEmpty && totalTopics == 0) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

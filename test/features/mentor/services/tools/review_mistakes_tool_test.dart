@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
@@ -526,6 +529,28 @@ void main() {
       expect(result['success'], isTrue);
       expect(mistakeService.lastCallSet, isTrue);
       expect(mistakeService.lastAfter, isNull);
+    });
+
+    test('binary drawing answers are omitted from the tool JSON (#3798)',
+        () async {
+      final png = base64Encode([137, 80, 78, 71, 13, 10, 26, 10, 1, 2]);
+      mistakeService.mistakes = [
+        // Legacy row persisted before the history serializer existed.
+        _buildMistake(questionId: 'q1', userAnswer: png),
+        // New rows persist a compact descriptor.
+        _buildMistake(
+          questionId: 'q2',
+          userAnswer: binaryAnswerDescriptor('image/png', 10),
+        ),
+        _buildMistake(questionId: 'q3', userAnswer: '1/3'),
+      ];
+      final result = await buildTool().execute({'subjectId': 'math'});
+
+      final mistakes = result['mistakes'] as List;
+      expect(jsonEncode(result), isNot(contains('iVBOR')));
+      expect((mistakes[0] as Map).containsKey('userAnswer'), isFalse);
+      expect((mistakes[1] as Map).containsKey('userAnswer'), isFalse);
+      expect((mistakes[2] as Map)['userAnswer'], '1/3');
     });
   });
 }

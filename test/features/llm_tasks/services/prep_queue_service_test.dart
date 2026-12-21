@@ -122,6 +122,35 @@ void main() {
       expect(executorA.queuedTasks, contains(taskA));
     });
 
+    test('cancel fires owner cancellation handlers through the executor',
+        () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      addTearDown(executor.dispose);
+      final service = PrepQueueService(executors: [executor]);
+      addTearDown(service.dispose);
+
+      final cancelled = <IdleTask>[];
+      executor.addTaskCancellationHandler(cancelled.add);
+
+      await executor.enqueue('ingest chemistry pdf', () async {});
+      final queued = service.queuedTasks.single;
+      expect(service.cancel(queued), isTrue);
+
+      expect(cancelled, hasLength(1));
+      expect(cancelled.single, same(queued),
+          reason: 'the owner handler must receive the cancelled task');
+      expect(service.queuedTasks, isEmpty);
+
+      final unknown = IdleTask(
+        id: 'does-not-exist',
+        description: 'never queued',
+        createdAt: DateTime.now(),
+      );
+      expect(service.cancel(unknown), isFalse);
+      expect(cancelled, hasLength(1),
+          reason: 'a failed cancel must not notify owners');
+    });
+
     test('try now runs deferred work once the gate clears', () async {
       var quietHours = true;
       var ran = false;
@@ -143,6 +172,83 @@ void main() {
       expect(ran, isTrue);
       expect(service.queuedTasks, isEmpty,
           reason: 'a running task leaves the queued section');
+    });
+
+    test('retryTask runs only the tapped task, not the oldest', () async {
+      var quietHours = true;
+      final ran = <String>[];
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+      addTearDown(executor.dispose);
+      final service = PrepQueueService(executors: [executor]);
+      addTearDown(service.dispose);
+
+      await executor.enqueue('first prep', () async {
+        ran.add('first');
+      });
+      await executor.enqueue('second prep', () async {
+        ran.add('second');
+      });
+      expect(service.queuedTasks, hasLength(2));
+
+      quietHours = false;
+      final second = service.queuedTasks
+          .firstWhere((t) => t.description == 'second prep');
+      await service.retryTask(second.id);
+
+      expect(ran, ['second'],
+          reason: 'the tapped card must run, never the oldest task');
+      expect(
+        service.queuedTasks.map((t) => t.description),
+        ['first prep'],
+      );
+    });
+
+    test('retryTask targets the executor that owns the id', () async {
+      var quietHours = true;
+      final ran = <String>[];
+      final first = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+      final second = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+      final service = PrepQueueService(executors: [first, second]);
+      addTearDown(service.dispose);
+
+      await second.enqueue('owned by the second executor', () async {
+        ran.add('second executor');
+      });
+
+      quietHours = false;
+      await service.retryTask(service.queuedTasks.single.id);
+
+      expect(ran, ['second executor']);
+      expect(service.queuedTasks, isEmpty);
+    });
+
+    test('retryTask ignores an unknown id', () async {
+      var quietHours = true;
+      var ran = false;
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => quietHours,
+      );
+      addTearDown(executor.dispose);
+      final service = PrepQueueService(executors: [executor]);
+      addTearDown(service.dispose);
+
+      await executor.enqueue('waiting prep', () async {
+        ran = true;
+      });
+
+      quietHours = false;
+      await service.retryTask('missing-task');
+
+      expect(ran, isFalse);
+      expect(service.queuedTasks, hasLength(1));
     });
 
     test('dispose stops listening to the executors', () async {

@@ -1,9 +1,11 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -41,8 +43,10 @@ class AudioRecordingWidget extends StatefulWidget {
   State<AudioRecordingWidget> createState() => _AudioRecordingWidgetState();
 }
 
-class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
+class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
+    with InFlightStateMixin<AudioRecordingWidget> {
   static final Logger _logger = const Logger('AudioRecordingWidget');
+  static const String _toggleKey = 'toggle';
   final _audioRecorder = AudioRecorder();
   bool _isRecording = false;
   StreamSubscription<Amplitude>? _amplitudeSubscription;
@@ -92,12 +96,19 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
     super.dispose();
   }
 
-  Future<void> _toggleRecording() async {
+  Future<void> _toggleRecording() =>
+      runInFlight<void>(_toggleKey, _performToggle);
+
+  Future<void> _performToggle() async {
     if (_isRecording) {
       try {
         final path = await _audioRecorder.stop();
         if (!mounted) return;
-        _amplitudeSubscription?.cancel();
+        // The subscription cancel is cleanup only: awaiting it delayed the
+        // answer callback past the widget's pump window (gate-1/gate-3
+        // REWORK at e27e05d9). Master cancels it unawaited for the same
+        // reason; the answer path must not depend on it.
+        unawaited(_amplitudeSubscription?.cancel());
         _amplitudeSubscription = null;
         setState(() => _isRecording = false);
         if (path != null && path.isNotEmpty) {
@@ -116,6 +127,10 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
       try {
         if (await _audioRecorder.hasPermission()) {
           if (!mounted) return;
+          // A previous start may have left a subscription behind; never
+          // overwrite it without cancelling it first.
+          await _amplitudeSubscription?.cancel();
+          _amplitudeSubscription = null;
           final dir = await _resolveRecordingDirectory();
           if (!mounted) return;
           final path =
@@ -131,8 +146,19 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
         }
       } catch (e) {
         _logger.w('Failed to start audio recording', e);
+        // The start may have failed before or after the recorder actually
+        // began, so mirror the recorder's own state instead of assuming.
+        var recording = false;
+        try {
+          recording = await _audioRecorder.isRecording();
+        } catch (stateError) {
+          _logger.w(
+            'Failed to read recorder state after start failure',
+            stateError,
+          );
+        }
         if (mounted) {
-          setState(() => _isRecording = false);
+          setState(() => _isRecording = recording);
         }
       }
     }
@@ -149,7 +175,9 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           OutlinedButton.icon(
-            onPressed: widget.isSubmitted ? null : _toggleRecording,
+            onPressed: widget.isSubmitted || isInFlight(_toggleKey)
+                ? null
+                : _toggleRecording,
             icon: _isRecording
                 ? const Icon(Icons.stop)
                 : Icon(hasRecording ? Icons.mic : Icons.mic_none),
