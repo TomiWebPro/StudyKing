@@ -1599,6 +1599,39 @@ void main() {
         expect(notifier.currentState.successMessage, isNull);
       });
 
+      test('concurrent accepts execute only once and clear the guard', () async {
+        // Master's accept path re-validates the topic before booking.
+        topicRepo.addTopic(Topic(
+          id: 'topic-1',
+          subjectId: 'subject-1',
+          title: 'Kinematics',
+          description: '',
+          syllabusText: '',
+        ));
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-6',
+          studentId: 'test-student',
+          actionType: 'schedule',
+          status: 'pending',
+          topicTitle: 'Test Topic',
+          payload: {
+            'topicId': 'topic-1',
+            'subjectId': 'subject-1',
+            'scheduledTime': DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+            'durationMinutes': 30,
+          },
+        ));
+
+        await Future.wait([
+          notifier.acceptPendingAction('action-6', l10n),
+          notifier.acceptPendingAction('action-6', l10n),
+        ]);
+
+        expect((await sessionRepo.getAll()).data, hasLength(1));
+        expect((await pendingActionRepo.get('action-6')).data?.status, 'completed');
+        expect(notifier.currentState.acceptingActionIds, isEmpty);
+      });
+
       test('acceptPendingAction surfaces the refusal message', () async {
         // e.g. #2781: the active plan changed since the proposal, so the
         // service refuses with a localized explanation instead of a generic
@@ -1735,6 +1768,52 @@ void main() {
             reason: 'only a clearMessages call may dismiss a pending error');
       });
 
+      test('a successful load clears a stale error banner (#3675)', () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'stale-banner');
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.error, isNull,
+            reason: 'a load that succeeds leaves no failure banner behind');
+      });
+
+      test('a successful load with a plan clears a stale error (#3675)',
+          () async {
+        planRepo.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: DateTime.now(),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+        ));
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'stale-banner');
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.error, isNull);
+        expect(notifier.currentState.plan, isNotNull);
+      });
+
+      test('keeps a roadmaps-load failure: only its own retry clears it (#3675)',
+          () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'failedToLoadRoadmaps');
+
+        await notifier.loadExistingPlan();
+
+        expect(notifier.currentState.error, 'failedToLoadRoadmaps',
+            reason: 'a plan success says nothing about the roadmaps');
+      });
+
       test('handles exception gracefully', () async {
         planRepo.setThrowOnLoadPlan();
 
@@ -1771,6 +1850,26 @@ void main() {
 
         expect(notifier.currentState.isLoadingRoadmaps, false);
         expect(notifier.currentState.roadmaps, isEmpty);
+      });
+
+      test('a successful load clears a stale error banner (#3675)', () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'stale-banner');
+
+        await notifier.loadRoadmaps();
+
+        expect(notifier.currentState.error, isNull);
+      });
+
+      test('keeps a plan-load failure: only its own retry clears it (#3675)',
+          () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(error: 'failedToLoadPlan');
+
+        await notifier.loadRoadmaps();
+
+        expect(notifier.currentState.error, 'failedToLoadPlan',
+            reason: 'a roadmaps success says nothing about the plan');
       });
     });
 

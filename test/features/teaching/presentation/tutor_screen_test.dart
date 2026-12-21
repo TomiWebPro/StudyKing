@@ -31,6 +31,7 @@ import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
 import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider, studentIdServiceProvider, voiceServiceProvider;
 import 'package:studyking/core/providers/shared_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmAnswerEvaluatorProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -39,6 +40,7 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/fakes.dart';
 import '../../../helpers/navigator_observer_helper.dart';
+import '../../../helpers/model_grader.dart';
 
 class _FakeLlmService extends LlmService {
   _FakeLlmService()
@@ -237,6 +239,60 @@ class _FailSecondStreamThenRecoverLlmService extends LlmService {
       throw Exception('Connection refused');
     }
     yield _streamCalls == 1 ? 'Welcome to the lesson!' : 'Recovered reply';
+  }
+}
+
+/// LLM whose first chat stream (the initial greeting) succeeds and
+/// whose subsequent streams fail immediately with a provider
+/// connection error (nothing streamed). ConversationManager surfaces
+/// empty-buffer failures to TutorScreen's catch, whose error-message
+/// persist the gated-persist test parks mid-flight.
+class _FailSubsequentStreamLlmService extends LlmService {
+  _FailSubsequentStreamLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  int _streamCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String? imageDataUrl,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    _streamCalls++;
+    if (_streamCalls == 1) {
+      // Initial greeting stream.
+      yield 'Welcome to the lesson!';
+      return;
+    }
+    throw Exception('Connection refused');
   }
 }
 
@@ -959,6 +1015,55 @@ void main() {
       // The tutor UI path is what feeds the lesson-end learning-method record
       // (agent_must_read.md §7).
       expect(tutorService.lastManager!.slidesUsed, isTrue);
+    });
+
+    testWidgets('answering a quiz in the slide deck records the attempt',
+        (tester) async {
+      final tutorService = _FakeTutorService(
+        lessonBlocks: [
+          LessonBlock(
+            id: 'block-quiz',
+            subjectId: 'math',
+            lessonId: 'lesson-1',
+            type: LessonBlockType.quiz,
+            content: 'Capital of France?',
+            answerKey: 'Paris',
+            options: const ['Paris', 'Rome'],
+          ),
+        ],
+      );
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+        extraOverrides: [
+          llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
+        ],
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byTooltip('Slides'));
+      await tester.pump();
+
+      await tester.tap(find.text('Paris'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      // The slides deck used to show a verdict and drop the answer (#3775):
+      // the manager must now carry it into the lesson-end mastery write.
+      final manager = tutorService.lastManager!;
+      expect(manager.exerciseCount, equals(1));
+      expect(manager.evaluatedExercises, hasLength(1));
+      expect(manager.evaluatedExercises.single.studentAnswer, equals('Paris'));
+      expect(manager.evaluatedExercises.single.questionText,
+          equals('Capital of France?'));
+      expect(manager.evaluatedExercises.single.isCorrect, isTrue);
     });
 
     testWidgets('shows end lesson button after initialization', (tester) async {
@@ -2022,12 +2127,54 @@ void main() {
     });
 
     testWidgets(
+      'stream failure completes gracefully without setState after dispose',
+      (tester) async {
+        // After Result migration, ConversationManager no longer rethrows
+        // stream failures: it logs and ends the turn gracefully, so
+        // TutorScreen never enters its error-persist path. Disposing
+        // mid-stream must still produce no exceptions.
+        final tutorService = _FakeTutorService(
+          llmService: _MidStreamFailureLlmService(),
+        );
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        // Lesson start + greeting stream (first stream call succeeds).
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Send a message; the reply streams one chunk, then the
+        // provider stream fails (connection refused). With no rethrow,
+        // the turn ends gracefully with the partial content preserved.
+        await tester.enterText(find.byType(TextField), 'Hello tutor');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('partial tutor reply'), findsOneWidget);
+
+        // Dispose mid-stream; the failing stream completes in the
+        // background without touching the disposed State.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'error path does not setState after dispose when the error persist completes after the route is popped',
       (tester) async {
         final persistGate = Completer<void>();
         final persistStarted = Completer<void>();
         final tutorService = _GatedPersistTutorService(
-          llmService: _MidStreamFailureLlmService(),
+          llmService: _FailSubsequentStreamLlmService(),
           persistGate: persistGate,
           persistStarted: persistStarted,
         );
@@ -2044,14 +2191,15 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
         await tester.pump(const Duration(seconds: 2));
 
-        // Send a message; the reply streams one chunk, then the
-        // provider stream fails (connection refused).
+        // Send a message; the provider stream fails immediately
+        // (connection refused, nothing streamed), so
+        // ConversationManager surfaces the failure to _sendText's
+        // catch block.
         await tester.enterText(find.byType(TextField), 'Hello tutor');
         await tester.pump();
         await tester.tap(find.byIcon(Icons.send_rounded));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('partial tutor reply'), findsOneWidget);
 
         // The catch block is now parked inside the error-message
         // persist (addAssistantMessage).
