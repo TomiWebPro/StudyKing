@@ -8,6 +8,7 @@ import 'package:xml/xml.dart';
 import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -26,6 +27,51 @@ import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+/// Shared budget for file-driven ODT expansion (`text:s` space runs and
+/// `table:number-columns-repeated` cell copies). File-supplied counts are
+/// clamped to what fits in [remaining] instead of being allocated verbatim,
+/// so a few-KB `content.xml` cannot expand to ~100 MB before the per-source
+/// ceiling runs. [_remaining] is only ever decremented by bounded amounts,
+/// which keeps the arithmetic in [take] / [takeCopies] overflow-free even
+/// for counts near the 64-bit integer edge.
+class _OdtExpansionBudget {
+  int _remaining;
+  bool clamped = false;
+
+  _OdtExpansionBudget(this._remaining);
+
+  /// Grants up to [wanted] units, marking the budget [clamped] when the
+  /// request does not fit.
+  int take(int wanted) {
+    if (wanted <= 0) return 0;
+    if (wanted <= _remaining) {
+      _remaining -= wanted;
+      return wanted;
+    }
+    clamped = true;
+    final allowed = _remaining > 0 ? _remaining : 0;
+    _remaining = 0;
+    return allowed;
+  }
+
+  /// Grants up to [wanted] copies at [perCopyCost] units each, marking the
+  /// budget [clamped] when not all copies fit. Leftover units smaller than
+  /// one copy stay available for smaller expansions.
+  int takeCopies(int wanted, int perCopyCost) {
+    if (wanted <= 0) return 0;
+    final cost = perCopyCost > 0 ? perCopyCost : 1;
+    final affordable =
+        _remaining > 0 ? _remaining ~/ cost : 0;
+    if (wanted <= affordable) {
+      _remaining -= wanted * cost;
+      return wanted;
+    }
+    clamped = true;
+    _remaining -= affordable * cost;
+    return affordable;
+  }
+}
 
 class DocumentExtractor {
   static final Logger _logger = const Logger('DocumentExtractor');
@@ -109,29 +155,30 @@ class DocumentExtractor {
             TranscriptionExtractor(llmService: llmService, modelId: modelId, localeName: localeName, asrEngine: asrEngine),
         _transcriptionPipeline = transcriptionPipeline;
 
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
   }) async {
-    late ExtractionResult result;
-    switch (sourceType) {
-      case SourceType.pdf:
-      case SourceType.document:
-      case SourceType.textbook:
-      case SourceType.syllabus:
-        result = await _extractPdfOrDocument(rawContent, sourceType);
-        break;
-      case SourceType.lectureNotes:
-      case SourceType.externalResource:
-        // A bare URL is not readable content: the student must scrape it first
-        // (or paste real text). Never persist a URL string as `extractedText`
-        // so downstream LLM stages never run on a URL as if it were material.
-        // A `file://` URI (e.g. a picked .txt upload) is not readable content
-        // either (#2327): read the referenced file instead of storing its path.
-        if (_isFileUri(rawContent)) {
-          result = await _extractTextFile(rawContent);
-        } else {
+    return Result.capture(() async {
+      late ExtractionResult result;
+      switch (sourceType) {
+        case SourceType.pdf:
+        case SourceType.document:
+        case SourceType.textbook:
+        case SourceType.syllabus:
+          result = await _extractPdfOrDocument(rawContent, sourceType);
+          break;
+        case SourceType.lectureNotes:
+        case SourceType.externalResource:
+          // A bare URL is not readable content: the student must scrape it first
+          // (or paste real text). Never persist a URL string as `extractedText`
+          // so downstream LLM stages never run on a URL as if it were material.
+          // A `file://` URI (e.g. a picked .txt upload) is not readable content
+          // either (#2327): read the referenced file instead of storing its path.
+          if (_isFileUri(rawContent)) {
+            result = await _extractTextFile(rawContent);
+          } else {
           result = _looksLikeUrl(rawContent)
               ? ExtractionResult(
                   text: '',
@@ -142,22 +189,23 @@ class DocumentExtractor {
                       'directly.',
                 )
               : ExtractionResult(text: rawContent, extractionMethod: 'direct');
-        }
-        break;
-      case SourceType.webPage:
-        result = _extractWebPage(rawContent, sourceUrl);
-        break;
-      case SourceType.image:
-        result = await _extractImage(rawContent);
-        break;
-      case SourceType.video:
-        result = await _extractVideo(rawContent, sourceUrl);
-        break;
-      case SourceType.audio:
-        result = await _extractAudio(rawContent, sourceUrl);
-        break;
-    }
-    return _truncateIfExceeds(result);
+          }
+          break;
+        case SourceType.webPage:
+          result = _extractWebPage(rawContent, sourceUrl);
+          break;
+        case SourceType.image:
+          result = await _extractImage(rawContent);
+          break;
+        case SourceType.video:
+          result = await _extractVideo(rawContent, sourceUrl);
+          break;
+        case SourceType.audio:
+          result = await _extractAudio(rawContent, sourceUrl);
+          break;
+      }
+      return _truncateIfExceeds(result);
+    }, context: 'DocumentExtractor.extractText');
   }
 
   /// Enforces the per-source character ceiling. If the extracted text exceeds
@@ -574,7 +622,7 @@ class DocumentExtractor {
             final extension = _extensionOf(filePath);
             try {
               final (text, figures) = _extractFromZip(bytes, extension);
-              if (text.isNotEmpty || figures.isNotEmpty) {
+              if (text.isNotEmpty) {
                 final chunks = _chunkContent(text);
                 return ExtractionResult(
                   text: stripImagePlaceholders(text),
@@ -582,6 +630,24 @@ class DocumentExtractor {
                   pageCount: chunks.isNotEmpty ? chunks.length : null,
                   chunks: chunks,
                   figures: figures,
+                );
+              }
+              if (figures.isNotEmpty) {
+                // Figures alone are not a successful text extraction (#3712):
+                // reporting success with empty text made ContentPipeline fall
+                // back to the `file://` URI as the material for classification
+                // and chunking. Keep the figures on the failed result instead.
+                _logger.w(
+                  'No text extracted from $extension archive '
+                  '(${figures.length} figures only); treating as failure',
+                );
+                return ExtractionResult(
+                  text: '',
+                  extractionMethod: '${extension}_figures_only',
+                  figures: figures,
+                  errorMessage: 'No readable text could be extracted from this '
+                      '$extension file: it contains images or figures only. '
+                      'Use a text-based version or paste the text directly.',
                 );
               }
             } catch (e) {
@@ -662,7 +728,16 @@ class DocumentExtractor {
             final extracted = pdfResult.fold(
               (data) {
                 if (data.text.isNotEmpty) {
-                  final chunks = _chunkContent(data.text);
+                  // Prefer per-page chunks so pageStart/pageEnd carry the
+                  // real PDF page numbers (page-range reads select on them);
+                  // fall back to plain paragraph chunking when the extractor
+                  // did not report pages.
+                  final pages = data.pages;
+                  final pageChunks = (pages == null || pages.isEmpty)
+                      ? const <SourceChunk>[]
+                      : _chunkPdfPages(pages);
+                  final chunks =
+                      pageChunks.isNotEmpty ? pageChunks : _chunkContent(data.text);
                   return ExtractionResult(
                     text: data.text,
                     extractionMethod: data.extractionMethod,
@@ -894,12 +969,26 @@ class DocumentExtractor {
     String? sourceUrl,
   ) async {
     final pipeline = _transcriptionPipeline;
-    final result = pipeline != null
-        ? await pipeline.transcribe(rawContent: rawContent, sourceUrl: sourceUrl)
-        : await _transcriptionExtractor.transcribeVideo(
-            rawContent: rawContent,
-            sourceUrl: sourceUrl,
-          );
+    final TranscriptionResult result;
+    if (pipeline != null) {
+      final pipelineResult = await pipeline.transcribe(
+          rawContent: rawContent, sourceUrl: sourceUrl);
+      if (pipelineResult.isFailure || pipelineResult.data == null) {
+        _logger.w(
+            'Transcription pipeline failed for video', pipelineResult.error);
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'video_transcription_failed',
+          errorMessage: pipelineResult.error ?? 'Transcription failed',
+        );
+      }
+      result = pipelineResult.data!;
+    } else {
+      result = await _transcriptionExtractor.transcribeVideo(
+        rawContent: rawContent,
+        sourceUrl: sourceUrl,
+      );
+    }
 
     if (result.text.isNotEmpty) {
       return ExtractionResult(
@@ -952,12 +1041,26 @@ class DocumentExtractor {
     String? sourceUrl,
   ) async {
     final pipeline = _transcriptionPipeline;
-    final result = pipeline != null
-        ? await pipeline.transcribe(rawContent: rawContent, sourceUrl: sourceUrl)
-        : await _transcriptionExtractor.transcribeAudio(
-            rawContent: rawContent,
-            sourceUrl: sourceUrl,
-          );
+    final TranscriptionResult result;
+    if (pipeline != null) {
+      final pipelineResult = await pipeline.transcribe(
+          rawContent: rawContent, sourceUrl: sourceUrl);
+      if (pipelineResult.isFailure || pipelineResult.data == null) {
+        _logger.w(
+            'Transcription pipeline failed for audio', pipelineResult.error);
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'audio_transcription_failed',
+          errorMessage: pipelineResult.error ?? 'Transcription failed',
+        );
+      }
+      result = pipelineResult.data!;
+    } else {
+      result = await _transcriptionExtractor.transcribeAudio(
+        rawContent: rawContent,
+        sourceUrl: sourceUrl,
+      );
+    }
 
     if (result.text.isNotEmpty) {
       return ExtractionResult(
@@ -1019,6 +1122,49 @@ class DocumentExtractor {
     if (chunks.isEmpty ||
         chunks.any((c) => c.text.length > maxCharsPerChunk)) {
       return _splitFallbackText(text);
+    }
+    return chunks;
+  }
+
+  /// Builds chunks from per-page PDF text, setting
+  /// [SourceChunk.pageStart]/[SourceChunk.pageEnd] to each chunk's source
+  /// page so page-range reads select by page rather than chunk index.
+  /// Blank pages yield no chunk; later pages keep their true page numbers.
+  /// Paragraphs larger than [maxCharsPerChunk] are hard-sliced, with every
+  /// slice carrying the same page span.
+  List<SourceChunk> _chunkPdfPages(List<PdfPageText> pages) {
+    final sorted = [...pages]
+      ..sort((a, b) => a.pageNumber.compareTo(b.pageNumber));
+    final chunks = <SourceChunk>[];
+    for (final page in sorted) {
+      final pageText = page.text.trim();
+      if (pageText.isEmpty) continue;
+      for (final rawPara in pageText.split(RegExp(r'\n\s*\n'))) {
+        final para = rawPara.trim();
+        if (para.isEmpty) continue;
+        if (para.length > maxCharsPerChunk) {
+          var start = 0;
+          while (start < para.length) {
+            final end = (start + maxCharsPerChunk).clamp(0, para.length);
+            chunks.add(SourceChunk(
+              chunkIndex: chunks.length,
+              pageStart: page.pageNumber,
+              pageEnd: page.pageNumber,
+              text: para.substring(start, end),
+              heading: start == 0 ? _detectHeading(para) : null,
+            ));
+            start = end;
+          }
+          continue;
+        }
+        chunks.add(SourceChunk(
+          chunkIndex: chunks.length,
+          pageStart: page.pageNumber,
+          pageEnd: page.pageNumber,
+          text: para,
+          heading: _detectHeading(para),
+        ));
+      }
     }
     return chunks;
   }
@@ -1290,10 +1436,11 @@ class DocumentExtractor {
 
     // Emits every piece of text under [e] exactly once, in document order:
     // a terminal block tag is emitted whole and never descended into (its
-    // `text` already covers nested content), while direct text nodes and
-    // inline-only subtrees of non-terminal containers are buffered together
-    // (#1908). Previously only text whose parent was a terminal block
-    // survived, so `<div><p>Para</p>bare note</div>` dropped the bare note.
+    // `text` already covers nested content), while direct text nodes,
+    // inline wrappers and inline-only subtrees of non-terminal containers
+    // are buffered together (#1908, #1096). Previously only text whose
+    // parent was a terminal block survived, so
+    // `<div><p>Para</p>bare note</div>` dropped the bare note.
     void collect(Element e) {
       final buffer = StringBuffer();
 
@@ -1314,9 +1461,13 @@ class DocumentExtractor {
         if (_terminalBlockTags.contains(tag)) {
           flush();
           addBlock(node.text);
+        } else if (tag == 'br') {
+          flush();
         } else if (node.querySelectorAll(_terminalBlockSelector).isEmpty) {
-          // Inline-only subtree: keep its text in the surrounding run so
-          // words split by a <span>/<b> stay together.
+          // Inline content: keep its text in the surrounding run so
+          // words split by a <span>/<b> stay together. An inline wrapper
+          // that still contains block content (<a><h2>..</h2><p>..</p></a>)
+          // is walked below so its blocks stay separated.
           buffer.write(node.text);
           buffer.write(' ');
         } else {
@@ -2203,6 +2354,11 @@ class DocumentExtractor {
       final document = XmlDocument.parse(utf8.decode(contentFile.content));
       final buffer = StringBuffer();
       final figures = <SourceFigure>[];
+      // One expansion budget for the whole file: file-driven space runs
+      // and repeated-cell copies stop expanding once it is spent, keeping
+      // the extracted text memory-bounded regardless of the counts in the
+      // file.
+      final budget = _OdtExpansionBudget(maxCharsPerSource);
 
       // Walk the body in document order emitting paragraphs, headings
       // (#819: ODF stores headings as <text:h>, not <text:p>) and tables
@@ -2219,10 +2375,10 @@ class DocumentExtractor {
             for (final paragraph in child.findAllElements('text:p')) {
               _collectOdtParagraphFigures(archive, paragraph, figures);
             }
-            final tableText = _extractOdtTable(child);
+            final tableText = _extractOdtTable(child, budget);
             if (tableText.isNotEmpty) buffer.writeln(tableText);
           } else if (qualified == 'text:h') {
-            _extractOdtHeading(archive, child, buffer, figures);
+            _extractOdtHeading(archive, child, buffer, figures, budget);
           } else if (qualified == 'text:p') {
             // Defensive: a paragraph reached here outside a table (tables
             // are terminal above) is body content; one inside a table cell
@@ -2230,7 +2386,7 @@ class DocumentExtractor {
             if (_isInsideOdtTableCell(child)) {
               _collectOdtParagraphFigures(archive, child, figures);
             } else {
-              _extractOdtParagraph(archive, child, buffer, figures);
+              _extractOdtParagraph(archive, child, buffer, figures, budget);
             }
           } else {
             walkOdtBody(child);
@@ -2240,7 +2396,21 @@ class DocumentExtractor {
 
       walkOdtBody(root);
 
-      return (stripImagePlaceholders(buffer.toString().trim()), figures);
+      var text = stripImagePlaceholders(buffer.toString().trim());
+      if (budget.clamped) {
+        _logger.w(
+          'ODT repeated-element expansion clamped to the $maxCharsPerSource '
+          'character budget; content after the limit is dropped',
+        );
+        // The marker pushes the already budget-filling text over the
+        // per-source ceiling so the standard truncation path attaches its
+        // truncation note; it is itself cut off by that truncation. When
+        // the expansion was trimmed away (e.g. a space-only run) the
+        // marker remains as the visible explanation instead.
+        text = '$text\n[truncated: ODT repeated content exceeded the '
+            'size limit]';
+      }
+      return (text, figures);
     } catch (e) {
       _logger.w('ODT extraction failed: $e');
       return ('', const []);
@@ -2261,8 +2431,11 @@ class DocumentExtractor {
   /// Walks [paragraph]'s nodes in document order, writing bare text nodes
   /// verbatim and recursing into inline elements (`span`, `a`, …) so plain
   /// text and link text are not dropped. `text:s`/`text:tab`/
-  /// `text:line-break` map to space/tab/newline.
-  static String _odtParagraphText(XmlElement paragraph) {
+  /// `text:line-break` map to space/tab/newline. `text:s` runs are drawn
+  /// from [budget] so a huge `text:c` count cannot allocate unbounded
+  /// whitespace; plain text nodes are already materialised by the XML
+  /// parser and are written verbatim.
+  static String _odtParagraphText(XmlElement paragraph, _OdtExpansionBudget budget) {
     final buffer = StringBuffer();
 
     void writeNode(XmlNode node) {
@@ -2281,7 +2454,8 @@ class DocumentExtractor {
           case 's':
             final count =
                 int.tryParse(node.getAttribute('text:c') ?? '') ?? 1;
-            buffer.write(' ' * (count > 0 ? count : 1));
+            final allowed = budget.take(count > 0 ? count : 1);
+            if (allowed > 0) buffer.write(' ' * allowed);
             return;
           default:
             for (final child in node.nodes) {
@@ -2302,8 +2476,9 @@ class DocumentExtractor {
     XmlElement paragraph,
     StringBuffer buffer,
     List<SourceFigure> figures,
+    _OdtExpansionBudget budget,
   ) {
-    buffer.write(_odtParagraphText(paragraph));
+    buffer.write(_odtParagraphText(paragraph, budget));
     _collectOdtParagraphFigures(archive, paragraph, figures);
     buffer.writeln();
   }
@@ -2317,8 +2492,9 @@ class DocumentExtractor {
     XmlElement heading,
     StringBuffer buffer,
     List<SourceFigure> figures,
+    _OdtExpansionBudget budget,
   ) {
-    final text = _odtParagraphText(heading).trim();
+    final text = _odtParagraphText(heading, budget).trim();
     _collectOdtParagraphFigures(archive, heading, figures);
     if (text.isEmpty) return;
     final level =
@@ -2355,10 +2531,20 @@ class DocumentExtractor {
     }
   }
 
-  String _extractOdtTable(XmlElement table) {
-    final rows = <List<String>>[];
+  String _extractOdtTable(XmlElement table, _OdtExpansionBudget budget) {
+    // Rows are kept compact as (text, copies) pairs: expanding the repeats
+    // into one list entry per copy up front would allocate exactly the
+    // unbounded memory the budget exists to prevent. Each copy is charged
+    // its rendered width (text plus a ' | ' separator) against [budget];
+    // empty cells still cost their separator, so a huge repeat of empty
+    // padding cells is bounded too. Total copies across the table are
+    // therefore bounded by the budget, which also bounds [maxCols] and
+    // the separator line built from it.
+    final rows = <List<({String text, int copies})>>[];
+    var maxCols = 0;
     for (final row in table.findAllElements('table:table-row')) {
-      final cells = <String>[];
+      final cells = <({String text, int copies})>[];
+      var cols = 0;
       for (final cell in row.childElements) {
         final cellName = cell.name.local;
         if (cellName != 'table-cell' && cellName != 'covered-table-cell') {
@@ -2372,38 +2558,57 @@ class DocumentExtractor {
           // ODF stores the covered half of a merged cell as
           // table:covered-table-cell; emit placeholders so later cells stay
           // under their real columns (#2588).
-          for (var i = 0; i < repeat; i++) {
-            cells.add('');
+          final copies = budget.takeCopies(repeat > 0 ? repeat : 0, 3);
+          if (copies > 0) {
+            cells.add((text: '', copies: copies));
+            cols += copies;
           }
           continue;
         }
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('text:p')) {
-          cellText.write(_odtParagraphText(paragraph));
+          cellText.write(_odtParagraphText(paragraph, budget));
         }
-        for (var i = 0; i < repeat; i++) {
-          cells.add(cellText.toString());
+        final text = cellText.toString();
+        final copies = budget.takeCopies(
+          repeat > 0 ? repeat : 0,
+          text.length + 3,
+        );
+        if (copies > 0) {
+          cells.add((text: text, copies: copies));
+          cols += copies;
         }
       }
+      if (cols > maxCols) maxCols = cols;
       rows.add(cells);
     }
 
     if (rows.isEmpty) return '';
 
-    final buffer = StringBuffer();
-    final maxCols = rows.fold<int>(0, (max, row) => row.length > max ? row.length : max);
-
-    if (rows.isNotEmpty) {
-      buffer.writeln('| ${rows[0].join(' | ')} |');
-      buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
+    List<String> expand(List<({String text, int copies})> row) {
+      final expanded = <String>[];
+      for (final cell in row) {
+        for (var i = 0; i < cell.copies; i++) {
+          expanded.add(cell.text);
+        }
+      }
+      return expanded;
     }
 
+    final buffer = StringBuffer();
+    buffer.writeln('| ${expand(rows[0]).join(' | ')} |');
+    buffer.writeln('|${List.filled(maxCols, '---').join('|')}|');
+
     for (var i = 1; i < rows.length; i++) {
-      final row = rows[i];
-      while (row.length < maxCols) {
-        row.add('');
+      final expanded = expand(rows[i]);
+      // Padding charges the same budget, so one wide row cannot multiply
+      // into unbounded padding on every following row.
+      final padCopies =
+          budget.takeCopies(maxCols - expanded.length, 3);
+      for (var j = 0; j < padCopies; j++) {
+        expanded.add('');
       }
-      buffer.writeln('| ${row.join(' | ')} |');
+      buffer.writeln('| ${expanded.join(' | ')} |');
     }
 
     return buffer.toString();

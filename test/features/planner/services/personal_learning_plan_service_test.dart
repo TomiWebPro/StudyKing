@@ -264,7 +264,7 @@ class FakeSubjectRepository extends SubjectRepository {
   FakeSubjectRepository([this.subjects = const []]);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success(subjects);
@@ -3547,7 +3547,7 @@ class _FailingAdherenceRepository extends PlanAdherenceRepository {
   Future<Result<double>> getAverageAdherence(String studentId) async => Result.failure('failed');
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async => Result.failure('failed');
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5, Set<DateTime> restDays = const {}}) async => Result.failure('failed');
 }
 
 class _ErrorAdherenceRepository extends PlanAdherenceRepository {
@@ -3558,7 +3558,7 @@ class _ErrorAdherenceRepository extends PlanAdherenceRepository {
   Future<Result<double>> getAverageAdherence(String studentId) async => Result.failure('getAverageAdherence failed');
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async => Result.failure('getConsecutiveLowAdherenceDays failed');
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5, Set<DateTime> restDays = const {}}) async => Result.failure('getConsecutiveLowAdherenceDays failed');
 }
 
 class _FailingMasteryGraphRepository extends MasteryGraphRepository {
