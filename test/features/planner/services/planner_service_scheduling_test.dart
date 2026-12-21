@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -405,6 +405,100 @@ void main() {
       expect(result.data, isFalse);
     });
 
+    test('refuses when the session start changed since the proposal',
+        () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final stored = (await service.getScheduledLessons()).data!.first;
+      final result = await service.rescheduleLesson(
+        sessionId: stored.id,
+        newStartTime: DateTime.now().add(const Duration(days: 3)),
+        durationMinutes: 45,
+        expectedStartTime:
+            stored.startTime.subtract(const Duration(hours: 1)),
+      );
+      expect(result.isFailure, isTrue);
+      final after = (await sessionRepo.get(stored.id)).data!;
+      expect(after.startTime, stored.startTime,
+          reason: 'a stale proposal must never move the session');
+    });
+
+    test('refuses a completed session', () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final stored = (await sessionRepo.get(
+              (await service.getScheduledLessons()).data!.first.id))
+          .data!;
+      await sessionRepo.save(
+        stored.id,
+        stored.copyWith(completed: true, status: SessionStatus.completed),
+      );
+      final result = await service.rescheduleLesson(
+        sessionId: stored.id,
+        newStartTime: DateTime.now().add(const Duration(days: 3)),
+        durationMinutes: 45,
+      );
+      expect(result.isFailure, isTrue);
+      final after = (await sessionRepo.get(stored.id)).data!;
+      expect(after.startTime, stored.startTime);
+    });
+
+    test('refuses a cancelled session', () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final stored = (await sessionRepo.get(
+              (await service.getScheduledLessons()).data!.first.id))
+          .data!;
+      await sessionRepo.save(
+        stored.id,
+        stored.copyWith(
+          completed: false,
+          status: SessionStatus.cancelled,
+        ),
+      );
+      final result = await service.rescheduleLesson(
+        sessionId: stored.id,
+        newStartTime: DateTime.now().add(const Duration(days: 3)),
+        durationMinutes: 45,
+      );
+      expect(result.isFailure, isTrue);
+      final after = (await sessionRepo.get(stored.id)).data!;
+      expect(after.startTime, stored.startTime);
+    });
+
+    test('matching expected start still reschedules (idempotent retry)',
+        () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final stored = (await service.getScheduledLessons()).data!.first;
+      final newTime = DateTime.now().add(const Duration(days: 3));
+      final result = await service.rescheduleLesson(
+        sessionId: stored.id,
+        newStartTime: newTime,
+        durationMinutes: 45,
+        expectedStartTime: stored.startTime,
+      );
+      expect(result.data, isTrue);
+      final after = (await sessionRepo.get(stored.id)).data!;
+      expect(after.startTime, newTime);
+    });
+
     test('returns failure when get session throws', () async {
       await service.scheduleLesson(
         topicId: 'topic-1',
@@ -550,7 +644,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(lesson)),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -575,7 +669,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => null),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('generation failed')),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -599,7 +693,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => throw Exception('gen failed')),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('gen failed')),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -626,7 +720,7 @@ void main() {
         adherenceRepo: fakeAdherenceRepo,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           agentCalled = true;
-          return null;
+          return Result.failure('generation failed');
         }),
       );
 
@@ -657,7 +751,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(lesson)),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -686,7 +780,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => null),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('generation failed')),
       );
       final result = await svcWithAgent.scheduleLesson(
         topicId: 'topic-1',
@@ -710,7 +804,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
         lessonAgentService: StubLessonAgentService(
-          (s, t, tt, l, f) async => throw Exception('gen failed'),
+          (s, t, tt, l, f) async => Result.failure('gen failed'),
         ),
       );
       final result = await svcWithAgent.scheduleLesson(
@@ -742,7 +836,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         adherenceRepo: fakeAdherenceRepo,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => lesson),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(lesson)),
       );
       // Accepting a pending schedule re-validates its topic before booking.
       topicRepo.addTopic(Topic(
@@ -813,7 +907,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           generationCalls++;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
         idleExecutor: executor,
       );
@@ -851,7 +945,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           recordedFeature = f;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
         idleExecutor: executor,
       );
@@ -880,7 +974,7 @@ void main() {
         sessionRepo: repo,
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => null),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.failure('generation failed')),
         idleExecutor: executor,
       );
 
@@ -910,7 +1004,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           called = true;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
         idleExecutor: executor,
       );
@@ -933,7 +1027,7 @@ void main() {
         sessionRepo: repo,
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
-        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => buildLesson()),
+        lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async => Result.success(buildLesson())),
         idleExecutor: executor,
       );
 
@@ -973,7 +1067,7 @@ void main() {
         planOrchestrator: planOrchestrator,
         lessonAgentService: StubLessonAgentService((s, t, tt, l, f) async {
           recordedFeature = f;
-          return buildLesson();
+          return Result.success(buildLesson());
         }),
       );
 

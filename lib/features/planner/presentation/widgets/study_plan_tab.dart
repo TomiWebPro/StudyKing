@@ -536,15 +536,35 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
               color: Theme.of(context).colorScheme.errorContainer,
               borderRadius: BorderRadius.circular(AppRadius.sm),
             ),
-            child: Text(
-              switch (state.error) {
-                'failedToLoadPlan' ||
-                'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
-                _ => state.error!,
-              },
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onErrorContainer,
-              ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    switch (state.error) {
+                      'failedToLoadPlan' ||
+                      'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
+                      _ => state.error!,
+                    },
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onErrorContainer,
+                    ),
+                  ),
+                ),
+                // The banner outlives its source (an error set while this tab
+                // was unmounted is never consumed by the screen listener), so
+                // it must be dismissable (#3675).
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor:
+                        Theme.of(context).colorScheme.onErrorContainer,
+                  ),
+                  onPressed: () =>
+                      ref.read(plannerProvider.notifier).clearError(),
+                  icon: const Icon(Icons.close, size: AppIconSize.small),
+                  label: Text(l10n.dismiss),
+                ),
+              ],
             ),
           ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
@@ -604,7 +624,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         subjectId: subjectId,
         plannerService: plannerService,
         onSchedule: (scheduledTime, durationMinutes) async {
-          await ref
+          return ref
               .read(plannerProvider.notifier)
               .scheduleLesson(
                 topicId: topicId,

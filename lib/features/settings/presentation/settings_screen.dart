@@ -477,7 +477,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.runNudgeChecks),
                 trailing: DirectionalChevron(),
                 onTap: () async {
+                  // The provider owns the single scheduler; sync the current
+                  // settings as a side-effect-free snapshot so a manual run
+                  // always honors the notification toggles without
+                  // re-registering the daily-reminder alarm.
                   final scheduler = ref.read(engagementSchedulerProvider);
+                  scheduler.applySettingsSnapshot(ref.read(settingsProvider));
                   try {
                     final result = await scheduler.runDailyChecksNow();
                     if (!context.mounted) return;
@@ -2594,9 +2599,10 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       );
     }
 
+    final query = _searchController.text.searchFold;
     final models = _models ?? const <_ModelItem>[];
     final filtered = models
-        .where((m) => m.name.normalized.contains(_searchController.text.normalized))
+        .where((m) => query.isEmpty || m.name.searchFold.contains(query))
         .take(100)
         .toList();
 

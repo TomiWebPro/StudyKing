@@ -4,6 +4,7 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -28,6 +29,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart' show SettingsBox;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
@@ -55,7 +57,7 @@ class _RecordingQuestionRepository extends QuestionRepository {
   _RecordingQuestionRepository(this.result);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
@@ -2196,6 +2198,75 @@ void main() {
 
           expect(find.byType(AnimatedSwitcher), findsOneWidget);
         });
+      });
+
+      group('question transition live region (#3464)', () {
+        List<SemanticsNode> liveRegionNodes(WidgetTester tester) {
+          final nodes = <SemanticsNode>[];
+          void visit(SemanticsNode node) {
+            if (node.getSemanticsData().flagsCollection.isLiveRegion) nodes.add(node);
+            node.visitChildren((child) {
+              visit(child);
+              return true;
+            });
+          }
+          visit(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+          return nodes;
+        }
+
+        String subtreeLabel(SemanticsNode node) {
+          final buffer = StringBuffer(node.getSemanticsData().label);
+          node.visitChildren((child) {
+            final text = subtreeLabel(child);
+            if (text.isNotEmpty) buffer.write(' $text');
+            return true;
+          });
+          return buffer.toString();
+        }
+
+        List<String> liveRegionTexts(WidgetTester tester) =>
+            [for (final node in liveRegionNodes(tester)) subtreeLabel(node)];
+
+        Future<void> openTwoQuestionSession(WidgetTester tester, {required bool reduceMotion}) async {
+          final questions = [
+            question(id: 'q1', text: 'ZEBRA first question', type: QuestionType.typedAnswer, markschemeText: 'a'),
+            question(id: 'q2', text: 'GIRAFFE second question', type: QuestionType.typedAnswer, markschemeText: 'b'),
+          ];
+          await tester.pumpWidget(sessionApp(
+            result: Result.success(questions),
+            settingsController: FakeSettingsController(
+              initialSettings: SettingsBox(reduceMotion: reduceMotion),
+            ),
+          ));
+          await tester.tap(find.text('Open Session'));
+          await tester.pumpAndSettle();
+        }
+
+        for (final reduceMotion in [false, true]) {
+          testWidgets('mid-transition announces only the progress label (reduceMotion: $reduceMotion)',
+              (tester) async {
+            final handle = tester.ensureSemantics();
+            await openTwoQuestionSession(tester, reduceMotion: reduceMotion);
+
+            final before = liveRegionTexts(tester);
+            expect(before, hasLength(1), reason: 'only the app-bar progress live region may exist');
+            expect(before.single, contains(_l10n.sessionProgressLabel(1, 2)));
+
+            await tester.tap(find.text(_l10n.skip));
+            await tester.pump(const Duration(milliseconds: 50));
+
+            final during = liveRegionTexts(tester);
+            // During the cross-fade both question columns stay mounted: no
+            // live region may announce text from both the outgoing and the
+            // incoming question.
+            expect(during.where((text) => text.contains('ZEBRA') && text.contains('GIRAFFE')), isEmpty);
+            expect(during, hasLength(1), reason: 'one concise status message, not a second live region');
+            expect(during.single, contains(_l10n.sessionProgressLabel(2, 2)),
+                reason: 'the progress announcement is independent of the motion preference');
+
+            handle.dispose();
+          });
+        }
       });
 
       group('practice again', () {

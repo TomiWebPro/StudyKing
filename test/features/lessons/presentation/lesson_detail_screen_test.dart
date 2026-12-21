@@ -106,7 +106,7 @@ class _FakeLessonRepository extends LessonRepository {
   Future<Result<List<Lesson>>> getAll() async => Result.success(_lessons);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Lesson lesson) async => Result.success(null);
@@ -616,6 +616,27 @@ void main() {
       expect(find.text('practice set 3'), findsOneWidget);
       expect(find.text('Accuracy'), findsOneWidget);
       expect(find.text('80.0%'), findsOneWidget);
+    });
+
+    testWidgets('formats the recap participation count with grouping digits', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _buildTestApp(
+          args: const LessonDetailArgs(
+            lessonId: 'l1',
+            topicId: 't1',
+            topicTitle: 'Algebra',
+          ),
+          lessons: [_createLesson()],
+          recap: _recap().copyWith(participationMessages: 1234),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1234 must render as the locale-grouped "1,234", not the raw "1234".
+      expect(find.text('1,234'), findsOneWidget);
+      expect(find.text('1234'), findsNothing);
     });
 
     testWidgets('does not render recap card when none exists', (tester) async {
@@ -1208,6 +1229,14 @@ void main() {
       expect(capturedArgs, isNotNull);
       expect(capturedArgs!.subjectId, 'lesson-subject');
       // #1853: the opened lesson id rides along so the tutor reuses it.
+      expect(capturedArgs!.lessonId, 'l1');
+      expect(capturedArgs!.byCall, isFalse);
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.text('Tutor'))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Lesson by call'));
+      await tester.pumpAndSettle();
+      expect(capturedArgs!.byCall, isTrue);
       expect(capturedArgs!.lessonId, 'l1');
     });
     testWidgets('shows unreviewed marker and approve action for AI-generated lesson', (tester) async {
