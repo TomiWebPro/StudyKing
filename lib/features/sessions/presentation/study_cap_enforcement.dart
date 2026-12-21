@@ -54,7 +54,13 @@ Future<bool> enforceStudyCapBeforeStart(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.dailyCapWarningTitle),
-        content: Text(l10n.dailyCapWarningBody(plannedMinutes, remaining)),
+        // Surfaces without a fixed duration (practice) get the plain
+        // "daily limit reached" body instead of "0 min selected".
+        content: Text(
+          plannedMinutes > 0
+              ? l10n.dailyCapWarningBody(plannedMinutes, remaining)
+              : l10n.dailyLimitReachedBody,
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),

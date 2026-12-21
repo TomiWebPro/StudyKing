@@ -639,6 +639,10 @@ void main() {
 
       expect(find.text('Daily Cap Warning'), findsOneWidget);
       expect(guard.startChecks, 1);
+      // The gate must block the start, not only show a dialog: the config
+      // screen stays and no exam UI replaces it.
+      expect(find.text('Start Exam'), findsOneWidget);
+      expect(find.text('Exam Configuration'), findsOneWidget);
     });
 
     testWidgets('config screen shows subject name', (tester) async {

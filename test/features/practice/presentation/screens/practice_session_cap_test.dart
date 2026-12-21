@@ -1,7 +1,9 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/sessions/services/study_cap_guard.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
@@ -81,6 +83,17 @@ class _CountingMasteryRecorder extends FakeMasteryRecorder {
 Future<void> _openSession(WidgetTester tester) async {
   await tester.tap(find.text('Open Session'));
   await tester.pumpAndSettle();
+}
+
+/// Keeps the exit path from touching real plan storage.
+class _NoopPlanOrchestrator extends PlanAdherenceOrchestrator {
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+  }) async => Result.success(null);
 }
 
 void main() {
@@ -286,5 +299,140 @@ void main() {
     expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
     expect(find.text(_l10n.retry), findsOneWidget);
     expect(find.text(_l10n.endSession), findsOneWidget);
+  });
+
+  testWidgets('continuing past an exhausted cap starts the practice', (
+    tester,
+  ) async {
+    final guard = _FakeCapGuard(
+      start: Result.success(
+        const StudyCapStartDecision(remainingMinutes: 0, capReached: true),
+      ),
+    );
+
+    await tester.pumpWidget(
+      sessionApp(
+        result: Result.success([
+          question(
+            id: 'q1',
+            text: 'Q1',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+        ]),
+        capGuard: guard,
+      ),
+    );
+    await _openSession(tester);
+    expect(find.text(_l10n.dailyCapWarningTitle), findsOneWidget);
+
+    await tester.tap(find.text(_l10n.continueAnyway));
+    await tester.pumpAndSettle();
+
+    expect(find.text(_l10n.dailyCapWarningTitle), findsNothing);
+    expect(find.text('Q1'), findsOneWidget);
+  });
+
+  testWidgets('ending from the mid-session dialog saves and leaves', (
+    tester,
+  ) async {
+    final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+    final sessionRepo = FakeSessionRepository();
+    final guard = _FakeCapGuard(mid: Result.success(true));
+
+    await tester.pumpWidget(
+      sessionApp(
+        result: Result.success([
+          question(
+            id: 'q1',
+            text: 'Q1',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+        ]),
+        clock: clock,
+        capGuard: guard,
+        sessionRepo: sessionRepo,
+        planOrchestrator: _NoopPlanOrchestrator(),
+      ),
+    );
+    await _openSession(tester);
+
+    clock.advance(const Duration(minutes: 1, seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text(_l10n.dailyLimitReached), findsOneWidget);
+
+    await tester.tap(find.text(_l10n.endSession));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Open Session'),
+      findsOneWidget,
+      reason: 'ending the session leaves it without a second confirm',
+    );
+    expect(
+      sessionRepo.sessions,
+      hasLength(1),
+      reason: 'the ended session is saved before leaving',
+    );
+  });
+
+  testWidgets('the mid-session throttle re-arms after Practice Again', (
+    tester,
+  ) async {
+    final clock = _MutableClock(DateTime(2026, 1, 1, 12));
+    final guard = _FakeCapGuard(mid: Result.success(true));
+
+    await tester.pumpWidget(
+      sessionApp(
+        result: Result.success([
+          question(
+            id: 'q1',
+            text: 'Q1',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+        ]),
+        clock: clock,
+        capGuard: guard,
+      ),
+    );
+    await _openSession(tester);
+
+    // First period crosses the cap once.
+    clock.advance(const Duration(minutes: 1, seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text(_l10n.dailyLimitReached), findsOneWidget);
+    await tester.tap(find.text(_l10n.continueAnyway));
+    await tester.pumpAndSettle();
+    expect(guard.midChecks, 1);
+
+    // Finish the one-question session and start a new period.
+    await tester.enterText(find.byType(TextField).first, 'a');
+    await tester.pump();
+    await tester.ensureVisible(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_l10n.submitAnswer));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(_l10n.next));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_l10n.next));
+    await tester.pumpAndSettle();
+    expect(find.text(_l10n.practiceComplete), findsOneWidget);
+    await tester.tap(find.text(_l10n.practiceAgain));
+    await tester.pumpAndSettle();
+
+    // A second minute in the new period must trigger a second check: the
+    // previous period's checkpoint must not suppress it.
+    clock.advance(const Duration(minutes: 1, seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text(_l10n.dailyLimitReached), findsOneWidget);
+    expect(guard.midChecks, 2);
   });
 }

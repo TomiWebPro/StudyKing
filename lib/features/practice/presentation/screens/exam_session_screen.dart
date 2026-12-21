@@ -85,6 +85,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
   bool _isLoadingConfig = true;
   bool _isReloadingQuestions = false;
   bool _isExamActive = false;
+  /// Reentrancy guard: the cap gate awaits before the exam starts, so a
+  /// second tap must not stack another dialog or start the exam twice.
+  bool _isStartingExam = false;
 
   final List<ExamQuestionResult> _results = [];
   ExamResult? _examResult;
@@ -406,6 +409,9 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       _draftId = draft.id;
       _questionStartTime = DateTime.now();
     });
+    // Resuming an in-progress draft is a continuation, not a new study
+    // period: the cap gate belongs to the original start, and blocking the
+    // resume would strand the exam. No second gate here (#3945).
     _examService.startExam(config, startedAt: draft.startedAt);
     // An already-expired draft opens its report directly: the countdown is
     // over, so leaving the live exam up would auto-submit on the next tick
@@ -548,36 +554,42 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       );
 
   Future<void> _startExam() async {
-    if (_pool.isEmpty) return;
-    // The Daily Study Cap also covers exams (#3945): check before the timer
-    // starts so an exhausted cap is surfaced instead of silently ignored.
-    final capAllowsStart = await enforceStudyCapBeforeStart(
-      context,
-      guard: ref.read(studyCapGuardProvider),
-      additionalMinutes: _durationMinutes,
-      plannedMinutes: _durationMinutes,
-    );
-    if (!capAllowsStart || !mounted) return;
-    // Rebuild from the live fields: duration chips and difficulty sliders
-    // only mutate the fields, so reusing the load-time snapshot would run
-    // the exam with stale duration/questions.
-    _config = _buildConfig();
-    _questions = _examService.selectQuestions(pool: _pool, config: _config!);
-    if (_questions.isEmpty) return;
-    _examService.startExam(_config!);
-    setState(() {
-      _isExamActive = true;
-      _currentIndex = 0;
-      _currentAnswer = null;
-      _isSubmitted = false;
-      _isSubmitting = false;
-      _pendingSubmit = null;
-      _isFinishingExam = false;
-      _isFeedbackVisible = false;
-      _questionStartTime = DateTime.now();
-      // A fresh exam is a fresh draft: never overwrite the previous one.
-      _draftId = null;
-    });
+    if (_pool.isEmpty || _isStartingExam) return;
+    _isStartingExam = true;
+    try {
+      // The Daily Study Cap also covers exams (#3945): check before the
+      // timer starts so an exhausted cap is surfaced instead of silently
+      // ignored.
+      final capAllowsStart = await enforceStudyCapBeforeStart(
+        context,
+        guard: ref.read(studyCapGuardProvider),
+        additionalMinutes: _durationMinutes,
+        plannedMinutes: _durationMinutes,
+      );
+      if (!capAllowsStart || !mounted) return;
+      // Rebuild from the live fields: duration chips and difficulty sliders
+      // only mutate the fields, so reusing the load-time snapshot would run
+      // the exam with stale duration/questions.
+      _config = _buildConfig();
+      _questions = _examService.selectQuestions(pool: _pool, config: _config!);
+      if (_questions.isEmpty) return;
+      _examService.startExam(_config!);
+      setState(() {
+        _isExamActive = true;
+        _currentIndex = 0;
+        _currentAnswer = null;
+        _isSubmitted = false;
+        _isSubmitting = false;
+        _pendingSubmit = null;
+        _isFinishingExam = false;
+        _isFeedbackVisible = false;
+        _questionStartTime = DateTime.now();
+        // A fresh exam is a fresh draft: never overwrite the previous one.
+        _draftId = null;
+      });
+    } finally {
+      _isStartingExam = false;
+    }
   }
 
   void _onAnswerSelected(String? answer) {

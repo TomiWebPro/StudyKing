@@ -219,9 +219,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     // The Daily Study Cap also covers tutor lessons (#3945): a lesson is
     // real study time, so it must not bypass the overwork guard. Declining
     // leaves the lesson, mirroring the prerequisite decline above.
+    // A booked lesson already counts its planned minutes in the cap read,
+    // so only an ad-hoc lesson adds its duration on top.
+    final booked = widget.scheduledSessionId != null;
     final capAllowsStart = await enforceStudyCapBeforeStart(
       context,
       guard: ref.read(studyCapGuardProvider),
+      additionalMinutes: booked ? 0 : _plannedDurationMinutes,
       plannedMinutes: _plannedDurationMinutes,
     );
     if (!capAllowsStart) {
