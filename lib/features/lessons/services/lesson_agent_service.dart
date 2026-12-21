@@ -19,6 +19,11 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class LessonAgentService {
   static final Logger _logger = const Logger('LessonAgentService');
 
+  /// Per-call ceiling for source text interpolated into a lesson prompt (#939),
+  /// mirroring the slide-deck (8000) and flashcard (8000) generators so a
+  /// 250k-char textbook cannot overflow a small-context model in one call.
+  static const int maxSourceCharsPerLessonPrompt = 8000;
+
   final LlmService _llmService;
   final String _modelId;
   final LessonRepository _lessonRepository;
@@ -402,8 +407,20 @@ class LessonAgentService {
     String? taskType,
   }) async {
     try {
+      // Bound the prompt like the sibling generators (#939): truncate oversized
+      // source text instead of interpolating up to 250k chars into one call.
+      var boundedSourceContent = sourceContent;
+      if (sourceContent.length > maxSourceCharsPerLessonPrompt) {
+        _logger.w(
+          'Truncating lesson source from ${sourceContent.length} to '
+          '$maxSourceCharsPerLessonPrompt chars for topic $topicId',
+        );
+        boundedSourceContent =
+            '${sourceContent.substring(0, maxSourceCharsPerLessonPrompt)}\n...[truncated]';
+      }
       final prompt = lookupAppLocalizations(Locale(localeName))
-          .lessonBuildPromptFromSource(sourceContent, topicTitle, localeName);
+          .lessonBuildPromptFromSource(
+              boundedSourceContent, topicTitle, localeName);
 
       final result = await _llmService.chat(
         message: prompt,

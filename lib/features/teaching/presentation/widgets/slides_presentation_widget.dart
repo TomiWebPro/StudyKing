@@ -14,11 +14,17 @@ class SlidesPresentationWidget extends StatefulWidget {
   final int initialIndex;
   final VoidCallback? onClose;
 
+  /// Reports a quiz/exercise answer submitted from a slide, so the lesson can
+  /// record it instead of discarding it (#3775). Same contract as
+  /// [LessonBlockCard.onAnswered].
+  final LessonAnswerCallback? onAnswered;
+
   const SlidesPresentationWidget({
     super.key,
     required this.blocks,
     this.initialIndex = 0,
     this.onClose,
+    this.onAnswered,
   });
 
   @override
@@ -168,6 +174,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                       block: widget.blocks[index],
                       allBlocks: widget.blocks,
                       blockIndex: index,
+                      onAnswered: widget.onAnswered,
                     ),
                   ),
                 ),
