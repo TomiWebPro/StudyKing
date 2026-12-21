@@ -114,7 +114,7 @@ void main() {
       expect(find.text('Sorry, I encountered an error. Please try again.'), findsOneWidget);
     });
 
-    testWidgets('shows loading indicator while sending', (tester) async {
+    testWidgets('shows stop control while sending', (tester) async {
       final delayedService = FakeLlmService(responseDelay: const Duration(seconds: 1));
 
       await tester.pumpWidget(buildMentorTestApp(llmService: delayedService));
@@ -125,7 +125,10 @@ void main() {
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump();
 
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      // #3385: while a reply streams the composer offers the stop control
+      // instead of a dead spinner.
+      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
 
       for (var i = 0; i < 40; i++) {
         await tester.pump(const Duration(milliseconds: 100));
@@ -225,7 +228,7 @@ void main() {
       await tester.pump();
 
       expect(find.byIcon(Icons.send_rounded), findsNothing);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
 
       for (var i = 0; i < 60; i++) {
         await tester.pump(const Duration(milliseconds: 50));

@@ -43,7 +43,8 @@ void main() {
       expect(result.first.score, greaterThan(0));
     });
 
-    test('prioritizes questions with high review urgency', () async {
+    test('prioritizes topics not reviewed recently over stale persisted urgency',
+        () async {
       final now = DateTime.now();
       final questions = [
         _createQuestion(id: 'q1', topicId: 't1'),
@@ -51,15 +52,19 @@ void main() {
       ];
 
       final topicMasteryMap = <String, MasteryState>{
+        // Reviewed a month ago: the persisted urgency is stale-low because it
+        // was written right after that review.
         't1': MasteryState(
           studentId: 's1',
           topicId: 't1',
           accuracy: 0.9,
-          lastAttempt: now,
-          lastUpdated: now,
+          lastAttempt: now.subtract(const Duration(days: 30)),
+          lastUpdated: now.subtract(const Duration(days: 30)),
           readinessScore: 0.8,
-          reviewUrgency: 0.9,
+          reviewUrgency: 0.1,
         ),
+        // Reviewed today, but carries a stale-high urgency from before the
+        // review: the read-time urgency must not trust it.
         't2': MasteryState(
           studentId: 's1',
           topicId: 't2',
@@ -67,7 +72,7 @@ void main() {
           lastAttempt: now,
           lastUpdated: now,
           readinessScore: 0.2,
-          reviewUrgency: 0.3,
+          reviewUrgency: 0.9,
         ),
       };
 
@@ -75,8 +80,39 @@ void main() {
       final result = (await scorer.scoreQuestions(questions)).data!;
 
       expect(result, hasLength(2));
-      expect(result.first.question.id, 'q1');
-      expect(result.first.score, greaterThan(result.last.score));
+      expect(result.first.question.id, 'q1',
+          reason: 'the neglected topic must outrank the freshly reviewed one');
+    });
+
+    test('ages a mastery state between reads: same state, higher urgency later',
+        () async {
+      final now = DateTime.now();
+      final mastery = MasteryState(
+        studentId: 's1',
+        topicId: 't1',
+        accuracy: 0.8,
+        lastAttempt: now,
+        lastUpdated: now,
+        readinessScore: 0.5,
+      );
+      final question = _createQuestion(id: 'q1', topicId: 't1');
+
+      final freshScorer = ReadinessScorer(topicMasteryMap: {'t1': mastery});
+      final freshScore =
+          (await freshScorer.scoreQuestions([question])).data!.first.score;
+
+      // The very same persisted state is read 20 days later.
+      final agedScorer = ReadinessScorer(
+        topicMasteryMap: {
+          't1': mastery.copyWith(
+            lastAttempt: now.subtract(const Duration(days: 20)),
+          ),
+        },
+      );
+      final agedScore =
+          (await agedScorer.scoreQuestions([question])).data!.first.score;
+
+      expect(agedScore, greaterThan(freshScore));
     });
 
     test('prioritizes questions with confidence gaps', () async {
@@ -430,6 +466,103 @@ void main() {
         expect(result, hasLength(2));
       });
 
+      group('variant concept mastery (#2768)', () {
+        QuestionMasteryState masteryFor(
+          String id, {
+          required int correctCount,
+          required double masteryLevel,
+          required DateTime now,
+        }) =>
+            QuestionMasteryState(
+              studentId: 's1',
+              questionId: id,
+              correctCount: correctCount,
+              lastAttempt: now,
+              masteryLevel: masteryLevel,
+              confidenceHistory: const [5],
+            );
+
+        test('family attempted correctly across variants is concept-mastered',
+            () async {
+          final now = DateTime.now();
+          final questions = [
+            _createQ(id: 'base', topicId: 't1', variantGroupId: 'g1')
+                .copyWith(variantIds: ['variant']),
+            _createQ(id: 'variant', topicId: 't1', variantGroupId: 'g1')
+                .copyWith(variantIds: ['base']),
+          ];
+          final scorer = ReadinessScorer(
+            questionMasteryMap: {
+              'base': masteryFor('base',
+                  correctCount: 2, masteryLevel: 1.0, now: now),
+              'variant': masteryFor('variant',
+                  correctCount: 1, masteryLevel: 0.5, now: now),
+            },
+          );
+
+          final result = (await scorer.scoreQuestions(questions)).data!;
+
+          expect(result, hasLength(1)); // family deduplicated
+          expect(result.first.conceptMastered, isTrue);
+          expect(result.first.conceptMasteryLevel, closeTo(0.75, 1e-9));
+        });
+
+        test('concept-mastered family scores lower than unmastered family',
+            () async {
+          final now = DateTime.now();
+          final questions = [
+            _createQ(id: 'base', topicId: 't1', variantGroupId: 'g1')
+                .copyWith(variantIds: ['variant']),
+            _createQ(id: 'variant', topicId: 't1', variantGroupId: 'g1')
+                .copyWith(variantIds: ['base']),
+          ];
+
+          final mastered = (await ReadinessScorer(
+            questionMasteryMap: {
+              'base': masteryFor('base',
+                  correctCount: 2, masteryLevel: 1.0, now: now),
+              'variant': masteryFor('variant',
+                  correctCount: 1, masteryLevel: 1.0, now: now),
+            },
+          ).scoreQuestions(questions)).data!;
+
+          final unmastered = (await ReadinessScorer(
+            questionMasteryMap: {
+              'base': masteryFor('base',
+                  correctCount: 2, masteryLevel: 1.0, now: now),
+              'variant': masteryFor('variant',
+                  correctCount: 0, masteryLevel: 1.0, now: now),
+            },
+          ).scoreQuestions(questions)).data!;
+
+          expect(mastered.first.conceptMastered, isTrue);
+          expect(unmastered.first.conceptMastered, isFalse);
+          expect(
+            mastered.first.score,
+            closeTo(
+              unmastered.first.score - ReadinessScorer.conceptMasteredPenalty,
+              1e-9,
+            ),
+          );
+        });
+
+        test('standalone question is never concept-mastered', () async {
+          final now = DateTime.now();
+          final questions = [_createQ(id: 'solo', topicId: 't1')];
+          final scorer = ReadinessScorer(
+            questionMasteryMap: {
+              'solo': masteryFor('solo',
+                  correctCount: 5, masteryLevel: 1.0, now: now),
+            },
+          );
+
+          final result = (await scorer.scoreQuestions(questions)).data!;
+
+          expect(result.first.conceptMastered, isFalse);
+          expect(result.first.conceptMasteryLevel, closeTo(1.0, 1e-9));
+        });
+      });
+
       test('prefers a variant of a recently-wrong concept', () async {
         final wrongBase = _createQ(id: 'wrong', topicId: 't1')
             .copyWith(variantGroupId: 'g1');
@@ -575,7 +708,8 @@ void main() {
       expect(second.first.score, greaterThan(firstScore));
     });
 
-    test('keeps the last good snapshot when a reload fails', () async {
+    test('reports a failed reload instead of scoring stale data silently',
+        () async {
       final now = DateTime.now();
       final questions = [_createQ(id: 'q1', topicId: 't1')];
       final mastery = _FakeMasteryGraphService(
@@ -596,15 +730,77 @@ void main() {
         studentIdService: _FakeStudentIdService('s1'),
       );
 
-      final first = (await scorer.scoreQuestions(questions)).data!;
-      final firstScore = first.first.score;
+      final first = await scorer.scoreQuestions(questions);
+      expect(first.isSuccess, isTrue);
+      final firstScore = first.data!.first.score;
 
-      // The next reload fails (e.g. box not open): scoring still works
-      // against the last good snapshot instead of losing all mastery data.
+      // The next reload fails (e.g. box not open): the caller must see the
+      // failure instead of a plausible-looking list scored from stale data.
       mastery.failAllMastery = true;
-      final second = (await scorer.scoreQuestions(questions)).data!;
-      expect(second.first.topicMastery?.readinessScore, 0.9);
-      expect(second.first.score, closeTo(firstScore, 1e-9));
+      final second = await scorer.scoreQuestions(questions);
+      expect(second.isFailure, isTrue);
+      expect(second.error, contains('box not open'));
+
+      // No latch: a later successful reload scores again.
+      mastery.failAllMastery = false;
+      final third = await scorer.scoreQuestions(questions);
+      expect(third.isSuccess, isTrue);
+      expect(third.data!.first.score, closeTo(firstScore, 1e-9));
+    });
+
+    test('propagates the student-id failure without reading mastery',
+        () async {
+      final mastery = _FakeMasteryGraphService();
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FailingStudentIdService(),
+      );
+
+      final result = await scorer.scoreQuestions([_createQ()]);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'student id unavailable');
+      expect(mastery.topicReadCalls, 0);
+    });
+
+    test('returns a failure when mastery init throws', () async {
+      final mastery = _FakeMasteryGraphService(throwOnInit: true);
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final result = await scorer.scoreQuestions([_createQ()]);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('init boom'));
+    });
+
+    test('topicReadiness propagates the load failure', () async {
+      final mastery = _FakeMasteryGraphService()..failAllMastery = true;
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final result = await scorer.topicReadiness();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('box not open'));
+    });
+
+    test('injected maps skip the service and succeed', () async {
+      final mastery = _FakeMasteryGraphService(throwOnInit: true);
+      final scorer = ReadinessScorer(
+        topicMasteryMap: const {},
+        masteryService: mastery,
+        studentIdService: _FailingStudentIdService(),
+      );
+
+      final result = await scorer.scoreQuestions([_createQ()]);
+
+      expect(result.isSuccess, isTrue);
+      expect(mastery.initCalls, 0);
     });
 
     test('surfaces a first-load mastery failure instead of neutral priors '
@@ -671,16 +867,20 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   List<MasteryState> allMastery;
   List<QuestionMasteryState> allQuestionMastery;
   bool failAllMastery = false;
+  bool throwOnInit = false;
   int initCalls = 0;
+  int topicReadCalls = 0;
 
   _FakeMasteryGraphService({
     this.allMastery = const [],
     this.allQuestionMastery = const [],
+    this.throwOnInit = false,
   }) : super();
 
   @override
   Future<Result<void>> init() async {
     initCalls++;
+    if (throwOnInit) throw StateError('init boom');
     return Result.success(null);
   }
 
@@ -688,6 +888,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<List<MasteryState>>> getAllTopicMastery(
     String studentId,
   ) async {
+    topicReadCalls++;
     if (failAllMastery) return Result.failure('box not open');
     return Result.success(allMastery);
   }
@@ -710,9 +911,9 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String> getStudentId() => Result.success(_id);
 }
 
-class _FakeFailingStudentIdService extends StudentIdService {
+class _FailingStudentIdService extends StudentIdService {
   @override
-  Result<String> getStudentId() => Result.failure('student id box closed');
+  Result<String> getStudentId() => Result.failure('student id unavailable');
 }
 
 Question _createQ({

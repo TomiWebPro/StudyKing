@@ -1,8 +1,9 @@
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+
+import 'test/helpers/secure_storage_test_bootstrap.dart';
 
 /// Global test bootstrap (lightweight, non-regressive).
 ///
@@ -18,7 +19,7 @@ import 'package:hive/hive.dart';
 /// The isolated temp path also avoids cross-process contention when tests are
 /// run in parallel.
 Future<void> testExecutable(Future<void> Function() testMain) async {
-  FlutterSecureStorage.setMockInitialValues({});
+  setUpSecureStorageMock();
   final dir = Directory.systemTemp.createTempSync('studyking_hive_');
   Hive.init(dir.path);
   try {

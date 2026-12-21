@@ -175,8 +175,14 @@ class CreatePracticeSessionTool extends AgentTool {
       return {'success': false, 'error': 'subjectId is required for spaced_repetition mode'};
     }
 
-    final dueResult = await _srService.getPracticeQuestions(subjectId);
-    final dueQuestions = dueResult.data ?? [];
+    // An unreadable review queue must not look like "nothing due".
+    final (value: loadedDue, error: dueError) = AgentTool.readResult(
+      await _srService.getPracticeQuestions(subjectId),
+      tool: name,
+      context: 'loading due questions for subject "$subjectId"',
+    );
+    if (dueError != null) return dueError;
+    final dueQuestions = loadedDue ?? const [];
 
     if (dueQuestions.isEmpty) {
       return {
@@ -215,14 +221,25 @@ class CreatePracticeSessionTool extends AgentTool {
       return {'success': false, 'error': 'subjectId is required for weak_areas mode'};
     }
 
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    // A failed/empty student id is an error, never a query id.
+    final (:studentId, :error) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (error != null) return error;
     await _masteryService.init();
 
-    final weakResult = await _masteryService.getWeakTopics(
-      studentId,
-      subjectId: subjectId,
+    final (value: weakTopicData, error: weakError) = AgentTool.readResult(
+      await _masteryService.getWeakTopics(
+        studentId!,
+        subjectId: subjectId,
+      ),
+      tool: name,
+      context: 'loading weak topics for subject "$subjectId"',
     );
-    final weakTopics = weakResult.data ?? [];
+    // A failed mastery read must not look like "no weak areas".
+    if (weakError != null) return weakError;
+    final weakTopics = weakTopicData ?? const [];
 
     if (weakTopics.isEmpty) {
       return {
@@ -235,8 +252,14 @@ class CreatePracticeSessionTool extends AgentTool {
     }
 
     final weakTopicIds = weakTopics.map((t) => t.topicId).toSet();
-    final allQuestionsResult = await _questionRepo.getAll();
-    final allQuestions = allQuestionsResult.data ?? [];
+    final (value: weakQuestionData, error: weakQuestionError) =
+        AgentTool.readResult(
+      await _questionRepo.getAll(),
+      tool: name,
+      context: 'loading questions for weak areas',
+    );
+    if (weakQuestionError != null) return weakQuestionError;
+    final allQuestions = weakQuestionData ?? const [];
     final weakQuestions = allQuestions
         .where((q) =>
             weakTopicIds.contains(q.topicId) &&
@@ -259,7 +282,7 @@ class CreatePracticeSessionTool extends AgentTool {
       return {
         'success': false,
         'error':
-            'Could not load mastery data to order weak-area questions: ${scoredResult.error}',
+            'Could not load mastery data to order weak-area questions: ${scoredResult.error ?? 'unknown error'}',
       };
     }
     final scored = scoredResult.data!;
@@ -294,8 +317,14 @@ class CreatePracticeSessionTool extends AgentTool {
       return {'success': false, 'error': 'topicId is required for topic_focus mode'};
     }
 
-    final allQuestionsResult = await _questionRepo.getAll();
-    final allQuestions = allQuestionsResult.data ?? [];
+    final (value: topicQuestionData, error: topicQuestionError) =
+        AgentTool.readResult(
+      await _questionRepo.getAll(),
+      tool: name,
+      context: 'loading questions for topic "$topicId"',
+    );
+    if (topicQuestionError != null) return topicQuestionError;
+    final allQuestions = topicQuestionData ?? const [];
     final topicQuestions = allQuestions
         .where((q) =>
             q.topicId.normalized == topicId &&
@@ -318,7 +347,7 @@ class CreatePracticeSessionTool extends AgentTool {
       return {
         'success': false,
         'error':
-            'Could not load mastery data to order topic questions: ${scoredResult.error}',
+            'Could not load mastery data to order topic questions: ${scoredResult.error ?? 'unknown error'}',
       };
     }
     final scored = scoredResult.data!;
@@ -339,11 +368,22 @@ class CreatePracticeSessionTool extends AgentTool {
     String? subjectId,
     required int questionCount,
   }) async {
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    final (:studentId, :error) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (error != null) return error;
     await _masteryService.init();
 
-    final atRiskResult = await _masteryService.getAtRiskQuestions(studentId);
-    final atRiskData = atRiskResult.data ?? [];
+    final (value: atRiskQuestionsData, error: atRiskError) =
+        AgentTool.readResult(
+      await _masteryService.getAtRiskQuestions(studentId!),
+      tool: name,
+      context: 'loading at-risk questions',
+    );
+    // A failed mastery read must not look like "no at-risk questions".
+    if (atRiskError != null) return atRiskError;
+    final atRiskData = atRiskQuestionsData ?? const [];
 
     if (atRiskData.isEmpty) {
       return {
@@ -356,8 +396,14 @@ class CreatePracticeSessionTool extends AgentTool {
     }
 
     final atRiskIds = atRiskData.map((a) => a.questionId).toSet();
-    final allQuestionsResult = await _questionRepo.getAll();
-    final allQuestions = allQuestionsResult.data ?? [];
+    final (value: atRiskQuestionData, error: atRiskQuestionError) =
+        AgentTool.readResult(
+      await _questionRepo.getAll(),
+      tool: name,
+      context: 'loading questions for at-risk session',
+    );
+    if (atRiskQuestionError != null) return atRiskQuestionError;
+    final allQuestions = atRiskQuestionData ?? const [];
     final atRiskQuestions = allQuestions
         .where((q) =>
             atRiskIds.contains(q.id) &&
@@ -380,7 +426,7 @@ class CreatePracticeSessionTool extends AgentTool {
       return {
         'success': false,
         'error':
-            'Could not load mastery data to order at-risk questions: ${scoredResult.error}',
+            'Could not load mastery data to order at-risk questions: ${scoredResult.error ?? 'unknown error'}',
       };
     }
     final scored = scoredResult.data!;
@@ -411,8 +457,14 @@ class CreatePracticeSessionTool extends AgentTool {
       return {'success': false, 'error': 'subjectId is required for exam mode'};
     }
 
-    final allQuestionsResult = await _questionRepo.getAll();
-    final allQuestions = allQuestionsResult.data ?? [];
+    final (value: examQuestionData, error: examQuestionError) =
+        AgentTool.readResult(
+      await _questionRepo.getAll(),
+      tool: name,
+      context: 'loading questions for exam',
+    );
+    if (examQuestionError != null) return examQuestionError;
+    final allQuestions = examQuestionData ?? const [];
 
     final config = ExamConfig(
       durationMinutes: durationMinutes,

@@ -25,12 +25,18 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 import '../../../../helpers/navigator_observer_helper.dart';
+
+class _FakeSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
+}
 
 class _FakeTopicRepository extends TopicRepository {
   @override
@@ -113,9 +119,12 @@ class _FakeReadinessScorer extends ReadinessScorer {
   _FakeReadinessScorer() : super(masteryService: null, studentIdService: null);
 
   @override
-  Future<Result<List<ScoredQuestion>>> scoreQuestions(List<Question> questions) async => Result.success(
-      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
-    );
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async =>
+      Result.success(
+        questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+      );
 }
 
 class _FakeSessionRepo extends SessionRepository {
@@ -165,7 +174,7 @@ Widget _buildTestApp(
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeSettingsRepository()),
       ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
       sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
@@ -228,7 +237,7 @@ Widget _buildTestAppWithRoutes(
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeSettingsRepository()),
       ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
       sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
@@ -527,6 +536,22 @@ void main() {
       expect(find.textContaining('Last Updated'), findsOneWidget);
     });
 
+    testWidgets('hides last attempted for a never-attempted topic (#2450)',
+        (tester) async {
+      final service = _FakeMasteryGraphService(allMastery: [
+        _state(topicId: 'topic-1', totalAttempts: 0),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        const TopicDetailScreen(topicId: 'topic-1', studentId: 'student-1'),
+        masteryService: service,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Last Attempted'), findsNothing);
+      expect(find.textContaining('Last Updated'), findsOneWidget);
+    });
+
     testWidgets('practice button shows snackbar when no questions available', (tester) async {
       final service = _FakeMasteryGraphService(allMastery: [
         _state(topicId: 'topic-1'),
@@ -549,7 +574,7 @@ void main() {
         ProviderScope(
           overrides: [
             settingsProvider.overrideWith(
-              (ref) => SettingsController(SettingsRepository()),
+              (ref) => SettingsController(_FakeSettingsRepository()),
             ),
             sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
             dashboardInstrumentationServiceProvider.overrideWithValue(
@@ -587,7 +612,7 @@ void main() {
         ProviderScope(
           overrides: [
             settingsProvider.overrideWith(
-              (ref) => SettingsController(SettingsRepository()),
+              (ref) => SettingsController(_FakeSettingsRepository()),
             ),
             sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
             dashboardInitProvider.overrideWith(
