@@ -1,9 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_rest_day_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/l10n/generated/app_localizations_en.dart';
+import 'package:studyking/l10n/generated/app_localizations_es.dart';
 import 'test_helpers.dart';
 
 class _AdvancingClock implements Clock {
@@ -24,6 +28,9 @@ void main() {
     late FakePlannerService planner;
 
     setUpAll(() async {
+      // DateFormat needs locale date symbols outside a MaterialApp.
+      await initializeDateFormatting('en');
+      await initializeDateFormatting('es');
       await AppLocalizations.delegate.load(const Locale('en'));
     });
 
@@ -166,18 +173,109 @@ void main() {
         localeName: 'en',
       );
 
+      // The local calendar day of this UTC instant depends on the test
+      // machine's timezone, so derive the expected day in local time
+      // rather than assuming the UTC date fields.
+      final parsed = DateTime.parse('2026-07-04T23:30:00Z');
+      final local = parsed.toLocal();
+      final expectedDay = DateTime(local.year, local.month, local.day);
+
       final proposal = await tool.execute({
         'date': '2026-07-04T23:30:00Z',
       });
       final token = proposal['confirmationToken'] as String;
+      expect(
+        (proposal['proposal'] as Map<String, dynamic>)['date'],
+        expectedDay.toIso8601String(),
+      );
 
       final confirmed = await tool.execute({
-        'date': '2026-07-04',
+        'date': expectedDay.toIso8601String(),
         'confirmationToken': token,
       });
 
       expect(confirmed['success'], isTrue);
       expect(planner.markRestDayCallCount, 1);
+      expect(planner.lastMarkRestDayDate, expectedDay);
+    });
+
+    test('a UTC instant near midnight proposes and marks the local rest day',
+        () async {
+      planner.markRestDayResult = true;
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      // 23:30Z is already the next day in UTC+ timezones (and 02:00Z on
+      // Jul 5 is still Jul 4 at UTC-5): the marked day must be the local
+      // one, not the day named by the UTC fields.
+      const raw = '2026-07-04T23:30:00Z';
+      final local = DateTime.parse(raw).toLocal();
+      final expectedDay = DateTime(local.year, local.month, local.day);
+
+      final proposal = await tool.execute({'date': raw});
+      final token = proposal['confirmationToken'] as String;
+      expect(
+        (proposal['proposal'] as Map<String, dynamic>)['date'],
+        expectedDay.toIso8601String(),
+        reason: 'proposal must name the local calendar day',
+      );
+      expect(planner.markRestDayCallCount, 0);
+
+      final confirmed = await tool.execute({
+        'date': raw,
+        'confirmationToken': token,
+      });
+
+      expect(confirmed['success'], isTrue);
+      expect(planner.markRestDayCallCount, 1);
+      // The confirmation token is bound to the same local day that is
+      // marked and reported back to the student.
+      expect(planner.lastMarkRestDayDate, expectedDay);
+      expect(confirmed['date'], expectedDay.toIso8601String());
+      final message = confirmed['message'] as String;
+      expect(
+        message,
+        contains(formatDate(expectedDay, l10n: AppLocalizationsEn())),
+      );
+      expect(message, isNot(contains(expectedDay.toIso8601String())));
+    });
+
+    test('reports the rest day with a localized date in the Spanish locale',
+        () async {
+      planner.markRestDayResult = true;
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'es',
+      );
+
+      final date = DateTime(2026, 2, 3);
+      final proposal = await tool.execute({'date': date.toIso8601String()});
+      final confirmed = await tool.execute({
+        'date': date.toIso8601String(),
+        'confirmationToken': proposal['confirmationToken'] as String,
+      });
+
+      expect(confirmed['success'], isTrue);
+      expect(
+        confirmed['message'],
+        AppLocalizationsEs().toolScheduleRestDayResult(
+          formatDate(date, l10n: AppLocalizationsEs()),
+        ),
+      );
+      expect(confirmed['message'] as String, isNot(contains('2026-')));
+    });
+
+    test('localCalendarDay converts a UTC instant to the local day', () {
+      for (final raw in ['2026-07-05T02:00:00Z', '2026-07-04T23:30:00Z']) {
+        final local = DateTime.parse(raw).toLocal();
+        expect(
+          localCalendarDay(DateTime.parse(raw)),
+          DateTime(local.year, local.month, local.day),
+          reason: '$raw must reduce to its local calendar day',
+        );
+      }
     });
 
     test('reports failure when markRestDay returns a failure (#810)', () async {

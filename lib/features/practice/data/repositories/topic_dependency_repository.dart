@@ -43,6 +43,16 @@ class TopicDependencyRepository {
     }
   }
 
+  Future<Result<void>> delete(String topicId) async {
+    try {
+      await _box.delete(topicId);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Error deleting topic dependency', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<List<TopicDependency>>> getAllDependencies() async {
     try {
       return Result.success(_box.values.toList());

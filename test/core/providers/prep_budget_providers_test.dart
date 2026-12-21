@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -13,9 +15,15 @@ class FakePrepBudgetRepositoryImpl extends PrepBudgetRepository {
   int saveCallCount = 0;
   bool shouldFail = false;
 
+  /// When set, [init] waits on it so a test can hold the initial load in
+  /// flight and poke the controller meanwhile.
+  Completer<void>? initGate;
+
   @override
   Future<Result<void>> init() async {
     initCallCount++;
+    final gate = initGate;
+    if (gate != null) await gate.future;
     if (shouldFail) return Result.failure('Simulated init failure');
     return Result.success(null);
   }
@@ -343,6 +351,68 @@ void main() {
 
       expect(fakeRepo.current.disabledSubjects, isNot(contains('math')));
       expect(fakeRepo.current.disabledSubjects, isEmpty);
+    });
+
+    // Issue #1557: the toggle must never show a value that was not persisted.
+    test('a failed save reverts the toggle and exposes the error', () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl();
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      await _waitForLoad();
+      expect(container.read(prepBudgetSettingsProvider).enabled, isTrue);
+
+      fakeRepo.shouldFail = true;
+      await controller.setEnabled(false);
+
+      expect(container.read(prepBudgetSettingsProvider).enabled, isTrue,
+          reason: 'a failed save must revert the optimistic toggle');
+      expect(controller.saveError, isNotNull);
+      expect(container.read(prepBudgetSaveErrorProvider), isNotNull);
+
+      // A later successful save clears the error again.
+      fakeRepo.shouldFail = false;
+      await controller.setEnabled(false);
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse);
+      expect(controller.saveError, isNull);
+      expect(container.read(prepBudgetSaveErrorProvider), isNull);
+    });
+
+    // Issue #1557: editing during the initial load was silently reverted by
+    // the late load result (and could clobber the persisted budget).
+    test('an edit while the initial load is in flight is ignored', () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl()
+        ..initGate = Completer<void>()
+        ..current = PrepBudget.defaults.copyWith(enabled: false);
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      expect(controller.isLoading, isTrue);
+
+      await controller.setEnabled(true);
+
+      expect(fakeRepo.saveCallCount, 0,
+          reason: 'no save may run before the persisted budget is known');
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse,
+          reason: 'fail-closed placeholder must not be flipped mid-load');
+
+      fakeRepo.initGate!.complete();
+      await _waitForLoad();
+
+      expect(controller.isLoading, isFalse);
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse,
+          reason: 'the persisted budget wins; the ignored edit never reapplied');
+      expect(fakeRepo.saveCallCount, 0);
     });
   });
 
