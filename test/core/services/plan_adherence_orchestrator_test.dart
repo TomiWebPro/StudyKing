@@ -66,16 +66,19 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   }
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold}) async {
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold, Set<DateTime> restDays = const {}}) async {
     final metrics = _storage.where((m) => m.studentId == studentId).toList();
     if (metrics.isEmpty) return Result.success(0);
+    final rest = restDays.map((d) => d.dateOnly).toSet();
     // Mirror of the real implementation: one mean score per calendar
-    // day, then the canonical #351 today-or-yesterday walk with every
-    // recorded day evaluated.
+    // day (rest-day records dropped), then the canonical #351
+    // today-or-yesterday walk with every recorded day evaluated and
+    // rest days neutral (#3372).
     final dayTotals = <DateTime, double>{};
     final dayCounts = <DateTime, int>{};
     for (final metric in metrics) {
       final day = metric.date.dateOnly;
+      if (rest.contains(day)) continue;
       dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
       dayCounts[day] = (dayCounts[day] ?? 0) + 1;
     }
@@ -91,6 +94,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
       lowDays,
       DateTime.now(),
       evaluatedDays: dayScores.keys.toSet(),
+      restDays: rest,
     ));
   }
 
@@ -307,11 +311,9 @@ void main() {
 
       test('missedMinutes uses each affected day\'s own target, including '
           'rest days at zero', () async {
-        // (planned, actual) per day going back: 60/55, 0/0 (rest), 30/10.
-        // A rest day breaks the calendar streak in the real repository, so
-        // model it as a planned-0 low *score* day with no shortfall; the
-        // fake streak counter counts low rows, and missed must include
-        // only 5 + 0 + 20.
+        // (planned, actual) per day going back: 60/55, 0/0, 30/10.
+        // The 0/0 day is still a low day for the walk but contributes no
+        // shortfall; missed must include only 5 + 0 + 20.
         const days = [(60, 55), (0, 0), (30, 10)];
         for (var i = 0; i < days.length; i++) {
           await adherenceRepo.create(PlanAdherenceModel(
@@ -328,6 +330,51 @@ void main() {
 
         expect(result.isSuccess, true);
         expect(result.data!.missedMinutes, 25);
+      });
+
+      test('a rest day bridges the low run and its missed minutes (#3372)',
+          () async {
+        final now = DateTime.now();
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: now,
+          dailyPlans: [
+            DailyPlan(
+              date: now.subtract(const Duration(days: 1)),
+              dayNumber: 2,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 0,
+              targetMinutes: 0,
+              isRestDay: true,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 0, totalMinutes: 0, newTopics: 0,
+            reviewTopics: 0, estimatedCoverage: 0.0, focusAreas: [],
+          ),
+          recommendations: [],
+        );
+        // Low today and two days ago; the rest day in between has no
+        // record, so without rest data the run stops at one day.
+        for (final offset in [0, 2]) {
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh_rest_bridge_$offset',
+            studentId: 'student-1',
+            date: now.subtract(Duration(days: offset)),
+            plannedMinutes: 60,
+            actualMinutes: 50,
+            adherenceScore: 0.3,
+          ));
+        }
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isSuccess, true);
+        expect(result.data!.consecutiveLowDays, 2);
+        expect(result.data!.missedMinutes, 20,
+            reason: 'both low days are summed across the rest day');
       });
 
       test('missedMinutes falls back to per-day plan targets when records '

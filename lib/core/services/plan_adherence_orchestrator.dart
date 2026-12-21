@@ -96,12 +96,30 @@ class PlanAdherenceOrchestrator {
         return Result.success(absenceDeviation);
       }
 
-      final lowDaysResult = await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
+      // Rest days are neutral for the adherence walks (#520/#3372).
+      // The plan is the only source that knows them; a failed read is
+      // non-fatal (#964): keep going with no rest days instead of
+      // flattening the streak to zero.
+      final planResult = await _planRepository.loadPlan(studentId);
+      final plan = planResult.data;
+      if (planResult.isFailure) {
+        _logger.w(
+          'checkAdherence could not load the plan for $studentId',
+          planResult.error,
+        );
+      }
+      final restDays = <DateTime>{
+        for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
+          if (day.isRestDay) day.date.dateOnly,
+      };
+
+      final lowDaysResult = await _adherenceRepository
+          .getConsecutiveLowAdherenceDays(studentId, restDays: restDays);
       final avgAdherenceResult = await _adherenceRepository.getAverageAdherence(studentId);
       final lowDays = lowDaysResult.data ?? 0;
       final avgAdherence = avgAdherenceResult.data ?? 0.0;
-      final missedMinutes =
-          await _computeMissedMinutes(studentId, lowDays);
+      final missedMinutes = await _computeMissedMinutes(
+          studentId, lowDays, plan: plan, restDays: restDays);
 
       AdherenceDeviation result;
       if (lowDays >= 7) {
@@ -152,15 +170,18 @@ class PlanAdherenceOrchestrator {
   /// rest days). Only when a day has no planned-minutes data at all does it
   /// fall back to `plan.targetMinutesPerDay * (1 - dayScore)`; the global
   /// daily target alone is never used as the missed amount.
-  Future<int> _computeMissedMinutes(String studentId, int lowDays) async {
+  Future<int> _computeMissedMinutes(
+    String studentId,
+    int lowDays, {
+    PersonalLearningPlan? plan,
+    Set<DateTime> restDays = const {},
+  }) async {
     if (lowDays <= 0) return 0;
     try {
       final recordsResult = await _adherenceRepository.getByStudent(studentId);
       final records = recordsResult.data ?? [];
       if (records.isEmpty) return 0;
 
-      final planResult = await _planRepository.loadPlan(studentId);
-      final plan = planResult.data;
       final planTargetByDay = <DateTime, int>{
         for (final day in plan?.dailyPlans ?? const <DailyPlan>[])
           day.date.dateOnly: day.targetMinutes,
@@ -201,6 +222,7 @@ class PlanAdherenceOrchestrator {
         lowDaySet,
         DateTime.now(),
         evaluatedDays: dayScores.keys.toSet(),
+        restDays: restDays,
       ).take(lowDays);
 
       var missed = 0;

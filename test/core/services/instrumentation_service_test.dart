@@ -142,7 +142,7 @@ class FakeFailingPlanAdherenceRepository extends PlanAdherenceRepository {
       Result.failure('adherence store unavailable');
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async =>
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5, Set<DateTime> restDays = const {}}) async =>
       Result.failure('adherence store unavailable');
 }
 
