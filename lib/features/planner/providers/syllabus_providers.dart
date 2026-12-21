@@ -1,10 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider, attemptRepositoryProvider;
+import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart' show topicRepositoryProvider;
 import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
 
@@ -28,6 +30,8 @@ final syllabusProgressProvider =
     FutureProvider.family<SyllabusProgressData, String>((ref, studentId) async {
   ref.watch(activePlanIdProvider);
   final service = ref.watch(plannerServiceProvider);
+  final attemptRepo = ref.watch(attemptRepositoryProvider);
+  final questionRepo = ref.watch(questionRepositoryProvider);
   try {
     final planResult = await service.loadExistingPlan();
     final plan = planResult.data;
@@ -44,23 +48,52 @@ final syllabusProgressProvider =
     final adherenceResult = await service.getAdherenceRecords();
     final adherenceRecords = adherenceResult.data ?? [];
     // Adherence records are written per finished session, so a day can hold
-    // several records: aggregate to one mean score per calendar day (as in
-    // plan_providers.dart and adherence_providers.dart) before deciding
+    // several records: aggregate to one mean score per calendar day (the
+    // shared rule PlanAdherenceRepository.meanAdherenceByDay) before deciding
     // completion, so a single good record cannot mask several bad ones.
-    final recordsByDay = <DateTime, List<double>>{};
-    for (final r in adherenceRecords) {
-      recordsByDay.putIfAbsent(r.date.dateOnly, () => []).add(r.adherenceScore);
+    final scoresByDay =
+        PlanAdherenceRepository.meanAdherenceByDay(adherenceRecords);
+    // A day-mean score cannot say which priority topic the questions belonged
+    // to, so a topic only counts as completed when that day has an attempt on
+    // one of its questions (#3480). Attempts keep a timestamp per attempt,
+    // unlike MasteryState.lastAttempt which only preserves the latest day.
+    final attemptedTopicsByDay = <DateTime, Set<String>>{};
+    final attemptsResult = await attemptRepo.getByStudent(studentId);
+    final attempts = attemptsResult.data;
+    if (attemptsResult.isFailure) {
+      // No per-topic evidence: count nothing rather than overcount.
+      _logger.w(
+          'Failed to load attempts for syllabus progress', attemptsResult.error);
+    } else if (attempts != null) {
+      final questionsResult = await questionRepo.getAll();
+      final questions = questionsResult.data;
+      if (questionsResult.isFailure) {
+        _logger.w('Failed to load questions for syllabus progress',
+            questionsResult.error);
+      } else if (questions != null) {
+        final topicByQuestionId = <String, String>{
+          for (final q in questions)
+            if (q.topicId.isNotEmpty) q.id: q.topicId,
+        };
+        for (final attempt in attempts) {
+          final topicId = topicByQuestionId[attempt.questionId];
+          // Deleted or untopiced questions are unattributable: skip them.
+          if (topicId == null) continue;
+          attemptedTopicsByDay
+              .putIfAbsent(attempt.timestamp.dateOnly, () => <String>{})
+              .add(topicId);
+        }
+      }
     }
-    final scoresByDay = <DateTime, double>{
-      for (final entry in recordsByDay.entries)
-        entry.key: entry.value.fold<double>(0, (sum, s) => sum + s) /
-            entry.value.length,
-    };
     final completedTopicIds = <String>{};
     for (final day in plan.dailyPlans) {
       final dayScore = scoresByDay[day.date.dateOnly];
-      if (dayScore != null && dayScore >= 0.5) {
-        completedTopicIds.addAll(day.priorityTopics.map((t) => t.topicId));
+      if (PlanAdherenceRepository.isDayCompleted(dayScore)) {
+        final attemptedThatDay =
+            attemptedTopicsByDay[day.date.dateOnly] ?? const <String>{};
+        completedTopicIds.addAll(day.priorityTopics
+            .map((t) => t.topicId)
+            .where(attemptedThatDay.contains));
       }
     }
 

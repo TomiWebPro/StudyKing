@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -45,6 +47,19 @@ class _FakeLessonRepository extends LessonRepository {
 
   @override
   Future<Result<void>> create(Lesson lesson) async => Result.success(null);
+}
+
+/// Fails the first load, then leaves the retry pending until [pending] completes.
+class _PendingRetryLessonRepository extends _FakeLessonRepository {
+  final Completer<Result<List<Lesson>>> pending = Completer();
+  int getAllCalls = 0;
+
+  @override
+  Future<Result<List<Lesson>>> getAll() {
+    getAllCalls++;
+    if (getAllCalls == 1) return Future.value(Result.failure('Unavailable'));
+    return pending.future;
+  }
 }
 
 class _FakeSessionRepository extends SessionRepository {
@@ -729,6 +744,30 @@ void main() {
 
       expect(find.text('Lesson 1'), findsOneWidget);
     });
+
+    testWidgets(
+      'retry keeps the in-flight label until the pending load finishes',
+      (tester) async {
+        final repo = _PendingRetryLessonRepository();
+        await tester.pumpWidget(_buildTestApp(lessonRepository: repo));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+
+        expect(find.text('Retrying...'), findsOneWidget);
+        expect(find.byType(ErrorRetryWidget), findsOneWidget);
+
+        repo.pending.complete(Result.success([]));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Retrying...'), findsNothing);
+        expect(find.byType(ErrorRetryWidget), findsNothing);
+      },
+    );
 
     testWidgets('navigates to lesson detail on lesson tap', (tester) async {
       final now = DateTime.now();

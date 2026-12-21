@@ -1,18 +1,19 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 
 class _ThrowingOnboardingStorage extends OnboardingStorage {
   @override
-  Future<bool> getBool(String key, {bool defaultValue = false}) async {
-    throw Exception('Storage failure');
+  Future<Result<bool>> getBool(String key, {bool defaultValue = false}) async {
+    return Result.failure('Storage failure');
   }
 
   @override
-  Future<void> setBool(String key, bool value) async {
-    throw Exception('Storage failure');
+  Future<Result<void>> setBool(String key, bool value) async {
+    return Result.failure('Storage failure');
   }
 }
 
