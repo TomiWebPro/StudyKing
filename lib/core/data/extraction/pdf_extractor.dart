@@ -236,6 +236,17 @@ class _PdfParser {
   /// through a `/ToUnicode` CMap (#817); reset per page by `_collectPages`.
   bool _hasUnmappedCidText = false;
 
+  // Hardening caps (#1294/#1631/#1632): bound the work and memory a crafted
+  // PDF can force during indexing / page-tree traversal.
+  static const int _maxObjects = 100000;
+  static const int _maxObjectBodyLength = 32 * 1024 * 1024;
+  static const int _maxObjectStreamDecodedLength = 64 * 1024 * 1024;
+  static const int _maxPages = 100000;
+  static const int _maxExtractedTextLength = 100 * 1024 * 1024;
+
+  int _totalExtractedTextLength = 0;
+  bool _pageCapLogged = false;
+
   /// Image XObjects already emitted for this document (#1297). An image
   /// shared via inherited `/Resources` must be decoded/persisted once,
   /// not once per page that inherits (or paints) it.
@@ -255,6 +266,7 @@ class _PdfParser {
 
   _ParsedPdf parse() {
     _indexObjects();
+    _indexObjectStreams();
     final root = _findRoot();
     if (root == null) {
       throw const PdfParseException(
@@ -279,7 +291,7 @@ class _PdfParser {
 
     final pageTexts = <PdfPageText>[];
     final pageImages = <PdfPageImage>[];
-    _collectPages(pagesNode, pageTexts, pageImages, 0, null);
+    _collectPages(pagesNode, pageTexts, pageImages, 0, null, <int>{pagesNum});
 
     final buffer = StringBuffer();
     for (var i = 0; i < pageTexts.length; i++) {
@@ -362,6 +374,24 @@ class _PdfParser {
       if (token == 'obj' && num != null && gen != null) {
         final span = _scanObjectBody(i);
         if (span == null) break;
+        if (_objects.length >= _maxObjects) {
+          PdfExtractor._logger.w(
+            'Object count cap ($_maxObjects) reached while indexing; '
+            'stopping object indexing',
+          );
+          break;
+        }
+        final bodyLength = span.bodyEnd - i;
+        if (bodyLength > _maxObjectBodyLength) {
+          PdfExtractor._logger.w(
+            'Skipping oversized object $num ($bodyLength bytes exceeds '
+            'the $_maxObjectBodyLength byte cap)',
+          );
+          i = span.nextPos;
+          num = null;
+          gen = null;
+          continue;
+        }
         _objects[num] = _PdfObject(num, _src.substring(i, span.bodyEnd));
         i = span.nextPos;
         num = null;
@@ -415,6 +445,14 @@ class _PdfParser {
         PdfExtractor._logger.w(
           'Object stream ${objStm.num} could not be decoded; '
           'its embedded objects are unavailable',
+        );
+        continue;
+      }
+      if (decoded.length > _maxObjectStreamDecodedLength) {
+        PdfExtractor._logger.w(
+          'Skipping object stream ${objStm.num}: decoded size '
+          '${decoded.length} exceeds the '
+          '$_maxObjectStreamDecodedLength byte cap',
         );
         continue;
       }
@@ -677,17 +715,37 @@ class _PdfParser {
     return null;
   }
 
+  /// True once the page/text accumulation caps (#1631) are reached.
+  /// Logs only on the first transition to the capped state.
+  bool _pageCapReached(List<PdfPageText> out) {
+    if (out.length < _maxPages &&
+        _totalExtractedTextLength < _maxExtractedTextLength) {
+      return false;
+    }
+    if (!_pageCapLogged) {
+      _pageCapLogged = true;
+      PdfExtractor._logger.w(
+        'Page/text accumulation cap reached ($_maxPages pages / '
+        '$_maxExtractedTextLength chars) while collecting pages; '
+        'stopping page collection',
+      );
+    }
+    return true;
+  }
+
   void _collectPages(
     Map<String, dynamic> pagesNode,
     List<PdfPageText> out,
     List<PdfPageImage> imagesOut,
     int depth,
     dynamic inheritedResources,
+    Set<int> visitedPages,
   ) {
     if (depth > 64) {
       // Guard against malformed cyclic page trees.
       throw const PdfParseException('Page tree too deep (possible cycle)');
     }
+    if (_pageCapReached(out)) return;
     // /Resources is inheritable: a /Pages node (or the page itself) may
     // supply it for descendants. Page-level entries win on conflicts.
     final currentInherited = _mergeResources(
@@ -698,9 +756,28 @@ class _PdfParser {
     if (kids.isEmpty) return;
 
     for (final kidNum in kids) {
+      if (_pageCapReached(out)) return;
       final kidObj = _objects[kidNum];
-      if (kidObj == null) continue;
-      if (_hasType(kidObj.dict, 'Page')) {
+      if (kidObj == null) {
+        PdfExtractor._logger.w(
+          'Page tree references missing object $kidNum; skipping it',
+        );
+        continue;
+      }
+      final isPage = _hasType(kidObj.dict, 'Page');
+      final isPages = !isPage && _hasType(kidObj.dict, 'Pages');
+      if (!isPage && !isPages) continue;
+      // Global visited set (#1631): a repeated /Pages (or /Page) reference
+      // is traversed once only, so a duplicated subtree cannot explode
+      // exponentially (2^depth) the way stack-scoped guards would allow.
+      if (!visitedPages.add(kidNum)) {
+        PdfExtractor._logger.w(
+          'Skipping repeated page-tree object $kidNum; '
+          'it was already visited',
+        );
+        continue;
+      }
+      if (isPage) {
         final pageNumber = out.length + 1;
         final pageDict = _parseDict(kidObj.dict);
         final effectiveResources = _mergeResources(
@@ -716,6 +793,7 @@ class _PdfParser {
           effectiveResources,
           invokedXObjects,
         );
+        _totalExtractedTextLength += text.length;
         out.add(
           PdfPageText(
             pageNumber: pageNumber,
@@ -729,7 +807,14 @@ class _PdfParser {
         );
       } else if (_hasType(kidObj.dict, 'Pages')) {
         final childNode = _parseDict(kidObj.dict);
-        _collectPages(childNode, out, imagesOut, depth + 1, currentInherited);
+        _collectPages(
+          childNode,
+          out,
+          imagesOut,
+          depth + 1,
+          currentInherited,
+          visitedPages,
+        );
       }
     }
   }

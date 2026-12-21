@@ -331,8 +331,9 @@ class DataBackupService {
   /// rolled back to their snapshots before the failure is returned.
   ///
   /// The returned [RestoreOutcome] reports what was actually applied: in
-  /// merge mode records whose key already exists (or that have no restorable
-  /// key) are counted as skipped instead of being silently dropped.
+  /// merge mode records whose key already exists are counted as skipped
+  /// instead of being silently dropped, and records without a restorable key
+  /// are skipped (and counted) in both modes.
   Future<Result<RestoreOutcome>> applyRestore(
     Map<String, List<Map<String, dynamic>>> data, {
     required bool merge,
@@ -366,7 +367,10 @@ class DataBackupService {
             (HiveBoxNames.studentAvailability, String student, _, _) =>
               student,
             (HiveBoxNames.settings, _, _, _) => storedKey ?? 'settings',
-            _ => storedKey ?? record['id'],
+            _ =>
+              storedKey ??
+                  _legacyRestoreKey(entry.key, record) ??
+                  record['id'],
           };
           if (studentIdRemap != null) {
             key = _reconciledRestoreKey(
@@ -376,13 +380,17 @@ class DataBackupService {
             );
           }
           if (key is! String && key is! int) {
-            // Old backups did not retain the storage key for these records.
-            // There is no reliable way to restore them to their original place.
-            if (merge) {
-              skippedRecords++;
-              continue;
-            }
-            return Result.failure('Missing backup key in ${entry.key}');
+            // Old backups did not retain the storage key for these records
+            // and the record carries no identity field a key could be
+            // derived from. Restoring it somewhere arbitrary would corrupt
+            // the box, so skip it and report the count instead of aborting
+            // the whole restore (#3901).
+            _logger.w(
+              'Skipping backup record without a restorable key in '
+              '${entry.key}',
+            );
+            skippedRecords++;
+            continue;
           }
           // Hive stores a String key's length as one byte of its UTF-8
           // byte length, so a 100-unit multi-byte key can still overflow it.
@@ -454,6 +462,55 @@ class DataBackupService {
     }
   }
 
+  /// Derives a storage key for a backup record exported before `_backupKey`
+  /// existed (commit 57b72573) from the identity field its repository stores
+  /// it under:
+  ///
+  /// - `learning_plans` -> `planId` (the plan's `id` getter; the repository
+  ///   stores plans under it),
+  /// - `topic_dependencies` -> `topicId`,
+  /// - `question_evaluations` -> `questionId` (the box's single identity
+  ///   field, so the composite is just the question id),
+  /// - `mastery_improvement_metrics` -> [_legacyMetricKey].
+  ///
+  /// Returns null when the record carries no such identity; the caller then
+  /// skips it (counting it in [RestoreOutcome.skippedRecords]) instead of
+  /// aborting the restore.
+  static String? _legacyRestoreKey(
+    String boxName,
+    Map<String, dynamic> record,
+  ) {
+    String? nonEmptyString(String field) {
+      final value = record[field];
+      return value is String && value.isNotEmpty ? value : null;
+    }
+
+    return switch (boxName) {
+      HiveBoxNames.learningPlans => nonEmptyString('planId'),
+      HiveBoxNames.topicDependencies => nonEmptyString('topicId'),
+      HiveBoxNames.questionEvaluations => nonEmptyString('questionId'),
+      HiveBoxNames.masteryImprovementMetrics => _legacyMetricKey(record),
+      _ => null,
+    };
+  }
+
+  /// Deterministic key for a pre-`_backupKey` mastery metric row.
+  ///
+  /// Metrics are appended with Hive's auto-increment int keys, so the
+  /// original key carried no identity. A composite of the row's own fields is
+  /// stable across exports: merging the same backup twice skips identical
+  /// rows, and a String key never collides with the existing int keys.
+  static String? _legacyMetricKey(Map<String, dynamic> record) {
+    final studentId = record['studentId'];
+    final topicId = record['topicId'];
+    final date = record['date'];
+    if (studentId is! String || studentId.isEmpty) return null;
+    if (topicId is! String || topicId.isEmpty) return null;
+    if (date is! String || date.isEmpty) return null;
+    return 'metric_${studentId}_${topicId}_${date}_'
+        '${record['previousAccuracy']}_${record['currentAccuracy']}';
+  }
+
   /// Rewrites a validated restore [storedKey] from the previous student id to
   /// the current one for boxes whose keys embed the student id:
   /// `studentAvailability` and `learningPreferences` (key = student id),
@@ -463,9 +520,10 @@ class DataBackupService {
   /// so the key cannot be trusted to have been reconciled by the caller.
   ///
   /// Keys that do not carry the previous id are left untouched, so records
-  /// that already belong to another student are not rewritten; `planContext`
-  /// is the exception, since its single record is always re-keyed to the
-  /// current student.
+  /// that already belong to another student are not rewritten; for
+  /// `planContext` only the record stored under the previous id is re-keyed
+  /// to the current student, other students' records keep their distinct
+  /// keys.
   static Object? _reconciledRestoreKey({
     required String boxName,
     required Object? storedKey,
@@ -473,7 +531,12 @@ class DataBackupService {
   }) {
     final (:previousId, :currentId) = remap;
     if (previousId == currentId) return storedKey;
-    if (boxName == HiveBoxNames.planContext) return currentId;
+    if (boxName == HiveBoxNames.planContext) {
+      // Only the backup student's own record remaps to the current id;
+      // records stored under other student ids keep their distinct keys
+      // instead of collapsing onto currentId.
+      return storedKey == previousId ? currentId : storedKey;
+    }
     if (boxName == HiveBoxNames.agentMemory && storedKey is String) {
       return _remapAgentMemoryKey(storedKey, previousId, currentId);
     }
@@ -1005,6 +1068,20 @@ class DataBackupService {
     );
   }
 
+  /// Shape of every backup this app accepts: a known format version, an
+  /// export timestamp and a boxes map.
+  static bool _isBackupEnvelope(Map<String, dynamic> data) =>
+      const [1, 2, 3].contains(data['version']) &&
+      data['exportedAt'] is String &&
+      data['boxes'] is Map<String, dynamic>;
+
+  /// Shape of legacy exports written before the SKB magic existed: version 1
+  /// (plain) or 2 (compressed) with a boxes map. Anything else after a CBC
+  /// decrypt means the password was wrong or the ciphertext is corrupt.
+  static bool _isLegacyBackupEnvelope(Map<String, dynamic> data) =>
+      const [1, 2].contains(data['version']) &&
+      data['boxes'] is Map<String, dynamic>;
+
   Future<Result<String>> exportSingleBox({
     required String boxName,
     required List<Map<String, dynamic>> records,
@@ -1050,10 +1127,7 @@ class DataBackupService {
       late Map<String, dynamic> data;
       if (isSkbak) {
         var bytes = await file.readAsBytes();
-        final isGzip =
-            bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
-        final Uint8List decompressed;
-        if (_isEncryptedBackup(bytes) || !isGzip) {
+        if (_isEncryptedBackup(bytes)) {
           final password = encryptionPassword;
           if (password == null || password.isEmpty) {
             return Result.failure(passwordRequired);
@@ -1080,28 +1154,71 @@ class DataBackupService {
             );
             return Result.failure(backupTooLarge);
           }
-          decompressed = decoded;
+          data = jsonDecode(utf8.decode(decoded)) as Map<String, dynamic>;
         } else {
-          final decoded = await _decodeGzipWithLimit(file.openRead());
-          if (decoded == null) {
-            _logger.w(
-              'Backup decompressed payload exceeds '
-              '$maxDecompressedBackupBytes byte limit',
-            );
-            return Result.failure(backupTooLarge);
+          // No declared magic: either a plain gzip backup or a legacy CBC
+          // ciphertext. The legacy IV is random, so its first bytes can
+          // coincide with the gzip magic; only accept the gzip reading when
+          // it really decodes to a backup envelope (#570).
+          Map<String, dynamic>? plain;
+          try {
+            final plainBytes =
+                await _decodeGzipWithLimit(Stream<List<int>>.value(bytes));
+            if (plainBytes == null) {
+              _logger.w(
+                'Backup decompressed payload exceeds '
+                '$maxDecompressedBackupBytes byte limit',
+              );
+              return Result.failure(backupTooLarge);
+            }
+            final decoded = jsonDecode(utf8.decode(plainBytes));
+            if (decoded is Map<String, dynamic>) plain = decoded;
+          } catch (e) {
+            _logger.w('Backup payload is not gzip-compressed JSON', e);
           }
-          decompressed = decoded;
+          if (plain != null && _isBackupEnvelope(plain)) {
+            data = plain;
+          } else {
+            final password = encryptionPassword;
+            if (password == null || password.isEmpty) {
+              return Result.failure(passwordRequired);
+            }
+            final Uint8List decrypted;
+            try {
+              decrypted = await compute(_decryptData, (bytes, password));
+            } catch (e, stackTrace) {
+              _logger.w('Failed to decrypt legacy backup data', e, stackTrace);
+              return Result.failure(decryptionFailed);
+            }
+            Map<String, dynamic>? legacy;
+            try {
+              final decoded = await _decodeGzipWithLimit(
+                Stream<List<int>>.value(decrypted),
+              );
+              if (decoded == null) {
+                _logger.w(
+                  'Backup decompressed payload exceeds '
+                  '$maxDecompressedBackupBytes byte limit',
+                );
+                return Result.failure(backupTooLarge);
+              }
+              final json = jsonDecode(utf8.decode(decoded));
+              if (json is Map<String, dynamic>) legacy = json;
+            } catch (e) {
+              _logger.w('Failed to decode legacy backup payload', e);
+            }
+            if (legacy == null || !_isLegacyBackupEnvelope(legacy)) {
+              return Result.failure(decryptionFailed);
+            }
+            data = legacy;
+          }
         }
-        final jsonStr = utf8.decode(decompressed);
-        data = jsonDecode(jsonStr) as Map<String, dynamic>;
       } else {
         final json = await file.readAsString();
         data = jsonDecode(json) as Map<String, dynamic>;
       }
 
-      if (!const [1, 2, 3].contains(data['version']) ||
-          data['exportedAt'] is! String ||
-          data['boxes'] is! Map<String, dynamic>) {
+      if (!_isBackupEnvelope(data)) {
         return Result.failure('Invalid_backup_format');
       }
 
@@ -1434,7 +1551,8 @@ class RestoreOutcome {
   /// Records actually written to storage.
   final int appliedRecords;
 
-  /// Records left untouched because merge mode already had their key.
+  /// Records left untouched: merge mode already had their key, or the
+  /// record carried no restorable key (any mode).
   final int skippedRecords;
 
   /// Set when the restore writes succeeded but the follow-up legacy session

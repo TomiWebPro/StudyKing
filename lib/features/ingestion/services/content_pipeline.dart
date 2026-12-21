@@ -387,7 +387,10 @@ class ContentPipeline {
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
-    bool generateSlideDecks = false,
+    // #1095: default true so production paths that omit the flag (bulk
+    // ingestion, reprocess screens) actually run the slide-deck stage
+    // now that contentPipelineProvider supplies a generator.
+    bool generateSlideDecks = true,
     bool generateFlashcards = false,
     // Syllabus intent carried separately from [type] (#2605): media inputs
     // keep their real type so OCR/ASR runs, while topic extraction still
@@ -599,11 +602,35 @@ class ContentPipeline {
           extractionMethod: updated.extractionMethod,
         );
       } else {
-        extractionResult = await _documentExtractor.extractText(
+        final extractionOutcome = await _documentExtractor.extractText(
           rawContent: content,
           sourceType: type,
           sourceUrl: sourceUrl,
         );
+        if (extractionOutcome.isFailure || extractionOutcome.data == null) {
+          final userMsg = userFriendlyError(
+              extractionOutcome.error ?? 'Extraction failed');
+          _logger.w(
+            'Extraction failed for source ${source.id}: ${extractionOutcome.error}',
+          );
+          final failed = updated.copyWith(
+            processingStatus: ProcessingStatus.failed.name,
+            errorMessage: userMsg,
+          );
+          final failedSave = await _saveSource(failed);
+          if (failedSave.isFailure) {
+            _logger.w(
+              'Failed to persist failed source ${source.id}',
+              failedSave.error,
+            );
+          }
+          return Result.failure(
+            userMsg,
+            errorKind: extractionOutcome.errorKind ??
+                errorKindFor(extractionOutcome.error ?? 'Extraction failed'),
+          );
+        }
+        extractionResult = extractionOutcome.data!;
       }
 
       // A cancel issued while extraction was awaited wins over whatever
@@ -719,7 +746,13 @@ class ContentPipeline {
       var studyChunks = chunks;
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
-      if (possibleTopics.isNotEmpty) {
+      // Syllabus extraction takes precedence over classification (#935):
+      // UploadScreen may pass the subject's existing topic titles, which
+      // would otherwise make the syllabus branch unreachable.
+      final isSyllabusExtraction =
+          subjectId.isNotEmpty &&
+          (type == SourceType.syllabus || syllabusMode);
+      if (possibleTopics.isNotEmpty && !isSyllabusExtraction) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
 
@@ -756,8 +789,7 @@ class ContentPipeline {
           'Classification: topic="${classificationResult.topicId}" confidence=${classificationResult.confidence.toStringAsFixed(2)} classifier=${classificationResult.classifier}',
         );
         _logger.d('Stage 2 complete: topic classified');
-      } else if (subjectId.isNotEmpty &&
-          (type == SourceType.syllabus || syllabusMode)) {
+      } else if (isSyllabusExtraction) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageExtractingSyllabusTopics);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
         final topicsResult = await _extractTopicsFromSyllabus(
@@ -873,20 +905,14 @@ class ContentPipeline {
             generatedQuestionIds: oldQuestionIds.isNotEmpty
                 ? List<String>.from(oldQuestionIds)
                 : updated.generatedQuestionIds,
-            processingStatus: ProcessingStatus.failed.name,
-            errorMessage: 'Pipeline cancelled',
           );
-          final cancelledSave = await _saveSource(cancelled);
-          if (cancelledSave.isFailure) {
-            return Result.failure(cancelledSave.error);
-          }
           _logger.w(
             'Pipeline cancelled while generating questions for source '
             '$sourceId; keeping ${oldQuestionIds.length} existing '
             'question(s), discarding ${questionIds.length} partial '
             'question(s)',
           );
-          return Result.failure('Pipeline cancelled');
+          return await _cancelledRunResult(cancelled);
         }
 
         // Surface failed question persists (#826): a discarded create
@@ -1043,11 +1069,25 @@ class ContentPipeline {
       if (generateLessons) {
         if (_lessonAgentService != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
+          // Bound the lesson prompt like the sibling generators (#939): the
+          // full study text can be up to 250k chars, which overflows
+          // small-context models in a single call.
+          final boundedLessonText =
+              studyText.length > LessonAgentService.maxSourceCharsPerLessonPrompt
+                  ? studyText.substring(
+                      0, LessonAgentService.maxSourceCharsPerLessonPrompt)
+                  : studyText;
+          if (boundedLessonText.length != studyText.length) {
+            _logger.w(
+              'Truncating lesson source for source ${updated.id} from '
+              '${studyText.length} to ${boundedLessonText.length} chars',
+            );
+          }
           final lessonResult = await _lessonAgentService.generateLessonFromSource(
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
             topicId: updated.topicId,
             topicTitle: title,
-            sourceContent: studyText,
+            sourceContent: boundedLessonText,
             localeName: _localeName,
           );
           if (lessonResult.isFailure || lessonResult.data == null) {
@@ -1320,6 +1360,11 @@ class ContentPipeline {
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
+    // #1095 keeps this off for reprocess: SlideDeckGenerator persists each
+    // chapter/TOC as a NEW lesson (uuid v4) and LessonRepository has no
+    // delete API, so a default-on reprocess would append a second permanent
+    // deck for the same topic on every run (#1898 keeps the stored topicId).
+    // Callers that really want a fresh deck must opt in explicitly.
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
     QuestionDataValidator? validator,
@@ -1636,7 +1681,14 @@ class ContentPipeline {
           // Do not link or return a topic id that was never persisted.
           return '';
         }
-        await _subjectRepository.init();
+        final subjectInitResult = await _subjectRepository.init();
+        if (subjectInitResult.isFailure) {
+          _logger.w(
+            'Failed to initialize subject repository for linking topic "$topicTitle"',
+            subjectInitResult.error,
+          );
+          return '';
+        }
         final linkResult = await _subjectRepository.addTopicToSubject(
           subjectId,
           newTopic.id,
@@ -1698,6 +1750,10 @@ class ContentPipeline {
     List<String> allowedTypes = _defaultAllowedTypes,
   }) async {
     final questionIds = <String>[];
+    // Shared between the chunked pass and the single-call fallback so the
+    // fallback cannot recreate a question the chunked pass already stored
+    // (#936).
+    final seenTexts = <String>{};
     try {
         final chunkResults = await _chunkedProcessor.generateQuestionsFromChunks(
           chunks: chunks,
@@ -1712,77 +1768,91 @@ class ContentPipeline {
           ),
         );
 
-      final seenTexts = <String>{};
       for (final chunkResult in chunkResults) {
         final qData = chunkResult.questionData;
-        final text = qData['text'] as String? ?? '';
+        try {
+          final text = qData['text'] as String? ?? '';
 
-        // #1903: validate before dedupe. Marking a text as seen before
-        // validation dropped a later valid question with the same text
-        // when the first occurrence was invalid. A text is only marked
-        // seen once it has been validated and persisted (below).
-        if (!_isValidGeneratedQuestion(qData, validator: validator, allowedTypes: allowedTypes)) {
-          _logger.w('Skipping invalid question: $text');
-          continue;
-        }
+          // #1903: validate before dedupe. Marking a text as seen before
+          // validation dropped a later valid question with the same text
+          // when the first occurrence was invalid. A text is only marked
+          // seen once it has been validated and persisted (below).
+          if (!_isValidGeneratedQuestion(qData, validator: validator, allowedTypes: allowedTypes)) {
+            _logger.w('Skipping invalid question: $text');
+            continue;
+          }
 
-        final normalizedText = text.normalized;
-        if (seenTexts.contains(normalizedText)) {
-          _logger.d('Skipping duplicate question: $text');
-          continue;
-        }
+          final normalizedText = text.normalized;
+          if (seenTexts.contains(normalizedText)) {
+            _logger.d('Skipping duplicate question: $text');
+            continue;
+          }
 
-        final qId = IdGenerator.generate('q');
-        final typeStr = qData['type'] as String? ?? 'singleChoice';
-        final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
-        final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
-        final correctAnswer = qData['correctAnswer'] as String? ?? '';
-        final acceptableAnswers = qData['acceptableAnswers'] != null
-            ? List<String>.from(qData['acceptableAnswers'] as List)
-            : (correctAnswer.isNotEmpty ? [correctAnswer] : <String>[]);
+          final qId = IdGenerator.generate('q');
+          final typeStr = qData['type'] as String? ?? 'singleChoice';
+          final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
+          final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
+          final correctAnswer = qData['correctAnswer'] as String? ?? '';
+          final acceptableAnswers = qData['acceptableAnswers'] != null
+              ? List<String>.from(qData['acceptableAnswers'] as List)
+              : (correctAnswer.isNotEmpty ? [correctAnswer] : <String>[]);
 
-        final question = Question(
-          id: qId,
-          text: text,
-          type: questionType,
-          subjectId: subjectId,
-          topicId: topicId,
-          sourceIds: [sourceId],
-          options: options,
-          // Truthful provenance so the Question Bank can distinguish
-          // AI-generated content from student-authored questions
-          // (agent_must_read.md §9; vision_next_term.md §4.3).
-          model: generationModelId.isEmpty ? null : generationModelId,
-          tags: ['chunk_${chunkResult.chunkIndex}'],
-          markscheme: Markscheme(
-            questionId: qId,
-            correctAnswer: correctAnswer,
-            explanation: qData['explanation'] as String?,
-            acceptableAnswers: acceptableAnswers,
-          ),
-          createdAt: DateTime.now(),
-          updatedAt: DateTime.now(),
-          // AI-generated artefacts must be marked as unvalidated until a
-          // human/validator reviews them (vision_next_term.md §4.3;
-          // agent_must_read.md §9: content must not be blindly trusted).
-          validationStatus: ValidationStatus.pending,
-        );
-        final result = await _questionRepository.create(question);
-        if (result.isSuccess) {
-          // #1903: only a persisted question occupies the seen slot.
-          seenTexts.add(normalizedText);
-          questionIds.add(qId);
-        } else {
-          _failedQuestionSaveCount++;
-          _logger.w(
-            'Failed to persist generated question $qId for source $sourceId',
-            result.error,
+          final question = Question(
+            id: qId,
+            text: text,
+            type: questionType,
+            subjectId: subjectId,
+            topicId: topicId,
+            sourceIds: [sourceId],
+            options: options,
+            // Truthful provenance so the Question Bank can distinguish
+            // AI-generated content from student-authored questions
+            // (agent_must_read.md §9; vision_next_term.md §4.3).
+            model: generationModelId.isEmpty ? null : generationModelId,
+            tags: ['chunk_${chunkResult.chunkIndex}'],
+            markscheme: Markscheme(
+              questionId: qId,
+              correctAnswer: correctAnswer,
+              explanation: qData['explanation'] as String?,
+              acceptableAnswers: acceptableAnswers,
+            ),
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+            // AI-generated artefacts must be marked as unvalidated until a
+            // human/validator reviews them (vision_next_term.md §4.3;
+            // agent_must_read.md §9: content must not be blindly trusted).
+            validationStatus: ValidationStatus.pending,
           );
+          final result = await _questionRepository.create(question);
+          if (result.isSuccess) {
+            // #1903: only a persisted question occupies the seen slot.
+            seenTexts.add(normalizedText);
+            questionIds.add(qId);
+          } else {
+            _failedQuestionSaveCount++;
+            _logger.w(
+              'Failed to persist generated question $qId for source $sourceId',
+              result.error,
+            );
+          }
+        } catch (e) {
+          // Per-item guard (#936): one malformed LLM item (e.g. a non-string
+          // `type` or `options`) must not discard the ids of questions
+          // already persisted from earlier items.
+          _logger.w(
+            'Skipping malformed generated question from chunk '
+            '${chunkResult.chunkIndex}',
+            e,
+          );
+          continue;
         }
       }
     } catch (e) {
       _logger.w('Chunked question generation failed, falling back to single-call', e);
-      return _generateQuestions(
+      // Merge instead of replace (#936): ids already persisted stay linked
+      // to the source, and the fallback dedupes against their texts so it
+      // cannot recreate them.
+      final fallbackIds = await _generateQuestions(
         chunks.map((c) => c.text).join('\n\n'),
         subjectId,
         topicId,
@@ -1791,7 +1861,9 @@ class ContentPipeline {
         generationModelId,
         validator: validator,
         allowedTypes: allowedTypes,
+        existingNormalizedTexts: seenTexts,
       );
+      return <String>{...questionIds, ...fallbackIds}.toList();
     }
     return questionIds;
   }
@@ -1876,7 +1948,16 @@ class ContentPipeline {
       // First persistence error, surfaced when no listed topic survived
       // (#3714): a source must not complete cleanly with zero topics.
       String? firstPersistenceError;
-      await _topicRepository.init();
+      final topicInitResult = await _topicRepository.init();
+      if (topicInitResult.isFailure) {
+        _logger.w(
+          'Failed to initialize topic repository for syllabus dedupe',
+          topicInitResult.error,
+        );
+        return Result.failure(
+          'Topic repository unavailable for syllabus dedupe: ${topicInitResult.error}',
+        );
+      }
       final existingResult = await _topicRepository.getAll();
       if (existingResult.isFailure) {
         _logger.w(
@@ -1885,7 +1966,19 @@ class ContentPipeline {
         );
       }
       final existingTopics = existingResult.data ?? <Topic>[];
-      await _subjectRepository.init();
+      final subjectInitResult = await _subjectRepository.init();
+      if (subjectInitResult.isFailure) {
+        _logger.w(
+          'Failed to initialize subject repository for syllabus dedupe',
+          subjectInitResult.error,
+        );
+        // Never treat a storage failure as "no existing topics": that would
+        // silently disable dedupe and create duplicates (architect marker
+        // init-throws-contract).
+        return Result.failure(
+          'Subject repository unavailable for syllabus dedupe: ${subjectInitResult.error}',
+        );
+      }
 
       for (final name in uniqueNames) {
         final normalized = name.normalized;
@@ -2006,8 +2099,12 @@ class ContentPipeline {
     String generationModelId, {
     QuestionDataValidator? validator,
     List<String> allowedTypes = _defaultAllowedTypes,
+    Set<String>? existingNormalizedTexts,
   }) async {
     final questionIds = <String>[];
+    // Dedupe against texts the chunked pass already persisted (#936), so a
+    // fallback can never recreate a saved question.
+    final seenTexts = <String>{...?existingNormalizedTexts};
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
       final prompt = l10n.generateQuestionUserPrompt(content);
@@ -2047,6 +2144,11 @@ class ContentPipeline {
           _logger.w('Skipping invalid question: ${qData['text']}');
           continue;
         }
+        final normalizedText = (qData['text'] as String? ?? '').normalized;
+        if (seenTexts.contains(normalizedText)) {
+          _logger.d('Skipping duplicate question: ${qData['text']}');
+          continue;
+        }
         final qId = IdGenerator.generate('q');
         final typeStr = qData['type'] as String? ?? 'singleChoice';
         final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
@@ -2083,6 +2185,7 @@ class ContentPipeline {
         );
         final result = await _questionRepository.create(question);
         if (result.isSuccess) {
+          seenTexts.add(normalizedText);
           questionIds.add(qId);
         } else {
           _failedQuestionSaveCount++;

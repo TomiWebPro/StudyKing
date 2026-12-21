@@ -49,8 +49,10 @@ class QuestionBankScreen extends ConsumerStatefulWidget {
   ConsumerState<QuestionBankScreen> createState() => _QuestionBankScreenState();
 }
 
-class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
+class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
+    with InFlightStateMixin<QuestionBankScreen> {
   static final Logger _logger = const Logger('QuestionBankScreen');
+  static const String _textImportKey = 'import:text';
   late final QuestionRepository _questionRepo;
   late final SubjectRepository _subjectRepo;
   late final TopicRepository _topicRepo;
@@ -77,9 +79,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
   /// Shared re-entrancy guard for variant generation. A second run for the
   /// same question would split the variant family and double the LLM cost
-  /// (#1359), so re-entry is blocked while the key is held.
-  final InFlightGuard _variantGenerationGuard = InFlightGuard();
-
+  /// (#1359), so re-entry is blocked while the key is held. The keyed guard
+  /// comes from [InFlightStateMixin] and is shared with the text import.
   /// One generation run per question.
   String _variantKey(String questionId) => 'variants:$questionId';
 
@@ -180,6 +181,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   }
 
   List<Question> get _filteredQuestions {
+    final query = _searchQuery.searchFold;
     return _allQuestions.where((q) {
       if (_subjectFilter.isNotEmpty && q.subjectId != _subjectFilter)
         return false;
@@ -189,10 +191,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         return false;
       if (_modelFilter != null && _modelFilter! == _isAiGenerated(q))
         return false;
-      if (_searchQuery.isNotEmpty) {
-        final query = _searchQuery.normalized;
-        if (!q.text.normalized.contains(query)) return false;
-      }
+      if (query.isNotEmpty && !q.text.searchFold.contains(query)) return false;
       return true;
     }).toList();
   }
@@ -416,7 +415,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   Future<void> _generateVariants(Question question) async {
     if (!mounted) return;
     final key = _variantKey(question.id);
-    if (!_variantGenerationGuard.tryEnter(key)) return;
+    if (!inFlight.tryEnter(key)) return;
     final l10n = AppLocalizations.of(context)!;
 
     setState(() {});
@@ -448,7 +447,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         );
       }
     } finally {
-      _variantGenerationGuard.leave(key);
+      inFlight.leave(key);
       if (mounted) setState(() {});
     }
   }
@@ -583,7 +582,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     return null;
   }
 
-  Future<void> _batchImportQuestions() async {
+  Future<void> _batchImportQuestions() =>
+      runInFlight<void>(_textImportKey, _batchImportQuestionsOnce);
+
+  Future<void> _batchImportQuestionsOnce() async {
     final l10n = AppLocalizations.of(context)!;
     final textController = TextEditingController();
     try {
@@ -650,11 +652,22 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         final imported = importResult.data ?? const <Question>[];
         var saved = 0;
         var failed = 0;
+        // Start from the current bank and extend it per saved item: the
+        // pre-loop snapshot goes stale as soon as the first create awaits.
+        final seenTexts = _allQuestions.map((q) => q.text.normalized).toSet();
         for (final q in imported) {
-          final saveResult = await _questionRepo.create(q);
+          if (seenTexts.contains(q.text.normalized)) {
+            continue;
+          }
+          // createIfTextUnique also dedupes against a concurrently running
+          // import at the data layer, where the check-and-write is atomic.
+          final saveResult = await _questionRepo.createIfTextUnique(q);
           if (saveResult.isSuccess) {
-            saved++;
-            _allQuestions.add(q);
+            if (saveResult.data == true) {
+              saved++;
+              _allQuestions.add(q);
+              seenTexts.add(q.text.normalized);
+            }
           } else {
             failed++;
             _logger.w(
@@ -2162,7 +2175,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               },
               itemBuilder: (_) => [
                 PopupMenuItem(value: 'export', child: Text(l10n.exportCsv)),
-                PopupMenuItem(value: 'import', child: Text(l10n.importBackup)),
+                PopupMenuItem(
+                  value: 'import',
+                  enabled: !isInFlight(_textImportKey),
+                  child: Text(l10n.importBackup),
+                ),
                 PopupMenuItem(
                   value: 'importCsv',
                   child: Text('${l10n.importBackup} (CSV)'),
@@ -2377,7 +2394,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                 PopupMenuItem(
                                                   value: 'variants',
                                                   enabled:
-                                                      !_variantGenerationGuard
+                                                      !inFlight
                                                           .isInFlight(
                                                             _variantKey(q.id),
                                                           ),
