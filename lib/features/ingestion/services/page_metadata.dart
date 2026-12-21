@@ -143,56 +143,186 @@ class _CacheEntry {
   _CacheEntry({required this.page, required this.expiresAt});
 }
 
-/// Hive-backed persistent cache with a time-to-live. Any failure (e.g. Hive
-/// not initialised in the current environment) is logged and the cache is
-/// transparently disabled so scraping still works.
+/// Opens the Hive box a [HiveScrapeCache] stores entries in.
+typedef ScrapeBoxOpener = Future<Box<dynamic>> Function(String name);
+
+/// Hive-backed persistent cache with a time-to-live.
+///
+/// A storage failure stays local to the call: reads return null, writes are
+/// skipped and scraping still works. The cache is never permanently disabled
+/// by one error - after [HiveScrapeCache.retryAfter] consecutive-failure
+/// pauses it retries, and any success resets the counter. Corrupt entries are
+/// deleted instead of poisoning every later read.
 class HiveScrapeCache implements ScrapeCache {
   static final Logger _logger = const Logger('HiveScrapeCache');
 
+  /// Consecutive storage failures before the cache pauses instead of
+  /// retrying (and logging) on every call.
+  static const int _maxConsecutiveFailures = 3;
+
   final String boxName;
   final Duration ttl;
+  final Duration retryAfter;
+  final ScrapeBoxOpener _openBox;
 
   Box? _box;
-  bool _unavailable = false;
+  int _consecutiveFailures = 0;
+  DateTime? _pausedUntil;
+  bool _disposed = false;
 
   HiveScrapeCache({
     this.boxName = 'web_scraper_cache',
     this.ttl = const Duration(hours: 24),
-  });
+    this.retryAfter = const Duration(minutes: 5),
+    ScrapeBoxOpener? openBox,
+  }) : _openBox = openBox ?? _defaultOpenBox;
+
+  static Future<Box<dynamic>> _defaultOpenBox(String name) =>
+      HiveInitializer.box<dynamic>(name);
 
   Future<Box> _ensureBox() async {
-    if (_unavailable) throw StateError('cache unavailable');
+    if (_disposed) throw StateError('scrape cache disposed');
+    final pausedUntil = _pausedUntil;
+    if (pausedUntil != null) {
+      if (DateTime.now().isBefore(pausedUntil)) {
+        throw StateError('scrape cache paused after repeated failures');
+      }
+      // Retry window elapsed: start a fresh attempt.
+      _pausedUntil = null;
+      _consecutiveFailures = 0;
+    }
     if (_box != null && _box!.isOpen) return _box!;
-    _box = await HiveInitializer.box<dynamic>(boxName);
-    return _box!;
+    final box = await _openBox(boxName);
+    if (_disposed) {
+      await box.close();
+      throw StateError('scrape cache disposed');
+    }
+    _box = box;
+    return box;
+  }
+
+  void _recordFailure(String operation, Object error) {
+    final now = DateTime.now();
+    final pausedUntil = _pausedUntil;
+    if (pausedUntil != null && now.isBefore(pausedUntil)) {
+      // Already paused: do not count, extend the pause or repeat the log
+      // for calls made while waiting for the retry window.
+      return;
+    }
+    _consecutiveFailures++;
+    if (_consecutiveFailures >= _maxConsecutiveFailures) {
+      _pausedUntil = now.add(retryAfter);
+      _logger.w(
+        'Scrape cache $operation failed $_consecutiveFailures times in a row; '
+        'pausing for ${retryAfter.inSeconds}s',
+        error,
+      );
+    } else {
+      _logger.w('Scrape cache $operation failed; retrying on next call', error);
+    }
+  }
+
+  void _recordSuccess() {
+    _consecutiveFailures = 0;
+    _pausedUntil = null;
+  }
+
+  /// Quarantines one entry. A successful delete also counts as a healthy
+  /// box; a failed delete is recorded as a storage failure.
+  Future<void> _dropCorruptEntry(Box box, String url, Object error) async {
+    _logger.w('Dropping corrupt scrape cache entry for $url', error);
+    try {
+      await box.delete(url);
+      _recordSuccess();
+    } catch (e) {
+      _logger.w('Could not delete corrupt scrape cache entry', e);
+      _recordFailure('delete', e);
+    }
+  }
+
+  /// Decodes one stored entry. Throws [FormatException] when the entry does
+  /// not match the written schema so the caller can quarantine it.
+  ScrapedPage _decodeEntry(Map raw) {
+    final expiresAt = raw['expiresAt'];
+    if (expiresAt is! int) {
+      throw const FormatException('missing or invalid expiresAt');
+    }
+    final content = raw['content'];
+    if (content != null && content is! String) {
+      throw const FormatException('invalid content');
+    }
+    final metaRaw = raw['metadata'];
+    final PageMetadata metadata;
+    if (metaRaw == null) {
+      metadata = const PageMetadata();
+    } else if (metaRaw is Map) {
+      try {
+        metadata = PageMetadata.fromMap(Map<String, dynamic>.from(metaRaw));
+      } catch (e) {
+        throw FormatException('invalid metadata: $e');
+      }
+    } else {
+      throw const FormatException('invalid metadata');
+    }
+    return ScrapedPage(
+      content: content as String? ?? '',
+      metadata: metadata,
+      fromCache: true,
+    );
   }
 
   @override
   Future<ScrapedPage?> get(String url) async {
+    final Box box;
     try {
-      final box = await _ensureBox();
-      final raw = box.get(url);
-      if (raw is! Map) return null;
-      final expiresAt = raw['expiresAt'] as int?;
-      if (expiresAt != null &&
-          DateTime.now().millisecondsSinceEpoch >= expiresAt) {
-        await box.delete(url);
-        return null;
-      }
-      final metaRaw = raw['metadata'];
-      final meta = metaRaw is Map
-          ? PageMetadata.fromMap(Map<String, dynamic>.from(metaRaw))
-          : const PageMetadata();
-      return ScrapedPage(
-        content: (raw['content'] as String?) ?? '',
-        metadata: meta,
-        fromCache: true,
-      );
+      box = await _ensureBox();
     } catch (e) {
-      _unavailable = true;
-      _logger.w('Scrape cache read failed; disabling cache', e);
+      _recordFailure('read', e);
       return null;
     }
+
+    dynamic raw;
+    try {
+      raw = box.get(url);
+    } catch (e) {
+      // A stored value can fail to decode (e.g. its Hive adapter was
+      // removed). Quarantine it so one bad entry cannot poison every read.
+      await _dropCorruptEntry(box, url, e);
+      return null;
+    }
+
+    if (raw == null) {
+      _recordSuccess();
+      return null;
+    }
+    if (raw is! Map) {
+      await _dropCorruptEntry(
+        box,
+        url,
+        FormatException('not a map (${raw.runtimeType})'),
+      );
+      return null;
+    }
+
+    final ScrapedPage page;
+    try {
+      page = _decodeEntry(raw);
+    } on FormatException catch (e) {
+      await _dropCorruptEntry(box, url, e);
+      return null;
+    }
+
+    final expiresAt = raw['expiresAt'] as int;
+    if (DateTime.now().millisecondsSinceEpoch >= expiresAt) {
+      try {
+        await box.delete(url);
+      } catch (e) {
+        _recordFailure('read', e);
+      }
+      return null;
+    }
+    _recordSuccess();
+    return page;
   }
 
   @override
@@ -204,9 +334,9 @@ class HiveScrapeCache implements ScrapeCache {
         'metadata': page.metadata.toMap(),
         'expiresAt': DateTime.now().add(ttl).millisecondsSinceEpoch,
       });
+      _recordSuccess();
     } catch (e) {
-      _unavailable = true;
-      _logger.w('Scrape cache write failed; disabling cache', e);
+      _recordFailure('write', e);
     }
   }
 
@@ -215,14 +345,18 @@ class HiveScrapeCache implements ScrapeCache {
     try {
       final box = await _ensureBox();
       await box.clear();
+      _recordSuccess();
     } catch (e) {
-      _logger.w('Scrape cache clear failed', e);
+      _recordFailure('clear', e);
     }
   }
 
   Future<void> dispose() async {
+    _disposed = true;
+    final box = _box;
+    _box = null;
     try {
-      await _box?.close();
+      await box?.close();
     } catch (e) {
       _logger.w('Scrape cache close failed', e);
     }

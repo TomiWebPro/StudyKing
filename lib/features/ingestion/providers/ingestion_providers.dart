@@ -76,10 +76,15 @@ final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
   );
 });
 
-final webScraperProvider = Provider<WebScraper>((ref) {
+final scrapeCacheProvider = Provider<HiveScrapeCache>((ref) {
   final cache = HiveScrapeCache(ttl: const Duration(hours: 24));
+  ref.onDispose(cache.dispose);
+  return cache;
+});
+
+final webScraperProvider = Provider<WebScraper>((ref) {
   final scraper = WebScraper(
-    cache: cache,
+    cache: ref.watch(scrapeCacheProvider),
     politenessDelay: const Duration(seconds: 1),
   );
   ref.onDispose(scraper.dispose);
