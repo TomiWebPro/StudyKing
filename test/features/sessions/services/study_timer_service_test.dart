@@ -399,8 +399,14 @@ void main() {
       });
 
       test('completes with zero elapsedMs', () async {
-        await service.startSession(plannedDurationMinutes: 25);
-        final result = await service.completeSession();
+        // A fake clock keeps this deterministic: ActiveElapsed measures from
+        // DateTime.now(), so any real millisecond between the two awaits
+        // would make the exact-zero assertion flaky (#204 gate-3).
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        final result = await svc.completeSession();
         expect(result.isSuccess, true);
         final completed = result.data!;
         expect(completed.actualDurationMs, 0);
