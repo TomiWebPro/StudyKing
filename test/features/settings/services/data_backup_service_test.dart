@@ -25,11 +25,13 @@ import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 
 /// Wraps a real [RestoreTarget] but throws on write, simulating a disk or
 /// Hive failure mid-restore.
@@ -1484,6 +1486,153 @@ void main() {
         expect(typed.get('legacy-1')!.id, 'legacy-1');
         expect(legacy.containsKey('legacy-1'), isFalse);
         expect(versions.get(SessionMigrationService.flag), 1);
+      });
+
+      group('legacy backups without _backupKey (#3901)', () {
+        test('overwrite derives keys from identity fields instead of aborting',
+            () async {
+          HiveInitializer.registerAdapters();
+          final plans = await Hive.openBox<PersonalLearningPlan>(
+            HiveBoxNames.learningPlans,
+          );
+          final evaluations = await Hive.openBox<QuestionEvaluation>(
+            HiveBoxNames.questionEvaluations,
+          );
+          final dependencies = await Hive.openBox<TopicDependency>(
+            HiveBoxNames.topicDependencies,
+          );
+
+          final plan = PersonalLearningPlan(
+            studentId: 'stu1',
+            planId: 'plan-1',
+            generatedAt: DateTime.utc(2025, 1, 1),
+            dailyPlans: const [],
+            summary: PlanSummary(
+              totalQuestions: 0,
+              totalMinutes: 0,
+              newTopics: 0,
+              reviewTopics: 0,
+              estimatedCoverage: 0,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+          );
+          final evaluation = QuestionEvaluation(
+            questionId: 'q-1',
+            correctAnswer: 'Paris',
+          );
+          final dependency = TopicDependency(topicId: 't-1');
+          // A pre-57b72573 export carries no _backupKey and no 'id' entry.
+          expect(plan.toJson().containsKey('_backupKey'), isFalse);
+          expect(plan.toJson().containsKey('id'), isFalse);
+
+          final result = await service.applyRestore(
+            {
+              HiveBoxNames.learningPlans: [plan.toJson()],
+              HiveBoxNames.questionEvaluations: [evaluation.toJson()],
+              HiveBoxNames.topicDependencies: [dependency.toJson()],
+            },
+            merge: false,
+            deserialize: (boxName, record) => switch (boxName) {
+              HiveBoxNames.learningPlans =>
+                PersonalLearningPlan.fromJson(record),
+              HiveBoxNames.questionEvaluations =>
+                QuestionEvaluation.fromJson(record),
+              HiveBoxNames.topicDependencies => TopicDependency.fromJson(record),
+              _ => record,
+            },
+          );
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 3);
+          expect(result.data!.skippedRecords, 0);
+          expect(plans.get('plan-1')?.planId, 'plan-1');
+          expect(evaluations.get('q-1')?.correctAnswer, 'Paris');
+          expect(dependencies.get('t-1')?.topicId, 't-1');
+        });
+
+        test('merge restores legacy records once, then skips them', () async {
+          HiveInitializer.registerAdapters();
+          final evaluations = await Hive.openBox<QuestionEvaluation>(
+            HiveBoxNames.questionEvaluations,
+          );
+          final legacy = [
+            QuestionEvaluation(questionId: 'q-1', correctAnswer: 'Paris')
+                .toJson(),
+          ];
+
+          final first = await service.applyRestore(
+            {HiveBoxNames.questionEvaluations: legacy},
+            merge: true,
+            deserialize: (_, record) => QuestionEvaluation.fromJson(record),
+          );
+          expect(first.error, isNull);
+          expect(first.data!.appliedRecords, 1);
+          expect(first.data!.skippedRecords, 0);
+
+          final second = await service.applyRestore(
+            {HiveBoxNames.questionEvaluations: legacy},
+            merge: true,
+            deserialize: (_, record) => QuestionEvaluation.fromJson(record),
+          );
+          expect(second.error, isNull);
+          expect(second.data!.appliedRecords, 0);
+          expect(second.data!.skippedRecords, 1);
+          expect(evaluations.get('q-1')?.correctAnswer, 'Paris');
+        });
+
+        test('overwrite skips an unkeyable record and reports the count',
+            () async {
+          final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+          await sessions.put('keep', 'old');
+
+          final result = await service.applyRestore({
+            HiveBoxNames.sessions: [
+              {'_backupValue': 'keyless'},
+              {'_backupKey': 'a', '_backupValue': 'va'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 1);
+          expect(result.data!.skippedRecords, 1);
+          // Overwrite replaces the box; the keyless record is dropped but
+          // reported instead of aborting the restore.
+          expect(sessions.toMap(), {'a': 'va'});
+        });
+
+        test('legacy mastery metric rows restore under a composite key',
+            () async {
+          HiveInitializer.registerAdapters();
+          final metrics = await Hive.openBox<MasteryImprovementMetric>(
+            HiveBoxNames.masteryImprovementMetrics,
+          );
+          final metric = MasteryImprovementMetric(
+            date: DateTime.utc(2025, 1, 15, 12),
+            studentId: 'stu1',
+            topicId: 'topic1',
+            previousAccuracy: 0.5,
+            currentAccuracy: 0.8,
+            accuracyDelta: 0.3,
+            previousMasteryLevel: 0.4,
+            currentMasteryLevel: 0.7,
+            previousLevel: MasteryLevel.browsing,
+            currentLevel: MasteryLevel.proficient,
+          );
+
+          final result = await service.applyRestore(
+            {
+              HiveBoxNames.masteryImprovementMetrics: [metric.toJson()],
+            },
+            merge: false,
+            deserialize: (_, record) =>
+                MasteryImprovementMetric.fromJson(record),
+          );
+
+          expect(result.error, isNull);
+          expect(result.data!.appliedRecords, 1);
+          expect(metrics.values.single.studentId, 'stu1');
+        });
       });
     });
 
