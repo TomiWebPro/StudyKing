@@ -23,6 +23,7 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
 import 'package:studyking/features/planner/services/redistribution_window.dart';
@@ -40,7 +41,7 @@ class PlanGenerationConfig {
     this.planDurationDays = defaultPlanDurationDays,
     this.targetQuestionsPerDay = defaultQuestionsPerDay,
     this.targetMinutesPerDay = defaultMinutesPerDay,
-    this.masteryThreshold = defaultMasteryThreshold,
+    this.masteryThreshold = MasteryThresholds.defaultThreshold,
     this.maxQuestionsPerTopic = defaultMaxQuestionsPerTopic,
     this.includeRestDays = false,
     this.restDayFrequency = defaultPlanDurationDays,
@@ -153,7 +154,10 @@ class PersonalLearningPlanService {
     final dependencyMap = {for (var d in dependencies) d.topicId: d};
 
     var completedTopicIds = topicMastery
-        .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+        .where((s) => MasteryThresholds.isMastered(
+              s.accuracy,
+              threshold: config.masteryThreshold,
+            ))
         .map((s) => s.topicId)
         .toSet();
 
@@ -202,7 +206,10 @@ class PersonalLearningPlanService {
               } else {
                 topicMastery = filteredMastery;
                 completedTopicIds = topicMastery
-                    .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+                    .where((s) => MasteryThresholds.isMastered(
+                          s.accuracy,
+                          threshold: config.masteryThreshold,
+                        ))
                     .map((s) => s.topicId)
                     .toSet();
               }
@@ -515,11 +522,12 @@ class PersonalLearningPlanService {
 
     final linkedPlans = await _linkQuestionsToDailyPlans(dailyPlans);
 
-    final summary = PlanSummary(
-      totalQuestions: config.targetQuestionsPerDay * totalDays,
-      totalMinutes: (config.targetMinutesPerDay * totalDays).round(),
+    // Fold the day targets rather than multiplying the daily config by the
+    // plan length: rest days carry zero targets, so a multiplication counts
+    // them as full workload and breaks the summary == dailyPlans invariant.
+    final summary = PlanSummary.fromDailyPlans(
+      linkedPlans,
       newTopics: topicNames.length,
-      reviewTopics: 0,
       estimatedCoverage: useRealTopics ? 0.5 : (useSeedTopics ? 0.5 : 0.3),
       focusAreas: topicNames.take(3).toList(),
     );
@@ -1523,11 +1531,8 @@ class PersonalLearningPlanService {
     PlanSummary current,
     List<DailyPlan> dailyPlans,
   ) {
-    return PlanSummary(
-      totalQuestions:
-          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
-      totalMinutes:
-          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+    return PlanSummary.fromDailyPlans(
+      dailyPlans,
       newTopics: current.newTopics,
       reviewTopics: current.reviewTopics,
       estimatedCoverage: current.estimatedCoverage,
@@ -1542,9 +1547,6 @@ class PersonalLearningPlanService {
     int totalSyllabusTopics = 0,
     String courseName = '',
   }) {
-    final totalQuestions = dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions);
-    final totalMinutes = dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes);
-
     final uniqueTopics = <String>{};
     for (final plan in dailyPlans) {
       for (final topic in plan.priorityTopics) {
@@ -1573,9 +1575,8 @@ class PersonalLearningPlanService {
         .map((r) => r.topicId)
         .toList();
 
-    return PlanSummary(
-      totalQuestions: totalQuestions,
-      totalMinutes: totalMinutes,
+    return PlanSummary.fromDailyPlans(
+      dailyPlans,
       newTopics: newTopics,
       reviewTopics: reviewTopics,
       estimatedCoverage: _calculateCoverage(uniqueTopics.length, totalSyllabusTopics),
@@ -1633,7 +1634,12 @@ class PersonalLearningPlanService {
     }
 
     final readyTopics = statesResult.data!
-        .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index && s.currentStreak >= 3)
+        .where((s) =>
+            MasteryThresholds.isMastered(
+              s.accuracy,
+              threshold: config.masteryThreshold,
+            ) &&
+            s.currentStreak >= 3)
         .map((s) => s.topicId)
         .toList();
 

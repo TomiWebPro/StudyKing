@@ -16,6 +16,7 @@ import '../../l10n/generated/app_localizations.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 
 import 'mastery_graph_service.dart';
+import 'mastery_thresholds.dart';
 import 'student_id_service.dart';
 
 class AdherenceDeviation {
@@ -368,7 +369,7 @@ class PlanAdherenceOrchestrator {
             ((existingPlan?.targetQuestionsPerDay ?? 15) * adjustedFactor)
                 .round()
                 .clamp(5, 50),
-        masteryThreshold: 0.8,
+        masteryThreshold: MasteryThresholds.defaultThreshold,
         maxQuestionsPerTopic: 10,
         includeRestDays: true,
         restDayFrequency: 7,
