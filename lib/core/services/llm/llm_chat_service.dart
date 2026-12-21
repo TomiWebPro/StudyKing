@@ -2013,12 +2013,14 @@ class LlmService {
     int inputTokens = 0,
     int outputTokens = 0,
     double estimatedCost = 0.0,
+    String modelId = '',
   }) {
     if (taskId.isEmpty) return;
     final totalTokens = tokensUsed > 0 ? tokensUsed : (inputTokens + outputTokens);
     final cost = estimatedCost > 0
         ? estimatedCost
-        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0);
+        : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0,
+            modelId: modelId);
     _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
@@ -2046,6 +2048,7 @@ class LlmService {
       tokensUsed: tokensUsed ?? (inputTokens + outputTokens),
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      modelId: modelId,
     );
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/services/llm/llm_model_service.dart';
@@ -38,15 +39,16 @@ void main() {
       });
 
       test('creates with optional fields', () {
+        const pricing = TokenPricingConfig(inputCostPerToken: 0.01);
         final model = AiModel(
           id: 'test',
           name: 'Test',
           provider: 'P',
           contextLength: '8192',
-          pricing: '0.01',
+          pricing: pricing,
         );
         expect(model.contextLength, '8192');
-        expect(model.pricing, '0.01');
+        expect(model.pricing, same(pricing));
       });
     });
 
@@ -109,13 +111,45 @@ void main() {
           'id': 'openrouter/test-model',
           'name': 'Test Model',
           'context_length': 8192,
-          'pricing': {'prompt': '0.01'},
+          'pricing': {
+            'prompt': '0.01',
+            'completion': '0.02',
+            'input_cache_read': '0.005',
+          },
         };
         final model = AiModel.fromOpenRouter(data);
         expect(model.id, 'openrouter/test-model');
         expect(model.name, 'Test Model');
         expect(model.contextLength, '8192');
-        expect(model.pricing, '0.01');
+        expect(model.pricing, isNotNull);
+        expect(model.pricing!.inputCostPerToken, 0.01);
+        expect(model.pricing!.outputCostPerToken, 0.02);
+        expect(model.pricing!.cachedInputCostPerToken, 0.005);
+      });
+
+      test('catalog price is null without a completion price', () {
+        final data = {
+          'id': 'm',
+          'pricing': {'prompt': '0.01'},
+        };
+        expect(AiModel.fromOpenRouter(data).pricing, isNull);
+      });
+
+      test('catalog price is null on malformed prices', () {
+        final data = {
+          'id': 'm',
+          'pricing': {'prompt': 'n/a', 'completion': '0.02'},
+        };
+        expect(AiModel.fromOpenRouter(data).pricing, isNull);
+      });
+
+      test('missing cached-input price falls back to the prompt price', () {
+        final data = {
+          'id': 'm',
+          'pricing': {'prompt': '0.01', 'completion': '0.02'},
+        };
+        final pricing = AiModel.fromOpenRouter(data).pricing!;
+        expect(pricing.cachedInputCostPerToken, 0.01);
       });
 
       test('derives name from id when name is null', () {
@@ -210,7 +244,12 @@ void main() {
         expect(model.provider, 'anthropic');
         expect(model.provider, isNot('Unknown'));
         expect(model.contextLength, '200000');
-        expect(model.pricing, '0.000003');
+        expect(model.pricing, isNotNull);
+        expect(model.pricing!.inputCostPerToken, 0.000003);
+        expect(model.pricing!.outputCostPerToken, 0.000015);
+        // No cached-input price in the payload: cached input is billed at
+        // the prompt price, never below it.
+        expect(model.pricing!.cachedInputCostPerToken, 0.000003);
       });
 
       test('providers map takes precedence over id prefix', () {
@@ -895,6 +934,59 @@ void main() {
         expect(result.data!.length, 1);
         expect(result.data![0].id, 'custom-model');
       });
+    });
+  });
+
+  group('registerCatalogPricing', () {
+    tearDown(TokenPricingConfig.clearModelPricing);
+
+    test('prices two catalog models differently for equal tokens', () {
+      // The production path: the fetched listing teaches the single table
+      // the usage meter reads; nothing here calls registerModelPricing.
+      final cheap = AiModel.fromOpenRouter({
+        'id': 'vendor/cheap',
+        'pricing': {'prompt': '0.000001', 'completion': '0.000002'},
+      });
+      final flagship = AiModel.fromOpenRouter({
+        'id': 'vendor/flagship',
+        'pricing': {'prompt': '0.00001', 'completion': '0.00003'},
+      });
+
+      expect(registerCatalogPricing([cheap, flagship]), 2);
+
+      final at = DateTime.utc(2026, 12, 21);
+      final cheapCost = TokenPricingConfig.pricingFor('vendor/cheap', at)!
+          .calculateTotalCost(1000, 500, 0);
+      final flagshipCost = TokenPricingConfig.pricingFor('vendor/flagship', at)!
+          .calculateTotalCost(1000, 500, 0);
+      expect(flagshipCost, greaterThan(cheapCost));
+    });
+
+    test('skips models without a published price', () {
+      final unpriced = AiModel.fromOllama({'name': 'llama3.2:latest'});
+      expect(registerCatalogPricing([unpriced]), 0);
+      expect(
+        TokenPricingConfig.pricingFor('llama3.2:latest', DateTime.utc(2026)),
+        isNull,
+      );
+    });
+
+    test('a later listing overwrites the earlier price', () {
+      final first = AiModel.fromOpenRouter({
+        'id': 'vendor/m',
+        'pricing': {'prompt': '0.000001', 'completion': '0.000001'},
+      });
+      final second = AiModel.fromOpenRouter({
+        'id': 'vendor/m',
+        'pricing': {'prompt': '0.000002', 'completion': '0.000002'},
+      });
+      registerCatalogPricing([first]);
+      registerCatalogPricing([second]);
+      expect(
+        TokenPricingConfig.pricingFor('vendor/m', DateTime.utc(2026))!
+            .inputCostPerToken,
+        0.000002,
+      );
     });
   });
 }

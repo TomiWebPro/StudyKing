@@ -49,7 +49,13 @@ class UsageRecord {
     final outputTokens = usage?['completion_tokens']?.toInt() ?? 0;
     final cachedTokens = usage?['cached_tokens']?.toInt() ?? 0;
 
-    final totalCost = UsageRecord.calculateTotalCost(inputTokens, outputTokens, cachedTokens);
+    final totalCost = UsageRecord.calculateTotalCost(
+      inputTokens,
+      outputTokens,
+      cachedTokens,
+      modelId: modelId,
+      timestamp: timestamp,
+    );
 
     return UsageRecord(
       id: id,
@@ -66,10 +72,20 @@ class UsageRecord {
     );
   }
 
-  static double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokensCost) {
-    // The default table matches the meter's fallback for models without a
-    // registered price; model-specific prices live in TokenPricingConfig.
-    return const TokenPricingConfig().calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
+  /// Estimated cost of a response, priced by [modelId] through the single
+  /// [TokenPricingConfig] table the usage meter reads, falling back to its
+  /// documented default for unknown models (#393).
+  static double calculateTotalCost(
+    int inputTokens,
+    int outputTokens,
+    int cachedTokensCost, {
+    String modelId = '',
+    DateTime? timestamp,
+  }) {
+    final pricing =
+        TokenPricingConfig.pricingFor(modelId, timestamp ?? DateTime.now()) ??
+            const TokenPricingConfig();
+    return pricing.calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
   }
 
   String priceDisplayWithLocale(String localeName) => formatCurrency(totalCost, localeName, minFractionDigits: 4, maxFractionDigits: 4);

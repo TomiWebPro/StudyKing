@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/utils/json_decode.dart';
@@ -272,6 +273,30 @@ void main() {
       ).cost;
       expect(costAt(DateTime.utc(2026, 12, 31, 23, 59, 59)), closeTo(.021, 1e-10));
       expect(costAt(DateTime.utc(2027)), closeTo(.042, 1e-10));
+    });
+
+    test('recordUsage prices catalog models differently after registerCatalogPricing', () {
+      addTearDown(TokenPricingConfig.clearModelPricing);
+      final cheap = AiModel.fromOpenRouter({
+        'id': 'vendor/cheap',
+        'pricing': {'prompt': '0.000001', 'completion': '0.000002'},
+      });
+      final flagship = AiModel.fromOpenRouter({
+        'id': 'vendor/flagship',
+        'pricing': {'prompt': '0.00001', 'completion': '0.00003'},
+      });
+      registerCatalogPricing([cheap, flagship]);
+
+      final cheapRecord = meter.recordUsage(
+        id: 'cheap', feature: 'chat', modelId: 'vendor/cheap',
+        inputTokens: 1000, outputTokens: 500,
+      );
+      final flagshipRecord = meter.recordUsage(
+        id: 'flagship', feature: 'chat', modelId: 'vendor/flagship',
+        inputTokens: 1000, outputTokens: 500,
+      );
+
+      expect(flagshipRecord.cost, greaterThan(cheapRecord.cost));
     });
 
     test('recordUsage creates and stores a record', () {

@@ -116,7 +116,7 @@ void main() {
   });
 
   group('UsageRecord.calculateTotalCost', () {
-    test('uses pricingConfig for calculation', () {
+    test('falls back to the default table for unknown models', () {
       final cost = UsageRecord.calculateTotalCost(100, 50, 10);
       expect(cost, greaterThanOrEqualTo(0));
     });

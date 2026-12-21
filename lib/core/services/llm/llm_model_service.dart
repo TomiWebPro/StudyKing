@@ -49,7 +49,11 @@ class AiModel {
   /// when the id carries no vendor prefix.
   final String vendor;
   final String? contextLength;
-  final String? pricing;
+
+  /// Catalog price per token published by the provider listing, or null
+  /// when it published none (the usage meter then falls back to its own
+  /// documented default table).
+  final TokenPricingConfig? pricing;
 
   const AiModel({
     required this.id,
@@ -68,7 +72,7 @@ class AiModel {
         ? providers?.values.first['id'] as String?
         : null;
     String? contextLength = data['context_length']?.toString();
-    String? pricing = (data['pricing'] as Map?)?['prompt'] as String?;
+    final pricing = _parsePricing(data['pricing']);
 
     id ??= 'unknown';
     final identity = ModelIdentity.parse(id);
@@ -90,6 +94,28 @@ class AiModel {
       vendor: identity.vendor,
       contextLength: contextLength,
       pricing: pricing,
+    );
+  }
+
+  /// Parses the listing's `pricing` map (OpenRouter reports USD per token as
+  /// strings, e.g. `{"prompt": "0.000003", "completion": "0.000015"}`) into
+  /// the shared per-token config.
+  ///
+  /// Null when either the prompt or the completion price is missing or
+  /// malformed: registering a half-known price would bill the unknown half
+  /// as free, which is worse than the meter's documented default fallback.
+  /// A missing cached-input price falls back to the prompt price so cached
+  /// input is never billed below fresh input.
+  static TokenPricingConfig? _parsePricing(dynamic raw) {
+    if (raw is! Map) return null;
+    final prompt = double.tryParse('${raw['prompt']}');
+    final completion = double.tryParse('${raw['completion']}');
+    if (prompt == null || completion == null) return null;
+    final cacheRead = double.tryParse('${raw['input_cache_read']}');
+    return TokenPricingConfig(
+      inputCostPerToken: prompt,
+      outputCostPerToken: completion,
+      cachedInputCostPerToken: cacheRead ?? prompt,
     );
   }
 
@@ -137,6 +163,25 @@ class AiModel {
       provider: 'OpenAI',
     );
   }
+}
+
+/// Registers every model's catalog price in [TokenPricingConfig], the single
+/// table the usage meter, the task portal and the preparation caps read (#393).
+///
+/// Call this with the listing the app actually fetched: a configured model is
+/// then billed at its real rate instead of the meter's default fallback, so a
+/// cheap and a flagship model no longer cost the same for equal tokens.
+/// Models without a published price keep the documented default.
+/// Returns the number of models registered.
+int registerCatalogPricing(Iterable<AiModel> models) {
+  var registered = 0;
+  for (final model in models) {
+    final pricing = model.pricing;
+    if (pricing == null) continue;
+    TokenPricingConfig.registerModelPricing(model.id, (_) => pricing);
+    registered++;
+  }
+  return registered;
 }
 
 class ModelListingService {

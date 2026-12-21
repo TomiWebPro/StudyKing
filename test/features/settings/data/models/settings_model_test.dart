@@ -129,6 +129,8 @@ void main() {
     });
 
     group('calculateTotalCost', () {
+      tearDown(TokenPricingConfig.clearModelPricing);
+
       test('returns zero for zero tokens', () {
         expect(UsageRecord.calculateTotalCost(0, 0, 0), 0);
       });
@@ -136,6 +138,37 @@ void main() {
       test('calculates positive cost for non-zero tokens', () {
         final cost = UsageRecord.calculateTotalCost(1000, 500, 100);
         expect(cost, greaterThan(0));
+      });
+
+      test('uses the registered price of the model', () {
+        TokenPricingConfig.registerModelPricing(
+          'vendor/m',
+          (_) => const TokenPricingConfig(
+            inputCostPerToken: 1,
+            outputCostPerToken: 2,
+            cachedInputCostPerToken: 3,
+          ),
+        );
+        final cost = UsageRecord.calculateTotalCost(10, 5, 2, modelId: 'vendor/m');
+        expect(cost, closeTo(10 * 1 + 5 * 2 + 2 * 3, 1e-12));
+      });
+
+      test('unknown models fall back to the documented default', () {
+        final cost = UsageRecord.calculateTotalCost(10, 5, 0, modelId: 'no/such-model');
+        expect(cost, const TokenPricingConfig().calculateTotalCost(10, 5, 0));
+      });
+
+      test('fromResponse prices the record by its model id', () {
+        TokenPricingConfig.registerModelPricing(
+          'vendor/m',
+          (_) => const TokenPricingConfig(inputCostPerToken: 1, outputCostPerToken: 1),
+        );
+        final record = UsageRecord.fromResponse(
+          id: 'r', timestamp: DateTime.utc(2026, 12, 21),
+          provider: 'openrouter', modelId: 'vendor/m',
+          usage: {'prompt_tokens': 10, 'completion_tokens': 5},
+        );
+        expect(record.totalCost, closeTo(15, 1e-12));
       });
     });
 
