@@ -1366,9 +1366,21 @@ void main() {
       'fixedStudentId is used instead of the student id service (#2647)',
       (tester) async {
         final studentIdService = _StubStudentIdService();
+        final recordingTutorRepo = _RecordingTutorSessionRepository();
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: recordingTutorRepo,
+        );
         await tester.pumpWidget(
           _buildTestApp(
             studentIdService: studentIdService,
+            databaseService: databaseService,
             onboardingService: OnboardingService(
               storage: InMemoryOnboardingStorage({
                 OnboardingService.onboardingKey: true,
@@ -1377,6 +1389,7 @@ void main() {
           ),
         );
         await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
 
         final dashboard = tester.widget<DashboardScreen>(
           find.byType(DashboardScreen),
@@ -1385,6 +1398,11 @@ void main() {
         // receive the widget's fixed seam value instead.
         expect(dashboard.studentId, 'test-student');
         expect(dashboard.studentId, isNot('service-student'));
+
+        // The first-launch orphaned-session check is a shell consumer too:
+        // it must resolve the same seam instead of the singleton (#599).
+        expect(recordingTutorRepo.getActiveSessionsCalls, greaterThan(0));
+        expect(recordingTutorRepo.lastActiveSessionsStudentId, 'test-student');
       },
     );
 
