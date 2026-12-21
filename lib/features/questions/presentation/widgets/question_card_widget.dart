@@ -370,21 +370,27 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
               label: Text(_isInterpreting ? l10n.interpretingImage : l10n.uploadPhotoOfWork),
             ),
             if (_recognizedPreview != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  l10n.recognizedFromImage(_recognizedPreview!),
-                  style: Theme.of(context).textTheme.bodySmall,
+              Semantics(
+                liveRegion: true,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    l10n.recognizedFromImage(_recognizedPreview!),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
               ),
             if (_visionFailed)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  l10n.visionInterpretationFailed,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
+              Semantics(
+                liveRegion: true,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    l10n.visionInterpretationFailed,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                  ),
                 ),
               ),
           ],

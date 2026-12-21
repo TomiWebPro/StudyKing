@@ -1724,6 +1724,105 @@ void main() {
     });
   });
 
+  group('QuestionCardWidget - vision outcome live region (#3678)', () {
+    late FilePickerPlatform previousPlatform;
+
+    setUp(() {
+      previousPlatform = FilePickerPlatform.instance;
+    });
+
+    tearDown(() {
+      FilePickerPlatform.instance = previousPlatform;
+    });
+
+    Future<void> triggerVision(
+      WidgetTester tester, {
+      required FakePendingFilePickerPlatform picker,
+      required Future<Result<String>> interpretation,
+    }) async {
+      FilePickerPlatform.instance = picker;
+      await tester.pumpWidget(buildWidget(
+        question: _defaultQuestion().copyWith(type: QuestionType.canvas),
+        overrides: [
+          visionInterpretationServiceProvider.overrideWithValue(
+            FakeVisionInterpretationService(interpretation),
+          ),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      final button = find.widgetWithText(
+        OutlinedButton,
+        'Upload a photo of your work',
+      );
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pump();
+
+      picker.completePick(FilePickerResult([
+        PlatformFile(name: 'work.png', bytes: Uint8List(16), size: 16),
+      ]));
+      await tester.pumpAndSettle();
+    }
+
+    Finder liveRegionAround(Finder content) {
+      return find.ancestor(
+        of: content,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics && widget.properties.liveRegion == true,
+        ),
+      );
+    }
+
+    testWidgets('recognized text is announced from a live region',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await triggerVision(
+          tester,
+          picker: FakePendingFilePickerPlatform(),
+          interpretation: Future.value(Result.success('x + 2 = 4')),
+        );
+
+        final preview = find.text('Recognized from image: x + 2 = 4');
+        expect(preview, findsOneWidget);
+        expect(liveRegionAround(preview), findsOneWidget);
+        expect(
+          tester.getSemantics(preview),
+          isSemantics(isLiveRegion: true),
+        );
+      } finally {
+        semantics.dispose();
+      }
+    });
+
+    testWidgets('failure text is announced from a live region',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await triggerVision(
+          tester,
+          picker: FakePendingFilePickerPlatform(),
+          interpretation: Future.value(Result.failure('vision unavailable')),
+        );
+
+        final failure = find.text(
+          'Could not read the image. Please try again or type your answer.',
+        );
+        expect(failure, findsOneWidget);
+        expect(liveRegionAround(failure), findsOneWidget);
+        expect(
+          tester.getSemantics(failure),
+          isSemantics(isLiveRegion: true),
+        );
+      } finally {
+        semantics.dispose();
+      }
+    });
+  });
+
   group('QuestionCardWidget - locale switch', () {
     testWidgets('vision error message follows locale switch',
         (tester) async {
