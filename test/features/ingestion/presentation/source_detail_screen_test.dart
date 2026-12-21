@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -111,6 +112,10 @@ class _FakeReprocessPipeline extends ContentPipeline {
   bool? lastGenerateQuestions;
   List<String>? lastOldQuestionIds;
   Completer<Result<Source>>? gate;
+  /// Optional staged progress emissions (#3861 tests): each entry is
+  /// emitted through `onProgress` and then waits for the matching gate.
+  List<(ProcessingStatus, String)> stageEmissions = const [];
+  List<Completer<void>> stageGates = const [];
 
   _FakeReprocessPipeline(this._store)
       : super(
@@ -148,6 +153,10 @@ class _FakeReprocessPipeline extends ContentPipeline {
     lastGenerateQuestions = generateQuestions;
     lastOldQuestionIds =
         oldQuestionIds == null ? null : List<String>.from(oldQuestionIds);
+    for (var i = 0; i < stageEmissions.length; i++) {
+      onProgress?.call(stageEmissions[i].$1, stageEmissions[i].$2);
+      if (i < stageGates.length) await stageGates[i].future;
+    }
     if (gate != null) {
       final gated = await gate!.future;
       if (gated.isSuccess && gated.data != null) {
@@ -1435,6 +1444,85 @@ void main() {
       expect(pipeline.reprocessCalls, 1);
       expect(find.text('Reprocessed summary'), findsOneWidget);
       expect(find.text('Something went wrong'), findsNothing);
+    });
+
+    testWidgets('announces reprocess stage changes once via a live region (#3861)',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      final store = {'src1': mockSource};
+      final sourceRepo = _FakeSourceRepo(store);
+      final pipeline = _FakeReprocessPipeline(store)
+        ..stageEmissions = [
+          (ProcessingStatus.summarizing, 'Summarizing source'),
+          (ProcessingStatus.generatingQuestions, 'Generating questions'),
+        ]
+        ..stageGates = [Completer<void>(), Completer<void>()];
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+        pipeline: pipeline,
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      final button = find.text('Reprocess');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue Anyway'));
+      // No pumpAndSettle: the run is gated on the fake pipeline, and the
+      // loading spinner animates forever while it is pending.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      List<String> liveRegionLabels() {
+        final labels = <String>[];
+        void visit(SemanticsNode node) {
+          if (node.getSemanticsData().flagsCollection.isLiveRegion) {
+            labels.add(node.getSemanticsData().label);
+          }
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+
+        visit(tester
+            .binding
+            .renderViews
+            .first
+            .owner!
+            .semanticsOwner!
+            .rootSemanticsNode!);
+        return labels;
+      }
+
+      expect(
+          liveRegionLabels()
+              .where((label) => label.contains('Summarizing source')),
+          hasLength(1),
+          reason: 'first stage announced exactly once');
+
+      pipeline.stageGates[0].complete();
+      await tester.pump();
+
+      expect(
+          liveRegionLabels()
+              .where((label) => label.contains('Generating questions')),
+          hasLength(1),
+          reason: 'second stage announced exactly once');
+      expect(
+          liveRegionLabels()
+              .where((label) => label.contains('Summarizing source')),
+          isEmpty,
+          reason: 'the previous stage must not stay announced');
+
+      pipeline.stageGates[1].complete();
+      await tester.pumpAndSettle();
+      handle.dispose();
     });
   });
 

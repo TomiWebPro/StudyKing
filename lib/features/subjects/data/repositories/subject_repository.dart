@@ -156,6 +156,16 @@ class SubjectRepository extends Repository<Subject> {
         );
         return Result.failure('Subject_not_found: $subjectId');
       }
+
+      // #165: `Topic.subjectId` is the read-side truth (`getBySubject`
+      // filters on it), so the link stamps it before the list view. This
+      // also repairs a duplicate link whose topic row points elsewhere.
+      final topics = await openSubjectBox<Topic>(HiveBoxNames.topics);
+      final topic = topics.get(topicId);
+      if (topic != null && topic.subjectId != subjectId) {
+        await topics.put(topicId, topic.copyWith(subjectId: subjectId));
+      }
+
       if (subject.topicIds.contains(topicId)) {
         return Result.success(null);
       }
@@ -191,6 +201,15 @@ class SubjectRepository extends Repository<Subject> {
         );
         return Result.failure('Subject_not_found: $subjectId');
       }
+
+      // #165: clear the owning subjectId first - the read-side truth must
+      // not keep listing a topic after it is unlinked from the subject.
+      final topics = await openSubjectBox<Topic>(HiveBoxNames.topics);
+      final topic = topics.get(topicId);
+      if (topic != null && topic.subjectId == subjectId) {
+        await topics.put(topicId, topic.copyWith(subjectId: ''));
+      }
+
       final updated = subject.copyWith(
         topicIds: subject.topicIds.where((id) => id != topicId).toList(),
       );
