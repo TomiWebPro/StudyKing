@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
@@ -17,6 +20,11 @@ class FakeMistakeReviewService extends MistakeReviewService {
   List<MistakeEntry> mistakes = const [];
   bool shouldFail = false;
 
+  /// The `after` cutoff from the most recent call, so tests can assert
+  /// how daysBack was clamped (#2024).
+  DateTime? lastAfter;
+  bool lastCallSet = false;
+
   FakeMistakeReviewService()
       : super(
           attemptRepo: FakeAttemptRepository(),
@@ -29,6 +37,8 @@ class FakeMistakeReviewService extends MistakeReviewService {
     required String subjectId,
     DateTime? after,
   }) async {
+    lastAfter = after;
+    lastCallSet = true;
     if (shouldFail) {
       return Result.failure('Storage unavailable');
     }
@@ -328,8 +338,11 @@ void main() {
       });
 
       expect(result['success'], isTrue);
-      expect(result['totalFound'], 3);
-      expect(result['message'], contains('3 mistakes'));
+      expect(result['totalFound'], 5,
+          reason: 'totalFound is the pre-truncation count');
+      expect(result['returned'], 3);
+      expect(result['hasMore'], isTrue);
+      expect(result['message'], contains('3 of 5'));
     });
 
     test('omits daysBack when 0 means all-time lookback', () async {
@@ -409,8 +422,135 @@ void main() {
       });
 
       expect(result['success'], isTrue);
-      expect(result['totalFound'], 5);
+      expect(result['totalFound'], 20,
+          reason: 'the limit must not hide how many mistakes exist');
+      expect(result['returned'], 5);
+      expect(result['hasMore'], isTrue);
       expect((result['mistakes'] as List), hasLength(5));
+    });
+
+    // #2024/#2057: negative/zero/huge limit & daysBack must not throw,
+    // must not bypass the cap, and negative daysBack must not silently
+    // widen to all-time (only explicit 0 does).
+    test('clamps limit -5 and 0 to 1 without throwing', () async {
+      mistakeService.mistakes = List.generate(
+        5,
+        (i) => _buildMistake(questionId: 'q${i + 1}', topicId: 't${i + 1}'),
+      );
+      final tool = buildTool();
+      for (final value in [-5, 0]) {
+        final result =
+            await tool.execute({'subjectId': 'math', 'limit': value});
+        expect(result['success'], isTrue, reason: 'limit=$value');
+        expect(result['totalFound'], 5, reason: 'limit=$value');
+        expect(result['returned'], 1, reason: 'limit=$value');
+        expect(result['hasMore'], isTrue, reason: 'limit=$value');
+        expect((result['mistakes'] as List), hasLength(1),
+            reason: 'limit=$value');
+      }
+    });
+
+    test('clamps limit 10^6 to shared cap 50 and absent to 10', () async {
+      mistakeService.mistakes = List.generate(
+        60,
+        (i) => _buildMistake(questionId: 'q${i + 1}', topicId: 't${i + 1}'),
+      );
+      final tool = buildTool();
+
+      final huge =
+          await tool.execute({'subjectId': 'math', 'limit': 1000000});
+      expect(huge['success'], isTrue);
+      expect(huge['totalFound'], 60);
+      expect(huge['returned'], 50);
+      expect(huge['hasMore'], isTrue);
+
+      final absent = await tool.execute({'subjectId': 'math'});
+      expect(absent['totalFound'], 60);
+      expect(absent['returned'], 10);
+      expect(absent['hasMore'], isTrue);
+    });
+
+    test('negative daysBack falls back to 7 days, not all-time (#2024)',
+        () async {
+      mistakeService.mistakes = [
+        _buildMistake(questionId: 'q1', topicId: 'fractions'),
+      ];
+      final tool = buildTool();
+      final before = DateTime.now();
+      final result = await tool.execute({
+        'subjectId': 'math',
+        'daysBack': -1,
+      });
+      final afterCall = DateTime.now();
+
+      expect(result['success'], isTrue);
+      expect(mistakeService.lastCallSet, isTrue);
+      expect(mistakeService.lastAfter, isNotNull,
+          reason: 'negative daysBack must not become all-time (after=null)');
+      final cutoff = mistakeService.lastAfter!;
+      final earliest = before.subtract(const Duration(days: 7));
+      final latest = afterCall.subtract(const Duration(days: 7));
+      expect(cutoff.isBefore(earliest), isFalse);
+      expect(cutoff.isAfter(latest), isFalse);
+    });
+
+    test('huge daysBack clamps to 365 days', () async {
+      mistakeService.mistakes = [
+        _buildMistake(questionId: 'q1', topicId: 'fractions'),
+      ];
+      final tool = buildTool();
+      final before = DateTime.now();
+      final result = await tool.execute({
+        'subjectId': 'math',
+        'daysBack': 1000000,
+      });
+      final afterCall = DateTime.now();
+
+      expect(result['success'], isTrue);
+      expect(mistakeService.lastAfter, isNotNull);
+      final cutoff = mistakeService.lastAfter!;
+      final earliest = before.subtract(const Duration(days: 365));
+      final latest = afterCall.subtract(const Duration(days: 365));
+      expect(cutoff.isBefore(earliest), isFalse);
+      expect(cutoff.isAfter(latest), isFalse);
+    });
+
+    test('explicit daysBack 0 still means all-time (after is null)',
+        () async {
+      mistakeService.mistakes = [
+        _buildMistake(questionId: 'q1', topicId: 'fractions'),
+      ];
+      final tool = buildTool();
+      final result = await tool.execute({
+        'subjectId': 'math',
+        'daysBack': 0,
+      });
+
+      expect(result['success'], isTrue);
+      expect(mistakeService.lastCallSet, isTrue);
+      expect(mistakeService.lastAfter, isNull);
+    });
+
+    test('binary drawing answers are omitted from the tool JSON (#3798)',
+        () async {
+      final png = base64Encode([137, 80, 78, 71, 13, 10, 26, 10, 1, 2]);
+      mistakeService.mistakes = [
+        // Legacy row persisted before the history serializer existed.
+        _buildMistake(questionId: 'q1', userAnswer: png),
+        // New rows persist a compact descriptor.
+        _buildMistake(
+          questionId: 'q2',
+          userAnswer: binaryAnswerDescriptor('image/png', 10),
+        ),
+        _buildMistake(questionId: 'q3', userAnswer: '1/3'),
+      ];
+      final result = await buildTool().execute({'subjectId': 'math'});
+
+      final mistakes = result['mistakes'] as List;
+      expect(jsonEncode(result), isNot(contains('iVBOR')));
+      expect((mistakes[0] as Map).containsKey('userAnswer'), isFalse);
+      expect((mistakes[1] as Map).containsKey('userAnswer'), isFalse);
+      expect((mistakes[2] as Map)['userAnswer'], '1/3');
     });
   });
 }

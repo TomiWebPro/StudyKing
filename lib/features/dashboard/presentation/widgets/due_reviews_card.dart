@@ -22,7 +22,7 @@ class DueReviewsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Semantics(
-            headingLevel: 3,
+            headingLevel: 2,
             child: Row(
               children: [
                 Icon(Icons.autorenew, color: theme.colorScheme.primary),
