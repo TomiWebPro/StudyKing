@@ -55,6 +55,7 @@ class UsageRecord {
       outputTokens,
       cachedTokens,
       provider: provider,
+      at: timestamp,
     );
 
     return UsageRecord(
@@ -81,8 +82,16 @@ class UsageRecord {
   static set pricingConfig(TokenPricingConfig value) =>
       TokenPricingResolver.instance.fallback = value;
 
-  static double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokensCost) {
-    return pricingConfig.calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
+  static double calculateTotalCost(
+    int inputTokens,
+    int outputTokens,
+    int cachedTokensCost,
+  ) {
+    return pricingConfig.calculateTotalCost(
+      inputTokens,
+      outputTokens,
+      cachedTokensCost,
+    );
   }
 
   /// Cost of a call resolved per [modelId] (local providers are free,
@@ -93,6 +102,7 @@ class UsageRecord {
     int outputTokens,
     int cachedTokens, {
     String? provider,
+    DateTime? at,
   }) {
     return TokenPricingResolver.instance.calculateCost(
       modelId,
@@ -100,22 +110,34 @@ class UsageRecord {
       outputTokens,
       cachedInputTokens: cachedTokens,
       provider: provider,
+      at: at,
     );
   }
 
-  String priceDisplayWithLocale(String localeName) => formatCurrency(totalCost, localeName, minFractionDigits: 4, maxFractionDigits: 4);
+  String priceDisplayWithLocale(String localeName) => formatCurrency(
+    totalCost,
+    localeName,
+    minFractionDigits: 4,
+    maxFractionDigits: 4,
+  );
 
   String get tokenDisplay => '($inputTokens in / $outputTokens out)';
 
   /// Cost per token, guarded against zero-token records (0/0 would be NaN).
   double get costPerToken => totalTokens == 0 ? 0.0 : totalCost / totalTokens;
 
-  String formattedTextWithLocale(String localeName) => '${timestamp.toIso8601String().split(' ')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(costPerToken, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
+  String formattedTextWithLocale(String localeName) =>
+      '${timestamp.toIso8601String().split(' ')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(costPerToken, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
 
   String formattedTextWithL10n(AppLocalizations l10n) => l10n.usageRecordFormat(
     timestamp.toIso8601String().split(' ')[0],
     priceDisplayWithLocale(l10n.localeName),
-    formatDecimal(costPerToken, l10n.localeName, minFractionDigits: 10, maxFractionDigits: 10),
+    formatDecimal(
+      costPerToken,
+      l10n.localeName,
+      minFractionDigits: 10,
+      maxFractionDigits: 10,
+    ),
   );
 
   @override
@@ -188,9 +210,19 @@ class LLMSettingsModel extends ChangeNotifier {
     final localeName = l10n.localeName;
 
     return l10n.usageSummary(
-      formatCurrency(totalCost, localeName, minFractionDigits: 2, maxFractionDigits: 2),
+      formatCurrency(
+        totalCost,
+        localeName,
+        minFractionDigits: 2,
+        maxFractionDigits: 2,
+      ),
       totalTokens.toString(),
-      formatCurrency(avgCostPer1000Tokens, localeName, minFractionDigits: 2, maxFractionDigits: 2),
+      formatCurrency(
+        avgCostPer1000Tokens,
+        localeName,
+        minFractionDigits: 2,
+        maxFractionDigits: 2,
+      ),
     );
   }
 }

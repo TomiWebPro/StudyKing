@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -13,21 +14,25 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// > explicit user confirmation when important changes are involved."
 ///
 /// Creating a plan persists it and activates it (`PlannerService.generatePlan`
-/// -> `_persistGeneratedPlan` sets the active plan id), so — like every
-/// sibling plan-mutation tool — this tool never commits on its first call:
+/// -> `_persistGeneratedPlan` sets the active plan id), so this tool never
+/// commits on its own:
 ///
-/// 1. The first call validates the request and returns `requiresConfirmation`
-///    plus a one-time `confirmationToken`. Nothing is persisted.
-/// 2. The model presents the proposed plan and asks the student to confirm.
-/// 3. Only a second call with the same arguments plus that token creates it.
+/// 1. The first call validates the request and records it as a
+///    [PendingActionModel] bound to the plan the student was shown
+///    (`expectedActivePlanId`). Nothing is persisted to the plan store.
+/// 2. The proposal appears in the Planner UI (Pending Actions), where only the
+///    student's explicit tap can accept it.
+/// 3. `PlannerService.acceptPendingAction` re-reads the active plan before
+///    executing and rejects the action when it changed, so a confirmed
+///    replacement can never replace a different plan.
+///
+/// The tool result never carries a consumable confirmation token: a model-only
+/// loop cannot confirm its own proposal (issue #166 / #2781).
 ///
 /// When an active plan already exists, creating a new one would replace it:
 /// the call is refused unless the caller explicitly passes
-/// `replaceExisting=true` (which is itself part of the confirmed proposal),
-/// so a replacement can never slip through as a plain create.
-///
-/// The token is single-use and bound to the exact arguments, so a stale or
-/// edited proposal can never be applied with an earlier token.
+/// `replaceExisting=true`, so a replacement can never slip through as a plain
+/// create.
 class CreatePlanTool extends AgentTool {
   static final Logger _logger = const Logger('CreatePlanTool');
 
@@ -38,15 +43,15 @@ class CreatePlanTool extends AgentTool {
 
   final PlannerService _plannerService;
   final String _localeName;
-  final ConfirmationGate _gate;
+  final PendingActionRepository _pendingActionRepo;
 
   CreatePlanTool({
     required PlannerService plannerService,
     required String localeName,
-    ConfirmationGate? confirmationGate,
+    PendingActionRepository? pendingActionRepo,
   })  : _plannerService = plannerService,
         _localeName = localeName,
-        _gate = confirmationGate ?? ConfirmationGate();
+        _pendingActionRepo = pendingActionRepo ?? PendingActionRepository();
 
   @override
   String get name => 'create_plan';
@@ -58,15 +63,13 @@ class CreatePlanTool extends AgentTool {
       'Do NOT call it for mere mentions of plans, questions about planning, '
       'negations, or hypotheticals. '
       'Creating a plan also makes it the active plan, replacing any existing '
-      'active plan. IMPORTANT: the first call only creates a proposal and '
-      'returns requiresConfirmation=true plus a confirmationToken; it does NOT '
-      'create or activate any plan. Present the proposed course/duration to '
-      'the student and ask them to explicitly confirm. Only after the student '
-      'agrees, call this tool again with the SAME arguments plus the returned '
-      'confirmationToken. If an active plan already exists, the call also '
-      'requires replaceExisting=true before it will even propose the '
-      'replacement. Never claim a plan was created before the confirmation '
-      'call succeeds.';
+      'active plan. IMPORTANT: this tool never creates the plan itself. It '
+      'records the proposal as a pending action that the student must confirm '
+      'themselves in the Planner UI (Pending Actions) — there is no token you '
+      'can use to confirm it yourself. Present the proposed course/duration to '
+      'the student and tell them to confirm it in the Planner. If an active '
+      'plan already exists, the call also requires replaceExisting=true before '
+      'it will even propose the replacement. Never claim a plan was created.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -94,13 +97,6 @@ class CreatePlanTool extends AgentTool {
             'new plan. Required before the tool will propose a plan while an '
             'active plan exists; omit it (or false) when there is no active '
             'plan or the active plan must be kept.',
-      },
-      'confirmationToken': {
-        'type': 'string',
-        'description':
-            'The confirmationToken returned by the first (proposal) call. '
-            'Provide it only after the student has explicitly confirmed the '
-            'exact proposal. Omit it to create a proposal.',
       },
     },
     'required': ['course', 'daysValue'],
@@ -145,8 +141,9 @@ class CreatePlanTool extends AgentTool {
         (args['replaceExisting']?.toString().normalized ?? '') == 'true';
 
     // Creating a plan activates it, so an existing active plan would be
-    // replaced. Read that pointer before proposing or applying anything: a
-    // read failure must never fall through to an ungated create.
+    // replaced. Read that pointer before proposing anything: a read failure
+    // must never fall through to an ungated create, and the proposal is bound
+    // to this exact plan id.
     final activeResult = await _plannerService.getActivePlanId();
     if (activeResult.isFailure) {
       _logger.w(
@@ -167,7 +164,7 @@ class CreatePlanTool extends AgentTool {
           'plan would replace it. Nothing was created. If the student wants '
           'to replace the active plan, call create_plan again with '
           'replaceExisting=true to propose the new plan, then ask the student '
-          'to explicitly confirm before confirming with the token.';
+          'to confirm it in the Planner UI.';
       _logger.w(message);
       return {
         'success': false,
@@ -177,10 +174,20 @@ class CreatePlanTool extends AgentTool {
       };
     }
 
-    // The normalized proposal actually executed below: parsed integers and
-    // defaults made explicit. The confirmation token is bound to THIS map
-    // (proposed and consumed alike), so confirming succeeds even when the
-    // model re-sends numbers as strings or omits hoursValue.
+    final studentId = _plannerService.studentId;
+    if (studentId.isEmpty) {
+      _logger.w(
+        'create_plan could not resolve the student id; refusing to propose',
+      );
+      return {
+        'success': false,
+        'error': l10n.toolCreatePlanFail,
+        'message': l10n.toolCreatePlanFail,
+      };
+    }
+
+    // The normalized proposal actually executed on confirmation: parsed
+    // integers and defaults made explicit.
     final proposalArgs = <String, dynamic>{
       'course': course,
       'daysValue': daysValue,
@@ -188,57 +195,97 @@ class CreatePlanTool extends AgentTool {
       'replaceExisting': replaceExisting,
     };
 
-    final token = args['confirmationToken']?.toString().trim() ?? '';
-    if (token.isEmpty) {
-      final newToken = _gate.propose(proposalArgs);
+    final initResult = await _pendingActionRepo.init();
+    if (initResult.isFailure) {
+      _logger.w(
+        'create_plan could not open the pending-action store: ${initResult.error}',
+      );
       return {
         'success': false,
-        'requiresConfirmation': true,
-        'confirmationToken': newToken,
-        'proposal': proposalArgs,
-        if (hasExistingPlan) 'existingPlanId': existingPlanId,
-        // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
-        // stay in `en`); the model paraphrases this for the student.
-        'message':
-            'No plan has been created yet. Present this proposal to the '
-            'student${hasExistingPlan ? ' (it will replace the active plan "$existingPlanId")' : ''} '
-            'and ask them to explicitly confirm. Only after they agree, call '
-            'create_plan again with the same arguments plus '
-            'confirmationToken "$newToken". In agent mode no automatic '
-            'confirmation dialog appears, so the chat message itself must ask '
-            'for confirmation.',
+        'error': initResult.error ?? l10n.toolCreatePlanFail,
+        'message': l10n.toolCreatePlanFail,
       };
     }
 
-    if (!_gate.consume(token, proposalArgs)) {
+    // Never queue the same proposal twice: a chatty model re-calling the tool
+    // must not flood the student with duplicate pending actions.
+    final pendingResult = await _pendingActionRepo.getPending(studentId);
+    if (pendingResult.isFailure) {
+      _logger.w(
+        'create_plan could not read pending actions: ${pendingResult.error}',
+      );
       return {
         'success': false,
-        'requiresConfirmation': true,
-        'message':
-            'The confirmation token is unknown, expired, already used, or does '
-            'not match these arguments. Nothing was created. Present the '
-            'proposal again (call create_plan without a token) and ask the '
-            'student to confirm.',
+        'error': pendingResult.error ?? l10n.toolCreatePlanFail,
+        'message': l10n.toolCreatePlanFail,
       };
     }
-
-    final result = await _plannerService.generatePlan(
-      course: course,
-      daysValue: daysValue,
-      hoursValue: hoursValue,
-    );
-    if (result.isFailure) {
-      _logger.w('create_plan generatePlan failed: ${result.error}');
+    PendingActionModel? action;
+    for (final candidate in pendingResult.data ?? const <PendingActionModel>[]) {
+      final payload = candidate.payload;
+      if (candidate.actionType == PendingActionType.createPlan.name &&
+          payload['expectedActivePlanId']?.toString() == existingPlanId &&
+          _sameProposalArgs(payload['args'], proposalArgs)) {
+        action = candidate;
+        break;
+      }
     }
-    final plan = result.data;
+
+    if (action == null) {
+      action = PendingActionModel(
+        id: 'create_plan_${DateTime.now().microsecondsSinceEpoch}',
+        studentId: studentId,
+        actionType: PendingActionType.createPlan.name,
+        topicTitle: course,
+        payload: {
+          'tool': name,
+          'args': proposalArgs,
+          // The plan the student was shown this proposal would replace.
+          // Reconciled at confirmation time by acceptPendingAction.
+          'expectedActivePlanId': existingPlanId,
+          // The active plan observed when the proposal was recorded (audit;
+          // equal to expectedActivePlanId because both come from one read).
+          'activePlanAtProposal': existingPlanId,
+        },
+      );
+      final createResult = await _pendingActionRepo.create(action);
+      if (createResult.isFailure) {
+        _logger.w(
+          'create_plan failed to record the pending action: ${createResult.error}',
+        );
+        return {
+          'success': false,
+          'error': createResult.error ?? l10n.toolCreatePlanFail,
+          'message': l10n.toolCreatePlanFail,
+        };
+      }
+    }
 
     return {
-      'success': plan != null,
-      'planId': plan?.planId ?? '',
-      'totalDays': plan?.dailyPlans.length ?? 0,
-      'message': plan != null
-          ? l10n.toolCreatePlanResult(course, daysValue)
-          : l10n.toolCreatePlanFail,
+      'success': false,
+      'requiresConfirmation': true,
+      'pendingActionId': action.id,
+      'proposal': proposalArgs,
+      if (hasExistingPlan) 'existingPlanId': existingPlanId,
+      // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
+      // stay in `en`); the model paraphrases this for the student.
+      'message':
+          'No plan has been created. The proposal was recorded as a pending '
+          'action${hasExistingPlan ? ' (it will replace the active plan "$existingPlanId" only if that plan is still active when the student confirms)' : ''}. '
+          'Ask the student to open the Planner and confirm it under Pending '
+          'Actions. You cannot confirm it yourself: there is no token to '
+          're-call this tool with. Never claim a plan was created before the '
+          'student confirms.',
     };
+  }
+
+  static bool _sameProposalArgs(Object? stored, Map<String, dynamic> proposal) {
+    if (stored is! Map) return false;
+    final storedMap = stored.map((key, value) => MapEntry(key.toString(), value));
+    if (storedMap.length != proposal.length) return false;
+    for (final entry in proposal.entries) {
+      if (storedMap[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 }
