@@ -176,7 +176,6 @@ class FakeQuestionEvaluationRepo extends QuestionEvaluationRepository {
     required String questionId,
     String? markscheme,
     String? correctAnswer,
-    List<String>? options,
     String? explanation,
   }) async {
     return Result.success(null);
@@ -356,7 +355,6 @@ void main() {
           questionId: 'q1',
           markscheme: 'Step 1: x = 5',
           correctAnswer: '5',
-          options: ['A', 'B', 'C', 'D'],
           explanation: 'Solve for x',
         );
         expect(result.isSuccess, isTrue);

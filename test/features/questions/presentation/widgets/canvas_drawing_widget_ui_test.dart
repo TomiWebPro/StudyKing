@@ -11,6 +11,10 @@ import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 final _l10n = AppLocalizationsEn();
 
+Rect _canvasRect(WidgetTester tester) => tester.getRect(
+      find.byWidgetPredicate((w) => w is CustomPaint && w.painter is DrawingPainter),
+    );
+
 Widget buildWidget({
   String? instruction,
   ValueChanged<Uint8List>? onDrawingComplete,
@@ -24,6 +28,7 @@ Widget buildWidget({
   bool showStrokeWidth = false,
   bool showInputModeSelector = false,
   Locale locale = const Locale('en'),
+  Future<Uint8List?> Function()? captureOverride,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -42,6 +47,7 @@ Widget buildWidget({
         showColorPicker: showColorPicker,
         showStrokeWidth: showStrokeWidth,
         showInputModeSelector: showInputModeSelector,
+        captureOverride: captureOverride,
       ),
     ),
   );
@@ -702,7 +708,7 @@ void main() {
     });
 
     group('undo after clear', () {
-      testWidgets('undo after clear does nothing', (tester) async {
+      testWidgets('undo after clear restores the cleared strokes', (tester) async {
         await tester.pumpWidget(buildWidget());
 
         final gesture = await tester.startGesture(const Offset(100, 100));
@@ -712,8 +718,27 @@ void main() {
 
         await tester.tap(find.byIcon(Icons.delete_outline));
         await tester.pump();
+        expect(find.text(_l10n.drawHere), findsOneWidget);
 
         await tester.tap(find.byIcon(Icons.undo));
+        await tester.pump();
+
+        expect(find.text(_l10n.drawHere), findsNothing);
+      });
+
+      testWidgets('redo after undo-of-clear clears again', (tester) async {
+        await tester.pumpWidget(buildWidget());
+
+        final gesture = await tester.startGesture(const Offset(100, 100));
+        await gesture.moveBy(const Offset(50, 50));
+        await gesture.up();
+        await tester.pump();
+
+        await tester.tap(find.byIcon(Icons.delete_outline));
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.undo));
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.redo));
         await tester.pump();
 
         expect(find.text(_l10n.drawHere), findsOneWidget);
@@ -964,6 +989,51 @@ void main() {
       });
     });
 
+    group('capture failure', () {
+      Future<void> drawStroke(WidgetTester tester) async {
+        final gesture = await tester.startGesture(const Offset(100, 100));
+        await gesture.moveBy(const Offset(50, 50));
+        await gesture.up();
+        await tester.pump();
+      }
+
+      testWidgets('failed capture is not reported as saved and never calls back',
+          (tester) async {
+        Uint8List? captured;
+        await tester.pumpWidget(buildWidget(
+          onDrawingComplete: (data) => captured = data,
+          captureOverride: () async => null,
+        ));
+        await drawStroke(tester);
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
+        await tester.pumpAndSettle();
+
+        expect(
+          captured,
+          isNull,
+          reason: 'a failed capture must not hand a payload to the caller',
+        );
+        expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
+        expect(find.text(_l10n.drawingSaved), findsNothing);
+      });
+
+      testWidgets('empty capture payload is not reported as saved',
+          (tester) async {
+        Uint8List? captured;
+        await tester.pumpWidget(buildWidget(
+          onDrawingComplete: (data) => captured = data,
+          captureOverride: () async => Uint8List(0),
+        ));
+        await drawStroke(tester);
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
+        await tester.pumpAndSettle();
+
+        expect(captured, isNull);
+        expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
+      });
+    });
     group('submitted state', () {
       testWidgets('locks drawing gestures after submit', (tester) async {
         await tester.pumpWidget(buildWidget(isSubmitted: true));
@@ -1039,5 +1109,120 @@ void main() {
         expect(find.text(_l10n.drawHere), findsOneWidget);
       });
     });
+
+    group('fresh recognition on save (#646)', () {
+      testWidgets('save emits exactly one answer with the freshly recognized text', (tester) async {
+        final recognized = <String>[];
+        var drawingSaves = 0;
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: recognized.add,
+          onDrawingComplete: (_) => drawingSaves++,
+        ));
+
+        final rect = _canvasRect(tester);
+        final gesture = await tester.startGesture(rect.topLeft + const Offset(20, 40));
+        await gesture.moveBy(const Offset(20, 0));
+        await gesture.moveBy(const Offset(20, 0));
+        await gesture.moveBy(const Offset(20, 0));
+        await gesture.up();
+        await tester.pump();
+
+        expect(recognized, isNotEmpty);
+        final callsBeforeSave = recognized.length;
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.submitText));
+        await tester.pump();
+
+        expect(
+          recognized.length - callsBeforeSave,
+          1,
+          reason: 'one save must emit exactly one recognized answer',
+        );
+        expect(recognized.last, isNotEmpty);
+        expect(drawingSaves, 0);
+      });
+
+      testWidgets('save emits the drawing when recognition yields no text', (tester) async {
+        var textCalls = 0;
+        Uint8List? captured;
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: (_) => textCalls++,
+          onDrawingComplete: (data) => captured = data,
+        ));
+
+        final rect = _canvasRect(tester);
+        final gesture = await tester.startGesture(rect.topLeft + const Offset(20, 40));
+        await gesture.moveBy(const Offset(2, 2));
+        await gesture.up();
+        await tester.pump();
+
+        expect(textCalls, 0);
+
+        await tester.runAsync(() async {
+          await tester.tap(find.widgetWithText(ElevatedButton, _l10n.submitText));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          await Future.delayed(const Duration(milliseconds: 500));
+          await tester.pump();
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(textCalls, 0);
+        expect(captured, isNotNull);
+      });
+    });
+
+    group('shape tool strokes persist (#1207)', () {
+      Future<void> dragWithTool(WidgetTester tester, IconData icon) async {
+        await tester.pumpWidget(buildWidget(showTools: true));
+        await tester.pump();
+
+        await tester.tap(find.byIcon(icon));
+        await tester.pump();
+
+        final rect = _canvasRect(tester);
+        final gesture = await tester.startGesture(rect.topLeft + const Offset(20, 20));
+        await gesture.moveBy(const Offset(60, 30));
+        await gesture.up();
+        await tester.pump();
+      }
+
+      testWidgets('line tool keeps its stroke after pan end', (tester) async {
+        await dragWithTool(tester, Icons.show_chart);
+        expect(find.textContaining('1 stroke'), findsOneWidget);
+      });
+
+      testWidgets('rectangle tool keeps its stroke after pan end', (tester) async {
+        await dragWithTool(tester, Icons.crop_square);
+        expect(find.textContaining('1 stroke'), findsOneWidget);
+      });
+
+      testWidgets('circle tool keeps its stroke after pan end', (tester) async {
+        await dragWithTool(tester, Icons.circle_outlined);
+        expect(find.textContaining('1 stroke'), findsOneWidget);
+      });
+    });
+
+    group('saved image excludes controls (#1208)', () {
+      testWidgets('paint boundary wraps only the drawing layers', (tester) async {
+        await tester.pumpWidget(buildWidget());
+
+        final painter = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is DrawingPainter);
+        final boundary = find.ancestor(of: painter, matching: find.byType(RepaintBoundary)).first;
+
+        expect(find.descendant(of: boundary, matching: painter), findsOneWidget);
+        expect(find.descendant(of: boundary, matching: find.byIcon(Icons.undo)), findsNothing);
+        expect(find.descendant(of: boundary, matching: find.byIcon(Icons.redo)), findsNothing);
+        expect(find.descendant(of: boundary, matching: find.byIcon(Icons.delete_outline)), findsNothing);
+
+        // Controls are still rendered, just outside the rasterized boundary.
+        expect(find.byIcon(Icons.undo), findsOneWidget);
+        expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+      });
+    });
+
   });
 }

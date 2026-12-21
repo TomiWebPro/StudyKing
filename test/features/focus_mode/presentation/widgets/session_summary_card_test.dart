@@ -250,6 +250,30 @@ void main() {
       expect(find.text('7/10'), findsOneWidget);
     });
 
+    testWidgets('shows mastery delta with resolved topic titles', (tester) async {
+      final focusSession = FocusSession(
+        id: 'fs1',
+        studentId: 'student-1',
+        startTime: DateTime(2026, 5, 14, 10, 0),
+        endTime: DateTime(2026, 5, 14, 10, 30),
+        durationMinutes: 30,
+        questionsAnswered: 10,
+        correctAnswers: 7,
+        accuracy: 0.7,
+        masteryChanges: const {'topic-uuid-1': 0.2},
+      );
+
+      await tester.pumpWidget(_buildTestApp(
+        SessionSummaryCard(
+          lastPracticeSession: focusSession,
+          topicTitles: const {'topic-uuid-1': 'Cell Biology'},
+        ),
+      ));
+
+      expect(find.text('Cell Biology: +20.0%'), findsOneWidget);
+      expect(find.textContaining('topic-uuid-1'), findsNothing);
+    });
+
     testWidgets('hides practice performance when no lastPracticeSession', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         const SessionSummaryCard(),
