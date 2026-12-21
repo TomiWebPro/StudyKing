@@ -9251,6 +9251,14 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
+  "pipelineErrorEncryptedFile": "This document is password-protected or encrypted, so its content cannot be read.",
+  "@pipelineErrorEncryptedFile": {
+    "description": "Content pipeline error: encrypted source file"
+  },
+  "pipelineErrorNoTextFound": "No readable text was found in this file. It may be a scanned or image-only document.",
+  "@pipelineErrorNoTextFound": {
+    "description": "Content pipeline error: file has no extractable text"
+  },
   "pipelineErrorDuplicate": "This content was already uploaded. It was not uploaded again.",
   "@pipelineErrorDuplicate": {
     "description": "Content pipeline error: duplicate upload with no known title"
@@ -9377,6 +9385,15 @@
   "prepBudgetDisabled": "Preparation budget is off — prep tasks are paused",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetTotalShare": "Total allocated: {percent}% of the preparation budget",
+  "@prepBudgetTotalShare": {
+    "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
   },
   "prepQueuedSectionTitle": "Queued preparation",
   "@prepQueuedSectionTitle": {
@@ -9761,6 +9778,18 @@
   "restoreBackup": "Restore backup",
   "@restoreBackup": {
     "description": "Action label that opens the backup import"
+  },
+  "reorderTopic": "Reorder topic",
+  "@reorderTopic": {
+    "description": "Screen-reader label for the drag handle that reorders topics"
+  },
+  "moveTopicUp": "Move up",
+  "@moveTopicUp": {
+    "description": "Menu action that moves a topic one position up"
+  },
+  "moveTopicDown": "Move down",
+  "@moveTopicDown": {
+    "description": "Menu action that moves a topic one position down"
   },
   "insertMathSymbol": "Insert {name}",
   "@insertMathSymbol": {
