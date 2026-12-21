@@ -1,0 +1,88 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
+import 'package:studyking/core/widgets/result_state_view.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
+
+Widget _app(Widget child) {
+  return MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Scaffold(body: child),
+  );
+}
+
+void main() {
+  group('ResultStateView', () {
+    testWidgets('renders the loading builder while the result is null',
+        (tester) async {
+      await tester.pumpWidget(_app(ResultStateView<int>(
+        result: null,
+        dataBuilder: (data) => Text('data $data'),
+        emptyBuilder: () => const Text('empty'),
+      )));
+
+      expect(find.byType(LoadingIndicator), findsOneWidget);
+    });
+
+    testWidgets('renders the empty builder for a successful empty payload',
+        (tester) async {
+      await tester.pumpWidget(_app(ResultStateView<List<int>>(
+        result: Result.success(const []),
+        isEmpty: (data) => data.isEmpty,
+        dataBuilder: (data) => Text('data ${data.length}'),
+        emptyBuilder: () => const Text('empty'),
+      )));
+
+      expect(find.text('empty'), findsOneWidget);
+      expect(find.textContaining('data'), findsNothing);
+    });
+
+    testWidgets('renders error with retry on failure, never the empty state',
+        (tester) async {
+      var retries = 0;
+      await tester.pumpWidget(_app(ResultStateView<List<int>>(
+        result: Result.failure('box closed'),
+        isEmpty: (data) => data.isEmpty,
+        errorTitle: 'Could not load topics.',
+        onRetry: () => retries++,
+        dataBuilder: (data) => Text('data ${data.length}'),
+        emptyBuilder: () => const Text('empty'),
+      )));
+
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('Could not load topics.'), findsOneWidget);
+      expect(find.text('empty'), findsNothing);
+
+      await tester.tap(find.text('Retry'));
+      expect(retries, 1);
+    });
+
+    testWidgets('renders the data builder for a successful payload',
+        (tester) async {
+      await tester.pumpWidget(_app(ResultStateView<List<int>>(
+        result: Result.success(const [1, 2]),
+        isEmpty: (data) => data.isEmpty,
+        dataBuilder: (data) => Text('data ${data.length}'),
+        emptyBuilder: () => const Text('empty'),
+      )));
+
+      expect(find.text('data 2'), findsOneWidget);
+    });
+
+    testWidgets('custom error builder replaces the default error widget',
+        (tester) async {
+      await tester.pumpWidget(_app(ResultStateView<int>(
+        result: Result.failure('boom'),
+        errorBuilder: (error) => Text('custom $error'),
+        dataBuilder: (data) => Text('data $data'),
+        emptyBuilder: () => const Text('empty'),
+      )));
+
+      expect(find.text('custom boom'), findsOneWidget);
+      expect(find.byType(ErrorRetryWidget), findsNothing);
+    });
+  });
+}
