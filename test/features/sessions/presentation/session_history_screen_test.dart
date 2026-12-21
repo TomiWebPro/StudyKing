@@ -1472,6 +1472,29 @@ void main() {
 
       expect(find.widgetWithText(OutlinedButton, 'physics'), findsOneWidget);
     });
+
+    testWidgets('filter chip shows Unknown fallback for a deleted subject', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'deleted-subject-xyz',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unknown'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(OutlinedButton, 'Unknown'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'deleted-subject-xyz'), findsNothing);
+      expect(find.byType(Dismissible), findsOneWidget);
+    });
   });
 
   group('SessionHistoryScreen - Date filter edge cases', () {

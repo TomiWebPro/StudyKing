@@ -145,10 +145,17 @@ class LongTermMemory {
     }
 
     final summary = result.data!;
-    final storeResult = await storeSessionSummary(studentId, sessionId, summary);
-    if (storeResult.isFailure) {
-      _logger.w('Failed to persist generated session summary', storeResult.error);
-      return Result.failure(storeResult.error ?? 'Failed to persist session summary');
+    try {
+      final storeResult =
+          await storeSessionSummary(studentId, sessionId, summary);
+      if (storeResult.isFailure) {
+        _logger.w(
+            'Failed to persist generated session summary', storeResult.error);
+        return Result.failure(storeResult.error ?? 'Failed to persist session summary');
+      }
+    } catch (e) {
+      _logger.w('Failed to store session summary', e);
+      return Result.failure(e.toString());
     }
     return Result.success(summary);
   }
