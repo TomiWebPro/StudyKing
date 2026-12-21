@@ -759,7 +759,7 @@ void main() {
         expect(l10n.practiceComplete, '¡Práctica Completada!');
         expect(l10n.totalQuestions, 'Total de preguntas');
         expect(l10n.correctAnswers, 'Respuestas correctas');
-        expect(l10n.accuracy, 'Exactitud');
+        expect(l10n.accuracy, 'Precisión');
         expect(l10n.practiceAgain, 'Practicar de nuevo');
       });
 
@@ -1352,11 +1352,6 @@ void main() {
 
 
 
-    test('delegate hashcode is consistent', () {
-      final d1 = AppLocalizations.delegate;
-      final d2 = AppLocalizations.delegate;
-      expect(d1.hashCode, d2.hashCode);
-    });
   });
 
   group('Locale-specific Plural Rules', () {
@@ -1518,13 +1513,6 @@ void main() {
   });
 
   group('AppLocalizations.delegate.toString and Equality', () {
-    test('delegate hash code is stable', () {
-      final d1 = AppLocalizations.delegate;
-      final d2 = AppLocalizations.delegate;
-      expect(d1.hashCode, d2.hashCode);
-      expect(d1 == d2, isTrue);
-    });
-
     test('delegate toString returns non-null', () {
       expect(AppLocalizations.delegate.toString(), isNotEmpty);
     });

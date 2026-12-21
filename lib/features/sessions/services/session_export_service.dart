@@ -9,17 +9,21 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:path_provider/path_provider.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/data/models/session_model.dart';
 import '../../../core/errors/result.dart';
+import '../../../core/utils/csv_utils.dart';
 import '../../../core/utils/number_format_utils.dart';
 import 'package:intl/intl.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
 import '../../../core/utils/csv_encoding.dart';
 import '../../../core/utils/pdf_fonts.dart';
+import '../../../core/utils/share_helper.dart';
 import '../../../core/utils/share_origin.dart';
+import '../../../core/utils/share_outcome.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/logger.dart';
 
@@ -35,31 +39,27 @@ String _localizedSessionType(SessionType type, AppLocalizations l10n) {
 class SessionExportService {
   static final Logger _logger = const Logger('SessionExportService');
 
-  static String _csvEscape(String value) {
-    if (value.contains(',') || value.contains('"') || value.contains('\n')) {
-      return '"${value.replaceAll('"', '""')}"';
-    }
-    return value;
-  }
-
   static String sessionsToCSV(List<Session> sessions) {
     final buffer = StringBuffer();
     buffer.writeln('Session ID,Student ID,Subject,Type,Start Time,End Time,'
         'Duration (min),Planned Duration (min),Questions Answered,Correct,Accuracy (%)');
 
     for (final s in sessions) {
-      final startStr = s.startTime.toIso8601String();
-      final endStr = s.endTime?.toIso8601String() ?? '';
+      final startStr = formatExportTimestamp(s.startTime);
+      final endStr = s.endTime == null ? '' : formatExportTimestamp(s.endTime!);
       final durationMin = (s.actualDurationMs / msPerMinute).toStringAsFixed(1);
+      // Undefined, not zero: a session with no answered questions must not
+      // read as "everything wrong" in spreadsheets. Matches the PDF's '-'
+      // token (#2407); CSV stays invariant en for answered sessions.
       final accuracy = s.questionsAnswered > 0
           ? ((s.correctAnswers / s.questionsAnswered) * 100).toStringAsFixed(1)
-          : '0.0';
+          : '-';
 
       final plannedDuration = s.plannedDurationMinutes?.toString() ?? '';
       buffer.writeln(
-        '${_csvEscape(s.id)},'
-        '${_csvEscape(s.studentId)},'
-        '${_csvEscape(s.subjectId ?? '')},'
+        '${csvCell(s.id)},'
+        '${csvCell(s.studentId)},'
+        '${csvCell(s.subjectId ?? '')},'
         '${s.type.name},'
         '$startStr,'
         '$endStr,'
@@ -286,7 +286,7 @@ class SessionExportService {
     }
   }
 
-  static Future<Result<void>> shareCSV(
+  static Future<Result<ShareOutcome>> shareCSV(
     List<Session> sessions,
     String filename, {
     required AppLocalizations l10n,
@@ -295,45 +295,32 @@ class SessionExportService {
   }) async {
     final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
     if (kIsWeb) {
-      try {
-        await SharePlus.instance.share(
-          ShareParams(
-            files: [
-              XFile.fromData(sessionsCsvBytes(sessions), name: '$filename.csv', mimeType: 'text/csv'),
-            ],
-            text: l10n.shareSessionsText,
-            sharePositionOrigin: origin,
-          ),
-        );
-        return Result.success(null);
-      } catch (e) {
-        _logger.w('Failed to share CSV on web', e);
-        return Result.failure(e.toString());
-      }
+      return ShareHelper.shareWithOutcome(
+        ShareParams(
+          files: [
+            XFile.fromData(sessionsCsvBytes(sessions), name: '$filename.csv', mimeType: 'text/csv'),
+          ],
+          text: l10n.shareSessionsText,
+          sharePositionOrigin: origin,
+        ),
+      );
     }
     final writeResult = await writeCSVFile(sessions, filename, directory: directory);
     if (writeResult.isFailure) {
       return Result.failure(writeResult.error);
     }
     final file = writeResult.data!;
-    try {
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path)],
-          text: l10n.shareSessionsText,
-          sharePositionOrigin: origin,
-        ),
-      );
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to share CSV file', e);
-      return Result.failure(e.toString());
-    } finally {
-      await _deleteTempFile(file);
-    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [XFile(file.path)],
+        text: l10n.shareSessionsText,
+        sharePositionOrigin: origin,
+      ),
+      cleanup: () => _deleteTempFile(file),
+    );
   }
 
-  static Future<Result<void>> shareJSON(
+  static Future<Result<ShareOutcome>> shareJSON(
     List<Session> sessions,
     String filename, {
     required AppLocalizations l10n,
@@ -342,50 +329,37 @@ class SessionExportService {
   }) async {
     final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
     if (kIsWeb) {
-      try {
-        final json = jsonEncode(sessionsToJSON(sessions));
-        await SharePlus.instance.share(
-          ShareParams(
-            files: [
-              XFile.fromData(
-                Uint8List.fromList(utf8.encode(json)),
-                name: '$filename.json',
-                mimeType: 'application/json',
-              ),
-            ],
-            text: l10n.shareSessionsText,
-            sharePositionOrigin: origin,
-          ),
-        );
-        return Result.success(null);
-      } catch (e) {
-        _logger.w('Failed to share JSON on web', e);
-        return Result.failure(e.toString());
-      }
+      final json = jsonEncode(sessionsToJSON(sessions));
+      return ShareHelper.shareWithOutcome(
+        ShareParams(
+          files: [
+            XFile.fromData(
+              Uint8List.fromList(utf8.encode(json)),
+              name: '$filename.json',
+              mimeType: 'application/json',
+            ),
+          ],
+          text: l10n.shareSessionsText,
+          sharePositionOrigin: origin,
+        ),
+      );
     }
     final writeResult = await writeJSONFile(sessions, filename, directory: directory);
     if (writeResult.isFailure) {
       return Result.failure(writeResult.error);
     }
     final file = writeResult.data!;
-    try {
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path)],
-          text: l10n.shareSessionsText,
-          sharePositionOrigin: origin,
-        ),
-      );
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to share JSON file', e);
-      return Result.failure(e.toString());
-    } finally {
-      await _deleteTempFile(file);
-    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [XFile(file.path)],
+        text: l10n.shareSessionsText,
+        sharePositionOrigin: origin,
+      ),
+      cleanup: () => _deleteTempFile(file),
+    );
   }
 
-  static Future<Result<void>> sharePDF(
+  static Future<Result<ShareOutcome>> sharePDF(
     List<Session> sessions,
     String filename,
     AppLocalizations l10n, {
@@ -396,46 +370,33 @@ class SessionExportService {
   }) async {
     final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
     if (kIsWeb) {
-      try {
-        final pdfBytes = await sessionsToPDF(sessions, l10n, subjectNames: subjectNames);
-        await SharePlus.instance.share(
-          ShareParams(
-            files: [
-              XFile.fromData(
-                Uint8List.fromList(pdfBytes),
-                name: '$filename.pdf',
-                mimeType: 'application/pdf',
-              ),
-            ],
-            text: shareL10n?.shareSessionsText ?? l10n.shareSessionsText,
-            sharePositionOrigin: origin,
-          ),
-        );
-        return Result.success(null);
-      } catch (e) {
-        _logger.w('Failed to share PDF on web', e);
-        return Result.failure(e.toString());
-      }
+      final pdfBytes = await sessionsToPDF(sessions, l10n, subjectNames: subjectNames);
+      return ShareHelper.shareWithOutcome(
+        ShareParams(
+          files: [
+            XFile.fromData(
+              Uint8List.fromList(pdfBytes),
+              name: '$filename.pdf',
+              mimeType: 'application/pdf',
+            ),
+          ],
+          text: shareL10n?.shareSessionsText ?? l10n.shareSessionsText,
+          sharePositionOrigin: origin,
+        ),
+      );
     }
     final writeResult = await writePDFFile(sessions, filename, l10n, subjectNames: subjectNames, directory: directory);
     if (writeResult.isFailure) {
       return Result.failure(writeResult.error);
     }
     final file = writeResult.data!;
-    try {
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path)],
-          text: shareL10n?.shareSessionsText ?? l10n.shareSessionsText,
-          sharePositionOrigin: origin,
-        ),
-      );
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to share PDF file', e);
-      return Result.failure(e.toString());
-    } finally {
-      await _deleteTempFile(file);
-    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [XFile(file.path)],
+        text: shareL10n?.shareSessionsText ?? l10n.shareSessionsText,
+        sharePositionOrigin: origin,
+      ),
+      cleanup: () => _deleteTempFile(file),
+    );
   }
 }
