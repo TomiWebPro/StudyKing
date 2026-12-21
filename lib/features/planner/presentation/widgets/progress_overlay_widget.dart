@@ -61,7 +61,10 @@ class ProgressOverlayWidget extends StatelessWidget {
     ThemeData theme,
     AppLocalizations l10n,
   ) {
-    final progressColor = AppTheme.progressColor(data.todayProgress, context);
+    // The bar can only represent 0–100%, so the badge shows the same capped
+    // value as the bar instead of the raw (up to 150%) over-achievement.
+    final todayProgress = data.todayProgress.clamp(0.0, 1.0);
+    final progressColor = AppTheme.progressColor(todayProgress, context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -87,7 +90,7 @@ class ProgressOverlayWidget extends StatelessWidget {
             ),
             StatusBadge(
               label: formatPercentWhole(
-                data.todayProgress * 100,
+                todayProgress * 100,
                 l10n.localeName,
               ),
               emphasis: true,
@@ -100,7 +103,7 @@ class ProgressOverlayWidget extends StatelessWidget {
         ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.xs),
           child: LinearProgressIndicator(
-            value: data.todayProgress.clamp(0.0, 1.0),
+            value: todayProgress,
             minHeight: AppTheme.regularProgressHeight,
             borderRadius: AppTheme.progressRadius,
             backgroundColor: theme.colorScheme.surfaceContainerHighest,

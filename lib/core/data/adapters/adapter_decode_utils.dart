@@ -33,19 +33,110 @@ class AdapterDecodeException implements Exception {
   }
 }
 
-/// Shared decode contract for Hive adapters (#2267).
+/// Eager, type-checked decoding helpers for Hive adapter frames.
 ///
-/// Two causes must stay distinguishable:
+/// Hive adapters read a `Map<int, dynamic>` of persisted fields. Calling
+/// `.cast<T>()` on a persisted list returns a lazy view: a wrong-typed
+/// element does not fail during the box read (inside the repository's
+/// `Result` boundary) but later during UI iteration, outside any error
+/// boundary (#2820). Likewise `Map<String, dynamic>.from(raw)` after only
+/// a null check throws a raw `TypeError` for non-map or non-String-keyed
+/// frames (#2821). These helpers validate eagerly at read time:
+///
+/// - lists keep only elements of the expected type (`whereType`),
+/// - maps are converted only when every key is a `String`,
+/// - anything else degrades to an empty list / `null` with a warning log,
+///   so one corrupt record cannot crash a screen long after the read.
+///
+/// The field contract (#2267) keeps two causes distinguishable:
 /// - an **old record** simply lacks a field added later: it is backfilled
 ///   with the model's documented default and logged, and the versioned
 ///   migration persists the upgraded record;
 /// - a **corrupt frame** has a field of the wrong type: it throws
 ///   [AdapterDecodeException] instead of silently defaulting to a
 ///   legitimate-looking record.
-class AdapterDecodeUtils {
-  AdapterDecodeUtils._();
-
+abstract final class AdapterDecodeUtils {
   static final Logger _logger = const Logger('AdapterDecodeUtils');
+
+  /// Returns the elements of [raw] that are of type [T], eagerly.
+  ///
+  /// Returns an empty list when [raw] is `null` or not a [List], and drops
+  /// wrong-typed elements (logging how many were dropped).
+  static List<T> filterTypedList<T>(dynamic raw, {String context = ''}) {
+    if (raw == null) return <T>[];
+    if (raw is! List) {
+      _logger.w(
+        'Expected a List for $context but found ${raw.runtimeType}; '
+        'falling back to an empty list.',
+      );
+      return <T>[];
+    }
+    final result = raw.whereType<T>().toList();
+    if (result.length != raw.length) {
+      _logger.w(
+        'Dropped ${raw.length - result.length} element(s) of the wrong '
+        'type in $context; kept ${result.length} of type $T.',
+      );
+    }
+    return result;
+  }
+
+  /// Returns the [values] entry encoded by [raw], or [fallback] when the
+  /// payload cannot be resolved to exactly one entry.
+  ///
+  /// Hive stores enums as their `index` (there is no built-in enum
+  /// support), but older records may hold a raw enum instance (written
+  /// through a since-removed adapter) or the enum's `name`. All three are
+  /// accepted; a missing field, an out-of-range index or any other type
+  /// degrades to [fallback] with a warning log instead of throwing
+  /// [RangeError] during the box read.
+  static T enumByIndex<T extends Enum>(
+    List<T> values,
+    dynamic raw, {
+    required T fallback,
+    String context = '',
+  }) {
+    if (raw is T) return raw;
+    if (raw is int && raw >= 0 && raw < values.length) return values[raw];
+    if (raw is String) {
+      for (final value in values) {
+        if (value.name == raw) return value;
+      }
+    }
+    if (raw != null) {
+      _logger.w(
+        'Unrecognised enum value $raw (${raw.runtimeType}) for $context; '
+        'falling back to ${fallback.name}.',
+      );
+    }
+    return fallback;
+  }
+
+  /// Returns [raw] as a `Map<String, dynamic>`, or `null` when [raw] is
+  /// `null`, is not a [Map], or has any non-`String` key.
+  static Map<String, dynamic>? safeStringMap(
+    dynamic raw, {
+    String context = '',
+  }) {
+    if (raw == null) return null;
+    if (raw is! Map) {
+      _logger.w(
+        'Expected a Map for $context but found ${raw.runtimeType}; '
+        'falling back to null.',
+      );
+      return null;
+    }
+    for (final key in raw.keys) {
+      if (key is! String) {
+        _logger.w(
+          'Found a non-String key (${key.runtimeType}) in $context; '
+          'falling back to null.',
+        );
+        return null;
+      }
+    }
+    return Map<String, dynamic>.from(raw);
+  }
 
   /// A field present since the first release: absent or wrongly typed
   /// values are corruption and throw.

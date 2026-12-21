@@ -31,7 +31,13 @@ class LearningInsightsCard extends StatelessWidget {
               children: [
                 Icon(Icons.psychology, color: Theme.of(context).colorScheme.primary, size: AppIconSize.inline),
                 const SizedBox(width: 8),
-                Text(l10n.learningStyleInsightsTitle, style: Theme.of(context).textTheme.titleMedium),
+                Expanded(
+                  child: Text(
+                    l10n.learningStyleInsightsTitle,
+                    style: Theme.of(context).textTheme.titleMedium,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
             const Divider(),
@@ -39,7 +45,7 @@ class LearningInsightsCard extends StatelessWidget {
               context,
               Icons.view_module,
               l10n.preferredContentLabel,
-              preferredBlock.toUpperCase(),
+              preferredBlockLabel(l10n, preferredBlock),
             ),
             const SizedBox(height: 8),
             _buildInsightRow(
@@ -71,18 +77,47 @@ class LearningInsightsCard extends StatelessWidget {
   }
 
   Widget _buildInsightRow(BuildContext context, IconData icon, String label, String value) {
+    final theme = Theme.of(context);
+    final mutedStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     return Row(
       children: [
-        Icon(icon, size: AppIconSize.small, color: Theme.of(context).colorScheme.onSurfaceVariant),
+        Icon(icon, size: AppIconSize.small, color: theme.colorScheme.onSurfaceVariant),
         const SizedBox(width: 8),
-        Text(label, style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        )),
-        const Spacer(),
-        Text(value, style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          fontWeight: AppWeight.emphasis,
-        )),
+        Expanded(
+          child: Text(label, style: mutedStyle, overflow: TextOverflow.ellipsis),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            value,
+            style: theme.textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.emphasis),
+            textAlign: TextAlign.end,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ],
     );
   }
 }
+
+/// Localizes a persisted preferred-content type (#379).
+///
+/// The stored value is a stable block-type key
+/// (`LearningMethodAnalyticsService._blockTypeKeys`), never display text, so
+/// it is translated at render time. Unknown legacy values keep the old raw
+/// upper-cased rendering instead of disappearing.
+String preferredBlockLabel(AppLocalizations l10n, String blockType) =>
+    switch (blockType) {
+      'text' => l10n.blockTypeText,
+      'visual' => l10n.blockTypeVisual,
+      'explanation' => l10n.blockTypeExplanation,
+      'example' => l10n.blockTypeExample,
+      'exercise' => l10n.blockTypeExercise,
+      'slide' => l10n.blockTypeSlide,
+      'quiz' => l10n.blockTypeQuiz,
+      'summary' => l10n.blockTypeSummary,
+      'analogy' => l10n.blockTypeAnalogy,
+      _ => blockType.toUpperCase(),
+    };
