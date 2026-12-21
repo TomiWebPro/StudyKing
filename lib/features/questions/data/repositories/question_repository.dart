@@ -18,8 +18,10 @@ class QuestionRepository extends Repository<Question>
   /// (screen, mentor tools, planner services) (#2892).
   static final SerializedWriteQueue _variantWrites = SerializedWriteQueue();
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.questions);
+  Future<Result<void>> init() async {
+    return Result.capture(() async {
+      await openBox(HiveBoxNames.questions);
+    }, context: 'QuestionRepository.init');
   }
 
   Future<Result<void>> create(Question question) async {

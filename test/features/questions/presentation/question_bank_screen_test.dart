@@ -64,7 +64,7 @@ class _FakeQuestionRepo extends QuestionRepository {
   }
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async {
@@ -124,7 +124,7 @@ class _FakeSubjectRepo extends SubjectRepository {
   _FakeSubjectRepo(this._subjects);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => getAllShouldFail
@@ -159,7 +159,7 @@ class _FakeSourceRepo extends SourceRepository {
   _FakeSourceRepo(this._sources);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async =>
