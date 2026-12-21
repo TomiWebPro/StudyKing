@@ -784,29 +784,53 @@ void main() {
       expect(text, contains('42'));
     });
 
-    test('stripHtmlToText keeps direct text nodes in mixed HTML (#1096)', () {
+    test('stripHtmlToText keeps words joined inside inline wrappers', () {
       final text = DocumentExtractor.stripHtmlToText(
-        '<html><body><div>Intro text<p>Body</p></div></body></html>',
+        '<html><body><div>Hello <b>bold</b> <span>note</span>!</div>'
+        '</body></html>',
       );
 
-      expect(text, contains('Intro text'));
-      expect(text, contains('Body'));
-      expect(text.indexOf('Intro text'), lessThan(text.indexOf('Body')));
+      expect(text, contains('Hello'));
+      expect(text, contains('bold'));
+      expect(text, contains('note'));
     });
 
-    test('stripHtmlToText keeps inline wrapper and trailing text (#1096)',
-        () {
+    test('stripHtmlToText separates blocks wrapped in an inline <a>', () {
+      // HTML5 allows <a> to wrap flow content; its blocks must not be glued
+      // into the surrounding run as one paragraph.
       final text = DocumentExtractor.stripHtmlToText(
-        '<html><body><div><span>note</span><p>Body text</p>Trailing text'
+        '<html><body><div><a href="#"><h2>Title</h2><p>Link body</p></a>'
         '</div></body></html>',
       );
 
-      expect(text, contains('note'));
-      expect(text, contains('Body text'));
-      expect(text, contains('Trailing text'));
-      expect(text.indexOf('note'), lessThan(text.indexOf('Body text')));
-      expect(text.indexOf('Body text'),
-          lessThan(text.indexOf('Trailing text')));
+      expect(text, isNot(contains('TitleLink body')));
+      expect(text, contains('Title'));
+      expect(text, contains('Link body'));
+      expect(text.indexOf('Title'), lessThan(text.indexOf('Link body')));
+    });
+
+    test('stripHtmlToText separates blocks wrapped in a <span>', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><span>before<p>inside</p>after</span></div>'
+        '</body></html>',
+      );
+
+      expect(text, isNot(contains('beforeinsideafter')));
+      expect(text, contains('before'));
+      expect(text, contains('inside'));
+      expect(text, contains('after'));
+      expect(text.indexOf('before'), lessThan(text.indexOf('inside')));
+      expect(text.indexOf('inside'), lessThan(text.indexOf('after')));
+    });
+
+    test('stripHtmlToText keeps <br> as a break in mixed content', () {
+      // In the recursive path (a container with block siblings) a <br> still
+      // separates the surrounding loose text into its own paragraph.
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><p>head</p>alpha<br>beta</div></body></html>',
+      );
+
+      expect(text, 'head\n\nalpha\n\nbeta');
     });
 
     test('extractPageMetadata parses head metadata', () {

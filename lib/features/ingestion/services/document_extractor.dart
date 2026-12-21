@@ -1289,39 +1289,6 @@ class DocumentExtractor {
     'figcaption',
   };
 
-  /// Inline (phrasing-content) tags whose text is accumulated into the
-  /// surrounding loose-text block instead of opening a new block, so a
-  /// `<span>`/`<a>`/`<b>` wrapper inside a container does not lose its text.
-  static const _inlineTags = {
-    'a',
-    'abbr',
-    'b',
-    'bdi',
-    'bdo',
-    'cite',
-    'code',
-    'data',
-    'dfn',
-    'em',
-    'i',
-    'kbd',
-    'label',
-    'mark',
-    'q',
-    'ruby',
-    's',
-    'samp',
-    'small',
-    'span',
-    'strong',
-    'sub',
-    'sup',
-    'time',
-    'u',
-    'var',
-    'wbr',
-  };
-
   /// Minimum fraction of the winning candidate's score for a sibling
   /// candidate to count as relevant main content (#2328).
   static const double _siblingScoreThreshold = 0.2;
@@ -1496,10 +1463,11 @@ class DocumentExtractor {
           addBlock(node.text);
         } else if (tag == 'br') {
           flush();
-        } else if (_inlineTags.contains(tag) ||
-            node.querySelectorAll(_terminalBlockSelector).isEmpty) {
+        } else if (node.querySelectorAll(_terminalBlockSelector).isEmpty) {
           // Inline content: keep its text in the surrounding run so
-          // words split by a <span>/<b> stay together.
+          // words split by a <span>/<b> stay together. An inline wrapper
+          // that still contains block content (<a><h2>..</h2><p>..</p></a>)
+          // is walked below so its blocks stay separated.
           buffer.write(node.text);
           buffer.write(' ');
         } else {
