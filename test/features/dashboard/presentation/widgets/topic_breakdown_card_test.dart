@@ -221,6 +221,23 @@ void main() {
       expect(find.text('Topic Performance'), findsOneWidget);
     });
 
+    testWidgets('accuracy bar semantics reads as accuracy, not mastery overview', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_buildTestApp(
+        TopicBreakdownCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.9, totalAttempts: 3),
+          ],
+          resolveTopicName: _resolveName,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsLabel('90% accuracy'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Mastery Overview')), findsNothing);
+      handle.dispose();
+    });
+
     // TopicBreakdownCard has an onTopicTap callback but the tests do not
     // exercise it; navigation is handled by the parent widget.
   });

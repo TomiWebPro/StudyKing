@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -7,28 +7,67 @@ import 'package:crypto/crypto.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_runtime_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
-class LlmResponseCache {
+class LlmResponseCache with InitGate {
   static final Logger _logger = const Logger('LlmResponseCache');
   Box<Map>? _box;
 
-  Future<void> init() async {
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'LlmResponseCache';
+
+  @override
+  String get initFailureMessage =>
+      'Could not open the response cache box; caching disabled for this '
+      'instance (#2282)';
+
+  /// Opens the backing box and purges expired entries. Idempotent: only
+  /// the first call opens the box; later calls return the same future.
+  ///
+  /// [box] is a test seam: production always opens the shared Hive box.
+  ///
+  /// The purge is best-effort and never disables the cache: once the box is
+  /// open, a failure while reading or deleting expired entries is logged and
+  /// the cache keeps serving the session (#1947).
+  Future<void> init({@visibleForTesting Box<Map>? box}) =>
+      initOnce(() => _doInit(box));
+
+  Future<void> _doInit(Box<Map>? box) async {
     if(kIsWeb) return;
+    _box = box ?? await HiveInitializer.box<Map>(HiveBoxNames.llmResponseCache);
     try {
-      final box = await HiveInitializer.box<Map>(HiveBoxNames.llmResponseCache);
       final now = DateTime.now().millisecondsSinceEpoch;
-      final expired = box.toMap().entries.where((entry) {
+      final expired = _box!.toMap().entries.where((entry) {
         final expiresAt = entry.value['expiresAt'];
         return expiresAt is! int || expiresAt <= now;
       }).map((entry) => entry.key).toList();
-      await box.deleteAll(expired);
-      _box = box;
+      await _box!.deleteAll(expired);
     } catch (e, stackTrace) {
-      _logger.w('Could not initialize response cache', e, stackTrace);
+      _logger.w('Could not purge expired response cache entries', e, stackTrace);
     }
+  }
+
+  /// Runs [action] against the box once init has completed, if the
+  /// box actually opened. Used to defer writes made while init was
+  /// in flight (#2282) instead of dropping them.
+  void _whenReady(FutureOr<void> Function(Box<Map> box) action) {
+    // Never-initialized instances stay no-op; only a started init defers.
+    if (!initStarted) return;
+    unawaited(ready.then((_) {
+      final box = _box;
+      if (box != null && box.isOpen) {
+        return _write(() async {
+          await action(box);
+        });
+      }
+      return Future<void>.value();
+    }));
   }
 
   Future<void> _write(Future<void> Function() action) async {
@@ -47,6 +86,9 @@ class LlmResponseCache {
   }
 
   String? get(String modelId, String systemPrompt, String message) {
+    // Synchronous lookup cannot await init (#2282): a miss while init
+    // is in flight is safe because callers recompute on a miss,
+    // unlike writes, which are deferred via [_whenReady].
     if (_box == null || !_box!.isOpen) return null;
     final key = buildKey(modelId, systemPrompt, message);
     final entry = _box!.get(key);
@@ -54,9 +96,12 @@ class LlmResponseCache {
 
     final expiresAt = entry['expiresAt'];
     final response = entry['response'];
+    // An empty response is never a usable answer (#580): treat it as a miss
+    // (and evict it) so one empty 200 reply cannot be replayed for the TTL.
     if (expiresAt is! int ||
         expiresAt <= DateTime.now().millisecondsSinceEpoch ||
-        response is! String) {
+        response is! String ||
+        response.isEmpty) {
       unawaited(_write(() => _box!.delete(key)));
       return null;
     }
@@ -81,6 +126,9 @@ class LlmResponseCache {
     Duration ttl = const Duration(minutes: 10),
   }) {
     if (_box == null || !_box!.isOpen) return;
+    // Never store an empty answer (#580): it would be replayed as the
+    // canonical reply for the whole TTL.
+    if (response.isEmpty) return;
     if (!isSafeToCacheLlmResponse(response)) {
       // Never persist agent tool-call turns or secret-shaped values (e.g. a
       // switch_provider API key) in the general-purpose Hive cache, where
@@ -94,78 +142,125 @@ class LlmResponseCache {
     }
     final key = buildKey(modelId, systemPrompt, message);
     final expiresAt = DateTime.now().add(ttl).millisecondsSinceEpoch;
-    unawaited(_write(() => _box!.put(key, {
+    final entry = <String, dynamic>{
       'response': response,
       'expiresAt': expiresAt,
       'createdAt': DateTime.now().millisecondsSinceEpoch,
       'modelId': modelId,
-    })));
+    };
+    final box = _box;
+    if (box != null && box.isOpen) {
+      unawaited(_write(() => box.put(key, entry)));
+      return;
+    }
+    // Init in flight (provider just handed us out, #2282): defer the
+    // write until the box is ready. Never-initialized instances stay
+    // no-op, as before; a failed init already logged its failure.
+    if (box == null) {
+      _whenReady((readyBox) => readyBox.put(key, entry));
+    }
   }
 
   void invalidate(String modelId) {
-    if (_box == null || !_box!.isOpen) return;
+    final box = _box;
+    if (box != null && box.isOpen) {
+      _invalidateIn(box, modelId);
+      return;
+    }
+    if (box == null) {
+      _whenReady((readyBox) => _invalidateIn(readyBox, modelId));
+    }
+  }
+
+  void _invalidateIn(Box<Map> box, String modelId) {
     final keysToDelete = <dynamic>[];
-    for (final key in _box!.keys) {
-      final entry = _box!.get(key);
+    for (final key in box.keys) {
+      final entry = box.get(key);
       if (entry != null && entry['modelId'] == modelId) {
         keysToDelete.add(key);
       }
     }
-    unawaited(_write(() => _box!.deleteAll(keysToDelete)));
+    unawaited(_write(() => box.deleteAll(keysToDelete)));
     _logger.w(
       'Invalidated ${keysToDelete.length} cache entries for model $modelId',
     );
   }
 
   void clear() {
-    if (_box == null || !_box!.isOpen) return;
-    unawaited(_write(() => _box!.deleteAll(_box!.keys.toList())));
+    final box = _box;
+    if (box != null && box.isOpen) {
+      unawaited(_write(() => box.deleteAll(box.keys.toList())));
+      return;
+    }
+    if (box == null) {
+      _whenReady((readyBox) => readyBox.deleteAll(readyBox.keys.toList()));
+    }
   }
 
   int get size => _box == null || !_box!.isOpen ? 0 : _box!.length;
 
+  /// Exact-match registry from declared `feature` ids to cache TTLs (#1948).
+  ///
+  /// Matching is exact equality after normalization, never substrings:
+  /// `'teaching_summary'` must not inherit the tutor TTL merely because it
+  /// starts with `'teaching'`, and the live tutor ids must not miss the tutor
+  /// TTL because only `'tutor'` was listed. Every feature id emitted by a
+  /// call site is either declared here or intentionally falls through to
+  /// [CacheConfig.defaultCacheTtl]; the source-scanning test in
+  /// llm_response_cache_test.dart fails when a new id appears unregistered.
+  static const Map<String, Duration> _featureTtls = {
+    // Classification results are stable per source document.
+    'classification': CacheConfig.classificationCacheTtl,
+    'content_classification': CacheConfig.classificationCacheTtl,
+    // Bulk PDF ingestion pipeline calls share the pdf_ingestion feature
+    // so they are attributed to the background prep bucket in the meter.
+    // Pipeline artifacts (per-chunk classify/summarize/generate) are stable
+    // per source document, so cache them like generation work.
+    'pdf_ingestion': CacheConfig.generationCacheTtl,
+    // Lesson planning and lesson content generation.
+    'lesson_plan': CacheConfig.lessonPlanCacheTtl,
+    'lessonplan': CacheConfig.lessonPlanCacheTtl,
+    'teaching_lesson_plan': CacheConfig.lessonPlanCacheTtl,
+    'lesson_agent': CacheConfig.lessonPlanCacheTtl,
+    // Conversational features, including every live tutor feature id
+    // emitted by ConversationManager, QuickGuide and the mentor tools.
+    'tutor': CacheConfig.tutorCacheTtl,
+    'chat': CacheConfig.tutorCacheTtl,
+    'mentor': CacheConfig.tutorCacheTtl,
+    'teaching': CacheConfig.tutorCacheTtl,
+    'teaching_image_analysis': CacheConfig.tutorCacheTtl,
+    'teaching_explanation': CacheConfig.tutorCacheTtl,
+    'tutor_quick_guide': CacheConfig.tutorCacheTtl,
+    // Structured intent decision for a tutor turn (#2792); context-dependent
+    // like the tutor replies it drives.
+    'conversation_intent': CacheConfig.tutorCacheTtl,
+    // Answer evaluation is stable per question and answer.
+    'evaluation': CacheConfig.evaluationCacheTtl,
+    'teaching_evaluation': CacheConfig.evaluationCacheTtl,
+    // Generated artifacts are deterministic for a given source and prompt.
+    // 'question_variants' is the feature string used by
+    // QuestionVariantService.generateVariants() (prep-category, §4.1).
+    // 'question_variant_generation' is retained for cache-key continuity
+    // with entries created before the feature-string alignment fix.
+    'generation': CacheConfig.generationCacheTtl,
+    'question_generation': CacheConfig.generationCacheTtl,
+    'question_variants': CacheConfig.generationCacheTtl,
+    'question_variant_generation': CacheConfig.generationCacheTtl,
+    'flashcard_generation': CacheConfig.generationCacheTtl,
+    'concept_map_generation': CacheConfig.generationCacheTtl,
+    'study_guide_generation': CacheConfig.generationCacheTtl,
+    'slide_deck_structure': CacheConfig.generationCacheTtl,
+    'slide_deck_chapter': CacheConfig.generationCacheTtl,
+    // Summaries and compression of stable content.
+    'summarization': CacheConfig.summarizationCacheTtl,
+    'content_summarization': CacheConfig.summarizationCacheTtl,
+    'teaching_summary': CacheConfig.summarizationCacheTtl,
+    'teaching_lesson_recap': CacheConfig.summarizationCacheTtl,
+    'long_term_memory_summary': CacheConfig.summarizationCacheTtl,
+    'conversation_memory_compression': CacheConfig.summarizationCacheTtl,
+  };
+
   Duration ttlForFeature(String feature) {
-    final normalized = feature.normalized;
-    return switch (normalized) {
-      // Classification results are stable per source document.
-      'classification' ||
-      'content_classification' => CacheConfig.classificationCacheTtl,
-      // Bulk PDF ingestion pipeline calls share the pdf_ingestion feature
-      // so they are attributed to the background prep bucket in the meter.
-      // Pipeline artifacts (per-chunk classify/summarize/generate) are stable
-      // per source document, so cache them like generation work.
-      'pdf_ingestion' => CacheConfig.generationCacheTtl,
-      // Lesson planning and lesson content generation.
-      'lesson_plan' ||
-      'lessonplan' ||
-      'teaching_lesson_plan' ||
-      'lesson_agent' => CacheConfig.lessonPlanCacheTtl,
-      // Conversational features.
-      'tutor' || 'chat' || 'mentor' => CacheConfig.tutorCacheTtl,
-      // Answer evaluation is stable per question and answer.
-      'evaluation' || 'teaching_evaluation' => CacheConfig.evaluationCacheTtl,
-      // Generated artifacts are deterministic for a given source and prompt.
-      // 'question_variants' is the feature string used by
-      // QuestionVariantService.generateVariants() (prep-category, §4.1).
-      // 'question_variant_generation' is retained for cache-key continuity
-      // with entries created before the feature-string alignment fix.
-      'generation' ||
-      'question_generation' ||
-      'question_variants' ||
-      'question_variant_generation' ||
-      'flashcard_generation' ||
-      'concept_map_generation' ||
-      'study_guide_generation' ||
-      'slide_deck_structure' ||
-      'slide_deck_chapter' => CacheConfig.generationCacheTtl,
-      // Summaries and compression of stable content.
-      'summarization' ||
-      'content_summarization' ||
-      'teaching_summary' ||
-      'teaching_lesson_recap' ||
-      'long_term_memory_summary' ||
-      'conversation_memory_compression' => CacheConfig.summarizationCacheTtl,
-      _ => CacheConfig.defaultCacheTtl,
-    };
+    return _featureTtls[feature.normalized] ?? CacheConfig.defaultCacheTtl;
   }
 }

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -76,6 +77,9 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   List<Topic> _topics = [];
   List<Question> _questions = [];
   List<StudyGuide> _studyGuides = [];
+  /// True when the auxiliary topic list could not be read. The source itself
+  /// still renders; the topic card shows an inline error with retry (#2604).
+  bool _topicsLoadFailed = false;
   bool _isLoading = true;
   _SourceLoadError? _error;
   bool _isReprocessing = false;
@@ -136,14 +140,8 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       Subject? subject;
       if (source.subjectId.isNotEmpty) {
         final subjectResult = await _subjectRepo.get(source.subjectId);
-        subject = subjectResult.data;
-      }
-
-      List<Topic> topics = [];
-      if (source.subjectId.isNotEmpty) {
-        final topicsResult = await _topicRepo.getBySubject(source.subjectId);
-        if (topicsResult.isFailure) {
-          _logger.w('Failed to load topics for source ${source.id}: ${topicsResult.error}');
+        if (subjectResult.isFailure) {
+          _logger.w('Failed to load subject for source ${source.id}: ${subjectResult.error}');
           if (mounted) {
             setState(() {
               _isLoading = false;
@@ -152,7 +150,22 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
           }
           return;
         }
-        topics = topicsResult.data ?? [];
+        subject = subjectResult.data;
+      }
+
+      // The topic list only feeds the topic picker: a failed read must not
+      // blank out the source the student actually opened. It is reported
+      // inline in the topic card instead (#2604).
+      List<Topic> topics = [];
+      var topicsLoadFailed = false;
+      if (source.subjectId.isNotEmpty) {
+        final topicsResult = await _topicRepo.getBySubject(source.subjectId);
+        if (topicsResult.isFailure) {
+          _logger.w('Failed to load topics for source ${source.id}: ${topicsResult.error}');
+          topicsLoadFailed = true;
+        } else {
+          topics = topicsResult.data ?? [];
+        }
       }
 
       List<Question> questions = [];
@@ -182,6 +195,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
           _source = source;
           _subject = subject;
           _topics = topics;
+          _topicsLoadFailed = topicsLoadFailed;
           _questions = questions;
           _studyGuides = studyGuides;
           _isLoading = false;
@@ -494,27 +508,32 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       color: theme.colorScheme.onPrimaryContainer,
       fontWeight: FontWeight.bold,
     );
-    final lower = text.toLowerCase();
+    // Search the original text (not a lowercased copy): lowercasing can
+    // expand some code points (e.g. 'İ' -> 'i\u0307'), which would make
+    // indices into the lowercased string invalid for [text] and could throw
+    // a RangeError. Match offsets from a case-insensitive regex over [text]
+    // are indices into [text] by definition.
     final spans = <InlineSpan>[];
     var start = 0;
-    while (start < text.length) {
-      final index = lower.indexOf(normalizedQuery, start);
-      if (index == -1) {
-        spans.add(TextSpan(text: text.substring(start), style: baseStyle));
-        break;
-      }
-      if (index > start) {
+    for (final match in RegExp(
+      RegExp.escape(normalizedQuery),
+      caseSensitive: false,
+    ).allMatches(text)) {
+      if (match.start > start) {
         spans.add(
-          TextSpan(text: text.substring(start, index), style: baseStyle),
+          TextSpan(text: text.substring(start, match.start), style: baseStyle),
         );
       }
-      final end = index + normalizedQuery.length > text.length
-          ? text.length
-          : index + normalizedQuery.length;
       spans.add(
-        TextSpan(text: text.substring(index, end), style: highlightStyle),
+        TextSpan(
+          text: text.substring(match.start, match.end),
+          style: highlightStyle,
+        ),
       );
-      start = end;
+      start = match.end;
+    }
+    if (start < text.length) {
+      spans.add(TextSpan(text: text.substring(start), style: baseStyle));
     }
     return RichText(text: TextSpan(style: baseStyle, children: spans));
   }
@@ -566,7 +585,8 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     final subjectName = _subject?.name ?? '';
     final status = source.statusEnum;
     final topic = _topics.where((t) => t.id == source.topicId).firstOrNull;
-    final chunks = SourceChunk.parse(source.chunks);
+    final parsedChunks = SourceChunk.parse(source.chunks);
+    final chunks = parsedChunks.chunks;
     final searchQuery = _searchController.text.normalized;
     final isSearching = searchQuery.isNotEmpty;
     final filteredChunks = isSearching
@@ -618,7 +638,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
               children: [
                 const LoadingIndicator(),
                 const SizedBox(height: 16),
-                Text(_reprocessingStage),
+                // Announce each stage change to screen readers (#3861):
+                // reprocessing can take minutes and the stage text is the
+                // only progress feedback on this screen.
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  excludeSemantics: true,
+                  label: _reprocessingStage,
+                  child: Text(_reprocessingStage),
+                ),
               ],
             ),
           )
@@ -688,27 +717,105 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                     ),
                   ),
 
+                // #2742: non-failed sources can still carry a warning in
+                // errorMessage (e.g. extraction truncation). Surface it
+                // instead of showing a normally completed source.
+                if (status != ProcessingStatus.failed &&
+                    source.errorMessage.isNotEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.tertiaryContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.warning_amber_outlined,
+                          color: theme.colorScheme.onTertiaryContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            source.errorMessage,
+                            style: TextStyle(
+                              color: theme.colorScheme.onTertiaryContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
                 _SectionHeader(title: l10n.topicClassification),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(12),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: topic != null
-                              ? Text(topic.title)
-                              : Text(l10n.notYetClassified, style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: topic != null
+                                  ? Text(topic.title)
+                                  : Text(
+                                      // Keep the assigned topic id visible
+                                      // when the auxiliary list failed,
+                                      // instead of claiming the source is
+                                      // unclassified (#2604).
+                                      _topicsLoadFailed &&
+                                              source.topicId.isNotEmpty
+                                          ? source.topicId
+                                          : l10n.notYetClassified,
+                                      style: TextStyle(
+                                          color: theme
+                                              .colorScheme.onSurfaceVariant),
+                                    ),
+                            ),
+                            if (_topics.isNotEmpty)
+                              IconButton(
+                                icon: const Icon(Icons.edit, size: 20),
+                                tooltip: l10n.edit,
+                                onPressed: () => _showTopicPicker(),
+                              ),
+                            if (topic == null && _topics.isNotEmpty)
+                              TextButton(
+                                onPressed:
+                                    _isReprocessing ? null : _classifyNow,
+                                child: Text(l10n.classifyNow),
+                              ),
+                          ],
                         ),
-                        if (_topics.isNotEmpty)
-                          IconButton(
-                            icon: const Icon(Icons.edit, size: 20),
-                            tooltip: l10n.edit,
-                            onPressed: () => _showTopicPicker(),
-                          ),
-                        if (topic == null && _topics.isNotEmpty)
-                          TextButton(
-                            onPressed: _isReprocessing ? null : _classifyNow,
-                            child: Text(l10n.classifyNow),
+                        if (_topicsLoadFailed)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.error_outline,
+                                  size: 18,
+                                  color: theme.colorScheme.error,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    l10n.failedToLoadTopics,
+                                    style:
+                                        theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.error,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: _reloadTopics,
+                                  child: Text(l10n.retry),
+                                ),
+                              ],
+                            ),
                           ),
                       ],
                     ),
@@ -841,6 +948,54 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 _buildFiguresSection(source, l10n),
 
                 const SizedBox(height: 16),
+                // #1964: a partially corrupt chunk index must not render as
+                // a shorter-but-successful source. Say how many stored
+                // entries are unreadable and offer to reprocess the source.
+                if (parsedChunks.hasCorruption)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.tertiaryContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.warning_amber_outlined,
+                              color: theme.colorScheme.onTertiaryContainer,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                l10n.unreadableChunks(parsedChunks.corruptCount),
+                                style: TextStyle(
+                                  color: theme.colorScheme.onTertiaryContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: theme.colorScheme.onTertiaryContainer,
+                            ),
+                            icon: const Icon(Icons.refresh, size: 18),
+                            label: Text(l10n.reprocess),
+                            onPressed: _isReprocessing ? null : _reprocess,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 _SectionHeader(title: l10n.sourceContentCount(filteredChunks.length)),
                 if (chunks.isEmpty)
                   Card(
@@ -1002,6 +1157,28 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     );
   }
 
+  /// Retries only the auxiliary topic read after an inline failure, without
+  /// reloading (or blanking) the whole source (#2604).
+  Future<void> _reloadTopics() async {
+    final source = _source;
+    if (source == null || source.subjectId.isEmpty) return;
+    final topicsResult = await _topicRepo.getBySubject(source.subjectId);
+    if (!mounted) return;
+    if (topicsResult.isFailure) {
+      _logger.w(
+          'Failed to reload topics for source ${source.id}: ${topicsResult.error}');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(AppLocalizations.of(context)!.failedToLoadTopics)),
+      );
+      return;
+    }
+    setState(() {
+      _topics = topicsResult.data ?? [];
+      _topicsLoadFailed = false;
+    });
+  }
+
   void _showTopicPicker() {
     final l10n = AppLocalizations.of(context)!;
     showModalBottomSheet<void>(
@@ -1060,33 +1237,77 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   Future<void> _confirmDelete() async {
     if (_isReprocessing) return;
     final l10n = AppLocalizations.of(context)!;
+    final source = _source;
+    if (source == null) return;
+    final hasQuestions = source.generatedQuestionIds.isNotEmpty;
+    var alsoDeleteQuestions = false;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.deleteSourceTitle),
-        content: Text(l10n.deleteSourceBody),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: AppTheme.destructiveButtonStyle(ctx),
-            child: Text(l10n.delete),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setInnerState) => AlertDialog(
+          title: Text(l10n.deleteSourceTitle),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.deleteSourceBody),
+              if (hasQuestions) ...[
+                const SizedBox(height: 12),
+                CheckboxListTile(
+                  title: Text(l10n.alsoDeleteQuestions),
+                  value: alsoDeleteQuestions,
+                  onChanged: (v) => setInnerState(() => alsoDeleteQuestions = v ?? false),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ],
+            ],
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: AppTheme.destructiveButtonStyle(ctx),
+              child: Text(l10n.delete),
+            ),
+          ],
+        ),
       ),
     );
     if (confirmed != true || !mounted || _isReprocessing) return;
 
-    final source = _source;
-    if (source == null) return;
-    // Cancel any in-flight pipeline work (e.g. bulk ingestion on the shared
-    // singleton) so it cannot re-save this source by id after the delete
-    // and resurrect the deleted record.
+    // Cancel the in-flight pipeline run that owns this source (e.g. bulk
+    // ingestion on the shared singleton) so it cannot re-save this source by
+    // id after the delete and resurrect the deleted record. Scoped by source:
+    // the global cancel() would abort unrelated runs too (#3329).
     try {
-      ref.read(contentPipelineProvider).cancel();
+      ref.read(contentPipelineProvider).cancelForSource(widget.sourceId);
     } catch (e) {
       _logger.w('Failed to cancel pipeline before deleting source ${widget.sourceId}', e);
     }
+
+    // Snapshot the questions before deleting anything so Undo can recreate
+    // them (#2606). A failed snapshot leaves that question untouched
+    // (skipped below) rather than deleting it unrecoverably.
+    final questionsToDelete = <Question>[];
+    if (alsoDeleteQuestions) {
+      for (final qId in source.generatedQuestionIds) {
+        try {
+          final getResult = await _questionRepo.get(qId);
+          if (getResult.isFailure) {
+            _logger.w('Failed to load question $qId before delete', getResult.error);
+            continue;
+          }
+          final question = getResult.data;
+          if (question != null) questionsToDelete.add(question);
+        } catch (e) {
+          _logger.w('Failed to load question $qId before delete', e);
+        }
+      }
+    }
+
+    // Delete the source FIRST: if this fails the source stays and its
+    // questions must not already be destroyed.
     final result = await _sourceRepo.delete(widget.sourceId);
     if (result.isFailure && mounted) {
       _logger.w('Failed to delete source ${widget.sourceId}: ${result.error}');
@@ -1097,15 +1318,87 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     }
     if (result.isSuccess && mounted) {
       final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
+      final errorColor = Theme.of(context).colorScheme.error;
+      // Delete the snapshotted questions (only those actually destroyed are
+      // restorable through Undo).
+      final deletedQuestions = <Question>[];
+      var failedQuestionDeletes = 0;
+      if (alsoDeleteQuestions) {
+        for (final question in questionsToDelete) {
+          try {
+            final deleteResult = await _questionRepo.delete(question.id);
+            if (deleteResult.isFailure) {
+              failedQuestionDeletes++;
+              _logger.w('Failed to delete question ${question.id}', deleteResult.error);
+            } else {
+              deletedQuestions.add(question);
+            }
+          } catch (e) {
+            failedQuestionDeletes++;
+            _logger.w('Failed to delete question ${question.id}', e);
+          }
+        }
+        if (failedQuestionDeletes > 0) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: errorColor,
+            ),
+          );
+        }
+      }
       messenger.showSnackBar(
         SnackBar(
           content: Text(l10n.sourceDeleted),
           action: SnackBarAction(
             label: l10n.undo,
             onPressed: () async {
-              final recreateResult = await _sourceRepo.create(source);
+              // Recreate the questions first so a restored source never
+              // references a destroyed bank. Only ids actually restored
+              // stay referenced if some recreates fail.
+              final restoredIds = <String>{};
+              var restoreFailed = false;
+              for (final question in deletedQuestions) {
+                try {
+                  final recreateQuestion = await _questionRepo.create(question);
+                  if (recreateQuestion.isFailure) {
+                    restoreFailed = true;
+                    _logger.w('Failed to restore deleted question ${question.id}',
+                        recreateQuestion.error);
+                  } else {
+                    restoredIds.add(question.id);
+                  }
+                } catch (e) {
+                  restoreFailed = true;
+                  _logger.w('Failed to restore deleted question ${question.id}', e);
+                }
+              }
+              final sourceToRestore = restoreFailed
+                  ? source.copyWith(
+                      generatedQuestionIds: source.generatedQuestionIds
+                          .where(restoredIds.contains)
+                          .toList(),
+                    )
+                  : source;
+              final recreateResult = await _sourceRepo.create(sourceToRestore);
               if (recreateResult.isFailure) {
                 _logger.w('Failed to restore deleted source ${source.id}', recreateResult.error);
+                // Best effort: do not leave restored questions orphaned
+                // behind a source that could not be restored.
+                for (final question in deletedQuestions) {
+                  if (!restoredIds.contains(question.id)) continue;
+                  try {
+                    final cleanup = await _questionRepo.delete(question.id);
+                    if (cleanup.isFailure) {
+                      _logger.w('Failed to clean up question ${question.id} '
+                          'after source restore failure', cleanup.error);
+                    }
+                  } catch (e) {
+                    _logger.w('Failed to clean up question ${question.id} '
+                        'after source restore failure', e);
+                  }
+                }
                 messenger.showSnackBar(
                   SnackBar(content: Text(l10n.somethingWentWrong)),
                 );
@@ -1114,7 +1407,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
           ),
         ),
       );
-      Navigator.pop(context);
+      navigator.pop();
     }
   }
 }
