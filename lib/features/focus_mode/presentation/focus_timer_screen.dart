@@ -213,9 +213,27 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _loadSubjects() async {
     try {
-      final subjectRepo = ref.read(subjectsRepositoryProvider).valueOrNull;
-      if (subjectRepo == null) return;
+      // Await the resolved repository instead of a one-shot
+      // `valueOrNull` read: on the first Focus visit the provider is
+      // still `AsyncLoading` while `SubjectRepository.init()` runs, and
+      // giving up then left the (keep-alive) hub stuck on the empty
+      // state for the whole session (#853). An initialization failure
+      // throws here and is surfaced via `_subjectsError` below so the
+      // retry card shows instead of "No subjects yet".
+      if (ref.read(subjectsRepositoryProvider).hasError) {
+        // Retrying an errored provider rethrows its cached error;
+        // invalidate so build (and repository init) runs again.
+        ref.invalidate(subjectsRepositoryProvider);
+      }
+      final subjectRepo = await ref.read(subjectsRepositoryProvider.future);
       final result = await subjectRepo.getAll();
+      if (result.isFailure) {
+        _logger.w('Failed to load subjects', result.error);
+        if (mounted) {
+          setState(() => _subjectsError = true);
+        }
+        return;
+      }
       final subjects = result.data ?? [];
       if (mounted) {
         setState(() {

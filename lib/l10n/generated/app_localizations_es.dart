@@ -7341,6 +7341,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas';
 
   @override
+  String prepBudgetTotalShare(int percent) {
+    return 'Total asignado: $percent% del presupuesto de preparación';
+  }
+
+  @override
   String get prepQueuedSectionTitle => 'Preparación en cola';
 
   @override
@@ -7674,6 +7679,15 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restaurar copia';
+
+  @override
+  String get reorderTopic => 'Reordenar tema';
+
+  @override
+  String get moveTopicUp => 'Mover hacia arriba';
+
+  @override
+  String get moveTopicDown => 'Mover hacia abajo';
 
   @override
   String insertMathSymbol(String name) {
