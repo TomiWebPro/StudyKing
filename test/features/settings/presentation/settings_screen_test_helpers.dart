@@ -37,6 +37,10 @@ class FakeSettingsRepository implements SettingsRepository {
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
 
+  /// Counts [getSettings] calls so tests can observe a provider invalidation
+  /// (a new controller instance loads the settings again).
+  int getSettingsCalls = 0;
+
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
@@ -44,8 +48,13 @@ class FakeSettingsRepository implements SettingsRepository {
     _shouldThrow = shouldThrow;
   }
 
+  void setFailUpdateSettings(bool shouldFail) {
+    failUpdateSettings = shouldFail;
+  }
+
   @override
   Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCalls++;
     if (_shouldThrow) return Result.failure('Simulated error');
     return Result.success(settings);
   }
@@ -120,7 +129,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
         _overrideActiveTasks = activeTasks ?? [];
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   List<LlmTask> get tasks => _overrideTasks;
@@ -173,7 +182,7 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
         _perTaskTypeCost = perTaskTypeCost;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   List<LlmUsageRecord> getRecords({String? feature, int? limit, String? sessionId}) => [];
@@ -621,7 +630,11 @@ class _FakeHttpClient implements HttpClient {
   Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) {
     if (hang) return Completer<HttpClientResponse>().future;
     return Future.value(
-      _FakeHttpClientResponse(statusCode, utf8.encode(body), request.headers),
+      _FakeHttpClientResponse(
+        statusCode,
+        utf8.encode(body),
+        _FakeHttpHeaders()..set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8'),
+      ),
     );
   }
 
