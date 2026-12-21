@@ -359,6 +359,10 @@ class ContentPipeline {
         return l10n.pipelineErrorMalformedResponse;
       case ResultErrorKind.unreadableFile:
         return l10n.pipelineErrorUnreadableFile;
+      case ResultErrorKind.encryptedFile:
+        return l10n.pipelineErrorEncryptedFile;
+      case ResultErrorKind.noTextFound:
+        return l10n.pipelineErrorNoTextFound;
       case ResultErrorKind.network:
       case ResultErrorKind.unknown:
         return msg;
@@ -387,7 +391,10 @@ class ContentPipeline {
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
-    bool generateSlideDecks = false,
+    // #1095: default true so production paths that omit the flag (bulk
+    // ingestion, reprocess screens) actually run the slide-deck stage
+    // now that contentPipelineProvider supplies a generator.
+    bool generateSlideDecks = true,
     bool generateFlashcards = false,
     // Syllabus intent carried separately from [type] (#2605): media inputs
     // keep their real type so OCR/ASR runs, while topic extraction still
@@ -673,7 +680,8 @@ class ContentPipeline {
             extractionResult.errorMessage ?? 'Extraction failed';
         return Result.failure(
           userFriendlyError(rawExtractionError),
-          errorKind: errorKindFor(rawExtractionError),
+          errorKind:
+              extractionResult.errorKind ?? errorKindFor(rawExtractionError),
         );
       }
 
@@ -1338,6 +1346,11 @@ class ContentPipeline {
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
+    // #1095 keeps this off for reprocess: SlideDeckGenerator persists each
+    // chapter/TOC as a NEW lesson (uuid v4) and LessonRepository has no
+    // delete API, so a default-on reprocess would append a second permanent
+    // deck for the same topic on every run (#1898 keeps the stored topicId).
+    // Callers that really want a fresh deck must opt in explicitly.
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
     QuestionDataValidator? validator,
@@ -1654,7 +1667,14 @@ class ContentPipeline {
           // Do not link or return a topic id that was never persisted.
           return '';
         }
-        await _subjectRepository.init();
+        final subjectInitResult = await _subjectRepository.init();
+        if (subjectInitResult.isFailure) {
+          _logger.w(
+            'Failed to initialize subject repository for linking topic "$topicTitle"',
+            subjectInitResult.error,
+          );
+          return '';
+        }
         final linkResult = await _subjectRepository.addTopicToSubject(
           subjectId,
           newTopic.id,
@@ -1914,7 +1934,16 @@ class ContentPipeline {
       // First persistence error, surfaced when no listed topic survived
       // (#3714): a source must not complete cleanly with zero topics.
       String? firstPersistenceError;
-      await _topicRepository.init();
+      final topicInitResult = await _topicRepository.init();
+      if (topicInitResult.isFailure) {
+        _logger.w(
+          'Failed to initialize topic repository for syllabus dedupe',
+          topicInitResult.error,
+        );
+        return Result.failure(
+          'Topic repository unavailable for syllabus dedupe: ${topicInitResult.error}',
+        );
+      }
       final existingResult = await _topicRepository.getAll();
       if (existingResult.isFailure) {
         _logger.w(
@@ -1923,7 +1952,19 @@ class ContentPipeline {
         );
       }
       final existingTopics = existingResult.data ?? <Topic>[];
-      await _subjectRepository.init();
+      final subjectInitResult = await _subjectRepository.init();
+      if (subjectInitResult.isFailure) {
+        _logger.w(
+          'Failed to initialize subject repository for syllabus dedupe',
+          subjectInitResult.error,
+        );
+        // Never treat a storage failure as "no existing topics": that would
+        // silently disable dedupe and create duplicates (architect marker
+        // init-throws-contract).
+        return Result.failure(
+          'Subject repository unavailable for syllabus dedupe: ${subjectInitResult.error}',
+        );
+      }
 
       for (final name in uniqueNames) {
         final normalized = name.normalized;

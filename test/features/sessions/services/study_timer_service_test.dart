@@ -229,8 +229,15 @@ void main() {
       });
 
       test('sets elapsedMs to 0 on start', () async {
-        await service.startSession(plannedDurationMinutes: 25);
-        expect(service.elapsedMs, 0);
+        // elapsedMs is ActiveElapsed.elapsed (clock.now() - segmentStart):
+        // on the real SystemClock a 1 ms scheduling delay between start and
+        // this assert fails the exact zero (master CI flake, #3941). A pinned
+        // clock keeps the assertion exact and deterministic.
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        expect(svc.elapsedMs, 0);
       });
 
       test('uses empty string for studentId when not provided', () async {
