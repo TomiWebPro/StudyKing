@@ -135,8 +135,35 @@ class SubjectRepository extends Repository<Subject> {
     }
   }
 
-  Future<Result<void>> addTopicToSubject(
-      String subjectId, String topicId) async {
+  static final Map<String, Future<void>> _pendingLinks = {};
+
+  /// Runs [write] after any earlier topic link change to the same subject, so
+  /// two read-modify-writes cannot drop each other's topic (#2612). [write]
+  /// must report errors in its Result, never throw.
+  static Future<Result<void>> _inTurn(
+    String subjectId,
+    Future<Result<void>> Function() write,
+  ) {
+    final earlier = _pendingLinks[subjectId];
+    final result = earlier == null ? write() : earlier.then((_) => write());
+    late final Future<void> tail;
+    tail = result.then((_) {
+      if (identical(_pendingLinks[subjectId], tail)) {
+        _pendingLinks.remove(subjectId);
+      }
+    });
+    _pendingLinks[subjectId] = tail;
+    return result;
+  }
+
+  Future<Result<void>> addTopicToSubject(String subjectId, String topicId) =>
+      _inTurn(subjectId, () => _linkTopic(subjectId, topicId));
+
+  Future<Result<void>> removeTopicFromSubject(
+          String subjectId, String topicId) =>
+      _inTurn(subjectId, () => _unlinkTopic(subjectId, topicId));
+
+  Future<Result<void>> _linkTopic(String subjectId, String topicId) async {
     try {
       final getResult = await get(subjectId);
       // #2350: a failed read must never be reported as a successful link -
@@ -181,8 +208,7 @@ class SubjectRepository extends Repository<Subject> {
     }
   }
 
-  Future<Result<void>> removeTopicFromSubject(
-      String subjectId, String topicId) async {
+  Future<Result<void>> _unlinkTopic(String subjectId, String topicId) async {
     try {
       final getResult = await get(subjectId);
       // #2350: propagate a failed read instead of pretending the unlink
