@@ -9602,6 +9602,26 @@
       "provider": { "type": "String" }
     }
   },
+  "providerLabelCustom": "Custom",
+  "@providerLabelCustom": {
+    "description": "Provider picker label for a user-defined endpoint"
+  },
+  "localProviderNoKeyHint": "Not required for local Ollama",
+  "@localProviderNoKeyHint": {
+    "description": "API key field hint for the local Ollama provider"
+  },
+  "apiKeyHintCustom": "your-api-key",
+  "@apiKeyHintCustom": {
+    "description": "API key field hint for a custom provider"
+  },
+  "openAiKeyDescription": "Sent to OpenAI. Get your key from https://platform.openai.com/api-keys",
+  "@openAiKeyDescription": {
+    "description": "Explains where the OpenAI API key is sent and where to get it"
+  },
+  "customEndpointKeyDescription": "Sent as a Bearer token to your custom endpoint.",
+  "@customEndpointKeyDescription": {
+    "description": "Explains how the API key is sent to a custom endpoint"
+  },
   "refreshModels": "Refresh available models",
   "@refreshModels": {
     "description": "Tooltip for reloading the model list from the provider"
@@ -9733,5 +9753,31 @@
   "restoreBackup": "Restore backup",
   "@restoreBackup": {
     "description": "Action label that opens the backup import"
-  }
+  },
+  "insertMathSymbol": "Insert {name}",
+  "@insertMathSymbol": {
+    "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mathSymbolPower": "power",
+  "mathSymbolSubscript": "subscript",
+  "mathSymbolSquareRoot": "square root",
+  "mathSymbolPi": "pi",
+  "mathSymbolTheta": "theta",
+  "mathSymbolAlpha": "alpha",
+  "mathSymbolBeta": "beta",
+  "mathSymbolInfinity": "infinity",
+  "mathSymbolSum": "sum",
+  "mathSymbolIntegral": "integral",
+  "mathSymbolFraction": "fraction",
+  "mathSymbolPlusMinus": "plus-minus",
+  "mathSymbolTimes": "times",
+  "mathSymbolRightArrow": "right arrow",
+  "mathSymbolGreaterOrEqual": "greater than or equal",
+  "mathSymbolLessOrEqual": "less than or equal",
+  "mathSymbolNotEqual": "not equal"
 }
