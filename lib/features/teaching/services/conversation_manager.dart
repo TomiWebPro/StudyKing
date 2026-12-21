@@ -1191,6 +1191,38 @@ class ConversationManager {
       subjectId: effectiveSubjectId,
       topicId: effectiveTopicId,
     ));
+    await _flushExerciseOverflow();
+  }
+
+  /// Tail of the serialized overflow-flush chain.
+  Future<void> _pendingExerciseFlush = Future<void>.value();
+
+  /// Completes when every queued overflow flush has finished.
+  ///
+  /// Lesson end awaits this before reading [evaluatedExercises]: a flush that
+  /// is still awaiting its sink has not trimmed yet, so a concurrent read
+  /// would persist the same entries again or miss entries it trims afterwards
+  /// (#2572).
+  Future<void> get pendingExerciseFlush => _pendingExerciseFlush;
+
+  /// Queues one overflow flush behind the previous one.
+  ///
+  /// An answer can arrive while a sink write is awaiting; without
+  /// serialization the second flush computes its eviction range from a buffer
+  /// the first flush is still persisting and trims by stale indices, so an
+  /// entry is handed to [onExerciseBufferOverflow] twice and another is lost
+  /// (#2572).
+  Future<void> _flushExerciseOverflow() {
+    final flush =
+        _pendingExerciseFlush.then((_) => _flushExerciseOverflowOnce());
+    // Keep the chain alive after a failed flush so later answers still retry;
+    // the failure itself is still reported to the caller through [flush].
+    _pendingExerciseFlush =
+        flush.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return flush;
+  }
+
+  Future<void> _flushExerciseOverflowOnce() async {
     final overflow = _evaluatedExercises.length - _maxRecordedExercises;
     if (overflow <= 0) return;
     final evicted = _evaluatedExercises.sublist(0, overflow);

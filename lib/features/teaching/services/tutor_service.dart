@@ -649,6 +649,11 @@ class TutorService {
       );
       return saveResult;
     }
+    // A cap flush may still be awaiting its write-through: its entries are not
+    // trimmed yet, so reading the buffer now would persist them twice (and the
+    // flush would then trim entries the reads below never saw). Wait for the
+    // serialized chain before attributing or writing anything (#2572).
+    await manager.pendingExerciseFlush;
     // Mastery/attempt attribution scope: this final scope is the fallback for
     // answers that did not capture their own identity and for the coarse
     // session-level attempt; every exercise is attributed to the
