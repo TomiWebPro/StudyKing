@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_router.dart';
+import '../widgets/not_found_screen.dart';
 
 class TabNavigator extends StatelessWidget {
   final Widget rootScreen;
@@ -37,7 +38,14 @@ class TabNavigator extends StatelessWidget {
             );
           }
           final generator = customOnGenerateRoute ?? onGenerateRoute;
-          return generator(settings);
+          // Navigator.onGenerateRoute requires a non-null route: a
+          // generator that declines (returns null) must render the
+          // NotFoundScreen instead of crashing the push (#1286).
+          return generator(settings) ??
+              MaterialPageRoute(
+                builder: (_) => const NotFoundScreen(),
+                settings: settings,
+              );
         },
         observers: observers ?? [],
       ),
