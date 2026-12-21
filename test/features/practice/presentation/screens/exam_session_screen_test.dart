@@ -1797,6 +1797,14 @@ void main() {
           expect(find.text('Incorrect'), findsOneWidget);
           expect(find.text('Skipped'), findsOneWidget);
           expect(find.text('Accuracy'), findsOneWidget);
+          for (final (id, label) in [('q1', 'Correct!'), ('q2', 'Incorrect')]) {
+            final question = find.text('Text question $id?');
+            await tester.ensureVisible(question);
+            await tester.pumpAndSettle();
+            final row = find.ancestor(of: question, matching: find.byType(Row)).first;
+            expect(find.descendant(of: row, matching: find.bySemanticsLabel(label)),
+                findsOneWidget);
+          }
         });
       });
 
