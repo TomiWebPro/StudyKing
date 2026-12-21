@@ -647,6 +647,12 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 
   SettingsBox get currentSettings => _settings;
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
+
+  @override
+  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
 }
 
 class _FakeBadgeRepository implements BadgeRepository {

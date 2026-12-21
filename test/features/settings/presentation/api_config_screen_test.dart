@@ -117,6 +117,12 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> clearProfile() async => Result.success(null);
   @override
   Future<Result<void>> clearSettings() async => Result.success(null);
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
+
+  @override
+  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
 }
 
 final fakeApiRepo = FakeSettingsRepository();
