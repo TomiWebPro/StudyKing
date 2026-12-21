@@ -385,7 +385,7 @@ void main() {
       final planSvc = PlannerService(
         planRepo: FakePlanRepository(),
         masteryService: MasteryGraphService(),
-        topicRepository: FakeTopicRepository(),
+        topicRepository: seededTopicRepository({'phys-atoms': 'physics'}),
         fixedStudentId: 'multi-student',
       );
 
@@ -527,7 +527,7 @@ void main() {
       final planSvc = PlannerService(
         planRepo: FakePlanRepository(),
         masteryService: MasteryGraphService(),
-        topicRepository: FakeTopicRepository(),
+        topicRepository: seededTopicRepository({'fractions': 'math'}),
         fixedStudentId: 'review-student',
       );
 

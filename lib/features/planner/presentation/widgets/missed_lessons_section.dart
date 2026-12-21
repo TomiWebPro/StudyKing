@@ -1,3 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
@@ -14,6 +17,32 @@ class MissedLessonsSection extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
     final missedLessons = state.missedLessons;
+
+    if (state.missedLessonsFailed) {
+      // #525: a failed read is not "all caught up" -- surface the error
+      // and let the student retry.
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Icon(Icons.error_outline,
+                size: AppIconSize.inline,
+                color: Theme.of(context).colorScheme.error),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(l10n.somethingWentWrong,
+                  style: Theme.of(context).textTheme.bodyMedium),
+            ),
+            TextButton(
+              onPressed: () {
+                unawaited(ref.read(plannerProvider.notifier).loadMissedLessons());
+              },
+              child: Text(l10n.retry),
+            ),
+          ],
+        ),
+      );
+    }
 
     if (missedLessons.isEmpty) {
       return Padding(

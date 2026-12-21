@@ -33,6 +33,8 @@ class SettingsRepository {
     if (profile != null) _profileBox = profile;
   }
 
+  /// Defensive: call sites still null-check the returned box, but this helper
+  /// only returns success with an open, non-null box.
   Result<Box<dynamic>> _requireSettingsBox() {
     final box = _settingsBox;
     if (box == null || !box.isOpen) {
@@ -53,10 +55,31 @@ class SettingsRepository {
     try {
       _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       _profileBox = await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
-      return await _migrateCredentials(_settingsBox!);
+      final migrated = await _migrateCredentials(_settingsBox!);
+      if (migrated.isFailure) return migrated;
+      return await _dropLegacyProviderKey(_settingsBox!);
     } catch (e) {
       _logger.w('Failed to initialize settings repository', e);
       return Result.failure('Failed to initialize settings repository: $e');
+    }
+  }
+
+  /// Removes the legacy `llmProvider` key once the settings record exists.
+  ///
+  /// Older builds kept the LLM provider under a separate Hive key and every
+  /// reader picked its own fallback order (#977). The settings record is now
+  /// the single source of truth: when it is present the legacy key is stale
+  /// and deleted; when it is absent [getSettings] materializes the record
+  /// from the legacy keys (including the provider) and deletes the key then.
+  Future<Result<void>> _dropLegacyProviderKey(Box<dynamic> box) async {
+    try {
+      if (box.get(_settingsKey) != null && box.containsKey('llmProvider')) {
+        await box.delete('llmProvider');
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to remove the legacy LLM provider key', e);
+      return Result.failure('Failed to remove the legacy LLM provider key: $e');
     }
   }
 
@@ -80,24 +103,35 @@ class SettingsRepository {
     return Result.success(null);
   }
 
+  // API keys live in secure storage, never in the settings box: these must
+  // keep working when the settings box failed to open (#2082).
   Future<Result<void>> saveApiKey({required String service,required String key}) async {
-    final ready=_requireSettingsBox();
-    if(ready.isFailure) return Result.failure(ready.error);
     return _keys.saveForService(service,key);
   }
 
   Future<Result<String?>> getApiKey({required String service}) async {
-    final ready=_requireSettingsBox();
-    if(ready.isFailure) return Result.failure(ready.error);
     return _keys.getForService(service);
   }
 
   Future<Result<void>> saveProvider(LlmProvider provider) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
-      await box.put('llmProvider', provider.name);
+      // The settings record is the single source of truth: startup and
+      // getProvider() both read llmProviderName from it (#977).
+      final currentResult = await getSettings();
+      if (currentResult.isFailure) {
+        return Result.failure(currentResult.error);
+      }
+      await box.put(
+        _settingsKey,
+        currentResult.data!.copyWith(llmProviderName: provider.name).toJson(),
+      );
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save provider', e);
@@ -108,13 +142,26 @@ class SettingsRepository {
   Future<Result<LlmProvider>> getProvider() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    // Defensive only: _requireSettingsBox() succeeds only with an open box,
+    // so the null payload cannot be produced by the current helper.
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
-      final stored = box.get('llmProvider', defaultValue: 'openRouter') as String;
-      final provider = LlmProvider.values.firstWhere(
-        (p) => p.name == stored,
-        orElse: () => LlmProvider.openRouter,
-      );
+      final settingsResult = await getSettings();
+      if (settingsResult.isFailure) return Result.failure(settingsResult.error);
+      final provider =
+          LlmProvider.tryParse(settingsResult.data!.llmProviderName);
+      if (provider == null) {
+        // Fail closed: an unknown stored name must not silently select the
+        // paid default (#977).
+        return Result.failure(
+          'Unknown stored LLM provider: '
+          '${settingsResult.data!.llmProviderName}',
+        );
+      }
       return Result.success(provider);
     } catch (e) {
       _logger.w('Failed to get provider', e);
@@ -125,7 +172,11 @@ class SettingsRepository {
   Future<Result<void>> saveProfileData(UserProfile profile) async {
     final boxResult = _requireProfileBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       await box.put(profile.id, profile);
       await box.put(_currentProfileKey, profile.id);
@@ -139,7 +190,11 @@ class SettingsRepository {
   Future<Result<UserProfile?>> getProfileData() async {
     final boxResult = _requireProfileBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       final currentId = box.get(_currentProfileKey);
       if (currentId is String) {
@@ -173,7 +228,11 @@ class SettingsRepository {
   Future<Result<SettingsBox>> getSettings() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
 
       final stored = box.get(_settingsKey);
@@ -207,9 +266,14 @@ class SettingsRepository {
         dailyReminderMinute: box.get('dailyReminderMinute', defaultValue: 0),
         firstFocusVisit: box.get('firstFocusVisit', defaultValue: true),
         dailyReminderEnabled: box.get('dailyReminderEnabled', defaultValue: false),
+        // Older builds saved the provider only under 'llmProvider';
+        // migrate it into the settings record startup reads, then drop the
+        // legacy key so the record stays the single source (#977).
+        llmProviderName: box.get('llmProviderName', defaultValue: box.get('llmProvider', defaultValue: 'openRouter')).toString(),
         ocrMode: OcrMode.fromString(box.get('ocrMode', defaultValue: SettingsBox.defaultOcrMode)?.toString()).name,
       );
       await box.put(_settingsKey, legacy.toJson());
+      await box.delete('llmProvider');
       return Result.success(legacy);
     } catch (e) {
       _logger.w('Failed to get settings', e);
@@ -220,12 +284,21 @@ class SettingsRepository {
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
+      final currentSettings = currentResult.data;
+      if (currentSettings == null) {
+        _logger.w('Failed to update settings: null payload');
+        return Result.failure('Failed to update settings: null payload');
+      }
 
-      final updated = currentResult.data!.copyWith(
+      final updated = currentSettings.copyWith(
         apiBaseUrl: update.apiBaseUrl,
         selectedModel: update.selectedModel,
         llmProviderName: update.llmProviderName,
@@ -344,12 +417,21 @@ class SettingsRepository {
   }) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
+      final currentSettings = currentResult.data;
+      if (currentSettings == null) {
+        _logger.w('Failed to update stats: null payload');
+        return Result.failure('Failed to update stats: null payload');
+      }
 
-      final updated = currentResult.data!.copyWith(
+      final updated = currentSettings.copyWith(
         totalSessionCount: sessionCount,
         totalStudyTimeMs: studyTimeMs,
         totalQuestions: questions,
@@ -365,7 +447,11 @@ class SettingsRepository {
   Future<Result<void>> clearSettings() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       final cleared=await _keys.clearAll();
       if(cleared.isFailure) return cleared;
@@ -380,7 +466,11 @@ class SettingsRepository {
   Future<Result<void>> clearProfile() async {
     final boxResult = _requireProfileBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
+    final box = boxResult.data;
+    if (box == null) {
+      _logger.w('Settings box unavailable (null payload)');
+      return Result.failure('Settings box unavailable');
+    }
     try {
       await box.clear();
       return Result.success(null);

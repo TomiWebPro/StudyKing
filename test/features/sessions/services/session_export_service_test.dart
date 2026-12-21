@@ -7,8 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/sessions/services/session_export_service.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
+
+import '../../../core/utils/csv_utils_test.dart' show parseFirstCsvRecord;
 
 /// Captures the [ShareParams] the export service hands to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
@@ -21,6 +24,10 @@ class _CapturingSharePlatform extends SharePlatform {
 
   bool fail = false;
 
+  /// What the platform reports for each share; tests override it to
+  /// simulate a dismissed sheet or a platform that cannot report.
+  ShareResultStatus status = ShareResultStatus.success;
+
   @override
   Future<ShareResult> share(ShareParams params) async {
     calls.add(params);
@@ -31,7 +38,7 @@ class _CapturingSharePlatform extends SharePlatform {
       }
     }
     if (fail) throw Exception('share unavailable');
-    return const ShareResult('shared', ShareResultStatus.success);
+    return ShareResult('shared', status);
   }
 }
 
@@ -128,6 +135,7 @@ void main() {
     sharePlatform.calls.clear();
     sharePlatform.sharedFileBytes.clear();
     sharePlatform.fail = false;
+    sharePlatform.status = ShareResultStatus.success;
   });
 
   group('SessionExportService', () {
@@ -177,8 +185,29 @@ void main() {
         expect(csv, contains('session-1'));
         expect(csv, contains('student-1'));
         expect(csv, contains('subject-1'));
-        expect(csv, contains(startTime.toIso8601String()));
-        expect(csv, contains(endTime.toIso8601String()));
+        expect(csv, contains(startTime.toUtc().toIso8601String()));
+        expect(csv, contains(endTime.toUtc().toIso8601String()));
+      });
+
+      test('timestamps carry a UTC offset and round-trip to the same '
+          'instant', () {
+        final sessions = [
+          createSession(start: startTime, end: endTime),
+        ];
+        final csv = SessionExportService.sessionsToCSV(sessions);
+        final startUtc = startTime.toUtc().toIso8601String();
+        final endUtc = endTime.toUtc().toIso8601String();
+        expect(startUtc.endsWith('Z'), isTrue);
+        expect(csv, contains(startUtc));
+        expect(csv, contains(endUtc));
+        expect(
+          DateTime.parse(startUtc).millisecondsSinceEpoch,
+          startTime.millisecondsSinceEpoch,
+        );
+        expect(
+          DateTime.parse(endUtc).millisecondsSinceEpoch,
+          endTime.millisecondsSinceEpoch,
+        );
       });
 
       test('handles optional fields being null', () {
@@ -214,12 +243,18 @@ void main() {
         expect(csv, contains('70.0'));
       });
 
-      test('shows 0.0 accuracy when no questions answered', () {
+      test('uses the PDF undefined token when no questions answered', () async {
         final sessions = [
           createSession(start: startTime),
         ];
         final csv = SessionExportService.sessionsToCSV(sessions);
-        expect(csv, contains('0.0'));
+        final accuracyField = csv.trim().split('\n').last.split(',').last;
+        expect(accuracyField, '-');
+
+        final bytes = await SessionExportService.sessionsToPDF(
+            sessions, AppLocalizationsEn());
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('-'));
       });
 
       test('escapes commas in values', () {
@@ -262,6 +297,27 @@ void main() {
         );
         final csv = SessionExportService.sessionsToCSV([session]);
         expect(csv, contains('"Line1\nLine2"'));
+      });
+
+      test('neutralizes formula injection in id/student/subject cells', () {
+        final sessions = [
+          _createExportSession(
+            id: '=HYPERLINK("http://evil","x")',
+            studentId: '+cmd|\'/C calc\'!A0',
+            subjectId: '@malicious\nwith "quotes", and comma',
+          ),
+        ];
+        final csv = SessionExportService.sessionsToCSV(sessions);
+        // The subject cell embeds a newline, so parse the first record
+        // from the raw tail rather than splitting physical lines.
+        final tail = csv.split('\n').sublist(1).join('\n');
+        final cells = parseFirstCsvRecord(tail).cells;
+        expect(cells[0], "'=HYPERLINK(\"http://evil\",\"x\")");
+        expect(cells[1], "'+cmd|'/C calc'!A0");
+        expect(cells[2], "'@malicious\nwith \"quotes\", and comma");
+        for (final c in cells.sublist(0, 3)) {
+          expect(RegExp(r"^[=+\-@\t\r]").hasMatch(c), isFalse);
+        }
       });
 
       test('rounds duration to 1 decimal place', () {
@@ -317,6 +373,23 @@ void main() {
         final session = createSession(start: startTime, end: endTime);
         final json = SessionExportService.sessionsToJSON([session]);
         expect(json[0], equals(session.toJson()));
+      });
+
+      test('timestamps carry a UTC offset and round-trip to the same '
+          'instant', () {
+        final sessions = [
+          createSession(start: startTime, end: endTime),
+        ];
+        final json = SessionExportService.sessionsToJSON(sessions);
+        final startStr = json.first['startTime'] as String;
+        final endStr = json.first['endTime'] as String;
+        expect(startStr.endsWith('Z'), isTrue);
+        expect(endStr.endsWith('Z'), isTrue);
+        expect(startStr, startTime.toUtc().toIso8601String());
+        expect(
+          DateTime.parse(startStr).millisecondsSinceEpoch,
+          startTime.millisecondsSinceEpoch,
+        );
       });
     });
 
@@ -905,6 +978,58 @@ void main() {
         final sharedPath = sharePlatform.calls.single.files!.single.path;
         expect(File(sharedPath).existsSync(), isFalse);
         expect(dir.listSync(), isEmpty);
+      });
+    });
+    group('share outcome is reported truthfully (#1334)', () {
+      final l10n = AppLocalizationsEn();
+
+      test('a dismissed share sheet is not reported as success', () async {
+        sharePlatform.status = ShareResultStatus.dismissed;
+        final dir = await Directory.systemTemp.createTemp('share_dismissed_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareCSV(
+          [createSession(start: startTime, end: endTime)],
+          'dismissed',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.dismissed);
+        // The temp file is still cleaned up after the sheet closes (#2186).
+        expect(dir.listSync(), isEmpty);
+      });
+
+      test('an unavailable result is surfaced distinctly', () async {
+        sharePlatform.status = ShareResultStatus.unavailable;
+        final dir = await Directory.systemTemp.createTemp('share_unavailable_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.sharePDF(
+          [_createExportSession()],
+          'unavailable',
+          l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.unavailable);
+      });
+
+      test('a confirmed share reports shared', () async {
+        final dir = await Directory.systemTemp.createTemp('share_shared_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareJSON(
+          [createSession(start: startTime, end: endTime)],
+          'shared',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.shared);
       });
     });
   });

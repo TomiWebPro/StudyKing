@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -101,6 +103,53 @@ void main() {
       expect(
           find.text('Preparation budget is off — prep tasks are paused'),
           findsNothing);
+    });
+
+    // Issue #1557: the switch must never show a value that was not persisted.
+    testWidgets('failed save reverts the master toggle and shows an error',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      final toggle = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+
+      fakePrepRepo.shouldFail = true;
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue,
+          reason: 'a failed save must revert the optimistic toggle');
+      expect(fakePrepRepo.current.enabled, isTrue);
+      expect(find.byIcon(Icons.error_outline), findsWidgets,
+          reason: 'the failed save must be surfaced to the student');
+    });
+
+    // Issue #1557: no edits may land while the initial load is in flight.
+    testWidgets('master toggle is disabled until the budget load finishes',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository()
+        ..initGate = Completer<void>();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      final toggle = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull,
+          reason: 'controls must be disabled while the load is in flight');
+
+      fakePrepRepo.initGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNotNull);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
     });
 
     testWidgets('shows category rows with labels and percentages',
@@ -280,6 +329,42 @@ void main() {
           find.text('Preparation budget is off — prep tasks are paused'),
           findsNothing);
     });
+
+    // Issue #3435: the category header Row is unbounded, so the long es label
+    // overflowed at 1.5x and every label at 2.0x. The label must wrap inside
+    // Expanded while the percentage stays visible and inside the row.
+    for (final (locale, scale, label) in const [
+      (Locale('en'), 2.0, 'Question bank expansion'),
+      (Locale('es'), 2.0, 'Expansión del banco de preguntas'),
+      (Locale('es'), 1.5, 'Expansión del banco de preguntas'),
+    ]) {
+      testWidgets(
+          'category header rows fit a 375dp phone at ${scale}x '
+          '(${locale.languageCode})', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pumpWithSettings(tester, locale: locale);
+        tester.view.physicalSize = const Size(375, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pump();
+
+        await scrollToWidget(tester, find.text(label));
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        final row = find
+            .ancestor(of: find.text(label), matching: find.byType(Row))
+            .first;
+        final percent = find.descendant(of: row, matching: find.text('30%'));
+        expect(percent, findsOneWidget,
+            reason: 'the percentage must stay next to its category');
+        final rowRect = tester.getRect(row);
+        final percentRect = tester.getRect(percent);
+        expect(percentRect.right, lessThanOrEqualTo(rowRect.right),
+            reason: 'the percentage must not be clipped outside the row');
+        expect(percentRect.width, greaterThan(0));
+      });
+    }
   });
 
   group('SettingsScreen - Quiet Hours', () {

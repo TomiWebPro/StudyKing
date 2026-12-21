@@ -10,6 +10,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/errors/result.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
 class FakeLlmTaskManager extends LlmTaskManager {
@@ -30,7 +31,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   String createTask({
@@ -204,12 +205,30 @@ class FakeLlmTaskManager extends LlmTaskManager {
 TestNavigatorObserver? testNavigatorObserver;
 late FakeLlmTaskManager manager;
 
+/// In-memory usage meter: no Hive box is opened and no usage is recorded,
+/// so the portal's prep budget starts empty in every test.
+class _FakeLlmUsageMeter extends LlmUsageMeter {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      const <String, int>{};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
+      const <String, double>{};
+
+  @override
+  Map<String, int> getTotalTokensPerTaskType() => const <String, int>{};
+}
+
 Widget _buildTestApp(FakeLlmTaskManager manager, {PrepBudgetService? prepBudgetService}) {
   return ProviderScope(
     overrides: [
       llmTaskManagerProvider.overrideWithValue(manager),
       prepBudgetServiceProvider.overrideWithValue(
-        prepBudgetService ?? PrepBudgetService(meter: LlmUsageMeter()),
+        prepBudgetService ?? PrepBudgetService(meter: _FakeLlmUsageMeter()),
       ),
     ],
     child: MaterialApp(
