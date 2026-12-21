@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
+import 'package:studyking/core/widgets/source_filter_chip.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/errors/handlers.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
@@ -1042,6 +1044,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _isCorrect = false;
       _currentConfidence = 3;
       _questionStartTime = _clock.now();
+      // The redo is a new practice period: reusing the completed session's
+      // draft id would overwrite its already recorded row (#3706).
+      _draftId = null;
     });
     _sessionService.startTimer();
   }
@@ -1068,6 +1073,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _isCorrect = false;
       _currentConfidence = 3;
       _questionStartTime = _clock.now();
+      // The redo is a new practice period: reusing the completed session's
+      // draft id would overwrite its already recorded row (#3706).
+      _draftId = null;
     });
     _sessionService.startTimer();
   }
@@ -1510,9 +1518,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                             ],
                           );
                           if (reduceMotion) return child;
-                          return Semantics(
-                            liveRegion: true,
-                            child: AnimatedSwitcher(
+                          return AnimatedSwitcher(
               duration: Timeouts.ms100,
               switchInCurve: Curves.easeIn,
               switchOutCurve: Curves.easeOut,
@@ -1528,8 +1534,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                                 );
                               },
                               child: child,
-                            ),
-                          );
+                            );
                         },
                       ),
                     ],
@@ -1668,7 +1673,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
-          markscheme = Markscheme(correctAnswer: correctTexts.first, acceptableAnswers: correctTexts.skip(1).toList());
+          markscheme = Markscheme(correctAnswer: MultiAnswerCodec.encode(correctTexts));
         }
       } else {
         final correctAnswerText = correctAnswerController.text.trim();
@@ -1812,12 +1817,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
                           runSpacing: 2,
                           children: selectedSourceIds.map((sid) {
                             final name = _sourceName(sid) ?? sid;
-                            return Chip(
-                              label: Text(name, style: Theme.of(context).textTheme.labelMedium),
-                              deleteIcon: const Icon(Icons.close, size: AppIconSize.small),
+                            return SourceFilterChip(
+                              label: name,
+                              labelStyle: Theme.of(context).textTheme.labelMedium,
+                              deleteIconSize: AppIconSize.small,
                               onDeleted: () => setInnerState(() => selectedSourceIds.remove(sid)),
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: VisualDensity.compact,
                             );
                           }).toList(),
                         ),

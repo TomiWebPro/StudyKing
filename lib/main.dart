@@ -431,43 +431,48 @@ Future<Result<void>> _runAppInitialization({
     // Load initial settings, reading API keys from secure storage if available
     var settingsResult = await initSettingsRepo.getSettings();
     if (settingsResult.isSuccess) {
-      settings = settingsResult.data!;
-      // Hand the loaded settings to the caller, which applies them
-      // explicitly to the SettingsController (#1790) so startup settings
-      // do not depend on provider creation order.
-      onSettingsLoaded?.call(settings);
-      final secureKeyResult = await secureApiKeyService.getApiKey();
-      if (secureKeyResult.isFailure) {
-        _mainLogger.w(
-          'Failed to load API key from secure storage: '
-          '${secureKeyResult.error}',
+      final loadedSettings = settingsResult.data;
+      if (loadedSettings == null) {
+        _mainLogger.w('Error loading initial settings: null payload');
+      } else {
+        settings = loadedSettings;
+        // Hand the loaded settings to the caller, which applies them
+        // explicitly to the SettingsController (#1790) so startup settings
+        // do not depend on provider creation order.
+        onSettingsLoaded?.call(settings);
+        final secureKeyResult = await secureApiKeyService.getApiKey();
+        if (secureKeyResult.isFailure) {
+          _mainLogger.w(
+            'Failed to load API key from secure storage: '
+            '${secureKeyResult.error}',
+          );
+        }
+        final secureBackupKeyResult =
+            await secureApiKeyService.getBackupApiKey();
+        if (secureBackupKeyResult.isFailure) {
+          _mainLogger.w(
+            'Failed to load backup API key from secure storage: '
+            '${secureBackupKeyResult.error}',
+          );
+        }
+        final jevKey = await secureApiKeyService
+            .getForService(JevClassifierDescriptor.credentialService);
+        if (jevKey.isFailure) {
+          _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
+        }
+        _effectiveJevApiKey = ApiCredential.resolve(
+          jevKey,
+          _effectiveJevApiKey,
+        );
+        _effectiveApiKey = ApiCredential.resolve(
+          secureKeyResult,
+          _effectiveApiKey,
+        );
+        _effectiveBackupApiKey = ApiCredential.resolve(
+          secureBackupKeyResult,
+          _effectiveBackupApiKey,
         );
       }
-      final secureBackupKeyResult =
-          await secureApiKeyService.getBackupApiKey();
-      if (secureBackupKeyResult.isFailure) {
-        _mainLogger.w(
-          'Failed to load backup API key from secure storage: '
-          '${secureBackupKeyResult.error}',
-        );
-      }
-      final jevKey = await secureApiKeyService
-          .getForService(JevClassifierDescriptor.credentialService);
-      if (jevKey.isFailure) {
-        _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
-      }
-      _effectiveJevApiKey = ApiCredential.resolve(
-        jevKey,
-        _effectiveJevApiKey,
-      );
-      _effectiveApiKey = ApiCredential.resolve(
-        secureKeyResult,
-        _effectiveApiKey,
-      );
-      _effectiveBackupApiKey = ApiCredential.resolve(
-        secureBackupKeyResult,
-        _effectiveBackupApiKey,
-      );
     } else {
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
     }
@@ -1159,20 +1164,23 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
         final providerName = settings.llmProviderName;
         if (providerName.isNotEmpty) {
-          ref.read(llmProviderProvider.notifier).state = LlmProvider.values
-              .firstWhere(
-                (p) => p.name == providerName,
-                orElse: () => LlmProvider.openRouter,
-              );
+          final provider = LlmProvider.tryParse(providerName);
+          if (provider == null) {
+            _mainLogger.w('Unknown stored LLM provider: $providerName');
+          } else {
+            ref.read(llmProviderProvider.notifier).state = provider;
+          }
         }
         final backupProviderName = settings.backupLlmProviderName;
         if (backupProviderName.isNotEmpty) {
-          ref.read(backupLlmProviderProvider.notifier).state = LlmProvider
-              .values
-              .firstWhere(
-                (p) => p.name == backupProviderName,
-                orElse: () => LlmProvider.openRouter,
-              );
+          final backupProvider = LlmProvider.tryParse(backupProviderName);
+          if (backupProvider == null) {
+            _mainLogger.w(
+              'Unknown stored backup LLM provider: $backupProviderName',
+            );
+          } else {
+            ref.read(backupLlmProviderProvider.notifier).state = backupProvider;
+          }
         }
         ref.read(jevApiKeyProvider.notifier).state = _effectiveJevApiKey;
         final effectiveBackupApiKey = _effectiveBackupApiKey;
@@ -1576,7 +1584,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (sessions.isEmpty || !mounted) return;
 
       final session = sessions.first;
-      final l10n = AppLocalizations.of(context)!;
+      final l10n =
+          AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('en'));
       final timeStr = DateFormat.jm(
         l10n.localeName,
       ).format(session.startTime.toLocal());
@@ -1686,7 +1696,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
     final selectedIndex = ref.watch(shellTabProvider).index;
 
     // Derived live from the key provider (#994): the banner disappears as
@@ -1782,67 +1794,83 @@ class StudyKingShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
     final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
     final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
     return Semantics(
       explicitChildNodes: true,
       child: Scaffold(
-        body: Column(
-          children: [
-            if (banner != null) banner!,
-            Expanded(
-              child: isWideScreen
-                  ? Row(
-                      children: [
-                        NavigationRail(
-                          selectedIndex: selectedIndex,
-                          onDestinationSelected: onSelected,
-                          scrollable: true,
-                          labelType: NavigationRailLabelType.all,
-                          destinations: _buildDestinations(l10n).map((d) {
-                            return NavigationRailDestination(
-                              icon: Icon(d.icon),
-                              selectedIcon: Icon(d.selectedIcon),
-                              label: Tooltip(
-                                message: d.tooltip,
-                                child: SizedBox(
-                                  width: MediaQuery.textScalerOf(
-                                    context,
-                                  ).scale(96).clamp(96, 156),
-                                  child: Text(
-                                    d.label,
-                                    maxLines: 2,
-                                    textAlign: TextAlign.center,
-                                    overflow: TextOverflow.ellipsis,
+        // With the banner visible it is the first child of the body, so it
+        // must consume the top inset itself; SafeArea also removes that
+        // inset from the subtree, so the tab AppBars below do not add the
+        // status-bar height a second time (#2667). Without a banner the
+        // inset is left for each tab's AppBar, as before.
+        body: SafeArea(
+          top: banner != null,
+          bottom: false,
+          left: false,
+          right: false,
+          child: Column(
+            children: [
+              if (banner != null) banner!,
+              Expanded(
+                child: isWideScreen
+                    ? Row(
+                        children: [
+                          NavigationRail(
+                            selectedIndex: selectedIndex,
+                            onDestinationSelected: onSelected,
+                            scrollable: true,
+                            labelType: NavigationRailLabelType.all,
+                            destinations: _buildDestinations(l10n).map((d) {
+                              return NavigationRailDestination(
+                                icon: Icon(d.icon),
+                                selectedIcon: Icon(d.selectedIcon),
+                                label: Tooltip(
+                                  message: d.tooltip,
+                                  child: SizedBox(
+                                    width: MediaQuery.textScalerOf(context)
+                                        .scale(96)
+                                        .clamp(96, 156),
+                                    child: Text(
+                                      d.label,
+                                      maxLines: 2,
+                                      textAlign: TextAlign.center,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                        VerticalDivider(width: thickness, thickness: thickness),
-                        Expanded(
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final media = MediaQuery.of(context);
-                              return MediaQuery(
-                                data: media.copyWith(
-                                  size: Size(
-                                    constraints.maxWidth,
-                                    media.size.height,
-                                  ),
-                                ),
-                                child: bodyContent,
                               );
-                            },
+                            }).toList(),
                           ),
-                        ),
-                      ],
-                    )
-                  : bodyContent,
-            ),
-          ],
+                          VerticalDivider(
+                            width: thickness,
+                            thickness: thickness,
+                          ),
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final media = MediaQuery.of(context);
+                                return MediaQuery(
+                                  data: media.copyWith(
+                                    size: Size(
+                                      constraints.maxWidth,
+                                      media.size.height,
+                                    ),
+                                  ),
+                                  child: bodyContent,
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      )
+                    : bodyContent,
+              ),
+            ],
+          ),
         ),
         bottomNavigationBar: isWideScreen
             ? null

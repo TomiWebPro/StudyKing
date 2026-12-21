@@ -5,12 +5,15 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
 
 class _FakeSubjectRepository extends SubjectRepository {
   final Map<String, Subject> _storage = {};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<void>> create(Subject subject) async {
@@ -101,7 +104,7 @@ class _FailingSubjectRepository extends SubjectRepository {
   _FailingSubjectRepository({this.failOnGetAll = false});
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async {
@@ -118,7 +121,7 @@ class _ScriptedGetSubjectRepository extends SubjectRepository {
   String? getFailure;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Subject?>> get(String id) async {
@@ -171,6 +174,13 @@ Subject createTestSubject({
     createdAt: createdAt,
     examDate: examDate,
   );
+}
+
+class _FailingOpenBoxSubjectRepository extends SubjectRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
 }
 
 void main() {
@@ -1076,8 +1086,13 @@ void main() {
         if (!Hive.isAdapterRegistered(11)) {
           Hive.registerAdapter(TestSubjectAdapter());
         }
+        if (!Hive.isAdapterRegistered(0)) {
+          Hive.registerAdapter(TopicAdapter());
+        }
         final box = await Hive.openBox<Subject>('subjects');
         await box.clear();
+        final topics = await Hive.openBox<Topic>('topics');
+        await topics.clear();
       });
 
       tearDown(() async {
@@ -1091,6 +1106,13 @@ void main() {
 
         final subjects = await repository.getAll();
         expect(subjects.data, isEmpty);
+      });
+
+      test('init returns Result.failure when box open fails', () async {
+        final repository = _FailingOpenBoxSubjectRepository();
+        final result = await repository.init();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to open box'));
       });
 
       test('allows CRUD operations after init', () async {
@@ -1155,6 +1177,50 @@ void main() {
         expect(subject.data!.topicIds, ['topic-1']);
       });
 
+      test('addTopicToSubject returns success Result and persists the link',
+          () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        await repository.create(Subject(id: '1', name: 'Physics', topicIds: ['topic-1']));
+        final linkResult = await repository.addTopicToSubject('1', 'topic-2');
+
+        expect(linkResult.isSuccess, isTrue);
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, containsAll(['topic-1', 'topic-2']));
+      });
+
+      test('removeTopicFromSubject returns success Result and clears the link',
+          () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        await repository.create(
+            Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+        final unlinkResult =
+            await repository.removeTopicFromSubject('1', 'topic-1');
+
+        expect(unlinkResult.isSuccess, isTrue);
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, ['topic-2']);
+      });
+
+      test('link then unlink round-trip keeps membership in sync', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        await repository.create(Subject(id: '1', name: 'Physics'));
+
+        final linkResult = await repository.addTopicToSubject('1', 'topic-9');
+        expect(linkResult.isSuccess, isTrue);
+        expect((await repository.get('1')).data!.topicIds, ['topic-9']);
+
+        final unlinkResult =
+            await repository.removeTopicFromSubject('1', 'topic-9');
+        expect(unlinkResult.isSuccess, isTrue);
+        expect((await repository.get('1')).data!.topicIds, isEmpty);
+      });
+
       test('addTopicToSubject fails for unknown subject (#1519)', () async {
         final repository = SubjectRepository();
         await repository.init();
@@ -1173,6 +1239,86 @@ void main() {
 
         expect(result.isFailure, isTrue);
         expect(result.error, 'Subject_not_found: missing');
+      });
+
+      test('addTopicToSubject stamps the owning subjectId (#165)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        final topics = await Hive.openBox<Topic>('topics');
+        await repository.create(Subject(id: 's-165', name: 'Physics'));
+        await topics.put(
+          't-165',
+          Topic(
+            id: 't-165',
+            subjectId: '',
+            title: 'Kinematics',
+            description: '',
+            syllabusText: '',
+          ),
+        );
+
+        final linkResult =
+            await repository.addTopicToSubject('s-165', 't-165');
+
+        expect(linkResult.isSuccess, isTrue);
+        expect(topics.get('t-165')!.subjectId, 's-165');
+        final topicRepository = TopicRepository();
+        await topicRepository.init();
+        final bySubject = await topicRepository.getBySubject('s-165');
+        expect(bySubject.data!.map((t) => t.id), contains('t-165'));
+      });
+
+      test('addTopicToSubject repairs a stale subjectId on a duplicate link (#165)',
+          () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        final topics = await Hive.openBox<Topic>('topics');
+        await repository.create(
+            Subject(id: 's-165', name: 'Physics', topicIds: ['t-165']));
+        await topics.put(
+          't-165',
+          Topic(
+            id: 't-165',
+            subjectId: '',
+            title: 'Kinematics',
+            description: '',
+            syllabusText: '',
+          ),
+        );
+
+        final linkResult =
+            await repository.addTopicToSubject('s-165', 't-165');
+
+        expect(linkResult.isSuccess, isTrue);
+        expect(topics.get('t-165')!.subjectId, 's-165');
+      });
+
+      test('removeTopicFromSubject clears the owning subjectId (#165)', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+        final topics = await Hive.openBox<Topic>('topics');
+        await repository.create(
+            Subject(id: 's-165', name: 'Physics', topicIds: ['t-165']));
+        await topics.put(
+          't-165',
+          Topic(
+            id: 't-165',
+            subjectId: 's-165',
+            title: 'Kinematics',
+            description: '',
+            syllabusText: '',
+          ),
+        );
+
+        final unlinkResult =
+            await repository.removeTopicFromSubject('s-165', 't-165');
+
+        expect(unlinkResult.isSuccess, isTrue);
+        expect(topics.get('t-165')!.subjectId, isEmpty);
+        final topicRepository = TopicRepository();
+        await topicRepository.init();
+        final bySubject = await topicRepository.getBySubject('s-165');
+        expect(bySubject.data!.map((t) => t.id), isNot(contains('t-165')));
       });
 
       test('supports getWithTopics after init', () async {

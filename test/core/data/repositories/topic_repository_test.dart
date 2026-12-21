@@ -346,10 +346,11 @@ void main() {
         expect(result.error, contains('simulated write failure'));
       });
 
-      test('reports success when the parent does not exist', () async {
+      test('returns failure when the parent does not exist', () async {
         final child = createTestTopic(id: 'child-1', title: 'Child');
         final result = await repository.addParent(child, 'non-existent');
-        expect(result.isSuccess, isTrue);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Parent topic not found'));
         expect((await repository.get('child-1')).data, isNull);
       });
 
@@ -746,6 +747,42 @@ void main() {
         expect(result.data!.indexOf('a'), lessThan(result.data!.indexOf('b')));
         expect(result.data!.indexOf('a'), lessThan(result.data!.indexOf('c')));
       });
+
+      test('excludes topics outside the requested set', () async {
+        final result = await repo.getTopologicalOrder(
+          ['t1'],
+          {'t2': ['t1']},
+        );
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ['t1']);
+      });
+
+      test('orders topic with unrequested prerequisite', () async {
+        final result = await repo.getTopologicalOrder(
+          ['t2'],
+          {'t2': ['t1']},
+        );
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ['t2']);
+      });
+
+      test('ignores edges leaving and entering the set', () async {
+        final result = await repo.getTopologicalOrder(
+          ['t2', 't3'],
+          {'t2': ['t1'], 't3': ['t2'], 't4': ['t3']},
+        );
+        expect(result.isSuccess, isTrue);
+        expect(result.data, hasLength(2));
+        expect(result.data, isNot(contains('t1')));
+        expect(result.data, isNot(contains('t4')));
+        expect(result.data!.indexOf('t2'), lessThan(result.data!.indexOf('t3')));
+      });
+
+      test('deduplicates requested ids', () async {
+        final result = await repo.getTopologicalOrder(['t1', 't1'], {});
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ['t1']);
+      });
     });
 
     group('getDownstreamTopicIds', () {
@@ -807,7 +844,7 @@ void main() {
           {'t1': ['t2'], 't2': ['t1']},
         );
         expect(result.isSuccess, isTrue);
-        expect(result.data, ['t2', 't1']);
+        expect(result.data, ['t2']);
       });
     });
   });
@@ -997,9 +1034,10 @@ void main() {
       expect(stored.data!.subjectId, 's1');
     });
 
-    test('addParent does nothing when parent does not exist', () async {
+    test('addParent returns failure when parent does not exist', () async {
       final child = createTestTopic(id: 'child', title: 'Child');
-      await repository.addParent(child, 'non-existent');
+      final result = await repository.addParent(child, 'non-existent');
+      expect(result.isFailure, isTrue);
       expect((await repository.get('child')).data, isNull);
     });
 
@@ -1051,6 +1089,99 @@ void main() {
       expect((await repository.getBySubject('s1')).data ?? [], hasLength(15));
     });
   });
+
+  group('addParent result propagation', () {
+    test('returns failure when the parent read fails', () async {
+      final repo = _GetFailingTopicRepository();
+      final result =
+          await repo.addParent(createTestTopic(id: 'child'), 'parent');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('returns failure when the child write fails', () async {
+      final repo = _CreateFailingTopicRepository(
+          createTestTopic(id: 'parent', subjectId: 's1'));
+      final result =
+          await repo.addParent(createTestTopic(id: 'child'), 'parent');
+      expect(result.isFailure, isTrue);
+    });
+
+    test('returns failure when the parent read throws', () async {
+      final repo = _ThrowingGetTopicRepository();
+      final result =
+          await repo.addParent(createTestTopic(id: 'child'), 'parent');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated read error'));
+    });
+
+    test('succeeds and inherits the parent subject when the write succeeds',
+        () async {
+      final repo = _RecordingTopicRepository(
+          createTestTopic(id: 'parent', subjectId: 's1'));
+      final result =
+          await repo.addParent(createTestTopic(id: 'child'), 'parent');
+      expect(result.isSuccess, isTrue);
+      expect(repo.written?.parentId, 'parent');
+      expect(repo.written?.subjectId, 's1');
+    });
+  });
+}
+
+class _GetFailingTopicRepository extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Topic?>> get(String id) async =>
+      Result.failure('simulated read failure');
+
+  @override
+  Future<Result<void>> create(Topic topic) async => Result.success(null);
+}
+
+class _ThrowingGetTopicRepository extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Topic?>> get(String id) async =>
+      throw Exception('simulated read error');
+
+  @override
+  Future<Result<void>> create(Topic topic) async => Result.success(null);
+}
+
+class _CreateFailingTopicRepository extends TopicRepository {
+  final Topic parent;
+  _CreateFailingTopicRepository(this.parent);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Topic?>> get(String id) async => Result.success(parent);
+
+  @override
+  Future<Result<void>> create(Topic topic) async =>
+      Result.failure('simulated write failure');
+}
+
+class _RecordingTopicRepository extends TopicRepository {
+  final Topic parent;
+  Topic? written;
+  _RecordingTopicRepository(this.parent);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Topic?>> get(String id) async => Result.success(parent);
+
+  @override
+  Future<Result<void>> create(Topic topic) async {
+    written = topic;
+    return Result.success(null);
+  }
 }
 
 class _TestTopicAdapter extends TypeAdapter<Topic> {

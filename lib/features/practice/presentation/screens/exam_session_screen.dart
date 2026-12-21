@@ -253,6 +253,50 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
     }
     if (!mounted) return;
     final l10n = AppLocalizations.of(context)!;
+    final examDuration = Duration(
+      minutes:
+          (draft.examConfig?['durationMinutes'] as int?) ?? _durationMinutes,
+    );
+    final isExpired =
+        _examService.now.difference(draft.startedAt) >= examDuration;
+    if (isExpired) {
+      // A draft older than the exam's own time limit cannot be resumed as a
+      // live exam: its countdown is already over, so it would auto-submit at
+      // once and credit all the downtime to the session (#3707). Offer its
+      // report instead, and discard only on request.
+      final action = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.examDraftExpiredTitle),
+          content: Text(l10n.examDraftExpiredBody(
+            draft.answeredCount,
+            draft.questionIds.length,
+            examDuration.inMinutes,
+          )),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'discard'),
+              child: Text(l10n.discard),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'report'),
+              child: Text(l10n.viewResults),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (action == 'report') {
+        await _restoreExamDraft(draft);
+      } else if (action == 'discard') {
+        final deleteResult = await _draftRepo.delete(draft.id);
+        if (deleteResult.isFailure) {
+          _logger.w('Failed to discard expired exam draft', deleteResult.error);
+        }
+      }
+      return;
+    }
     final resume = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -361,6 +405,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
       _questionStartTime = DateTime.now();
     });
     _examService.startExam(config, startedAt: draft.startedAt);
+    // An already-expired draft opens its report directly: the countdown is
+    // over, so leaving the live exam up would auto-submit on the next tick
+    // with the whole downtime credited to the session (#3707).
+    if (_examService.now.difference(draft.startedAt) >=
+        Duration(minutes: config.durationMinutes)) {
+      unawaited(_autoSubmitExam());
+    }
   }
 
   int _totalAvailableQuestions = 0;
@@ -1311,6 +1362,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
                   children: [
                     Icon(
                       qr.isCorrect ? Icons.check_circle : Icons.cancel,
+                      semanticLabel: qr.wasSkipped
+                          ? l10n.skippedLabel
+                          : qr.isCorrect
+                              ? l10n.correctFeedback
+                              : l10n.incorrectFeedback,
                       size: AppIconSize.small,
                       color: qr.isCorrect
                           ? Theme.of(context).colorScheme.primary
