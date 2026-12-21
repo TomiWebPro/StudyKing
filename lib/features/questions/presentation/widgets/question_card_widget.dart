@@ -301,7 +301,6 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
   Widget _buildTextAnswerContent(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Semantics(
-      textField: true,
       hint: l10n.typeYourAnswerHere,
       child: TextField(
         controller: _textController,
@@ -322,7 +321,6 @@ class _QuestionCardWidgetState extends State<QuestionCardWidget> {
   Widget _buildEssayContent(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Semantics(
-      textField: true,
       hint: l10n.writeYourEssayAnswer,
       child: TextField(
         controller: _essayController,
