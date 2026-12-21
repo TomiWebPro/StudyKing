@@ -56,6 +56,7 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
@@ -475,7 +476,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 leading: const Icon(Icons.notifications),
                 title: Text(l10n.checkNudgesNow),
                 subtitle: Text(l10n.runNudgeChecks),
-                trailing: DirectionalChevron(),
+                // Dense navigation rows keep the fixed 24dp glyph (the
+                // documented DirectionalChevron.size opt-out): the page must
+                // not grow with text scale, only its text.
+                trailing: const DirectionalChevron(size: AppIconSize.action),
                 onTap: () async {
                   final scheduler = ref.read(engagementSchedulerProvider);
                   try {
@@ -651,7 +655,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: onTap,
     );
   }
@@ -701,7 +705,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       leading: Icon(healthIcon, color: healthColor),
       title: Text(l10n.connectionHealth),
       subtitle: Text(healthLabel),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: () => Navigator.pushNamed(context, AppRoutes.apiConfig),
     );
   }
@@ -2693,7 +2697,7 @@ class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
       subtitle: Text(_failedCount > 0
           ? l10n.sourceCountFailed(_failedCount)
           : l10n.noFailedUploads),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: () => Navigator.pushNamed(context, AppRoutes.contentLibrary),
     );
   }
@@ -2753,7 +2757,7 @@ class _AiTaskMonitorTileState extends ConsumerState<_AiTaskMonitorTile> {
       subtitle: Text(_activeCount > 0 || _failedCount > 0
           ? l10n.viewActiveAiTasks
           : l10n.noActiveAiTasks),
-      trailing: DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: () => Navigator.pushNamed(context, AppRoutes.llmTasks),
     );
   }

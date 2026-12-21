@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -64,7 +65,7 @@ class BackupRestoreSection extends StatelessWidget {
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
-      trailing: const DirectionalChevron(),
+      trailing: const DirectionalChevron(size: AppIconSize.action),
       onTap: onTap,
     );
   }
