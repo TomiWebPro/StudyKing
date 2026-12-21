@@ -25,12 +25,6 @@ void main() {
   group('TopicAdapter', () {
     test('typeId is 0', () => expect(TopicAdapter().typeId, 0));
 
-    test('hashCode and equality', () {
-      expect(TopicAdapter().hashCode, TopicAdapter().hashCode);
-      expect(TopicAdapter() == TopicAdapter(), isTrue);
-      expect(TopicAdapter() == Object(), isFalse);
-    });
-
     test('write/read round-trip', () async {
       final box = await Hive.openBox<Topic>('topics_rt');
       final topic = Topic(

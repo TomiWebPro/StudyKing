@@ -4,6 +4,7 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/errors/result.dart';
 
 // ---------------------------------------------------------------------------
 // Fakes — LlmTaskManager
@@ -94,7 +95,7 @@ class _FakeMeter extends LlmUsageMeter {
   _FakeMeter(this._spend);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => _spend;

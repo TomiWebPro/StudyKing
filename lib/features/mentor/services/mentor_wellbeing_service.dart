@@ -91,6 +91,16 @@ class MentorWellbeingService {
       });
 
     final todayNudgesResult = await _nudgeRepo.getTodayCount(_studentId);
+    if (todayNudgesResult.isFailure) {
+      // Fail closed (#1347): a failed count read is not an empty day.
+      // Treating it as zero would lift the daily cap and let a storage
+      // error create up to maxPerStudentPerDay nudges.
+      _logger.w(
+        'Failed to read today\'s nudge count; skipping nudge generation',
+        todayNudgesResult.error,
+      );
+      return messages;
+    }
     final todayNudges = todayNudgesResult.data ?? 0;
     final remaining =
         EngagementNudgeRepository.maxPerStudentPerDay - todayNudges;
@@ -195,7 +205,18 @@ class MentorWellbeingService {
   }
 
   Future<({EngagementNudgeModel nudge, String message})?> _streakOrInactivityCandidate() async {
-    final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
+    final streakResult = await _getConsecutiveStudyDays();
+    final consecutiveDays = streakResult.data;
+    if (consecutiveDays == null) {
+      // Unknown streak: skip both the milestone nudge and the
+      // inactivity fallback rather than treating the failure as a
+      // 0-day streak (architect-marker: failure-as-empty).
+      _logger.w(
+        'Streak unavailable; skipping streak/inactivity nudge',
+        streakResult.error,
+      );
+      return null;
+    }
     if (_streakMilestones.contains(consecutiveDays)) {
       final msg = lookupAppLocalizations(Locale(_localeName)).nudgeStreakDays(consecutiveDays);
       return (

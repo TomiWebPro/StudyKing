@@ -23,6 +23,7 @@ import 'package:studyking/features/sessions/providers/session_providers.dart' sh
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
+import '../../../../helpers/model_grader.dart';
 import '../shared_test_helpers.dart';
 
 final _l10n = AppLocalizationsEn();
@@ -179,6 +180,7 @@ Widget _examApp({
       sessionRepositoryProvider.overrideWithValue(sessionRepo),
       masteryRecorderProvider.overrideWithValue(recorder),
       studentIdServiceProvider.overrideWithValue(_ExamStudentIdService()),
+      llmAnswerEvaluatorProvider.overrideWithValue(WidgetTestGrader()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
