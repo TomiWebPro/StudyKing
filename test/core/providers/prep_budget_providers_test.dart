@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -13,9 +15,15 @@ class FakePrepBudgetRepositoryImpl extends PrepBudgetRepository {
   int saveCallCount = 0;
   bool shouldFail = false;
 
+  /// When set, [init] waits on it so a test can hold the initial load in
+  /// flight and poke the controller meanwhile.
+  Completer<void>? initGate;
+
   @override
   Future<Result<void>> init() async {
     initCallCount++;
+    final gate = initGate;
+    if (gate != null) await gate.future;
     if (shouldFail) return Result.failure('Simulated init failure');
     return Result.success(null);
   }
@@ -49,13 +57,22 @@ class _FakeMeter extends LlmUsageMeter {
   _FakeMeter(this._perTaskTypeTokens);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;
 
+  // Timeless fake: injected spend counts as inside any rolling window.
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeTokens;
+
   @override
   Map<String, double> getTotalCostPerTaskType() =>
+      {for (final k in _perTaskTypeTokens.keys) k: 0.0};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
       {for (final k in _perTaskTypeTokens.keys) k: 0.0};
 }
 
@@ -108,6 +125,84 @@ void main() {
       expect(budget.caps[PrepCategory.background], 10000);
       // Categories not in the persisted map are simply absent.
       expect(budget.caps[PrepCategory.pdfIngestion], isNull);
+    });
+
+    // Issue #1068: a failed load must not restore permissive defaults —
+    // the master switch stays off, disabled subjects stay in force via the
+    // gate, and the failure is exposed for the Settings UI to show/retry.
+    group('failed load (#1068)', () {
+      test(
+          'load failure keeps deny state, exposes error, and does not '
+          'overwrite the gate with defaults', () async {
+        final fakeRepo = FakePrepBudgetRepositoryImpl()..shouldFail = true;
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        // Seed the gate with a last-known budget that disables math: if the
+        // failed load pushed permissive defaults into the gate, math would
+        // be re-enabled below.
+        final gate = PreparationGate();
+        gate.onBudgetChanged(PrepBudget.defaults
+            .copyWith(disabledSubjects: {'math'}));
+        controller.preparationGate = gate;
+
+        await _waitForLoad();
+
+        final budget = container.read(prepBudgetSettingsProvider);
+        expect(budget.enabled, isFalse,
+            reason: 'failed load must not re-enable the master switch');
+        expect(budget.caps[PrepCategory.pdfIngestion], 0,
+            reason: 'failed load must not restore default caps');
+        expect(controller.loadError, isNotNull);
+        expect(container.read(prepBudgetLoadErrorProvider), isNotNull);
+        expect(gate.currentState.isPrepEnabledForSubject('math'), isFalse,
+            reason: 'gate keeps last-known state on load failure');
+      });
+
+      test('a fresh gate denies every subject until a budget is pushed',
+          () {
+        final gate = PreparationGate();
+        expect(gate.currentState.isPrepEnabledForSubject('math'), isFalse);
+        expect(gate.currentState.isPrepEnabledForSubject('anything'), isFalse);
+      });
+
+      test('reload after a failed load applies the persisted budget', () async {
+        final fakeRepo = FakePrepBudgetRepositoryImpl()..shouldFail = true;
+        final container = ProviderContainer(
+          overrides: [
+            prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+          ],
+        );
+        addTearDown(() => container.dispose());
+
+        final controller = container.read(prepBudgetSettingsProvider.notifier);
+        await _waitForLoad();
+        expect(controller.loadError, isNotNull);
+        expect(container.read(prepBudgetSettingsProvider).enabled, isFalse);
+
+        // Storage recovers; the student had prep off with math disabled.
+        fakeRepo.shouldFail = false;
+        fakeRepo.current = PrepBudget(
+          enabled: false,
+          caps: {PrepCategory.background: 10000},
+          disabledSubjects: {'math'},
+        );
+
+        await controller.reload();
+        await _waitForLoad();
+
+        expect(controller.loadError, isNull);
+        expect(container.read(prepBudgetLoadErrorProvider), isNull);
+        final budget = container.read(prepBudgetSettingsProvider);
+        expect(budget.enabled, isFalse);
+        expect(budget.caps[PrepCategory.background], 10000);
+        expect(budget.disabledSubjects, contains('math'));
+      });
     });
 
     test('setEnabled persists through repository', () async {
@@ -256,6 +351,68 @@ void main() {
 
       expect(fakeRepo.current.disabledSubjects, isNot(contains('math')));
       expect(fakeRepo.current.disabledSubjects, isEmpty);
+    });
+
+    // Issue #1557: the toggle must never show a value that was not persisted.
+    test('a failed save reverts the toggle and exposes the error', () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl();
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      await _waitForLoad();
+      expect(container.read(prepBudgetSettingsProvider).enabled, isTrue);
+
+      fakeRepo.shouldFail = true;
+      await controller.setEnabled(false);
+
+      expect(container.read(prepBudgetSettingsProvider).enabled, isTrue,
+          reason: 'a failed save must revert the optimistic toggle');
+      expect(controller.saveError, isNotNull);
+      expect(container.read(prepBudgetSaveErrorProvider), isNotNull);
+
+      // A later successful save clears the error again.
+      fakeRepo.shouldFail = false;
+      await controller.setEnabled(false);
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse);
+      expect(controller.saveError, isNull);
+      expect(container.read(prepBudgetSaveErrorProvider), isNull);
+    });
+
+    // Issue #1557: editing during the initial load was silently reverted by
+    // the late load result (and could clobber the persisted budget).
+    test('an edit while the initial load is in flight is ignored', () async {
+      final fakeRepo = FakePrepBudgetRepositoryImpl()
+        ..initGate = Completer<void>()
+        ..current = PrepBudget.defaults.copyWith(enabled: false);
+      final container = ProviderContainer(
+        overrides: [
+          prepBudgetRepositoryProvider.overrideWith((ref) => fakeRepo),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      final controller = container.read(prepBudgetSettingsProvider.notifier);
+      expect(controller.isLoading, isTrue);
+
+      await controller.setEnabled(true);
+
+      expect(fakeRepo.saveCallCount, 0,
+          reason: 'no save may run before the persisted budget is known');
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse,
+          reason: 'fail-closed placeholder must not be flipped mid-load');
+
+      fakeRepo.initGate!.complete();
+      await _waitForLoad();
+
+      expect(controller.isLoading, isFalse);
+      expect(container.read(prepBudgetSettingsProvider).enabled, isFalse,
+          reason: 'the persisted budget wins; the ignored edit never reapplied');
+      expect(fakeRepo.saveCallCount, 0);
     });
   });
 

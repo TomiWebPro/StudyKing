@@ -8,6 +8,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/errors/result.dart';
 
 /// Hand-written fake meter: returns an injected per-task-type token map so the
 /// prep-vs-live split is deterministic, with no Hive I/O (per AGENTS.md).
@@ -20,13 +21,21 @@ class _FakeMeter extends LlmUsageMeter {
             {for (final k in _perTaskType.keys) k: 0.0};
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskType;
 
+  // Timeless fake: injected spend counts as inside any rolling window.
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) => _perTaskType;
+
   @override
   Map<String, double> getTotalCostPerTaskType() => _perTaskTypeCost;
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeCost;
 }
 
 /// Minimal hand-written task manager fake exposing a pre-seeded task list.
@@ -68,7 +77,7 @@ class _FakeTaskManager extends LlmTaskManager {
       .toList();
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   void addListener(VoidCallback listener) => _listeners.add(listener);

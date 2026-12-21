@@ -191,8 +191,7 @@ void main() {
         expect(fakeLlm.chatMessages.length, 3);
       });
 
-      test('malformed JSON arguments degrade to empty args, not crash',
-          () async {
+      test('malformed JSON arguments are not executed, not crash', () async {
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: record\nARGUMENTS: {this is not valid json}',
           'I will try again with valid input.',
@@ -212,13 +211,16 @@ void main() {
           systemPrompt: 'You are a tutor.',
         );
 
-        // The tool was still called (with empty args due to parse error).
-        expect(tool.callCount, 1);
-        expect(tool.receivedArgs.first, isEmpty);
+        // Malformed arguments are never executed (#396): the model receives
+        // a parse-error observation and retries, so the final content is
+        // the retry turn's reply, not the raw malformed payload.
+        expect(tool.callCount, 0);
+        expect(tool.receivedArgs, isEmpty);
 
-        // AgentLoop produced a final content rather than crashing.
-        expect(response.content, 'I will try again with valid input.');
-        expect(response.toolCalls, hasLength(1));
+        expect(response.content, contains('I will try again with valid input.'));
+        expect(response.content, isNot(contains('{this is not valid json}')));
+        expect(response.toolCalls, isEmpty);
+        expect(response.error, isNull);
       });
 
       test('unknown tool name surfaces descriptive error', () async {
@@ -299,10 +301,14 @@ void main() {
         expect(tool.callCount, AgentLoop.maxIterations);
         expect(response.toolCalls.length, AgentLoop.maxIterations);
 
-        // The loop sets a default completion message when finalContent is empty.
+        // Cap exhaustion reports the limit, never fabricated success (#397).
         expect(
           response.content,
-          contains('completed the required actions'),
+          contains('stopped after 10 tool steps without finishing'),
+        );
+        expect(
+          response.content,
+          isNot(contains('completed the required actions')),
         );
       });
 
@@ -496,7 +502,7 @@ void main() {
         return PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'topic-1': 'physics'}),
           fixedStudentId: studentId,
         );
       }
@@ -624,7 +630,7 @@ void main() {
 
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: schedule_lesson\n'
-          'ARGUMENTS: {"topicId": "topic-1", "topicTitle": "Mechanics", "subjectId": "physics", "scheduledTime": "2026-01-15T10:00:00Z", "durationMinutes": 45}',
+          'ARGUMENTS: {"topicId": "topic-1", "topicTitle": "Mechanics", "subjectId": "physics", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 45}',
           'I have prepared a proposal. Please confirm it before I book it.',
         ]);
 
@@ -653,13 +659,15 @@ void main() {
         expect(args['durationMinutes'], 45);
 
         // Vision §Mentor: the first agent scheduling attempt must be a
-        // proposal, never a silent booking. The tool returns a one-time token
-        // that must be echoed in a later turn after explicit confirmation.
+        // proposal, never a silent booking. The proposal is persisted as a
+        // pending action the student confirms in the Planner UI; the tool
+        // result never carries a consumable token (issue #166).
         final toolResult = jsonDecode(response.toolCalls.first.result!)
             as Map<String, dynamic>;
         expect(toolResult['success'], isFalse);
         expect(toolResult['requiresConfirmation'], isTrue);
-        expect(toolResult['confirmationToken'], isA<String>());
+        expect(toolResult['confirmationToken'], isNull);
+        expect(toolResult['pendingActionId'], isA<String>());
       });
 
       test('complete plan→schedule→stats scenario trace', () async {
@@ -670,7 +678,7 @@ void main() {
           'TOOL_CALL: create_plan\n'
           'ARGUMENTS: {"course": "Chemistry", "daysValue": 60, "hoursValue": 1}',
           'TOOL_CALL: schedule_lesson\n'
-          'ARGUMENTS: {"topicId": "chem-atoms", "topicTitle": "Atoms", "subjectId": "chem", "scheduledTime": "2026-02-01T14:00:00Z", "durationMinutes": 30}',
+          'ARGUMENTS: {"topicId": "chem-atoms", "topicTitle": "Atoms", "subjectId": "chem", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 30}',
           'TOOL_CALL: get_student_stats\nARGUMENTS: {}',
           'All set. Your Chemistry plan covers 60 days, the Atoms lesson is scheduled, and here are your stats.',
         ]);
@@ -703,7 +711,7 @@ void main() {
           plannerService: PlannerService(
             planRepo: FakePlanRepository(),
             masteryService: MasteryGraphService(),
-            topicRepository: FakeTopicRepository(),
+            topicRepository: seededTopicRepository({'chem-atoms': 'chem'}),
             fixedStudentId: 'scenario-student',
           ),
           localeName: 'en',

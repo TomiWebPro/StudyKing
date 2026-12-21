@@ -9,6 +9,7 @@ class FakeLlmService extends LlmService {
   final Result<String> chatResult;
   String? lastMessage;
   String? lastFeature;
+  String? lastTaskType;
   String? lastModelId;
 
   FakeLlmService(this.chatResult)
@@ -33,6 +34,7 @@ class FakeLlmService extends LlmService {
   }) async {
     lastMessage = message;
     lastFeature = feature;
+    lastTaskType = taskType;
     lastModelId = modelId;
     return chatResult;
   }
@@ -140,6 +142,33 @@ void main() {
         expect(result['description'], 'A flowchart showing the process');
       });
 
+      test('returns failure when the LLM returns empty content (#2028)',
+          () async {
+        final llm = FakeLlmService(Result.success(''));
+        final tool = ReconstructChartTool(llmService: llm, modelId: 'test');
+        final result = await tool.execute({
+          'chartDescription': 'A bar chart showing sales',
+        });
+        expect(result['success'], isFalse);
+        expect(result['mermaidSpec'], isNull,
+            reason: 'an empty LLM reply must never be reported as a diagram');
+        expect(result['blockType'], isNull);
+        expect(result['error'], isA<String>());
+        expect(result['chartDescription'], 'A bar chart showing sales');
+      });
+
+      test('returns failure when the LLM returns whitespace-only content (#2028)',
+          () async {
+        final llm = FakeLlmService(Result.success('  \n\t '));
+        final tool = ReconstructChartTool(llmService: llm, modelId: 'test');
+        final result = await tool.execute({
+          'chartDescription': 'A pie chart of market share',
+        });
+        expect(result['success'], isFalse);
+        expect(result['mermaidSpec'], isNull);
+        expect(result['error'], isA<String>());
+      });
+
       test('default chartType is empty string and blockType is diagram', () async {
         final llm = FakeLlmService(Result.success('mermaid spec'));
         final tool = ReconstructChartTool(llmService: llm, modelId: 'test');
@@ -188,6 +217,10 @@ void main() {
         final tool = ReconstructChartTool(llmService: llm, modelId: 'test');
         await tool.execute({'chartDescription': 'some chart'});
         expect(llm.lastFeature, 'chart_reconstruction');
+        // Issue #899 + architect marker keyword-routing-model-router: the task
+        // type is declared explicitly at the call site (mentor), not inferred
+        // by substring-matching the feature string.
+        expect(llm.lastTaskType, LlmTaskType.mentor.name);
       });
 
       test('tolerates whitespace and case in chartType via .normalized', () async {

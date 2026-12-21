@@ -13,6 +13,7 @@ void main() {
       expect(config.summarizationModelId, isEmpty);
       expect(config.evaluationModelId, isEmpty);
       expect(config.transcriptionModelId, isEmpty);
+      expect(config.backgroundModelId, isEmpty);
       expect(config.useLocalForBackground, isFalse);
     });
 
@@ -33,6 +34,7 @@ void main() {
         summarizationModelId: 's',
         evaluationModelId: 'e',
         transcriptionModelId: 'tr',
+        backgroundModelId: 'bg',
         useLocalForBackground: true,
       );
       final json = config.toJson();
@@ -125,13 +127,13 @@ void main() {
       expect(router.resolve(LlmTaskType.transcription), equals('openai/gpt-4o-mini'));
     });
 
-    test('background uses local model only with ollama provider', () {
+    test('background uses the selected local model, not a literal (#2123)', () {
       const localRouter = ModelRouter(
         config: TaskModelConfig(useLocalForBackground: true),
-        fallbackModelId: 'main-model',
+        fallbackModelId: 'llama3.2',
         provider: LlmProvider.ollama,
       );
-      expect(localRouter.resolve(LlmTaskType.background), equals('llama3'));
+      expect(localRouter.resolve(LlmTaskType.background), equals('llama3.2'));
 
       const cloudRouter = ModelRouter(
         config: TaskModelConfig(useLocalForBackground: true),
@@ -139,6 +141,35 @@ void main() {
         provider: LlmProvider.openRouter,
       );
       expect(cloudRouter.resolve(LlmTaskType.background), equals('main-model'));
+    });
+
+    test('a configured background model wins over the selected model (#2123)',
+        () {
+      const router = ModelRouter(
+        config: TaskModelConfig(
+          useLocalForBackground: true,
+          backgroundModelId: 'local-cheap',
+        ),
+        fallbackModelId: 'llama3.2',
+        provider: LlmProvider.ollama,
+      );
+      expect(router.resolve(LlmTaskType.background), equals('local-cheap'));
+    });
+
+    test('no configured or selected background model is a surfaced failure '
+        '(#2123)', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(useLocalForBackground: true),
+        fallbackModelId: '',
+        provider: LlmProvider.ollama,
+      );
+      final result = router.tryResolve(LlmTaskType.background);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('No local background model'));
+      expect(
+        () => router.resolve(LlmTaskType.background),
+        throwsA(isA<ModelResolutionException>()),
+      );
     });
 
     test('resolveMultimodal prefers a multimodal configured model', () {
@@ -165,6 +196,61 @@ void main() {
         router.resolveMultimodal(preferredModelId: 'some-text-only-model'),
         equals('google/gemini-2.0-flash-001'),
       );
+    });
+  });
+
+  group('ModelRouter custom provider (#892)', () {
+    test('classification, background and transcription use the selected model', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'my-selected-model',
+        provider: LlmProvider.custom,
+      );
+      expect(router.resolve(LlmTaskType.classification),
+          equals('my-selected-model'));
+      expect(router.resolve(LlmTaskType.background),
+          equals('my-selected-model'));
+      expect(router.resolve(LlmTaskType.transcription),
+          equals('my-selected-model'));
+      expect(router.resolveMultimodal(), equals('my-selected-model'));
+    });
+
+    test('resolveMultimodal prefers an explicitly selected custom model', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'my-selected-model',
+        provider: LlmProvider.custom,
+      );
+      expect(
+        router.resolveMultimodal(preferredModelId: 'pref-model'),
+        equals('pref-model'),
+      );
+    });
+
+    test('custom provider with no selected model keeps prior hardcoded default', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: '',
+        provider: LlmProvider.custom,
+      );
+      expect(router.resolve(LlmTaskType.classification),
+          equals('gpt-4o-mini'));
+      expect(router.resolve(LlmTaskType.transcription),
+          equals('gpt-4o-mini'));
+      expect(router.resolveMultimodal(), equals('gpt-4o-mini'));
+    });
+
+    test('existing provider defaults are unchanged', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'main-model',
+        provider: LlmProvider.openAI,
+      );
+      expect(router.resolve(LlmTaskType.classification),
+          equals('gpt-4o-mini'));
+      expect(router.resolve(LlmTaskType.background), equals('gpt-4o-mini'));
+      expect(router.resolve(LlmTaskType.transcription),
+          equals('gpt-4o-mini'));
     });
   });
 
@@ -197,13 +283,6 @@ void main() {
       // The fallback path appends ' (fallback)'; it must still classify.
       expect(
         LlmTaskType.fromFeature('planner_advisor_plan_generation (fallback)'),
-        equals(LlmTaskType.mentor),
-      );
-      // ReconstructChartTool (a mentor tool) calls the LLM with feature
-      // 'chart_reconstruction' and no explicit taskType; it must attribute
-      // to 'mentor', not fall into the 'unknown' bucket (issue #899).
-      expect(
-        LlmTaskType.fromFeature('chart_reconstruction'),
         equals(LlmTaskType.mentor),
       );
       // Image analysis during tutoring is a live visual-tutoring modality
