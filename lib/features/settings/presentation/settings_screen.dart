@@ -887,14 +887,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   int _readDailyCapMinutes() {
-    final result = ref
-        .read(settingsRepositoryProvider)
-        .readAuxiliaryValue<int>('dailyCapMinutes', defaultValue: 0);
-    if (result.isFailure) {
-      _logger.w('Failed to read daily cap', result.error);
-      return 0;
-    }
-    return result.data!;
+    // The overwork guard reads this key through SettingsService: it parses
+    // num/String values, rejects negatives and falls back to the conservative
+    // cap for unreadable data (#1758). Reading the raw box value as int here
+    // showed "No limit" while the guard still enforced a cap, so the label
+    // and the dialog must use the same canonical reader.
+    return SettingsService.getDailyCapMinutes();
   }
 
   String _getMentorCheckinFrequencyLabel(AppLocalizations l10n) {
