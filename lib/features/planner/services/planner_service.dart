@@ -364,10 +364,23 @@ class PlannerService {
         planId: planId,
         name: name?.isNotEmpty == true ? name! : plan.name,
       );
-      await planRepo.savePlan(namedPlan);
+      final saveResult = await planRepo.savePlan(namedPlan);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to save generated plan ${namedPlan.planId}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error ?? 'Failed to save generated plan');
+      }
       final activeResult = await planContextRepo.setActivePlanId(studentId, planId);
       if (activeResult.isFailure) {
-        _logger.w('Failed to persist active plan id: ${activeResult.error}');
+        _logger.w(
+          'Failed to persist active plan id for plan $planId',
+          activeResult.error,
+        );
+        return Result.failure(
+          activeResult.error ?? 'Failed to persist active plan id',
+        );
       }
       return Result.success(namedPlan);
     } catch (e) {
@@ -461,11 +474,24 @@ class PlannerService {
           planId: existingPlanId,
           name: existing?.name.isNotEmpty == true ? existing!.name : (name ?? ''),
         );
-        await planRepo.savePlan(preserved);
+        final saveResult = await planRepo.savePlan(preserved);
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to save generated plan ${preserved.planId}',
+            saveResult.error,
+          );
+          return Result.failure(saveResult.error ?? 'Failed to save generated plan');
+        }
         await planContextRepo.init();
         final activeResult = await planContextRepo.setActivePlanId(studentId, existingPlanId);
         if (activeResult.isFailure) {
-          _logger.w('Failed to persist active plan id: ${activeResult.error}');
+          _logger.w(
+            'Failed to persist active plan id for plan $existingPlanId',
+            activeResult.error,
+          );
+          return Result.failure(
+            activeResult.error ?? 'Failed to persist active plan id',
+          );
         }
         return Result.success(preserved);
       }
@@ -570,11 +596,24 @@ class PlannerService {
           dailyPlans: mergedDailyPlans,
           metadata: updatedMetadata,
         );
-        await planRepo.savePlan(preservedNewPlan);
+        final saveResult = await planRepo.savePlan(preservedNewPlan);
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to save plan ${preservedNewPlan.planId} with added subject',
+            saveResult.error,
+          );
+          return Result.failure(saveResult.error ?? 'Failed to save plan');
+        }
         await planContextRepo.init();
         final activeResult = await planContextRepo.setActivePlanId(studentId, existingPlan.planId);
         if (activeResult.isFailure) {
-          _logger.w('Failed to persist active plan id: ${activeResult.error}');
+          _logger.w(
+            'Failed to persist active plan id for plan ${existingPlan.planId}',
+            activeResult.error,
+          );
+          return Result.failure(
+            activeResult.error ?? 'Failed to persist active plan id',
+          );
         }
         return Result.success(preservedNewPlan);
       }
@@ -711,7 +750,13 @@ class PlannerService {
       );
 
       await roadmapRepo.init();
-      await roadmapRepo.saveRoadmap(roadmap);
+      final saveResult = await roadmapRepo.saveRoadmap(roadmap);
+      if (saveResult.isFailure) {
+        // A failed write is not a created roadmap (#517): the UI would
+        // claim success while the roadmap was never persisted.
+        _logger.w('Failed to save created roadmap', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(roadmap);
     } catch (e) {
       _logger.w('createRoadmap failed', e);
@@ -884,7 +929,13 @@ class PlannerService {
         plannedVsActual: plannedVsActual.isNotEmpty ? plannedVsActual : null,
       );
 
-      await roadmapRepo.saveRoadmap(updated);
+      final saveResult = await roadmapRepo.saveRoadmap(updated);
+      if (saveResult.isFailure) {
+        // A failed write must not look like a completed milestone toggle
+        // (#517).
+        _logger.w('Failed to save milestone completion', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
       return Result.success(updated);
     } catch (e) {
       _logger.w('toggleMilestoneCompletion failed', e);
@@ -939,6 +990,15 @@ class PlannerService {
     required DateTime scheduledTime,
     int durationMinutes = defaultSessionDurationMinutes,
   }) async {
+    if (topicId.isEmpty || subjectId.isEmpty) {
+      _logger.w(
+        'Refusing to schedule lesson with empty ids: '
+        'topicId="$topicId" subjectId="$subjectId"',
+      );
+      return Result.failure(
+        'topicId and subjectId are required to schedule a lesson',
+      );
+    }
     // Set once the primary session save lands (#1861): from that point the
     // booking has happened, so no later secondary failure (lesson-state
     // write, reminder arming, prep enqueue) may report the booking as
@@ -1391,6 +1451,8 @@ class PlannerService {
       // Persist as cancelled, not completed (#2288): completed sessions
       // are credited in today's stats/history, so a cancelled lesson
       // must record completed:false with SessionStatus.cancelled.
+      // The canonical streak rule (#351) excludes cancelled sessions
+      // by status, so it does not rely on the legacy `completed` flag.
       final cancelled = result.data!.copyWith(
         completed: false,
         status: SessionStatus.cancelled,
@@ -1417,11 +1479,42 @@ class PlannerService {
     required String sessionId,
     required DateTime newStartTime,
     int durationMinutes = defaultSessionDurationMinutes,
+    DateTime? expectedStartTime,
   }) async {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure || result.data == null) return Result.success(false);
+      // Stale-original guard (#363): the confirmation may be accepted long
+      // after it was proposed. Refuse to move a session that was completed,
+      // cancelled or already moved elsewhere, so the student never loses
+      // the lesson they actually had. `expectedStartTime` is the start the
+      // proposal was based on; absent only for legacy actions.
+      final session = result.data!;
+      if (session.completed ||
+          session.status == SessionStatus.completed ||
+          session.status == SessionStatus.cancelled) {
+        _logger.w(
+          'rescheduleLesson refused for $sessionId: session is already '
+          '${session.status.name}',
+        );
+        return Result.failure(
+          'Session $sessionId is already ${session.status.name}; '
+          'it can no longer be rescheduled',
+        );
+      }
+      if (expectedStartTime != null &&
+          !session.startTime.isAtSameMomentAs(expectedStartTime)) {
+        _logger.w(
+          'rescheduleLesson refused for $sessionId: session moved from '
+          '${expectedStartTime.toIso8601String()} to '
+          '${session.startTime.toIso8601String()} after the proposal',
+        );
+        return Result.failure(
+          'Session $sessionId changed since this reschedule was proposed; '
+          'nothing was moved',
+        );
+      }
       // Daily-cap gate (#814): the moved lesson must not push the target
       // day past the cap (its own current minutes are excluded).
       final capMinutes = _resolveDailyCapMinutes();
@@ -1623,7 +1716,8 @@ class PlannerService {
           continue;
         }
         // Dismissed lessons did not happen (#2288): persist cancelled
-        // with completed:false, never completed:true.
+        // with completed:false, never completed:true. The canonical
+        // streak rule (#351) excludes cancelled sessions by status.
         final dismissed = session.copyWith(
           completed: false,
           status: SessionStatus.cancelled,
@@ -1749,13 +1843,30 @@ class PlannerService {
       }
       final executed = executedResult.data ?? false;
       if (executed) {
-        final completedResult = await pendingActionRepo.markCompleted(actionId);
+        final completedResult =
+            await pendingActionRepo.markCompleted(actionId);
         if (completedResult.isFailure) {
+          // The side effects already happened, so the claim must never be
+          // handed back (a retry would execute the action twice). Move it
+          // to the terminal `executed-unconfirmed` state instead and
+          // surface the error for manual resolution.
+          final unconfirmedResult =
+              await pendingActionRepo.markExecutedUnconfirmed(actionId);
+          if (unconfirmedResult.isFailure) {
+            _logger.w(
+              'Pending action $actionId was executed but neither marked completed '
+              'nor executed-unconfirmed; it stays executing: ${unconfirmedResult.error}',
+            );
+          }
           _logger.w(
             'Pending action $actionId was executed but failed to mark completed '
             '(left non-pending so it cannot be executed again): ${completedResult.error}',
           );
-          return Result.failure(completedResult.error);
+          return Result.failure(
+            'Pending action $actionId was executed but its completion could not '
+            'be saved; it is left non-pending for manual review: '
+            '${completedResult.error}',
+          );
         }
       } else {
         // Executor ran but reported no booking; restore pending so a

@@ -483,6 +483,77 @@ void main() {
         expect(stats.data!['tutorSessionCount'], equals(1));
       });
 
+      test('counts a practice session and its attempts once (#530)', () async {
+        // The #530 parity fixture: 1 practice session (10 min) + 3 attempts
+        // inside it (6 min) + 1 booked lesson (planned 60 min, actual 0) +
+        // 1 focus session (30 min) -> 40 min. The old arithmetic (raw
+        // session durations + every attempt) reported 46 min.
+        tracker = StudyProgressTracker(
+          attemptRepo: mockRepo,
+          sessionRepo: mockSessionRepo,
+          masteryService: mockMasteryService,
+          clock: _FixedClock(DateTime(2026, 6, 3, 12)),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        final day = DateTime(2026, 6, 3);
+        mockSessionRepo.setSessions([
+          Session(
+            id: 'practice',
+            studentId: 'student1',
+            type: SessionType.practice,
+            startTime: day.add(const Duration(hours: 9)),
+            endTime: day.add(const Duration(hours: 9, minutes: 10)),
+            actualDurationMs: const Duration(minutes: 10).inMilliseconds,
+            status: SessionStatus.completed,
+            completed: true,
+          ),
+          Session(
+            id: 'booked',
+            studentId: 'student1',
+            type: SessionType.tutoring,
+            startTime: day.add(const Duration(hours: 10)),
+            plannedDurationMinutes: 60,
+            status: SessionStatus.planned,
+          ),
+          Session(
+            id: 'focus',
+            studentId: 'student1',
+            type: SessionType.focus,
+            startTime: day.add(const Duration(hours: 8)),
+            endTime: day.add(const Duration(hours: 8, minutes: 30)),
+            actualDurationMs: const Duration(minutes: 30).inMilliseconds,
+            status: SessionStatus.completed,
+            completed: true,
+          ),
+        ]);
+        mockRepo.setAttempts([
+          for (var i = 0; i < 3; i++)
+            StudentAttempt(
+              id: 'a$i',
+              studentId: 'student1',
+              questionId: 'q$i',
+              isCorrect: true,
+              subjectId: 'math',
+              timeSpentMs: const Duration(minutes: 2).inMilliseconds,
+              timestamp: day.add(Duration(hours: 9, minutes: 2 + i * 3)),
+            ),
+        ]);
+
+        final stats = await tracker.getOverallStats('student1');
+
+        expect(
+          stats.data!['totalStudyTimeHours'],
+          closeTo(40 / 60, 1e-9),
+        );
+        expect(
+          stats.data!['weeklyStudyTimeHours'],
+          closeTo(40 / 60, 1e-9),
+        );
+        expect(stats.data!['sessionCount'], equals(3));
+        expect(stats.data!['focusSessionCount'], equals(1));
+        expect(stats.data!['tutorSessionCount'], equals(1));
+      });
+
       test('counts unique topics studied', () async {
         final now = DateTime.now();
         final questionRepo = FakeQuestionRepository();
@@ -744,32 +815,43 @@ void main() {
     });
 
     group('getWeeklyTrend', () {
-      test('returns trend data', () async {
-        final now = DateTime.now();
+      test('returns trend data anchored on Monday calendar weeks', () async {
         mockRepo.setAttempts([
-          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
+          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: DateTime(2026, 10, 7), subjectId: 'math'),
         ]);
 
-        final trend = await tracker.getWeeklyTrend(4);
+        final trend = await tracker.getWeeklyTrend(4,
+            studentId: 'student1', now: DateTime(2026, 10, 7, 12));
 
-        expect(trend.data!, isA<List>());
+        expect(trend.data, hasLength(4));
+        for (final entry in trend.data!) {
+          expect((entry['weekStart'] as DateTime).weekday, DateTime.monday,
+              reason: 'every bucket starts on a Monday');
+        }
+        expect(trend.data![0]['attempts'], 1);
+        expect(trend.data![0]['weekStart'], DateTime(2026, 10, 5));
       });
 
-      test('counts boundary-band attempts in exactly one week (no double count)', () async {
-        final now = DateTime.now();
-        // 6.5 and 13.5 days ago sit inside the bands where the old
-        // ±1-day slop windows of adjacent weeks overlapped, so they
-        // used to be counted in two consecutive buckets at once.
+      test('assigns attempts on week boundaries to exactly one calendar week', () async {
+        // now = Wednesday 2026-10-07, ISO 2026-W41.
+        final now = DateTime(2026, 10, 7, 12);
         mockRepo.setAttempts([
-          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now.subtract(const Duration(days: 6, hours: 12)), subjectId: 'math'),
-          StudentAttempt(id: 'a2', studentId: 'student1', questionId: 'q2', isCorrect: false, timeSpentMs: 5000, timestamp: now.subtract(const Duration(days: 13, hours: 12)), subjectId: 'math'),
+          // Sunday 2026-10-04 23:59 is the last moment of W40.
+          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: DateTime(2026, 10, 4, 23, 59), subjectId: 'math'),
+          // Monday 2026-09-28 00:00 starts W40.
+          StudentAttempt(id: 'a2', studentId: 'student1', questionId: 'q2', isCorrect: false, timeSpentMs: 5000, timestamp: DateTime(2026, 9, 28), subjectId: 'math'),
+          // Monday 2026-10-05 00:00 and one minute later start W41.
+          StudentAttempt(id: 'a3', studentId: 'student1', questionId: 'q3', isCorrect: true, timeSpentMs: 5000, timestamp: DateTime(2026, 10, 5), subjectId: 'math'),
+          StudentAttempt(id: 'a4', studentId: 'student1', questionId: 'q4', isCorrect: true, timeSpentMs: 5000, timestamp: DateTime(2026, 10, 5, 0, 1), subjectId: 'math'),
         ]);
 
-        final trend = await tracker.getWeeklyTrend(4, studentId: 'student1');
+        final trend = await tracker.getWeeklyTrend(3,
+            studentId: 'student1', now: now);
 
-        final counts = trend.data!.map((w) => w['attempts'] as int).toList();
-        expect(counts.where((c) => c > 0), hasLength(2));
-        expect(counts.reduce((a, b) => a + b), 2);
+        // Half-open windows: no attempt counted twice, none dropped.
+        expect(trend.data!.map((w) => w['attempts']).toList(), [2, 2, 0]);
+        expect(trend.data![0]['weekStart'], DateTime(2026, 10, 5));
+        expect(trend.data![1]['weekStart'], DateTime(2026, 9, 28));
       });
 
       test('labels each week with its ISO week number, not the calendar month', () async {
@@ -797,22 +879,23 @@ void main() {
 
       test('computes improvement over the previous week, not the current week',
           () async {
-        final now = DateTime.now();
-        // Accuracy rises over time: 0% (oldest) → 50% → 100% (current).
-        // Each pair sits mid-window so it lands in exactly one week.
+        // now = Wednesday 2026-10-07, ISO 2026-W41; each pair sits
+        // inside one calendar week so the bucket is unambiguous.
+        final now = DateTime(2026, 10, 7, 12);
         mockRepo.setAttempts([
           // Current week (i = 0): 2/2 correct → 100%.
-          StudentAttempt(id: 'c1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now.subtract(const Duration(days: 1)), subjectId: 'math'),
-          StudentAttempt(id: 'c2', studentId: 'student1', questionId: 'q2', isCorrect: true, timeSpentMs: 5000, timestamp: now.subtract(const Duration(days: 2)), subjectId: 'math'),
+          StudentAttempt(id: 'c1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: DateTime(2026, 10, 7), subjectId: 'math'),
+          StudentAttempt(id: 'c2', studentId: 'student1', questionId: 'q2', isCorrect: true, timeSpentMs: 5000, timestamp: DateTime(2026, 10, 5), subjectId: 'math'),
           // One week ago (i = 1): 1/2 correct → 50%.
-          StudentAttempt(id: 'w1', studentId: 'student1', questionId: 'q3', isCorrect: true, timeSpentMs: 5000, timestamp: now.subtract(const Duration(days: 8)), subjectId: 'math'),
-          StudentAttempt(id: 'w2', studentId: 'student1', questionId: 'q4', isCorrect: false, timeSpentMs: 5000, timestamp: now.subtract(const Duration(days: 9)), subjectId: 'math'),
+          StudentAttempt(id: 'w1', studentId: 'student1', questionId: 'q3', isCorrect: true, timeSpentMs: 5000, timestamp: DateTime(2026, 9, 30), subjectId: 'math'),
+          StudentAttempt(id: 'w2', studentId: 'student1', questionId: 'q4', isCorrect: false, timeSpentMs: 5000, timestamp: DateTime(2026, 9, 29), subjectId: 'math'),
           // Two weeks ago (i = 2): 0/2 correct → 0%.
-          StudentAttempt(id: 'o1', studentId: 'student1', questionId: 'q5', isCorrect: false, timeSpentMs: 5000, timestamp: now.subtract(const Duration(days: 15)), subjectId: 'math'),
-          StudentAttempt(id: 'o2', studentId: 'student1', questionId: 'q6', isCorrect: false, timeSpentMs: 5000, timestamp: now.subtract(const Duration(days: 16)), subjectId: 'math'),
+          StudentAttempt(id: 'o1', studentId: 'student1', questionId: 'q5', isCorrect: false, timeSpentMs: 5000, timestamp: DateTime(2026, 9, 23), subjectId: 'math'),
+          StudentAttempt(id: 'o2', studentId: 'student1', questionId: 'q6', isCorrect: false, timeSpentMs: 5000, timestamp: DateTime(2026, 9, 22), subjectId: 'math'),
         ]);
 
-        final trend = await tracker.getWeeklyTrend(3, studentId: 'student1');
+        final trend = await tracker.getWeeklyTrend(3,
+            studentId: 'student1', now: now);
 
         final improvements =
             trend.data!.map((w) => w['improvement'] as num).toList();
@@ -825,12 +908,15 @@ void main() {
       });
 
       test('does not count future-dated attempts in the current week', () async {
-        final now = DateTime.now();
+        final now = DateTime(2026, 10, 7, 12);
+        // One hour later is still inside the current calendar week, so
+        // only the "never in the future" guard can exclude it.
         mockRepo.setAttempts([
           StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now.add(const Duration(hours: 1)), subjectId: 'math'),
         ]);
 
-        final trend = await tracker.getWeeklyTrend(4, studentId: 'student1');
+        final trend = await tracker.getWeeklyTrend(4,
+            studentId: 'student1', now: now);
 
         final counts = trend.data!.map((w) => w['attempts'] as int).toList();
         expect(counts.reduce((a, b) => a + b), 0);
@@ -853,8 +939,8 @@ void main() {
         // threshold where Dart's unstable List.sort reorders
         // equal-key (same-year) entries. The loop must emit
         // entries in generation order (i = 0 is the current
-        // week) because WeeklyChart labels bars by list index
-        // and the CSV exporters emit rows in list order.
+        // week) because the CSV exporters emit rows in list order
+        // and consumers read entry 0 as the current week.
         final now = DateTime(2026, 1, 4, 12);
         final trend = await tracker.getWeeklyTrend(104,
             studentId: 'student1', now: now);
@@ -889,13 +975,13 @@ void main() {
         final berlin = tz.getLocation('Europe/Berlin');
         // Europe/Berlin springs forward on Sunday 2026-03-29
         // (02:00 -> 03:00) and falls back on Sunday 2026-10-25.
-        // Entry 0's week starts 6 days before `now`, so passing
-        // now = target + 6 days pins entry 0's week start to the
-        // target date. Before the fix, every week between the
-        // two transitions came out one week too few because the
-        // Thursday-to-first-Thursday difference is elapsed time,
-        // which loses an hour across the spring-forward
-        // transition and truncates inDays by one.
+        // Each pinned date maps to the calendar week containing it;
+        // the expected ISO week numbers are fixed known values, not a
+        // mirror of the production formula. Before the calendar-week
+        // fix, every week between the two transitions came out one
+        // week too few because the Thursday-to-first-Thursday
+        // difference is elapsed time, which loses an hour across the
+        // spring-forward transition and truncates inDays by one.
         final cases = <(DateTime, int)>[
           // Before spring-forward: unaffected.
           (tz.TZDateTime(berlin, 2026, 3, 25), 13),
@@ -913,7 +999,7 @@ void main() {
           final trend = await tracker.getWeeklyTrend(
             1,
             studentId: 'student1',
-            now: date.add(const Duration(days: 6)),
+            now: date,
           );
 
           expect(
@@ -939,11 +1025,11 @@ void main() {
         final trend = await tracker.getWeeklyTrend(8,
             studentId: 'student1', now: now);
 
-        // Week starts are 2026-04-02, -03-26, -03-19, -03-12,
-        // -03-05, -02-26, -02-19, -02-12.
+        // Calendar weeks start Monday 2026-04-06: 2026-04-06, -03-30,
+        // -03-23, -03-16, -03-09, -03-02, -02-23, -02-16.
         const expected = <(int, int)>[
-          (2026, 14), (2026, 13), (2026, 12), (2026, 11),
-          (2026, 10), (2026, 9), (2026, 8), (2026, 7),
+          (2026, 15), (2026, 14), (2026, 13), (2026, 12),
+          (2026, 11), (2026, 10), (2026, 9), (2026, 8),
         ];
         expect(trend.data, hasLength(8));
         for (var i = 0; i < trend.data!.length; i++) {
@@ -953,6 +1039,24 @@ void main() {
               reason: 'entry $i week');
           expect(entry['weekNumber'], inInclusiveRange(1, 53));
         }
+      });
+
+      test('anchors the current bucket on startOfWeek via the injected Clock',
+          () async {
+        final pinned = DateTime(2026, 6, 3, 12); // Wednesday
+        final clocked = StudyProgressTracker(
+          attemptRepo: mockRepo,
+          clock: _FixedClock(pinned),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        mockRepo.setAttempts([]);
+
+        // No `now` argument: the bucket anchor must come from the Clock
+        // (SystemClock in production), not DateTime.now().
+        final trend = await clocked.getWeeklyTrend(2);
+
+        expect(trend.data![0]['weekStart'], DateTime(2026, 6, 1));
+        expect(trend.data![1]['weekStart'], DateTime(2026, 5, 25));
       });
     });
 
@@ -1103,7 +1207,7 @@ void main() {
 
         final csv = await tracker.exportProgressCSV('student1');
 
-        final weekStart = now.subtract(const Duration(days: 6));
+        final weekStart = startOfWeek(now);
         final iso = isoWeekYearAndNumber(weekStart);
         final weekLabel = '${iso.year}-W${iso.week.toString().padLeft(2, '0')}';
         final trendLine = csv.data!
@@ -1132,6 +1236,44 @@ void main() {
         final fields = _parseCsvRow(accuracyLine);
         expect(fields[2], '100');
         expect(fields[2], isNot(contains('%')));
+      });
+
+      test('section headers are exact and every row matches its section width', () async {
+        final now = DateTime.now();
+        mockRepo.setAttempts([
+          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
+        ]);
+
+        final csv = await tracker.exportProgressCSV('student1');
+        final rows = csv.data!
+            .split('\n')
+            .where((line) => line.isNotEmpty)
+            .map(_parseCsvRow)
+            .toList();
+
+        // A section header is the row whose second field names the section.
+        final headerIndices = <int>[
+          for (var i = 0; i < rows.length; i++)
+            if (rows[i].length >= 2 && const {'Metric', 'Week', 'Badge Name'}.contains(rows[i][1])) i,
+        ];
+        expect(headerIndices, hasLength(3), reason: 'stats, trend and badges sections expected');
+
+        // Regression (#832): the first column is the student id, and the
+        // header must name it like its rows do. On merge-base b8d7b2a1 these
+        // were "Date", "Weekly Trend" and "Badges".
+        expect(rows[headerIndices[0]], <String>['Student ID', 'Metric', 'Value']);
+        expect(rows[headerIndices[1]], <String>['Student ID', 'Week', 'Attempts', 'Accuracy']);
+        expect(rows[headerIndices[2]], <String>['Student ID', 'Badge Name', 'Date Unlocked']);
+
+        for (var s = 0; s < headerIndices.length; s++) {
+          final start = headerIndices[s];
+          final end = s + 1 < headerIndices.length ? headerIndices[s + 1] : rows.length;
+          final width = rows[start].length;
+          for (var i = start + 1; i < end; i++) {
+            expect(rows[i], hasLength(width),
+                reason: 'row $i ${rows[i]} must have its section header\'s $width columns');
+          }
+        }
       });
     });
 

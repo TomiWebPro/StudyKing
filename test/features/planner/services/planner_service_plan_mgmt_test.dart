@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -92,7 +93,15 @@ void main() {
 
   setUp(() {
     masteryRepo = FakeMasteryGraphRepository();
-    topicRepo = FakeTopicRepository();
+    // Accepting a pending schedule re-validates the topic before booking.
+    topicRepo = FakeTopicRepository()
+      ..addTopic(Topic(
+        id: 'topic-1',
+        subjectId: 'subject-1',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
     planRepo = FakePlanRepository();
     roadmapRepo = FakeRoadmapRepository();
     sessionRepo = FakeSessionRepository();
@@ -337,11 +346,18 @@ void main() {
       expect(result.isFailure, isTrue);
       // The action was already claimed (executing) before execution,
       // so the failed completion write must not leave it pending for
-      // replay (that would book a second lesson on retry).
+      // replay (that would book a second lesson on retry). It lands in
+      // the terminal executed-unconfirmed state instead.
       final pending = await service.loadPendingActions();
       expect(pending.data, isEmpty);
       final stored = await pendingActionRepo.get('action-w1');
-      expect(stored.data?.status, 'executing');
+      expect(stored.data?.status, 'executed-unconfirmed');
+      // The claim protocol refuses it: it can neither be claimed again
+      // nor reverted to pending (which would make it claimable again).
+      expect((await pendingActionRepo.markExecuting('action-w1')).isFailure,
+          isTrue);
+      expect((await pendingActionRepo.markPending('action-w1')).isFailure,
+          isTrue);
       final sessionsAfterFirst = (await sessionRepo.getAll()).data!;
       expect(sessionsAfterFirst, hasLength(1));
       // A retry must not execute it again.

@@ -43,6 +43,21 @@ void main() {
       expect(section.type, LessonSectionType.explanation);
     });
 
+    test('fromJson accepts an integral double duration (#2618)', () {
+      final section = LessonSection.fromJson({'duration': 10.0});
+      expect(section.durationMinutes, 10);
+    });
+
+    test('fromJson accepts padded and stringified numeric durations', () {
+      expect(LessonSection.fromJson({'duration': ' 45 '}).durationMinutes, 45);
+      expect(LessonSection.fromJson({'duration': '30.0'}).durationMinutes, 30);
+    });
+
+    test('fromJson falls back to 10 for non-numeric durations', () {
+      expect(LessonSection.fromJson({'duration': 'abc'}).durationMinutes, 10);
+      expect(LessonSection.fromJson({'duration': double.nan}).durationMinutes, 10);
+    });
+
     test('supports all LessonSectionType values', () {
       for (final type in LessonSectionType.values) {
         final section = LessonSection(

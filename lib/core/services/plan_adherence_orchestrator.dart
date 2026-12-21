@@ -5,6 +5,7 @@ import 'package:studyking/core/data/repositories/plan_adherence_repository.dart'
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
+import '../utils/study_streak.dart';
 import '../utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -247,17 +248,24 @@ class PlanAdherenceOrchestrator {
         actualByDay[day] = (actualByDay[day] ?? 0) + record.actualMinutes;
       }
 
-      var expected = DateTime.now().dateOnly;
-      if (!dayScores.containsKey(expected)) {
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
-      }
+      // Canonical streak semantics (#351): the low-adherence streak
+      // days (today-or-yesterday anchor) come from study_streak.dart;
+      // at most [lowDays] of them are summed (mirrors the repository
+      // streak in PlanAdherenceRepository). Day scores come from the
+      // canonical per-day mean above, so no raw-row re-aggregation.
+      final lowDaySet = dayScores.entries
+          .where((e) => e.value < lowAdherenceThreshold)
+          .map((e) => e.key)
+          .toSet();
+      final streakDays = currentStreakDays(
+        lowDaySet,
+        DateTime.now(),
+        evaluatedDays: dayScores.keys.toSet(),
+      ).take(lowDays);
 
       var missed = 0;
-      var streak = 0;
-      while (streak < lowDays) {
-        final dayScore = dayScores[expected];
-        if (dayScore == null) break;
-        if (dayScore >= lowAdherenceThreshold) break;
+      for (final expected in streakDays) {
+        final dayScore = dayScores[expected]!;
 
         final recordedPlanned = plannedByDay[expected] ?? 0;
         final dayPlanned = recordedPlanned > 0
@@ -271,9 +279,6 @@ class PlanAdherenceOrchestrator {
                   plan.targetMinutesPerDay)
               .round();
         }
-
-        streak++;
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
       }
       return missed;
     } catch (e) {
@@ -523,10 +528,15 @@ class PlanAdherenceOrchestrator {
       final planId = await _resolveActivePlanId(studentId);
       final avgResult = await _averageForPlan(studentId, planId);
       if (avgResult.isFailure) {
-        _logger.w('_calculateAdjustmentFactor failed to read average '
-            'adherence', avgResult.error);
-        return Result.failure(
-            avgResult.error ?? 'Failed to read average adherence');
+        // Unknown adherence must not move targets: a failed read is not a
+        // zero score (#521). Keep the plan unchanged (factor 1.0) instead
+        // of collapsing to the 0.7 low-adherence floor.
+        _logger.w(
+          '_calculateAdjustmentFactor failed to read average adherence; '
+          'keeping plan targets unchanged',
+          avgResult.error,
+        );
+        return Result.success(1.0);
       }
       final avg = avgResult.data ?? 0.0;
       if (avg <= 0.0) return Result.success(0.7);

@@ -99,7 +99,8 @@ class ConceptMapGenerator {
       sourceId: sourceId,
       topicId: topicId,
       subjectId: subjectId,
-      title: 'Concept Map: $title',
+      // Data-only title: presentation layers add their own localized label.
+      title: title,
       nodes: nodes,
       edges: edges,
       createdAt: DateTime.now(),

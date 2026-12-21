@@ -193,6 +193,38 @@ extension ResultReadX<T> on Result<T> {
     }
     return Result.success(value);
   }
+
+  /// Requires a successful read, propagating a failure as an error.
+  ///
+  /// This is the provider-boundary companion to [resolveRead]: instead of
+  /// mapping a failure onto a domain fallback, it throws a [ResultReadError]
+  /// so Riverpod exposes the failure as `AsyncError` and the UI can render a
+  /// retry state instead of an empty one. The thrown error keeps [errorKind]
+  /// for downstream classification, and the failure is logged with [context]
+  /// when a [logger] is given.
+  ///
+  /// A successful read returns [Result.data] as-is, including a legitimate
+  /// `null` when `T` is nullable.
+  T requireData({Logger? logger, String? context}) {
+    if (this is FailureResult<T>) {
+      final message = error ?? 'Unknown error';
+      logger?.w(context ?? 'Repository read failed', message);
+      throw ResultReadError(message, errorKind: errorKind);
+    }
+    return data as T;
+  }
+}
+
+/// The error thrown by [ResultReadX.requireData] for a failed read.
+///
+/// Extends [StateError] so existing error classification keeps treating a
+/// failed storage read as a database error, while [errorKind] stays available
+/// for retry logic instead of being flattened into the message.
+class ResultReadError extends StateError {
+  ResultReadError(super.message, {this.errorKind});
+
+  /// Structured kind of the underlying failure, when it was classified.
+  final ResultErrorKind? errorKind;
 }
 
 /// A read that succeeded overall but could not decode every record.

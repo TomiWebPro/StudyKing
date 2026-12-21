@@ -638,11 +638,12 @@ void main() {
       });
 
       group('getAllSessions', () {
-        test('returns failure when box.values throws (#2418)', () async {
+        test('returns failure (not empty list) when box read fails (#2418)', () async {
           errorBox.throwOnValues = true;
           final result = await repository.getAllSessions();
           expect(result.isFailure, true);
           expect(result.error, contains('Failed to get all'));
+          expect(result.data, isNull);
         });
       });
 

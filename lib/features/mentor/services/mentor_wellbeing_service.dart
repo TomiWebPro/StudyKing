@@ -208,7 +208,18 @@ class MentorWellbeingService {
   }
 
   Future<({EngagementNudgeModel nudge, String message})?> _streakOrInactivityCandidate() async {
-    final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
+    final streakResult = await _getConsecutiveStudyDays();
+    final consecutiveDays = streakResult.data;
+    if (consecutiveDays == null) {
+      // Unknown streak: skip both the milestone nudge and the
+      // inactivity fallback rather than treating the failure as a
+      // 0-day streak (architect-marker: failure-as-empty).
+      _logger.w(
+        'Streak unavailable; skipping streak/inactivity nudge',
+        streakResult.error,
+      );
+      return null;
+    }
     if (_streakMilestones.contains(consecutiveDays)) {
       final msg = lookupAppLocalizations(Locale(_localeName)).nudgeStreakDays(consecutiveDays);
       return (

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -131,8 +132,13 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     final result = dialogResult.copyWith(subjectId: widget.subjectId);
 
     try {
+      // The tab is subject-scoped: the persisted topic must carry the
+      // owning subjectId or getBySubject will never list it after reload.
+      final topicToCreate = result.subjectId.isEmpty
+          ? result.copyWith(subjectId: widget.subjectId)
+          : result;
       final topicRepo = ref.read(topicRepositoryProvider);
-      final createResult = await topicRepo.create(result);
+      final createResult = await topicRepo.create(topicToCreate);
       if (createResult.isFailure) {
         _logger.w('Topic creation failed: ${createResult.error}');
         if (mounted) {
@@ -147,10 +153,10 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
 
       final subjectRepoResult = await ref.read(subjectsRepositoryProvider.future);
       final linkResult = await subjectRepoResult.addTopicToSubject(
-          widget.subjectId, result.id);
+          widget.subjectId, topicToCreate.id);
       if (linkResult.isFailure) {
         _logger.w(
-            'Failed to link topic ${result.id} to subject: ${linkResult.error}');
+            'Failed to link topic ${topicToCreate.id} to subject: ${linkResult.error}');
         await _loadTopics();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -165,7 +171,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       await _loadTopics();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.topicCreated(result.title))),
+          SnackBar(content: Text(l10n.topicCreated(topicToCreate.title))),
         );
       }
     } catch (e) {

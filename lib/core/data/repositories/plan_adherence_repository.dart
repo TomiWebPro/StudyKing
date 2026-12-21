@@ -1,8 +1,10 @@
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/adherence_day_aggregator.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -19,19 +21,25 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   /// calendar day. Records are written per finished session, so a day can
   /// hold several: every day-based decision must aggregate them through
   /// this single rule instead of letting one record decide the whole day.
+  /// Delegates to the canonical [AdherenceDayAggregator] (#521) so this is
+  /// the same rule as the repository, dashboard and planner paths.
   static Map<DateTime, double> meanAdherenceByDay(
       Iterable<PlanAdherenceModel> records) {
-    final totals = <DateTime, double>{};
-    final counts = <DateTime, int>{};
-    for (final record in records) {
-      final day = record.date.dateOnly;
-      totals[day] = (totals[day] ?? 0.0) + record.adherenceScore;
-      counts[day] = (counts[day] ?? 0) + 1;
-    }
-    return {
-      for (final day in totals.keys) day: totals[day]! / counts[day]!,
-    };
+    final days = AdherenceDayAggregator()
+        .aggregate(sessions: records.map(_toSession));
+    return {for (final day in days) day.date: day.score};
   }
+
+  /// Maps a stored adherence row into the core aggregator's neutral shape.
+  static AdherenceSession _toSession(PlanAdherenceModel m) =>
+      AdherenceSession(
+        date: m.date,
+        score: m.adherenceScore,
+        plannedQuestions: m.plannedQuestions,
+        actualQuestions: m.actualQuestions,
+        plannedMinutes: m.plannedMinutes,
+        actualMinutes: m.actualMinutes,
+      );
 
   /// Whether a day's mean adherence (see [meanAdherenceByDay]) reaches the
   /// shared [lowAdherenceThreshold]. A day without records is not completed.
@@ -150,11 +158,10 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       return Result.failure(
           metricsResult.error ?? 'Failed to read adherence records');
     }
-    final metrics = metricsResult.data ?? [];
-    if (metrics.isEmpty) return Result.success(0.0);
-    return Result.success(
-        metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
-            metrics.length);
+    final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    final aggregator = AdherenceDayAggregator(clock: _clock);
+    final days = aggregator.aggregate(sessions: metrics.map(_toSession));
+    return Result.success(aggregator.averageScore(days));
   }
 
   Future<Result<List<PlanAdherenceModel>>> getByDateRange(
@@ -183,20 +190,36 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   Future<Result<double>> getAverageAdherence(String studentId) async {
     final metricsResult = await getByStudent(studentId);
     if (metricsResult.isFailure) {
-      // A failed read is not a zero score: propagate it so callers can
-      // surface the error instead of a healthy-looking 0%.
+      // A failed read is unknown adherence, not zero: masking it as 0.0
+      // silently cuts plan targets (the adjustment factor mapped 0 to
+      // 0.7). Propagate it so callers decide (#521).
       _logger.w(
-        'getAverageAdherence failed to read adherence records for $studentId',
+        'getAverageAdherence failed to read adherence records for '
+        '$studentId',
         metricsResult.error,
       );
       return Result.failure(
           metricsResult.error ?? 'Failed to read adherence records');
     }
-    final metrics = metricsResult.data ?? [];
-    if (metrics.isEmpty) return Result.success(0.0);
-    return Result.success(
-        metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
-            metrics.length);
+    final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    return Result.capture(() async {
+      // One mean per calendar day before averaging (#521): raw-row means
+      // let a day with three sessions weigh three times a day with one.
+      final aggregator = AdherenceDayAggregator(clock: _clock);
+      final days = aggregator.aggregate(
+        sessions: metrics.map(
+          (m) => AdherenceSession(
+            date: m.date,
+            score: m.adherenceScore,
+            plannedQuestions: m.plannedQuestions,
+            actualQuestions: m.actualQuestions,
+            plannedMinutes: m.plannedMinutes,
+            actualMinutes: m.actualMinutes,
+          ),
+        ),
+      );
+      return aggregator.averageScore(days);
+    }, context: 'getAverageAdherence');
   }
 
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
@@ -212,8 +235,40 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.failure(
             metricsResult.error ?? 'Failed to read adherence records');
       }
-      return Result.success(_countConsecutiveLowDays(
-          meanAdherenceByDay(metricsResult.data ?? []), threshold));
+      final metrics = metricsResult.data ?? [];
+      if (metrics.isEmpty) return Result.success(0);
+
+      // Adherence records are written per finished session (several per
+      // day), so collapse to one mean score per calendar day first:
+      // three bad sessions on one day must count as a single low day.
+      final dayTotals = <DateTime, double>{};
+      final dayCounts = <DateTime, int>{};
+      for (final metric in metrics) {
+        final day = metric.date.dateOnly;
+        dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
+        dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+      }
+      final dayScores = <DateTime, double>{
+        for (final day in dayTotals.keys)
+          day: dayTotals[day]! / dayCounts[day]!,
+      };
+
+      // Canonical streak semantics (#351): a low day qualifies when
+      // its mean score is below [threshold]; the today-or-yesterday
+      // anchor and calendar-day stepping come from study_streak.dart.
+      // Every recorded day is an evaluated day, so a good record
+      // today breaks the low streak instead of falling back to
+      // yesterday. A missing day breaks the chain, so stale records
+      // from weeks ago never surface as a current streak.
+      final lowDays = dayScores.entries
+          .where((e) => e.value < threshold)
+          .map((e) => e.key)
+          .toSet();
+      return Result.success(currentStreakLength(
+        lowDays,
+        _clock.now(),
+        evaluatedDays: dayScores.keys.toSet(),
+      ));
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDays failed for $studentId', e);
@@ -239,37 +294,25 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.failure(
             metricsResult.error ?? 'Failed to read adherence records');
       }
-      return Result.success(_countConsecutiveLowDays(
-          meanAdherenceByDay(metricsResult.data ?? []), threshold));
+      final dayScores = meanAdherenceByDay(metricsResult.data ?? []);
+      if (dayScores.isEmpty) return Result.success(0);
+      final lowDays = dayScores.entries
+          .where((e) => e.value < threshold)
+          .map((e) => e.key)
+          .toSet();
+      // Same canonical streak semantics as the student-wide method above
+      // (#351): every recorded day is an evaluated day, so a good record
+      // breaks the low streak and a missing day ends it.
+      return Result.success(currentStreakLength(
+        lowDays,
+        _clock.now(),
+        evaluatedDays: dayScores.keys.toSet(),
+      ));
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDaysForPlan failed for $studentId', e);
       return Result.failure(e.toString());
     }
-  }
-
-  int _countConsecutiveLowDays(
-      Map<DateTime, double> dayScores, double threshold) {
-    if (dayScores.isEmpty) return 0;
-
-    // Walk back from today one calendar day at a time (construction,
-    // not Duration arithmetic, so DST days step correctly). A good
-    // day or a missing day breaks the chain, so stale records from
-    // weeks ago never surface as a current streak. If today has no
-    // record yet, yesterday's streak is still current; a latest
-    // record older than yesterday is stale and counts as 0.
-    var consecutive = 0;
-    var expected = _clock.now().dateOnly;
-    if (!dayScores.containsKey(expected)) {
-      expected = DateTime(expected.year, expected.month, expected.day - 1);
-    }
-    while (true) {
-      final score = dayScores[expected];
-      if (score == null || score >= threshold) break;
-      consecutive++;
-      expected = DateTime(expected.year, expected.month, expected.day - 1);
-    }
-    return consecutive;
   }
 
   Future<Result<PlanAdherenceModel?>> getToday(String studentId) async {
