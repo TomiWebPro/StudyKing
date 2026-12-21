@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsRole;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -168,5 +170,32 @@ void main() {
       tester.widget<StudyChart>(find.byType(StudyChart)).data.kind,
       PlotKind.line,
     );
+  });
+
+  testWidgets('table exposes table, row and columnHeader semantics', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(lesson('| a | b |\n|---|---|\n| 1 | 2 |'));
+    await tester.pumpAndSettle();
+
+    final tableNode = tester.getSemantics(find.byType(Table));
+    expect(tableNode.getSemanticsData().role, SemanticsRole.table);
+
+    final rowRoles = <SemanticsRole>[];
+    final cellRoles = <SemanticsRole>[];
+    tableNode.visitChildren((row) {
+      rowRoles.add(row.getSemanticsData().role);
+      row.visitChildren((cell) {
+        cellRoles.add(cell.getSemanticsData().role);
+        return true;
+      });
+      return true;
+    });
+    expect(rowRoles, isNotEmpty);
+    expect(rowRoles, everyElement(SemanticsRole.row));
+    expect(cellRoles, contains(SemanticsRole.columnHeader));
+    expect(cellRoles, contains(SemanticsRole.cell));
+    handle.dispose();
   });
 }

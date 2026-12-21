@@ -219,14 +219,11 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                     ],
                                   ),
                                 ),
-                                Semantics(
-                                  label: l10n.settings,
-                                  child: IconButton(
-                                    icon: const Icon(Icons.more_vert),
-                                    color: theme.colorScheme.onPrimary,
-                                    tooltip: l10n.moreOptions,
-                                    onPressed: () => _showMoreOptions(),
-                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.more_vert),
+                                  color: theme.colorScheme.onPrimary,
+                                  tooltip: l10n.moreOptions,
+                                  onPressed: () => _showMoreOptions(),
                                 ),
                               ],
                             ),
