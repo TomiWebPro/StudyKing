@@ -59,9 +59,10 @@ class LessonAgentService {
     _taskManager?.startTask(taskId);
 
     // Run-scoped attribution id: stamped (via the ambient [prepAttributionKey]
-    // zone value, exactly like IdleExecutor #575) as the default sessionId on
-    // every per-call LlmTask created during this run, so the aggregation below
-    // can never sweep in a concurrent tutor/prep task (#2242).
+    // zone value, exactly like IdleExecutor #575) as the default
+    // [LlmTask.attributionId] on every per-call LlmTask created during this
+    // run (#2171 keeps it out of sessionId), so the aggregation below can
+    // never sweep in a concurrent tutor/prep task (#2242).
     final attributionId = taskId.isNotEmpty ? taskId : 'lesson_${const Uuid().v4()}';
 
     try {
@@ -108,7 +109,10 @@ class LessonAgentService {
       var totalCost = 0.0;
       if (_taskManager != null) {
         for (final t in _taskManager.tasks) {
-          if (t.id == taskId || t.sessionId != attributionId) continue;
+          if (t.id == taskId ||
+              (t.attributionId ?? t.sessionId) != attributionId) {
+            continue;
+          }
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
         }
