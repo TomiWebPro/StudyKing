@@ -453,6 +453,161 @@ void main() {
       expect(result.isSuccess, isTrue);
     });
   });
+
+  group('EngagementNudgeRepository daily cap and dedupe (#1865/#1866)', () {
+    EngagementNudgeRepository repoWithBox() => EngagementNudgeRepository()
+      ..attachBox(_FakeNudgeBox());
+
+    test('rejects the nudge beyond the per-day cap and stores nothing',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+      for (var i = 0; i < EngagementNudgeRepository.maxPerStudentPerDay; i++) {
+        final result = await repository.create(createTestNudge(
+          id: 'capn$i', studentId: 's1', sentAt: now,
+        ));
+        expect(result.isSuccess, isTrue, reason: 'nudge $i is within budget');
+      }
+
+      final overCap = await repository.create(createTestNudge(
+        id: 'capnover', studentId: 's1', sentAt: now,
+      ));
+
+      expect(overCap.isFailure, isTrue);
+      expect(overCap.error, contains('cap'));
+      expect((await repository.getByStudent('s1')).data,
+          hasLength(EngagementNudgeRepository.maxPerStudentPerDay));
+      expect((await repository.getTodayCount('s1')).data,
+          EngagementNudgeRepository.maxPerStudentPerDay);
+      // The cap is per student: another student still has budget.
+      final otherStudent = await repository.create(createTestNudge(
+        id: 'capnother', studentId: 's2', sentAt: now,
+      ));
+      expect(otherStudent.isSuccess, isTrue);
+    });
+
+    test('the same deterministic id cannot be created twice in a day',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+
+      final first = await repository.create(createTestNudge(
+        id: 'overwork_20261215_s1', studentId: 's1', sentAt: now,
+      ));
+      final second = await repository.create(createTestNudge(
+        id: 'overwork_20261215_s1', studentId: 's1', sentAt: now,
+      ));
+
+      expect(first.isSuccess, isTrue);
+      expect(second.isFailure, isTrue);
+      expect(second.error, contains('already recorded today'));
+      expect((await repository.getByStudent('s1')).data, hasLength(1));
+    });
+
+    test('a re-run with a fresh millisecond id still dedupes by cause',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+
+      final first = await repository.create(createTestNudge(
+        id: 'revision_1000_s1_topic-a_0',
+        studentId: 's1',
+        topicId: 'topic-a',
+        sentAt: now,
+      ));
+      final rerun = await repository.create(createTestNudge(
+        id: 'revision_2000_s1_topic-a_0',
+        studentId: 's1',
+        topicId: 'topic-a',
+        sentAt: now,
+      ));
+
+      expect(first.isSuccess, isTrue);
+      expect(rerun.isFailure, isTrue);
+      expect((await repository.getByStudent('s1')).data, hasLength(1));
+    });
+
+    test('distinct causes and topics are not deduped against each other',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+
+      // Same type (overwork) but different causes: overwork vs late-night.
+      expect(
+        (await repository.create(createTestNudge(
+          id: 'overwork_1000_s1',
+          studentId: 's1',
+          nudgeType: 'overwork',
+          sentAt: now,
+        )))
+            .isSuccess,
+        isTrue,
+      );
+      expect(
+        (await repository.create(createTestNudge(
+          id: 'wellbeing_1000_s1',
+          studentId: 's1',
+          nudgeType: 'overwork',
+          sentAt: now,
+        )))
+            .isSuccess,
+        isTrue,
+      );
+      // Same revision type, different topics.
+      expect(
+        (await repository.create(createTestNudge(
+          id: 'revision_1000_s1_topic-a_0',
+          studentId: 's1',
+          topicId: 'topic-a',
+          sentAt: now,
+        )))
+            .isSuccess,
+        isTrue,
+      );
+      expect(
+        (await repository.create(createTestNudge(
+          id: 'revision_1000_s1_topic-b_0',
+          studentId: 's1',
+          topicId: 'topic-b',
+          sentAt: now,
+        )))
+            .isSuccess,
+        isTrue,
+      );
+      expect((await repository.getByStudent('s1')).data, hasLength(4));
+    });
+
+    test('the same cause on a different calendar day is not a duplicate',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+      final yesterday = now.subtract(const Duration(days: 1));
+
+      expect(
+        (await repository.create(createTestNudge(
+          id: 'overwork_1000_s1', studentId: 's1', sentAt: yesterday,
+        )))
+            .isSuccess,
+        isTrue,
+      );
+      expect(
+        (await repository.create(createTestNudge(
+          id: 'overwork_2000_s1', studentId: 's1', sentAt: now,
+        )))
+            .isSuccess,
+        isTrue,
+      );
+      expect((await repository.getByStudent('s1')).data, hasLength(2));
+      expect((await repository.getTodayCount('s1')).data, 1);
+    });
+
+    test('create returns failure (does not throw) when box is not open',
+        () async {
+      final repository = EngagementNudgeRepository();
+      final result = await repository.create(createTestNudge(id: 'x1'));
+      expect(result.isFailure, isTrue);
+    });
+  });
 }
 
 class _TestEngagementNudgeAdapter extends TypeAdapter<EngagementNudgeModel> {

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +16,7 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider;
+import 'package:studyking/core/providers/service_providers.dart' show StudentIdResolver;
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class InlinePracticeWidget extends ConsumerStatefulWidget {
@@ -69,12 +70,14 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   bool _isCorrect = false;
   bool _isLoading = true;
   bool _isComplete = false;
+  bool _isCompleting = false;
+  bool _advancing = false;
   int _correctCount = 0;
   final _perTopicCorrect = <String, int>{};
   final _perTopicTotal = <String, int>{};
   int _selectedConfidence = 3;
   final _answerRecords = <PracticeAnswerRecord>[];
-  late AnswerValidationService _validationService;
+  bool _isSubmitting = false;
   late final MasteryRecorder _masteryRecorder;
   late final Clock _clock = widget.clock ?? SystemClock();
 
@@ -106,29 +109,26 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
 
   Future<void> _loadQuestions() async {
     try {
-      // studentIdValueProvider is '' until the async load resolves on a
-      // fresh launch; await the future so the first action is attributed
-      // to the real student id, never '' (#765).
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      // The first action on a fresh launch must be attributed to the real
+      // student id, never '' (#765).
+      final studentId = await ref.requireStudentId();
       final focusPracticeService = ref.read(focusPracticeServiceProvider);
       final subjectIds = widget.subjectId != null && widget.subjectId!.isNotEmpty
           ? [widget.subjectId!]
           : null;
 
+      // Topic filtering happens inside the service, before its limit is
+      // applied (#2671) — filtering the returned sample here would keep
+      // only the arbitrary intersection with the truncated sample.
       final questionsResult = await focusPracticeService.getQuestionsForSessionType(
         sessionType: widget.sessionType,
         studentId: studentId,
         subjectIds: subjectIds,
+        topicId: widget.topicId != null && widget.topicId!.isNotEmpty ? widget.topicId : null,
         limit: widget.questionCount,
       );
       final questions = questionsResult.data ?? [];
       var selected = questions.toList();
-      if (widget.topicId != null && widget.topicId!.isNotEmpty) {
-        selected = selected.where((q) => q.topicId == widget.topicId).toList();
-      }
 
       if (selected.isEmpty && widget.sessionType == FocusSessionType.weakAreaAttack) {
         final srService = ref.read(spacedRepetitionServiceProvider);
@@ -136,6 +136,9 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         var fallback = dueResult.data ?? [];
         if (widget.subjectId != null && widget.subjectId!.isNotEmpty) {
           fallback = fallback.where((q) => q.subjectId == widget.subjectId).toList();
+        }
+        if (widget.topicId != null && widget.topicId!.isNotEmpty) {
+          fallback = fallback.where((q) => q.topicId == widget.topicId).toList();
         }
         fallback.shuffle();
         selected = fallback.take(widget.questionCount).toList();
@@ -159,22 +162,23 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     }
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _validationService = AnswerValidationService(
-      messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
-    );
-  }
-
-  void _submitAnswer() {
-    if (_currentAnswer == null || _currentAnswer!.isEmpty) return;
-
+  Future<void> _submitAnswer() async {
+    if (_isSubmitting || _isSubmitted || _currentAnswer == null || _currentAnswer!.trim().isEmpty) return;
+    setState(() => _isSubmitting = true);
     final question = _questions[_currentIndex];
-    final result = _validationService.validateAnswerForQuestion(question, _currentAnswer!);
-    final isCorrect = result.isCorrect;
-
+    final userAnswer = _currentAnswer!;
+    final isCorrect = await ref.read(llmAnswerEvaluatorProvider).gradeQuestion(question, userAnswer);
+    if (!mounted) return;
+    if (isCorrect == null) {
+      setState(() => _isSubmitting = false);
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${l10n.somethingWentWrong} ${l10n.tryAgain}')),
+      );
+      return;
+    }
     setState(() {
+      _isSubmitting = false;
       _isSubmitted = true;
       _isCorrect = isCorrect;
     });
@@ -193,19 +197,24 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     _answerRecords.add(PracticeAnswerRecord(
       questionId: question.id,
       questionType: question.type,
-      userAnswer: _currentAnswer!,
+      userAnswer: answerForHistory(question, userAnswer),
       isCorrect: isCorrect,
       timeSpent: Duration(milliseconds: _currentTimeSpentMs),
     ));
   }
 
   Future<void> _nextQuestion() async {
+    // Synchronous latch, set before any await: a second Next tap while the
+    // mastery write is in flight must not record the same attempt twice or
+    // advance two questions (#2013).
+    if (_advancing) return;
+    _advancing = true;
+    if (mounted) setState(() {});
+
+    final index = _currentIndex;
+    final question = _questions[index];
     try {
-      final question = _questions[_currentIndex];
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      final studentId = await ref.requireStudentId();
       await _masteryRecorder.recordAttempt(
         questionId: question.id,
         studentId: studentId,
@@ -214,31 +223,47 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         isCorrect: _isCorrect,
         timeSpentMs: _currentTimeSpentMs,
         confidence: _selectedConfidence,
-        userAnswer: _currentAnswer ?? '',
+        userAnswer: answerForHistory(question, _currentAnswer ?? ''),
       );
     } catch (e) {
       _logger.w('Failed to record attempt in inline practice', e);
+    } finally {
+      _advancing = false;
+      if (mounted) setState(() {});
     }
 
     if (!mounted) return;
 
-    if (_currentIndex + 1 >= _questions.length) {
+    // Advance from the captured index: exactly one step, whatever the
+    // record write did meanwhile.
+    if (index + 1 >= _questions.length) {
       _finish();
       return;
     }
 
     setState(() {
-      _currentIndex++;
+      _currentIndex = index + 1;
       _currentAnswer = null;
       _isSubmitted = false;
       _isCorrect = false;
       // The next question is displayed now; restart its timer (#854).
       _questionShownAt = _clock.now();
+      _selectedConfidence = 3;
     });
   }
 
   void _finish() {
     setState(() => _isComplete = true);
+  }
+
+  void _handleClose() {
+    // Synchronous latch, set before onComplete runs any async save in the
+    // parent: a second tap cannot invoke onComplete (and so cannot
+    // double-persist the focus session) (#2700).
+    if (_isCompleting) return;
+    _isCompleting = true;
+    if (mounted) setState(() {});
+    widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies);
   }
 
   @override
@@ -280,7 +305,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
             children: [
               Icon(Icons.check_circle, size: 48, color: theme.colorScheme.primary),
               const SizedBox(height: 16),
-              Text(l10n.correctFeedback, style: theme.textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis)),
+              Text(l10n.practiceComplete, style: theme.textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis)),
               const SizedBox(height: 12),
               Text('${formatDecimal(_correctCount.toDouble(), l10n.localeName, minFractionDigits: 0)} / ${formatDecimal(_questions.length.toDouble(), l10n.localeName, minFractionDigits: 0)} ${l10n.correct}',
                 style: theme.textTheme.headlineMedium?.copyWith(
@@ -297,7 +322,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
               ],
               const SizedBox(height: 16),
               FilledButton(
-                onPressed: () => widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies),
+                onPressed: _isCompleting ? null : _handleClose,
                 child: Text(l10n.close),
               ),
             ],
@@ -327,10 +352,11 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         PracticeSessionQuestionCard(
           question: question,
           currentAnswer: _currentAnswer,
-          isSubmitted: _isSubmitted,
+          isSubmitted: _isSubmitted || _isSubmitting,
+          isCorrect: _isSubmitted ? _isCorrect : null,
           isFeedbackVisible: _isSubmitted,
           onAnswerSelected: (answer) {
-            if (!_isSubmitted) {
+            if (!_isSubmitted && !_isSubmitting) {
               setState(() => _currentAnswer = answer);
             }
           },
@@ -343,6 +369,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           ),
           const SizedBox(height: 12),
           ConfidenceSelector(
+            key: ValueKey('confidence_q$_currentIndex'),
             value: _selectedConfidence,
             onChanged: (v) => setState(() => _selectedConfidence = v),
           ),
@@ -350,7 +377,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: _nextQuestion,
+              onPressed: _advancing ? null : _nextQuestion,
               icon: Icon(_currentIndex + 1 >= _questions.length ? Icons.check : Icons.arrow_forward),
               label: Text(_currentIndex + 1 >= _questions.length ? l10n.done : l10n.next),
             ),
@@ -359,7 +386,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: _currentAnswer != null ? _submitAnswer : null,
+              onPressed: !_isSubmitting && _currentAnswer != null ? _submitAnswer : null,
               icon: const Icon(Icons.check),
               label: Text(l10n.submitAnswer),
             ),
