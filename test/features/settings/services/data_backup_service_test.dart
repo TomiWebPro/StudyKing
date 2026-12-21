@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -724,6 +726,142 @@ void main() {
 
         expect(restored.error, DataBackupService.decryptionFailed);
       });
+    });
+
+    group('legacy CBC backups (#570)', () {
+      Future<File> writeSkbak(Uint8List bytes) async {
+        final file = File(
+          path.join(
+            Directory.systemTemp.path,
+            'legacy_cbc_${DateTime.now().microsecondsSinceEpoch}.skbak',
+          ),
+        );
+        addTearDown(() async {
+          if (await file.exists()) await file.delete();
+        });
+        await file.writeAsBytes(bytes);
+        return file;
+      }
+
+      Map<String, dynamic> envelope(Map<String, dynamic> boxes) => {
+        'version': 2,
+        'exportedAt': DateTime.now().toIso8601String(),
+        'boxes': boxes,
+      };
+
+      Uint8List gzipped(Map<String, dynamic> payload) => Uint8List.fromList(
+        GZipEncoder().encode(utf8.encode(jsonEncode(payload)))!,
+      );
+
+      /// The pre-SKB layout: AES-CBC over the gzipped payload, keyed by the
+      /// password hash and prefixed with a random IV.
+      Uint8List legacyCbc(
+        Map<String, dynamic> payload,
+        String password, {
+        List<int> ivPrefix = const [],
+      }) {
+        final ivBytes = Uint8List(16)..setRange(0, ivPrefix.length, ivPrefix);
+        final key = encrypt.Key.fromUtf8(
+          sha256.convert(utf8.encode(password)).toString().substring(0, 32),
+        );
+        final encrypted = encrypt.Encrypter(
+          encrypt.AES(key, mode: encrypt.AESMode.cbc),
+        ).encryptBytes(gzipped(payload), iv: encrypt.IV(ivBytes));
+        return Uint8List.fromList([...ivBytes, ...encrypted.bytes]);
+      }
+
+      test(
+        'restores a legacy CBC backup whose IV starts with the gzip magic',
+        () async {
+          final file = await writeSkbak(
+            legacyCbc(
+              envelope({
+                'attempts': [
+                  {'id': 'a1'},
+                ],
+              }),
+              'secret',
+              ivPrefix: [0x1f, 0x8b],
+            ),
+          );
+
+          // The IV must not decide that this is plain gzip.
+          expect(
+            (await service.restoreData(file.path)).error,
+            DataBackupService.passwordRequired,
+          );
+          final restored = await service.restoreData(
+            file.path,
+            encryptionPassword: 'secret',
+          );
+          expect(restored.error, isNull);
+          expect(restored.data!['attempts'], [
+            {'id': 'a1'},
+          ]);
+        },
+      );
+
+      test('still restores a plain gzip backup without a password', () async {
+        final file = await writeSkbak(
+          gzipped(
+            envelope({
+              'attempts': [
+                {'id': 'a1'},
+              ],
+            }),
+          ),
+        );
+
+        final restored = await service.restoreData(file.path);
+
+        expect(restored.error, isNull);
+        expect(restored.data!['attempts'], [
+          {'id': 'a1'},
+        ]);
+      });
+
+      test('asks for a password for gzip of non-envelope JSON', () async {
+        final file = await writeSkbak(gzipped({'hello': 'world'}));
+
+        expect(
+          (await service.restoreData(file.path)).error,
+          DataBackupService.passwordRequired,
+        );
+        expect(
+          (await service.restoreData(
+            file.path,
+            encryptionPassword: 'wrong',
+          )).error,
+          DataBackupService.decryptionFailed,
+        );
+      });
+
+      test('rejects a legacy CBC backup with a wrong password', () async {
+        final file = await writeSkbak(legacyCbc(envelope({}), 'secret'));
+
+        final restored = await service.restoreData(
+          file.path,
+          encryptionPassword: 'wrong',
+        );
+
+        expect(restored.error, DataBackupService.decryptionFailed);
+      });
+
+      test(
+        'rejects a decrypted payload that is not a legacy envelope',
+        () async {
+          final file = await writeSkbak(
+            legacyCbc({'version': 3, 'boxes': <String, dynamic>{}}, 'secret'),
+          );
+
+          final restored = await service.restoreData(
+            file.path,
+            encryptionPassword: 'secret',
+          );
+
+          expect(restored.error, DataBackupService.decryptionFailed);
+        },
+      );
     });
 
     group('applying backup records', () {
