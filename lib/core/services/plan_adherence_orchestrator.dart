@@ -1,4 +1,5 @@
 import '../errors/result.dart';
+import '../utils/secret_redaction.dart';
 import '../utils/logger.dart';
 import '../utils/study_utils.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -108,7 +109,7 @@ class PlanAdherenceOrchestrator {
       if (lowDaysResult.isFailure) {
         _logger.w(
           'checkAdherence failed to read consecutive low-adherence days '
-          'for $studentId',
+          'for ${redactIdentifier(studentId)}',
           lowDaysResult.error,
         );
         return Result.failure(
@@ -119,7 +120,8 @@ class PlanAdherenceOrchestrator {
       final avgAdherenceResult = await _adherenceRepository.getAverageAdherence(studentId);
       if (avgAdherenceResult.isFailure) {
         _logger.w(
-          'checkAdherence failed to read average adherence for $studentId',
+          'checkAdherence failed to read average adherence for '
+          '${redactIdentifier(studentId)}',
           avgAdherenceResult.error,
         );
         return Result.failure(
@@ -132,7 +134,8 @@ class PlanAdherenceOrchestrator {
           await _computeMissedMinutes(studentId, lowDays);
       if (missedMinutesResult.isFailure) {
         _logger.w(
-          'checkAdherence failed to compute missed minutes for $studentId',
+          'checkAdherence failed to compute missed minutes for '
+          '${redactIdentifier(studentId)}',
           missedMinutesResult.error,
         );
         return Result.failure(
@@ -198,7 +201,7 @@ class PlanAdherenceOrchestrator {
       if (recordsResult.isFailure) {
         _logger.w(
           '_computeMissedMinutes failed to read adherence records '
-          'for $studentId',
+          'for ${redactIdentifier(studentId)}',
           recordsResult.error,
         );
         return Result.failure(
@@ -215,8 +218,8 @@ class PlanAdherenceOrchestrator {
         // continue with no plan instead of masking a streak-data
         // read failure (records above propagate).
         _logger.w(
-          '_computeMissedMinutes failed to load plan for $studentId; '
-          'using recorded targets only',
+          '_computeMissedMinutes failed to load plan for '
+          '${redactIdentifier(studentId)}; using recorded targets only',
           planResult.error,
         );
       }
