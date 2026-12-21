@@ -360,6 +360,13 @@ class SessionRepository extends Repository<Session> {
   /// (architect-marker: failure-as-empty): consumers must show an
   /// error/unknown state instead of telling the student their streak
   /// is zero.
+  /// [getConsecutiveStudyDays] for one student's sessions only.
+  Future<Result<int>> getStudentStudyStreak(String studentId) async =>
+      currentStreakLengthFromSessionsResult(
+        await getByStudent(studentId),
+        _clock.now(),
+      );
+
   Future<Result<int>> getConsecutiveStudyDays() async {
     // Canonical streak semantics (#351/#979): today-or-yesterday
     // anchor and real-study qualifying days live in study_streak.dart,

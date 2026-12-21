@@ -6,6 +6,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show engagementAdherenceRepoProvider, settingsProvider;
@@ -131,9 +132,14 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       _hasError = false;
     });
     try {
-      final sessionsResult = await _sessionRepository.getAll();
+      final studentId = _currentStudentId();
+      // With no student id there is no history to attribute (#2447); ending
+      // a tracked period reports the problem.
+      final sessionsResult = studentId == null
+          ? Result<List<Session>>.success(const [])
+          : await _sessionRepository.getByStudent(studentId);
       if (sessionsResult.isFailure) {
-        // getAll() reports read failures as Result.failure (it does not
+        // The repository reports read failures as Result.failure (it does not
         // throw), so without this check the failure would render as an
         // empty history (0 streak) and the error/retry state would be
         // unreachable.
@@ -168,7 +174,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
   }
 
   Future<void> _calculateStats() async {
-    // Delegate to SessionRepository.getConsecutiveStudyDays, which
+    // Delegate to SessionRepository.getStudentStudyStreak, which
     // filters to actually studied sessions (completed or with a
     // positive duration, so planned/zero-duration rows do not extend
     // the streak) and steps back by calendar day
@@ -176,7 +182,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     // A 24h step lands on the previous evening across a DST
     // spring-forward and skips the transition day.
     try {
-      final streakResult = await _sessionRepository.getConsecutiveStudyDays();
+      final studentId = _currentStudentId();
+      if (studentId == null) return;
+      final streakResult =
+          await _sessionRepository.getStudentStudyStreak(studentId);
       if (!mounted) return;
       if (streakResult.isFailure) {
         _logger.w('Failed to load consecutive study days', streakResult.error);
@@ -295,18 +304,24 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
   /// read, so a session is never silently persisted under an empty
   /// student id.
   String? _readStudentId() {
+    final id = _currentStudentId();
+    if (id == null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+      );
+    }
+    return id;
+  }
+
+  /// The student whose history this screen shows and writes (#2447).
+  String? _currentStudentId() {
     final fixed = widget.fixedStudentId;
     if (fixed != null && fixed.isNotEmpty) return fixed;
     final result = ref.read(studentIdServiceProvider).getStudentId();
     final id = result.data ?? '';
     if (result.isFailure || id.isEmpty) {
-      _logger.w('Failed to read student id for session completion',
+      _logger.w('Failed to read the student id',
           result.error ?? 'empty student id');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
-        );
-      }
       return null;
     }
     return id;
