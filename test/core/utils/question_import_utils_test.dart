@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/utils/question_export_utils.dart';
 import 'package:studyking/core/utils/question_import_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
@@ -244,8 +247,79 @@ void main() {
       expect(report.questions[0].tags, ['tag1', 'tag2']);
       expect(report.questions[0].difficultyText, 'easy');
       expect(report.questions[0].nextReview, DateTime(2026, 6, 1));
+      expect(report.questions[0].srDataJson, isNull);
       expect(report.malformedCount, 0);
       expect(report.skippedRows, isEmpty);
+
+      await file.delete();
+    });
+
+    test('roundtrips srDataJson and nextReview through CSV export/import', () async {
+      const srDataJson =
+          '{"repetitions":3,"easeFactor":2.36,"interval":11,'
+          '"previousInterval":6,"lastReview":"2026-05-01T00:00:00.000",'
+          '"log":[{"interval":11,"grade":4}]}';
+      final question = Question(
+        id: 'q_rt_1',
+        text: 'Roundtrip, with "quotes" and, commas',
+        type: QuestionType.singleChoice,
+        subjectId: 'subj_1',
+        topicId: 'topic_1',
+        options: ['A', 'B'],
+        markscheme: Markscheme(correctAnswer: 'A'),
+        nextReview: DateTime(2026, 6, 1),
+        srDataJson: srDataJson,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 5, 20),
+      );
+      final csv = QuestionExportUtils.buildCsv([question]);
+      final path =
+          '${Directory.systemTemp.path}/test_import_roundtrip_${DateTime.now().millisecondsSinceEpoch}.csv';
+      final file = File(path);
+      await file.writeAsString(csv);
+
+      final result = await QuestionImportUtils.importFromCsv(file.path);
+      expect(result.isSuccess, true);
+      final imported = result.data!.questions.single;
+      expect(imported.srDataJson, srDataJson);
+      expect(imported.nextReview, DateTime(2026, 6, 1));
+
+      await file.delete();
+    });
+
+    test('19-column row with empty srDataJson keeps nextReview', () async {
+      final csv = '''id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt,srDataJson
+ q_empty_sr,Empty sr data,0,1,subj_1,topic_1,,src_1,opt1,text,opt1,Exp,tag1,,easy,2026-06-01T00:00:00.000,2026-01-01T00:00:00.000,2026-05-20T00:00:00.000,''';
+      final file = File(
+          '${Directory.systemTemp.path}/test_import_empty_sr_${DateTime.now().millisecondsSinceEpoch}.csv');
+      await file.writeAsString(csv);
+
+      final result = await QuestionImportUtils.importFromCsv(file.path);
+      expect(result.isSuccess, true);
+      final imported = result.data!.questions.single;
+      expect(imported.srDataJson, isNull);
+      expect(imported.nextReview, DateTime(2026, 6, 1));
+
+      await file.delete();
+    });
+
+    test('invalid srDataJson drops both srDataJson and nextReview', () async {
+      final csv = '''id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt,srDataJson
+ q_bad_sr,Invalid sr data,0,1,subj_1,topic_1,,src_1,opt1,text,opt1,Exp,tag1,,easy,2026-06-01T00:00:00.000,2026-01-01T00:00:00.000,2026-05-20T00:00:00.000,not-json{
+ q_arr_sr,Array sr data,0,1,subj_1,topic_1,,src_1,opt1,text,opt1,Exp,tag1,,easy,2026-06-01T00:00:00.000,2026-01-01T00:00:00.000,2026-05-20T00:00:00.000,"[1,2]"''';
+      final file = File(
+          '${Directory.systemTemp.path}/test_import_bad_sr_${DateTime.now().millisecondsSinceEpoch}.csv');
+      await file.writeAsString(csv);
+
+      final result = await QuestionImportUtils.importFromCsv(file.path);
+      expect(result.isSuccess, true);
+      final report = result.data!;
+      expect(report.questions.length, 2);
+      expect(report.malformedCount, 0);
+      for (final imported in report.questions) {
+        expect(imported.srDataJson, isNull);
+        expect(imported.nextReview, isNull);
+      }
 
       await file.delete();
     });

@@ -168,6 +168,29 @@ class QuestionImportUtils {
       }
     }
 
+    // Column 19 (optional, trailing) carries the SM-2 state. A row without it
+    // (legacy 18-column export) or with an empty cell keeps `nextReview` only.
+    // A non-empty cell that is not a JSON object is dropped together with
+    // `nextReview`, so an imported question is never scheduled while its
+    // engine state restarts from zero (#3426).
+    String? srDataJson;
+    if (values.length > 18 && values[18].trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(values[18]);
+        if (decoded is Map<String, dynamic>) {
+          srDataJson = values[18];
+        } else {
+          _logger.w(
+            'Invalid srDataJson in CSV (not a JSON object); dropping it and nextReview',
+          );
+          nextReview = null;
+        }
+      } catch (e) {
+        _logger.w('Failed to parse srDataJson from CSV (v18): $e');
+        nextReview = null;
+      }
+    }
+
     return Question(
       id: values[0].isNotEmpty ? values[0] : IdGenerator.generate('question'),
       text: values[1],
@@ -185,6 +208,7 @@ class QuestionImportUtils {
       model: values[13].isNotEmpty ? values[13] : null,
       difficultyText: values[14].isNotEmpty ? values[14] : null,
       nextReview: nextReview,
+      srDataJson: srDataJson,
       createdAt: createdAt,
       updatedAt: updatedAt,
     );

@@ -138,6 +138,23 @@ void main() {
       expect(lines[2], contains('q_ai_2'));
     });
 
+    test('buildCsv appends srDataJson as an escaped trailing column', () {
+      final question = Question(
+        id: 'q_sr_1',
+        text: 'SR question',
+        type: QuestionType.singleChoice,
+        subjectId: 'subj_1',
+        topicId: 'topic_1',
+        srDataJson: '{"repetitions":2,"easeFactor":2.5}',
+        nextReview: DateTime(2026, 6, 1),
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 5, 20),
+      );
+      final lines = QuestionExportUtils.buildCsv([question]).trim().split('\n');
+      expect(lines[0].split(',').last, 'srDataJson');
+      expect(lines[1], endsWith(',"{""repetitions"":2,""easeFactor"":2.5}"'));
+    });
+
     test('buildJson produces a decodable JSON array', () {
       final decoded =
           jsonDecode(QuestionExportUtils.buildJson([sampleQuestion])) as List;
