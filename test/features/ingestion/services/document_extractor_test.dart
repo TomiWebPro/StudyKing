@@ -784,6 +784,55 @@ void main() {
       expect(text, contains('42'));
     });
 
+    test('stripHtmlToText keeps words joined inside inline wrappers', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div>Hello <b>bold</b> <span>note</span>!</div>'
+        '</body></html>',
+      );
+
+      expect(text, contains('Hello'));
+      expect(text, contains('bold'));
+      expect(text, contains('note'));
+    });
+
+    test('stripHtmlToText separates blocks wrapped in an inline <a>', () {
+      // HTML5 allows <a> to wrap flow content; its blocks must not be glued
+      // into the surrounding run as one paragraph.
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><a href="#"><h2>Title</h2><p>Link body</p></a>'
+        '</div></body></html>',
+      );
+
+      expect(text, isNot(contains('TitleLink body')));
+      expect(text, contains('Title'));
+      expect(text, contains('Link body'));
+      expect(text.indexOf('Title'), lessThan(text.indexOf('Link body')));
+    });
+
+    test('stripHtmlToText separates blocks wrapped in a <span>', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><span>before<p>inside</p>after</span></div>'
+        '</body></html>',
+      );
+
+      expect(text, isNot(contains('beforeinsideafter')));
+      expect(text, contains('before'));
+      expect(text, contains('inside'));
+      expect(text, contains('after'));
+      expect(text.indexOf('before'), lessThan(text.indexOf('inside')));
+      expect(text.indexOf('inside'), lessThan(text.indexOf('after')));
+    });
+
+    test('stripHtmlToText keeps <br> as a break in mixed content', () {
+      // In the recursive path (a container with block siblings) a <br> still
+      // separates the surrounding loose text into its own paragraph.
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><p>head</p>alpha<br>beta</div></body></html>',
+      );
+
+      expect(text, 'head\n\nalpha\n\nbeta');
+    });
+
     test('extractPageMetadata parses head metadata', () {
       final meta = DocumentExtractor.extractPageMetadata(
         '<html><head><title>Page Title</title>'
@@ -1844,7 +1893,7 @@ void main() {
   });
 
   group('DocumentExtractor ODT text completeness (#686, #687)', () {
-    Future<String> extractOdt(String officeBodyXml) async {
+    Future<ExtractionResult> extractOdtResult(String officeBodyXml) async {
       final contentXml =
           '<office:document-content xmlns:office="urn:o" '
           'xmlns:text="urn:t" xmlns:table="urn:tbl" xmlns:xlink="urn:x">'
@@ -1872,12 +1921,15 @@ void main() {
         );
         expect(resultOutcome.isSuccess, isTrue);
         final result = resultOutcome.data!;
-        expect(result.isError, isFalse);
-        return result.text;
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result;
       } finally {
         await dir.delete(recursive: true);
       }
     }
+
+    Future<String> extractOdt(String officeBodyXml) async =>
+        (await extractOdtResult(officeBodyXml)).text;
 
     test('keeps bare text around a span (#686)', () async {
       final text = await extractOdt(
@@ -1921,6 +1973,162 @@ void main() {
       );
 
       expect('Alpha'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('bounds huge text:s space runs and truncates (#1098)', () async {
+      final result = await extractOdtResult(
+        '<text:p>Before<text:s text:c="100000000"/>After</text:p>',
+      );
+
+      expect(result.isError, isFalse);
+      expect(result.truncated, isTrue);
+      expect(result.truncationNote, contains('truncated'));
+      expect(result.text.length,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+      expect(result.text, startsWith('Before'));
+    });
+
+    test('bounds huge repeated table cells and truncates (#1098)', () async {
+      final result = await extractOdtResult(
+        '<table:table>'
+        '<table:table-row>'
+        '<table:table-cell table:number-columns-repeated="100000000">'
+        '<text:p>x</text:p>'
+        '</table:table-cell>'
+        '</table:table-row>'
+        '</table:table>',
+      );
+
+      expect(result.isError, isFalse);
+      expect(result.truncated, isTrue);
+      expect(result.truncationNote, contains('truncated'));
+      expect(result.text.length,
+          lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
+      expect(result.text, contains('x'));
+    });
+
+    test('keeps modest space runs and repeated cells (#1098)', () async {
+      final text = await extractOdt(
+        '<text:p>a<text:s text:c="3"/>b</text:p>'
+        '<table:table>'
+        '<table:table-row>'
+        '<table:table-cell table:number-columns-repeated="3">'
+        '<text:p>A</text:p></table:table-cell>'
+        '<table:table-cell><text:p>B</text:p></table:table-cell>'
+        '</table:table-row>'
+        '</table:table>',
+      );
+
+      expect(text, contains('a   b'));
+      expect(text, contains('| A | A | A | B |'));
+    });
+  });
+
+  group('DocumentExtractor PDF page spans (#1097)', () {
+    Future<ExtractionResult> extractPdf(PdfExtractionResult pdfResult) async {
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(pdfResult),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+
+      // The ConfigurablePdfExtractor is only reached through the file://
+      // path, so create a dummy file whose existence gates entry to it.
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_pages');
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+      try {
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        return outcome.data!;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('PDF chunks carry the page span of their source pages', () async {
+      final page1 = 'Alpha page one.\n\nAlpha continued.';
+      final page3 = 'Gamma page three.';
+      final result = await extractPdf(
+        PdfExtractionResult(
+          text: '$page1\n\n$page3',
+          extractionMethod: 'pdf_parsed',
+          pageCount: 3,
+          pages: [
+            PdfPageText(pageNumber: 1, text: page1, charCount: page1.length),
+            const PdfPageText(pageNumber: 2, text: '', charCount: 0),
+            PdfPageText(pageNumber: 3, text: page3, charCount: page3.length),
+          ],
+        ),
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.pageCount, 3);
+      expect(result.chunks.length, 3);
+      expect(result.chunks.map((c) => c.chunkIndex), [0, 1, 2]);
+      expect(result.chunks[0].text, 'Alpha page one.');
+      expect(result.chunks[0].pageStart, 1);
+      expect(result.chunks[0].pageEnd, 1);
+      expect(result.chunks[1].text, 'Alpha continued.');
+      expect(result.chunks[1].pageStart, 1);
+      expect(result.chunks[1].pageEnd, 1);
+      // The blank page 2 yields no chunk, but page 3 keeps its true number
+      // instead of collapsing to chunk-index-derived page 3-by-position.
+      expect(result.chunks[2].text, page3);
+      expect(result.chunks[2].pageStart, 3);
+      expect(result.chunks[2].pageEnd, 3);
+
+      // A page-range read selects by page span, not chunk index: pages
+      // 3-3 must select only the Gamma chunk (chunk index 2), and pages
+      // 1-1 must select both Alpha chunks.
+      (bool, int) overlaps(SourceChunk c, int start, int end) {
+        final lo = c.pageStart ?? c.chunkIndex + 1;
+        final hi = c.pageEnd ?? c.pageStart ?? lo;
+        return (lo <= end && hi >= start, c.chunkIndex);
+      }
+
+      final page3Only = result.chunks
+          .where((c) => overlaps(c, 3, 3).$1)
+          .map((c) => c.text)
+          .toList();
+      expect(page3Only, [page3]);
+      final page1Only = result.chunks
+          .where((c) => overlaps(c, 1, 1).$1)
+          .map((c) => c.text)
+          .toList();
+      expect(page1Only, ['Alpha page one.', 'Alpha continued.']);
+    });
+
+    test('oversized page paragraph slices keep the page span', () async {
+      final longPara = 'a' * (DocumentExtractor.maxCharsPerChunk + 10);
+      final result = await extractPdf(
+        PdfExtractionResult(
+          text: longPara,
+          extractionMethod: 'pdf_parsed',
+          pageCount: 5,
+          pages: [
+            PdfPageText(
+              pageNumber: 5,
+              text: longPara,
+              charCount: longPara.length,
+            ),
+          ],
+        ),
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.chunks.length, 2);
+      expect(result.chunks.every((c) => c.pageStart == 5 && c.pageEnd == 5),
+          isTrue);
+      expect(result.chunks[0].text.length,
+          DocumentExtractor.maxCharsPerChunk);
     });
   });
 
