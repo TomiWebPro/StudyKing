@@ -25,6 +25,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
   int _currentPage = 0;
   bool _apiKeyExpanded = false;
   bool _isSaving = false;
+  bool _completed = false;
 
   @override
   void dispose() {
@@ -58,11 +59,12 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
           ? await service.markDontShowAgain()
           : await service.markCompleted();
       if (result.isFailure) {
-        _logger.w(
-          'Failed to persist onboarding completion: ${result.error}',
-        );
+        _logger.w('Failed to complete onboarding: ${result.error}');
         _showCompletionError();
         return false;
+      }
+      if (mounted) {
+        setState(() => _completed = true);
       }
       return true;
     } catch (e) {
@@ -90,7 +92,8 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final reduceMotion = ref.watch(settingsProvider).reduceMotion;
+    final reduceMotion = ref.watch(settingsProvider).reduceMotion ||
+        MediaQuery.disableAnimationsOf(context);
     final pages = _buildPages(l10n, theme);
 
     // Bound the dialog by the screen height so the page area can
@@ -98,7 +101,18 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     // viewports instead of overflowing.
     final dialogMaxHeight = MediaQuery.sizeOf(context).height - 48;
 
-    return Dialog(
+    // System back must not dismiss this (barrier-non-dismissible)
+    // dialog before a completion/skip flag is persisted; the
+    // explicit Skip/Get Started actions record it (#2276). This
+    // also covers the settings tour: it can only be left via an
+    // action that re-records the flags it reset, so onboarding is
+    // not re-shown on the next launch.
+    return PopScope(
+      canPop: _completed,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+      },
+      child: Dialog(
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 480,
@@ -181,10 +195,16 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                     children: [
                       if (_currentPage < pages.length - 1)
                         FilledButton(
-                          onPressed: () => _pageController.nextPage(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeInOut,
-                          ),
+                          onPressed: () {
+                            if (reduceMotion) {
+                              _pageController.jumpToPage(_currentPage + 1);
+                              return;
+                            }
+                            _pageController.nextPage(
+                              duration: const Duration(milliseconds: 300),
+                              curve: Curves.easeInOut,
+                            );
+                          },
                           child: Text(l10n.next),
                         )
                       else
@@ -220,25 +240,24 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                 ],
               ),
               const SizedBox(height: 8),
-              Semantics(
-                button: true,
-                checked: _dontShowAgain,
-                label: l10n.dontShowAgain,
-                child: CheckboxListTile(
-                  value: _dontShowAgain,
-                  onChanged: (v) => setState(() => _dontShowAgain = v ?? false),
-                  title: Text(
-                    l10n.dontShowAgain,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
+              // CheckboxListTile already exposes one checkbox node with its
+              // label and checked state; an extra Semantics wrapper would
+              // duplicate the label and add a conflicting button role.
+              CheckboxListTile(
+                value: _dontShowAgain,
+                onChanged: (v) => setState(() => _dontShowAgain = v ?? false),
+                title: Text(
+                  l10n.dontShowAgain,
+                  style: theme.textTheme.bodySmall,
                 ),
+                controlAffinity: ListTileControlAffinity.leading,
+                dense: true,
+                contentPadding: EdgeInsets.zero,
               ),
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -310,6 +329,16 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
+                // The banner with the same action sits behind this modal,
+                // so the page itself must offer a way into configuration.
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pushNamed(context, AppRoutes.apiConfig);
+                  },
+                  icon: const Icon(Icons.settings),
+                  label: Text(l10n.configureNow),
+                ),
+                const SizedBox(height: 8),
                 InkWell(
                   onTap: () =>
                       setState(() => _apiKeyExpanded = !_apiKeyExpanded),
@@ -445,8 +474,11 @@ class ApiKeyBanner extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          // Wrap, not Row: three localized actions overflow a 320dp-wide
+          // banner (worst in Spanish), so they must flow onto a second line.
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
             children: [
               TextButton(
                 style: actionStyle,

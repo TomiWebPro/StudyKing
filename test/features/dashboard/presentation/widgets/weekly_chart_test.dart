@@ -1,18 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/widgets/animated_bar_chart.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/weekly_chart.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+class _FakeSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
+}
+
+WeeklyTrendEntry _week(DateTime start, {int attempts = 0, bool isGap = false}) =>
+    WeeklyTrendEntry(weekStart: start, attempts: attempts, isGap: isGap);
+
+/// Labels of the bars in the order the chart renders them (left to right).
+List<String> _chartLabels(WidgetTester tester) =>
+    tester.widget<AnimatedBarChart>(find.byType(AnimatedBarChart)).data.keys.toList();
 
 Widget _buildTestApp(Widget child) {
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeSettingsRepository()),
       ),
     ],
     child: MaterialApp(
@@ -35,7 +49,42 @@ void main() {
       expect(find.byType(AnimatedBarChart), findsOneWidget);
     });
 
-    testWidgets('renders with trend data', (tester) async {
+    testWidgets('labels bars from their week dates, newest first', (tester) async {
+      // The tracker emits most-recent-first and the chart keeps that
+      // order: the first bar is the current week, the rest are labelled
+      // by how many calendar weeks before it they are.
+      await tester.pumpWidget(_buildTestApp(
+        WeeklyChart(weeklyTrend: [
+          _week(DateTime(2026, 11, 2), attempts: 3),
+          _week(DateTime(2026, 10, 26), attempts: 10),
+          _week(DateTime(2026, 10, 19), attempts: 5),
+        ]),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(_chartLabels(tester), ['This Week', 'Week 1', 'Week 2']);
+      expect(find.text('Week 2'), findsOneWidget);
+      expect(find.text('Week 1'), findsOneWidget);
+      expect(find.text('This Week'), findsOneWidget);
+    });
+
+    testWidgets('labels each bar from its own date regardless of list position',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        WeeklyChart(weeklyTrend: [
+          _week(DateTime(2026, 10, 26), attempts: 10),
+          _week(DateTime(2026, 11, 2), attempts: 3),
+          _week(DateTime(2026, 10, 19), attempts: 5),
+        ]),
+      ));
+      await tester.pumpAndSettle();
+
+      // No index-based reversal: the middle entry is the newest week.
+      expect(_chartLabels(tester), ['Week 1', 'This Week', 'Week 2']);
+    });
+
+    testWidgets('legacy entries without week starts assume newest-first',
+        (tester) async {
       await tester.pumpWidget(_buildTestApp(
         WeeklyChart(weeklyTrend: [
           WeeklyTrendEntry(attempts: 5),
@@ -45,23 +94,24 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byType(AnimatedBarChart), findsOneWidget);
-      expect(find.text('Week 2'), findsOneWidget);
-      expect(find.text('Week 1'), findsOneWidget);
-      expect(find.text('This Week'), findsOneWidget);
+      expect(_chartLabels(tester), ['This Week', 'Week 1', 'Week 2']);
     });
 
-    testWidgets('limits to 7 data points', (tester) async {
+    testWidgets('limits to the 7 most recent weeks', (tester) async {
       final trend = List.generate(
         10,
-        (i) => WeeklyTrendEntry(attempts: i),
+        (i) => _week(DateTime(2026, 11, 2).subtract(Duration(days: 7 * i)),
+            attempts: i),
       );
       await tester.pumpWidget(_buildTestApp(
         WeeklyChart(weeklyTrend: trend),
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('This Week'), findsOneWidget);
+      final labels = _chartLabels(tester);
+      expect(labels, hasLength(7));
+      expect(labels.first, 'This Week');
+      expect(labels.last, 'Week 6');
       expect(find.text('Week 7'), findsNothing);
     });
 
@@ -119,10 +169,10 @@ void main() {
       expect(find.byType(Semantics), findsAtLeast(1));
     });
 
-    testWidgets('single trend entry renders with W1 label', (tester) async {
+    testWidgets('single trend entry renders as This Week', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         WeeklyChart(weeklyTrend: [
-          WeeklyTrendEntry(attempts: 42),
+          _week(DateTime(2026, 11, 2), attempts: 42),
         ]),
       ));
       await tester.pumpAndSettle();
@@ -133,8 +183,8 @@ void main() {
 
     testWidgets('shows no activity label for gap weeks', (tester) async {
       final trend = [
-        WeeklyTrendEntry(attempts: 5, isGap: false),
-        WeeklyTrendEntry(attempts: 0, isGap: true),
+        _week(DateTime(2026, 11, 2), attempts: 5),
+        _week(DateTime(2026, 10, 26), attempts: 0, isGap: true),
       ];
 
       await tester.pumpWidget(_buildTestApp(WeeklyChart(weeklyTrend: trend)));
@@ -144,10 +194,11 @@ void main() {
     });
 
     testWidgets('shows chart without gap legend when no gaps', (tester) async {
-      final trend = List.generate(3, (i) => WeeklyTrendEntry(
-        attempts: 5 + i,
-        isGap: false,
-      ));
+      final trend = List.generate(
+        3,
+        (i) => _week(DateTime(2026, 11, 2).subtract(Duration(days: 7 * i)),
+            attempts: 5 + i),
+      );
 
       await tester.pumpWidget(_buildTestApp(WeeklyChart(weeklyTrend: trend)));
       await tester.pumpAndSettle();

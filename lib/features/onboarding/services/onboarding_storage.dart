@@ -9,39 +9,41 @@ abstract class OnboardingStorage {
 }
 
 class HiveOnboardingStorage implements OnboardingStorage {
-  static final _logger = const Logger('HiveOnboardingStorage');
+  static final Logger _logger = const Logger('HiveOnboardingStorage');
 
   @override
-  Future<Result<bool>> getBool(String key, {bool defaultValue = false}) async {
-    try {
+  Future<Result<bool>> getBool(String key,
+      {bool defaultValue = false}) async {
+    return Result.capture(() async {
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       final value = box.get(key, defaultValue: defaultValue);
-      if (value is bool) return Result.success(value);
+      if (value is bool) return value;
       if (value != null) {
         _logger.w('Non-boolean value for key $key: $value');
       }
-      return Result.success(defaultValue);
-    } catch (e) {
-      _logger.w('Failed to read onboarding key', e);
-      return Result.failure(e.toString());
-    }
+      return defaultValue;
+    }, context: 'HiveOnboardingStorage.getBool');
   }
 
   @override
   Future<Result<void>> setBool(String key, bool value) async {
-    try {
-      final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
-      await box.put(key, value);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to write onboarding key', e);
-      return Result.failure(e.toString());
-    }
+    return Result.capture(() async {
+      try {
+        final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+        await box.put(key, value);
+      } catch (e, stackTrace) {
+        // Propagate into the Result failure; swallowing here made a failed
+        // write look like success and the dialog navigated away although
+        // nothing was persisted.
+        _logger.w('Failed to write onboarding key', e, stackTrace);
+        rethrow;
+      }
+    }, context: 'HiveOnboardingStorage.setBool');
   }
 }
 
 class InMemoryOnboardingStorage implements OnboardingStorage {
-  static final _logger = const Logger('InMemoryOnboardingStorage');
+  static final Logger _logger = const Logger('InMemoryOnboardingStorage');
 
   final Map<String, dynamic> _store;
 
@@ -51,7 +53,8 @@ class InMemoryOnboardingStorage implements OnboardingStorage {
   Map<String, dynamic> get store => _store;
 
   @override
-  Future<Result<bool>> getBool(String key, {bool defaultValue = false}) async {
+  Future<Result<bool>> getBool(String key,
+      {bool defaultValue = false}) async {
     final value = _store[key];
     if (value is bool) return Result.success(value);
     if (value != null) {

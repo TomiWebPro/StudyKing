@@ -17,6 +17,22 @@ class _FailingOnboardingStorage extends OnboardingStorage {
   }
 }
 
+/// Service that reports a failure from its read methods. Master's
+/// OnboardingService already fails safe on storage read errors (returns
+/// success(true)), so the providers' `?? false` guard is tested at the
+/// service boundary instead.
+class _FailingOnboardingService extends OnboardingService {
+  _FailingOnboardingService() : super(storage: InMemoryOnboardingStorage());
+
+  @override
+  Future<Result<bool>> isOnboardingNeeded() async =>
+      Result.failure('Storage failure');
+
+  @override
+  Future<Result<bool>> isFirstLaunch() async =>
+      Result.failure('Storage failure');
+}
+
 void main() {
   group('onboardingServiceProvider', () {
     test('creates an OnboardingService', () {
@@ -105,10 +121,9 @@ void main() {
       expect(result, isFalse);
     });
 
-    test('returns false when storage read fails (skip dialog)', () async {
-      final failingService = OnboardingService(
-        storage: _FailingOnboardingStorage(),
-      );
+    test('returns false when the service reports a read failure (skip dialog)',
+        () async {
+      final failingService = _FailingOnboardingService();
       final container = ProviderContainer(
         overrides: [
           onboardingServiceProvider.overrideWithValue(failingService),
@@ -188,10 +203,9 @@ void main() {
       expect(result, isFalse);
     });
 
-    test('returns false when storage read fails (skip dialog)', () async {
-      final failingService = OnboardingService(
-        storage: _FailingOnboardingStorage(),
-      );
+    test('returns false when the service reports a read failure (skip dialog)',
+        () async {
+      final failingService = _FailingOnboardingService();
       final container = ProviderContainer(
         overrides: [
           onboardingServiceProvider.overrideWithValue(failingService),
