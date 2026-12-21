@@ -1364,22 +1364,22 @@ void main() {
 
 class _SlowInMemoryStorage extends InMemoryOnboardingStorage {
   @override
-  Future<void> setBool(String key, bool value) async {
+  Future<Result<void>> setBool(String key, bool value) async {
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    await super.setBool(key, value);
+    return super.setBool(key, value);
   }
 }
 
 /// Storage whose writes always fail (reads report "not stored").
 class _FailingOnboardingStorage implements OnboardingStorage {
   @override
-  Future<bool> getBool(String key, {bool defaultValue = false}) async {
-    return defaultValue;
+  Future<Result<bool>> getBool(String key, {bool defaultValue = false}) async {
+    return Result.success(defaultValue);
   }
 
   @override
-  Future<void> setBool(String key, bool value) async {
-    throw Exception('Storage write failure');
+  Future<Result<void>> setBool(String key, bool value) async {
+    return Result.failure('Storage write failure');
   }
 }
 

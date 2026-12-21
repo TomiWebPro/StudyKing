@@ -211,11 +211,20 @@ class EngagementScheduler {
   /// restarted app does not re-send the same week's digest on every launch.
   static const String _weeklyDigestLastSentKey = 'weekly_digest_last_sent';
 
-  /// Settings-box key holding the ISO timestamp of the last completed daily
-  /// nudge batch. The 09:00 timer fires only while the app runs, so a launch
-  /// after the check time must catch the batch up once; persisting the date
-  /// keeps a same-day relaunch from duplicating it.
+  /// Settings-box key holding the ISO timestamp of the last completed
+  /// morning nudge batch. The 09:00 timer fires only while the app runs, so
+  /// a launch after the check time must catch the batch up once; persisting
+  /// the date keeps a same-day relaunch from duplicating it. The evening
+  /// check keeps its own marker (see [_eveningCheckLastRunKey]) so a morning
+  /// run cannot mask it.
   static const String _dailyCheckLastRunKey = 'daily_check_last_run';
+
+  /// Settings-box key holding the ISO timestamp of the last completed
+  /// evening check. Separate from [_dailyCheckLastRunKey] because the two
+  /// checks evaluate disjoint signals: a morning run must not skip the
+  /// overwork evaluation when the app is reopened after 21:00 (#3383).
+  static const String _eveningCheckLastRunKey =
+      'daily_evening_check_last_run';
 
   /// Settings-box key holding the ISO timestamp of the last scheduler
   /// activity. Refreshed by the daily/evening checks (not only at
@@ -235,6 +244,10 @@ class EngagementScheduler {
   /// In-memory mirror of [_dailyCheckLastRunKey], also used as the baseline
   /// when Hive is unavailable (e.g. unit tests without a settings box).
   DateTime? _lastDailyCheckRunAt;
+
+  /// In-memory mirror of [_eveningCheckLastRunKey], also used as the baseline
+  /// when Hive is unavailable (e.g. unit tests without a settings box).
+  DateTime? _lastEveningCheckRunAt;
 
   EngagementScheduler({
     required StudyProgressTracker tracker,
@@ -275,6 +288,17 @@ class EngagementScheduler {
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
     await _syncDailyReminderSchedule();
+    return Result.success(null);
+  }
+
+  /// Applies [settingsBox] for toggle gating without touching alarms.
+  ///
+  /// The scheduler owns the daily-reminder alarm (see
+  /// [_syncDailyReminderSchedule]); manual "check nudges now" runs must
+  /// respect the toggles without re-registering or cancelling that alarm, so
+  /// they sync through this side-effect-free snapshot.
+  Result<void> applySettingsSnapshot(SettingsBox settingsBox) {
+    _settingsBox = settingsBox;
     return Result.success(null);
   }
 
@@ -348,7 +372,6 @@ class EngagementScheduler {
     );
     if (spec == _lastAppliedDailyReminder) return;
     try {
-      _notificationService.setAppLocalizations(_l10n);
       final initResult = await _notificationService.init();
       if (initResult.isFailure) {
         _logger.w('NotificationService init failed: ${initResult.error}');
@@ -388,7 +411,6 @@ class EngagementScheduler {
 
   Future<Result<void>> updateLocalization(AppLocalizations l10n) async {
     _l10n = l10n;
-    _notificationService.setAppLocalizations(l10n);
     _planOrchestrator?.updateLocalization(l10n);
     final triggers = _proactiveTriggers;
     if (triggers != null) {
@@ -596,7 +618,22 @@ class EngagementScheduler {
 
   Future<void> _runEveningChecks() async {
     _scheduleEveningCheck();
-    await runEveningChecksNow();
+    await _runEveningCheckIfDue();
+  }
+
+  /// Runs the evening check once per day at the first opportunity after its
+  /// time has passed, and records the evening marker on success. Shared by
+  /// the 21:00 timer and the startup/resume catch-up so the two can never
+  /// both evaluate the overwork signal for one day (#3383).
+  Future<void> _runEveningCheckIfDue() async {
+    final now = _clock.now();
+    if (!_isEveningCheckDue(now)) return;
+    final lastRun = await _readEveningCheckLastRun();
+    if (lastRun != null && calendarDaysBetween(now, lastRun) == 0) return;
+    final result = await runEveningChecksNow();
+    if (result.isSuccess) {
+      await _persistEveningCheckLastRun(now);
+    }
   }
 
   /// The check time for [now] has passed once [now] reaches today's
@@ -613,11 +650,27 @@ class EngagementScheduler {
     return !now.isBefore(checkTime);
   }
 
-  /// Runs the daily nudge batch (morning and evening checks) once when
-  /// today's check is due but has not run yet (app launched or resumed after
-  /// the check time). The per-day persisted guard means a same-day relaunch
-  /// does not duplicate the batch; the 09:00 timer path is untouched and
-  /// still fires while the app stays open.
+  /// The evening check time for [now] has passed once [now] reaches today's
+  /// configured evening hour/minute. The overwork signal is only meaningful
+  /// after the day's sessions, so the catch-up must not evaluate it in the
+  /// morning even though the morning check is already due.
+  bool _isEveningCheckDue(DateTime now) {
+    final checkTime = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      _config.eveningCheckHour,
+      _config.eveningCheckMinute,
+    );
+    return !now.isBefore(checkTime);
+  }
+
+  /// Runs the daily nudge batch once when it is due but has not run yet (app
+  /// launched or resumed after the check time). The morning and evening
+  /// checks complete on separate per-day markers: a morning run must not
+  /// mask the evening overwork evaluation when the app reopens after 21:00
+  /// (#3383). Same-day relaunches do not duplicate either check; the timer
+  /// paths are untouched and still fire while the app stays open.
   ///
   /// Public entry point for the app-resume hook. Returns a failure when the
   /// batch itself cannot run (e.g. the clock or persistence throws); the
@@ -627,11 +680,10 @@ class EngagementScheduler {
       final now = _clock.now();
       if (!_isDailyCheckDue(now)) return Result.success(null);
       final lastRun = await _readDailyCheckLastRun();
-      if (lastRun != null && calendarDaysBetween(now, lastRun) == 0) {
-        return Result.success(null);
+      if (lastRun == null || calendarDaysBetween(now, lastRun) != 0) {
+        await runMorningChecksNow();
       }
-      await runMorningChecksNow();
-      await runEveningChecksNow();
+      await _runEveningCheckIfDue();
       return Result.success(null);
     } catch (e) {
       _logger.w('runDailyCheckCatchUpIfDue failed: $e');
@@ -779,6 +831,35 @@ class EngagementScheduler {
     };
   }
 
+  /// Whether a nudge of [nudgeType] (and [topicId] when given) was already
+  /// persisted today. The daily timer and manual "check nudges now" runs
+  /// share the repository, so without this guard every manual run re-persists
+  /// timestamp-id nudges and re-fires notifications for the same condition.
+  /// Calendar-day comparison keeps the boundary DST-safe. Fail-open: when the
+  /// repository is unavailable the check is skipped rather than suppressing
+  /// a nudge the student has not seen.
+  Future<bool> _hasTodayNudge(String studentId, String nudgeType,
+      {String? topicId}) async {
+    try {
+      final existingResult =
+          await _nudgeRepository.getByType(studentId, nudgeType);
+      if (existingResult.isFailure) {
+        _logger.w('Dedupe lookup failed for $nudgeType', existingResult.error);
+        return false;
+      }
+      final now = _clock.now();
+      for (final nudge in existingResult.data ?? <EngagementNudgeModel>[]) {
+        if (calendarDaysBetween(now, nudge.sentAt) != 0) continue;
+        if (topicId != null && nudge.topicId != topicId) continue;
+        return true;
+      }
+      return false;
+    } catch (e) {
+      _logger.w('Dedupe check failed for $nudgeType', e);
+      return false;
+    }
+  }
+
   /// Runs [_checkUpcomingLessonsInner] unless a check is already in
   /// flight; overlapping callers share that in-flight future instead of
   /// racing its check-then-await-then-add dedupe.
@@ -890,6 +971,10 @@ class EngagementScheduler {
       _logger.d('Overwork nudges disabled by user preferences');
       return;
     }
+    if (await _hasTodayNudge(studentId, NudgeType.overwork.name)) {
+      _logger.d('Overwork nudge already sent today, skipping duplicate');
+      return;
+    }
     try {
       final nudgesResult = await getOverworkNudge(studentId);
       if (nudgesResult.isFailure) {
@@ -938,6 +1023,12 @@ class EngagementScheduler {
           };
       nudges.sort((a, b) => severityRank(b).compareTo(severityRank(a)));
       for (final nudge in nudges) {
+        if (await _hasTodayNudge(studentId, NudgeType.revision.name,
+            topicId: nudge.topicId)) {
+          _logger.d(
+              'Revision nudge for topic ${nudge.topicId} already sent today, skipping duplicate');
+          continue;
+        }
         final createResult = await _nudgeRepository.create(nudge);
         if (createResult.isFailure) {
           _logger.w('Failed to persist revision nudge', createResult.error);
@@ -965,6 +1056,10 @@ class EngagementScheduler {
   Future<void> _sendPlanAdjustmentNudges(String studentId) async {
     if (!_isNotificationEnabled('planAdjustment')) {
       _logger.d('Plan adjustment nudges disabled by user preferences');
+      return;
+    }
+    if (await _hasTodayNudge(studentId, NudgeType.planAdjustment.name)) {
+      _logger.d('Plan adjustment nudge already sent today, skipping duplicate');
       return;
     }
     try {
@@ -1051,6 +1146,10 @@ class EngagementScheduler {
   Future<void> _sendAdherenceNudges(String studentId) async {
     final orchestrator = _planOrchestrator;
     if (orchestrator == null) return;
+    if (!_isNotificationEnabled('planAdjustment')) {
+      _logger.d('Auto-regeneration nudges disabled by user preferences');
+      return;
+    }
     try {
       final deviation = await orchestrator.checkAdherence(studentId);
       if (deviation.isFailure) {
@@ -1058,6 +1157,11 @@ class EngagementScheduler {
         return;
       }
       if (deviation.isSuccess && deviation.data!.requiresRegeneration) {
+        if (await _hasTodayNudge(studentId, NudgeType.autoRegeneration.name)) {
+          _logger.d(
+              'Auto-regeneration nudge already sent today, skipping duplicate');
+          return;
+        }
         final createResult = await _nudgeRepository.create(EngagementNudgeModel(
           id: 'adp_reg_${_clock.now().millisecondsSinceEpoch}_$studentId',
           studentId: studentId,
@@ -1436,6 +1540,36 @@ class EngagementScheduler {
       // Hive unavailable (unit tests / storage failure): the in-memory
       // baseline still prevents duplicate batches for this app session.
       _logger.w('Failed to persist daily check last-run baseline: $e');
+    }
+  }
+
+  Future<DateTime?> _readEveningCheckLastRun() async {
+    if (_lastEveningCheckRunAt != null) return _lastEveningCheckRunAt;
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      final raw = box.get(_eveningCheckLastRunKey) as String?;
+      final parsed = raw != null ? DateTime.tryParse(raw) : null;
+      _lastEveningCheckRunAt = parsed;
+      return parsed;
+    } catch (e) {
+      _logger.w('Failed to read evening check last-run baseline: $e');
+      return null;
+    }
+  }
+
+  Future<void> _persistEveningCheckLastRun(DateTime at) async {
+    _lastEveningCheckRunAt = at;
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      await box.put(_eveningCheckLastRunKey, at.toIso8601String());
+    } catch (e) {
+      // Hive unavailable (unit tests / storage failure): the in-memory
+      // baseline still prevents duplicate evening checks for this session.
+      _logger.w('Failed to persist evening check last-run baseline: $e');
     }
   }
 
