@@ -164,7 +164,7 @@ class LlmPlannerAdvisorStrategy implements PlannerAdvisorStrategy {
       );
 
       if (result.isFailure) {
-        return Result.failure(result.error!);
+        return Result.failure(result.error ?? 'Planner advice failed');
       }
 
       final response = result.data!;
