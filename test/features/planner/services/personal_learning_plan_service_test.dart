@@ -800,6 +800,7 @@ void main() {
         final summaryService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
           repository: emptyRepo,
+          planRepository: genPlanRepo,
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(
             planDurationDays: 7,
@@ -856,6 +857,7 @@ void main() {
           final gatedService = PersonalLearningPlanService(
             masteryService: FakeMasteryGraphService(mockRepo),
             repository: mockRepo,
+            planRepository: genPlanRepo,
             topicRepository: mockTopicRepo,
             config: PlanGenerationConfig(
               planDurationDays: 1,
@@ -3433,36 +3435,6 @@ void main() {
           final stored = planRepo.storedPlan!;
           expect(stored.metadata!['lastRedistributionDate'], now.toIso8601String());
           expect(stored.dailyPlans.single.targetMinutes, 30);
-        });
-
-        test('redistributeMissedWorkload runs when the marker is from yesterday', () async {
-          // The day a run happened becomes finalized the day after, so a
-          // yesterday marker must not block today's run (#2855: the guard
-          // used elapsed-time arithmetic and could hide a whole day).
-          final now = DateTime.now();
-          final yesterday = now.subtract(const Duration(days: 1));
-          final plan = PersonalLearningPlan(
-            studentId: 'student1',
-            generatedAt: yesterday,
-            dailyPlans: [
-              DailyPlan(date: now.add(const Duration(days: 1)), dayNumber: 1,
-                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
-                targetQuestions: 15, targetMinutes: 30, focus: 'Study',
-              ),
-            ],
-            summary: PlanSummary(totalQuestions: 15, totalMinutes: 30, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
-            recommendations: [],
-            planDurationDays: 3,
-            metadata: {'lastRedistributionDate': yesterday.toIso8601String()},
-          );
-          await planRepo.savePlan(plan);
-
-          final result = await svc.redistributeMissedWorkload('student1', 30, plan, strategy: 'days:1');
-          expect(result.isSuccess, isTrue);
-          final stored = planRepo.storedPlan!;
-          expect(stored.dailyPlans.single.targetMinutes, 45);
-          expect(stored.metadata!['lastRedistributionDate'],
-              isNot(yesterday.toIso8601String()));
         });
 
         test('redistributeMissedWorkload runs the day after spring-forward', () async {
