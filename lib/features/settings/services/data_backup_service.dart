@@ -463,9 +463,10 @@ class DataBackupService {
   /// so the key cannot be trusted to have been reconciled by the caller.
   ///
   /// Keys that do not carry the previous id are left untouched, so records
-  /// that already belong to another student are not rewritten; `planContext`
-  /// is the exception, since its single record is always re-keyed to the
-  /// current student.
+  /// that already belong to another student are not rewritten; for
+  /// `planContext` only the record stored under the previous id is re-keyed
+  /// to the current student, other students' records keep their distinct
+  /// keys.
   static Object? _reconciledRestoreKey({
     required String boxName,
     required Object? storedKey,
