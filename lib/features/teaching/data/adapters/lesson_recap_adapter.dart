@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 
 class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
@@ -36,7 +37,7 @@ class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
       confidenceRating: fields[14] as int? ?? 0,
       participationMessages: fields[15] as int? ?? 0,
       generatedAt: fields[16] != null
-          ? DateTime.fromMillisecondsSinceEpoch(
+          ? DateTimeCodec.decode(
               fields[16] as int,
               isUtc: fields[18] as bool? ?? false,
             )
@@ -82,10 +83,10 @@ class LessonRecapAdapter extends TypeAdapter<LessonRecapModel> {
       ..writeByte(15)
       ..write(obj.participationMessages)
       ..writeByte(16)
-      ..write(obj.generatedAt.millisecondsSinceEpoch)
+      ..write(DateTimeCodec.encode(obj.generatedAt))
       ..writeByte(17)
       ..write(obj.providerName)
       ..writeByte(18)
-      ..write(obj.generatedAt.isUtc);
+      ..write(DateTimeCodec.encodeIsUtc(obj.generatedAt));
   }
 }

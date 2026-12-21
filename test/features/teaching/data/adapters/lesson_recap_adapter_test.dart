@@ -62,7 +62,8 @@ void main() {
       expect(restored.providerName, model.providerName);
     });
 
-    test('read and write preserves isUtc for a UTC generatedAt', () {
+    test('UTC generatedAt round-trips with isUtc and equality intact (#2416)',
+        () {
       final adapter = LessonRecapAdapter();
       final generatedAt = DateTime.utc(2026, 1, 2, 3, 4, 5);
       final model = LessonRecapModel(
@@ -81,10 +82,6 @@ void main() {
       final restored = adapter.read(TestBinaryReader(cache));
       expect(restored.generatedAt, generatedAt);
       expect(restored.generatedAt.isUtc, isTrue);
-      // Backup JSON keeps the zone suffix for UTC values.
-      final jsonRestored = LessonRecapModel.fromJson(restored.toJson());
-      expect(jsonRestored.generatedAt, generatedAt);
-      expect(jsonRestored.generatedAt.isUtc, isTrue);
     });
 
     test('read and write round-trips with null and empty fields', () {

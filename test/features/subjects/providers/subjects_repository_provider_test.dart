@@ -9,6 +9,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
+import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 
 class FakeSubjectRepository extends SubjectRepository {
@@ -128,6 +129,9 @@ void main() {
     Hive.init(hivePath);
     if (!Hive.isAdapterRegistered(11)) {
       Hive.registerAdapter(TestSubjectAdapter());
+    }
+    if (!Hive.isAdapterRegistered(0)) {
+      Hive.registerAdapter(TopicAdapter());
     }
   });
 
@@ -403,13 +407,14 @@ void main() {
       expect(updated.data!.topicIds, hasLength(1));
     });
 
-    test('addTopicToSubject does nothing for unknown subject', () async {
+    test('addTopicToSubject fails for unknown subject (#1519)', () async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
       final repo = await container.read(subjectsRepositoryProvider.future);
-      await repo.addTopicToSubject('nonexistent', 'topic-1');
-      // Should not throw
+      final result = await repo.addTopicToSubject('nonexistent', 'topic-1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Subject_not_found: nonexistent');
     });
 
     test('removeTopicFromSubject removes topic id from subject', () async {
@@ -425,13 +430,14 @@ void main() {
       expect(updated.data!.topicIds, equals(['t2']));
     });
 
-    test('removeTopicFromSubject does nothing for unknown subject', () async {
+    test('removeTopicFromSubject fails for unknown subject (#1519)', () async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
       final repo = await container.read(subjectsRepositoryProvider.future);
-      await repo.removeTopicFromSubject('nonexistent', 't1');
-      // Should not throw
+      final result = await repo.removeTopicFromSubject('nonexistent', 't1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Subject_not_found: nonexistent');
     });
 
     test('build() is called again after invalidate', () async {

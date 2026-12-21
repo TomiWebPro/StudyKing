@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/routes/app_router.dart';
@@ -93,7 +94,7 @@ class WeakAreasCard extends ConsumerWidget {
                 child: SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
-                    onPressed: () => _practiceAllWeakAreas(context, ref),
+                    onPressed: () => _practiceAllWeakAreas(context, ref, weakStates),
                     icon: const Icon(Icons.play_arrow),
                     label: Text(l10n.practiceAllWeakAreas),
                     style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.primary),
@@ -120,7 +121,15 @@ class WeakAreasCard extends ConsumerWidget {
         return;
       }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(topicQuestions);
+      final scoredResult = await scorer.scoreQuestions(topicQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score weak-area questions', scoredResult.error);
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.somethingWentWrong)));
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
       final subjectId = topicQuestions.first.subjectId;
       if (!context.mounted) return;
@@ -142,16 +151,15 @@ class WeakAreasCard extends ConsumerWidget {
     }
   }
 
-  void _practiceAllWeakAreas(BuildContext context, WidgetRef ref) async {
+  void _practiceAllWeakAreas(BuildContext context, WidgetRef ref, List<MasteryState> weakStates) async {
     final l10n = AppLocalizations.of(context)!;
     try {
       final questionRepo = ref.read(questionRepositoryProvider);
       final allQResult = await questionRepo.getAll();
       final allQuestions = allQResult.data ?? [];
-      final weakTopicIds = allMastery
-          .where((s) => s.accuracy < 0.6)
-          .map((s) => s.topicId)
-          .toSet();
+      // Single derivation: the same syllabus-filtered weak states drive the
+      // rows and this action (#534).
+      final weakTopicIds = weakStates.map((s) => s.topicId).toSet();
       final weakQuestions = allQuestions
           .where((q) => weakTopicIds.contains(q.topicId))
           .toList();
@@ -161,10 +169,29 @@ class WeakAreasCard extends ConsumerWidget {
             SnackBar(content: Text(l10n.noWeakAreasQuestions)));
         return;
       }
+      final questionsBySubject = <String, List<Question>>{};
+      for (final q in weakQuestions) {
+        questionsBySubject.putIfAbsent(q.subjectId, () => []).add(q);
+      }
+      if (questionsBySubject.length > 1) {
+        // A practice session runs in one subject; never pick an arbitrary one.
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.selectSyllabusToPracticeWeakAreas)));
+        return;
+      }
       final scorer = ref.read(readinessScorerProvider);
-      final scored = await scorer.scoreQuestions(weakQuestions);
+      final scoredResult = await scorer.scoreQuestions(weakQuestions);
+      if (scoredResult.isFailure) {
+        _logger.w('Failed to score weak-area questions', scoredResult.error);
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.somethingWentWrong)));
+        return;
+      }
+      final scored = scoredResult.data!;
       final orderedIds = scored.map((s) => s.question.id).toList();
-      final subjectId = weakQuestions.first.subjectId;
+      final subjectId = questionsBySubject.keys.first;
       if (!context.mounted) return;
       await Navigator.pushNamed(
         context,

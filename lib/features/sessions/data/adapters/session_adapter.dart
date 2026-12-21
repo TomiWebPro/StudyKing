@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/hive_type_ids.dart';
 
@@ -18,12 +19,12 @@ class SessionAdapter extends TypeAdapter<Session> {
       subjectId: fields[2] as String?,
       topicId: fields[3] as String?,
       type: SessionType.values[fields[4] as int],
-      startTime: DateTime.fromMillisecondsSinceEpoch(
+      startTime: DateTimeCodec.decode(
         fields[5] as int,
         isUtc: fields[22] as bool? ?? false,
       ),
       endTime: fields[6] != null
-          ? DateTime.fromMillisecondsSinceEpoch(
+          ? DateTimeCodec.decode(
               fields[6] as int,
               isUtc: fields[23] as bool? ?? false,
             )
@@ -44,7 +45,7 @@ class SessionAdapter extends TypeAdapter<Session> {
           ? List<String>.from(fields[15] as List)
           : const [],
       createdAt: fields[16] != null
-          ? DateTime.fromMillisecondsSinceEpoch(
+          ? DateTimeCodec.decode(
               fields[16] as int,
               isUtc: fields[24] as bool? ?? false,
             )
@@ -54,18 +55,30 @@ class SessionAdapter extends TypeAdapter<Session> {
           : null,
       lessonReady: fields[18] as bool? ?? true,
       tutorSessionId: fields[19] as String?,
-      status: _readStatus(fields[20] as int?),
+      status: _readStatus(
+        fields[20] as int?,
+        completed: fields[11] as bool? ?? false,
+        hasEndTime: fields[6] != null,
+      ),
       reminderScheduled: fields[21] as bool? ?? false,
     );
   }
 
-  SessionStatus _readStatus(int? index) {
-    if (index == null ||
-        index < 0 ||
-        index >= SessionStatus.values.length) {
-      return SessionStatus.planned;
+  SessionStatus _readStatus(
+    int? index, {
+    required bool completed,
+    required bool hasEndTime,
+  }) {
+    if (index != null && index >= 0 && index < SessionStatus.values.length) {
+      return SessionStatus.values[index];
     }
-    return SessionStatus.values[index];
+    // Legacy records written before the status field existed have no
+    // field 20. Derive the status from the persisted completed flag
+    // (and end time) instead of defaulting to planned, which would make
+    // finished sessions reappear as scheduled lessons.
+    if (completed && hasEndTime) return SessionStatus.completed;
+    if (completed) return SessionStatus.inProgress;
+    return SessionStatus.planned;
   }
 
   TutorMetadata _readTutorMetadata(Map fields) {
@@ -108,9 +121,11 @@ class SessionAdapter extends TypeAdapter<Session> {
     writer.writeByte(4);
     writer.write(obj.type.index);
     writer.writeByte(5);
-    writer.write(obj.startTime.millisecondsSinceEpoch);
+    writer.write(DateTimeCodec.encode(obj.startTime));
     writer.writeByte(6);
-    writer.write(obj.endTime?.millisecondsSinceEpoch);
+    writer.write(
+      obj.endTime == null ? null : DateTimeCodec.encode(obj.endTime!),
+    );
     writer.writeByte(7);
     writer.write(obj.plannedDurationMinutes);
     writer.writeByte(8);
@@ -130,7 +145,7 @@ class SessionAdapter extends TypeAdapter<Session> {
     writer.writeByte(15);
     writer.write(obj.tags);
     writer.writeByte(16);
-    writer.write(obj.createdAt.millisecondsSinceEpoch);
+    writer.write(DateTimeCodec.encode(obj.createdAt));
     writer.writeByte(17);
     writer.write(obj.tutorMetadata != null
         ? _writeTutorMetadata(obj.tutorMetadata!)
@@ -144,10 +159,10 @@ class SessionAdapter extends TypeAdapter<Session> {
     writer.writeByte(21);
     writer.write(obj.reminderScheduled);
     writer.writeByte(22);
-    writer.write(obj.startTime.isUtc);
+    writer.write(DateTimeCodec.encodeIsUtc(obj.startTime));
     writer.writeByte(23);
-    writer.write(obj.endTime?.isUtc ?? false);
+    writer.write(obj.endTime != null && DateTimeCodec.encodeIsUtc(obj.endTime!));
     writer.writeByte(24);
-    writer.write(obj.createdAt.isUtc);
+    writer.write(DateTimeCodec.encodeIsUtc(obj.createdAt));
   }
 }

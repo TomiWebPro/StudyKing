@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 
 class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
@@ -21,7 +22,7 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
       type: MessageType.values[fields[3] as int],
       content: fields[4] as String,
       metadataJson: fields[5] as String?,
-      timestamp: DateTime.fromMillisecondsSinceEpoch(
+      timestamp: DateTimeCodec.decode(
         fields[6] as int,
         isUtc: fields[13] as bool? ?? false,
       ),
@@ -50,7 +51,7 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
     writer.writeByte(5);
     writer.write(obj.metadataJson);
     writer.writeByte(6);
-    writer.write(obj.timestamp.millisecondsSinceEpoch);
+    writer.write(DateTimeCodec.encode(obj.timestamp));
     writer.writeByte(7);
     writer.write(obj.tokenCount);
     writer.writeByte(8);
@@ -64,6 +65,6 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
     writer.writeByte(12);
     writer.write(obj.toolResult);
     writer.writeByte(13);
-    writer.write(obj.timestamp.isUtc);
+    writer.write(DateTimeCodec.encodeIsUtc(obj.timestamp));
   }
 }
