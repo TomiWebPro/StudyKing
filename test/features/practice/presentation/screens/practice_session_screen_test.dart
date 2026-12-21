@@ -72,6 +72,17 @@ class _RecordingQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Holds rows that the session subject's read does not return.
+class _OtherSubjectQuestionRepository extends _RecordingQuestionRepository {
+  _OtherSubjectQuestionRepository(this.others) : super(Result.success(const []));
+
+  final List<Question> others;
+
+  @override
+  Future<Result<Question?>> get(String key) async =>
+      Result.success(others.where((q) => q.id == key).firstOrNull);
+}
+
 /// Fails [getBySubject] for its first [failures] calls, then succeeds,
 /// counting calls so a test can prove the retry re-ran the read (#1659).
 class _FlakyQuestionRepository extends QuestionRepository {
@@ -187,6 +198,26 @@ void main() {
     await tester.tap(find.text('Topic a').last);
     await tester.pumpAndSettle();
     expect(topic().value, 'a');
+  });
+
+  testWidgets('an ordered session loads a question with no subject (#3956)',
+      (tester) async {
+    await tester.pumpWidget(sessionApp(
+      result: Result.success([]),
+      questionRepository: _OtherSubjectQuestionRepository([
+        question(
+          id: 'orphan',
+          text: 'Orphan question',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'a',
+        ),
+      ]),
+      orderedQuestionIds: ['orphan'],
+    ));
+    await tester.tap(find.text('Open Session'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Orphan question'), findsOneWidget);
   });
 
   testWidgets('create multi choice question stores the canonical key',

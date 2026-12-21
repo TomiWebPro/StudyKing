@@ -474,6 +474,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         return;
       }
       final questionMap = {for (final q in result.data!) q.id: q};
+      // An ordered list is the launcher's choice and can span subjects, or
+      // have none at all (#3956): fetch what this subject's read missed.
+      for (final id in widget.args.orderedQuestionIds!) {
+        if (questionMap.containsKey(id)) continue;
+        final other = (await _questionRepo.get(id)).data;
+        if (other != null) questionMap[id] = other;
+      }
+      if (!mounted) return;
       final ordered = widget.args.orderedQuestionIds!
           .map((id) => questionMap[id])
           .whereType<Question>()
