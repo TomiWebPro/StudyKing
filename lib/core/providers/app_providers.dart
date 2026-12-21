@@ -7,7 +7,7 @@ import 'package:studyking/core/providers/shared_providers.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
-    show masteryGraphServiceProvider;
+    show masteryGraphServiceProvider, spacedRepetitionServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
     show topicRepositoryProvider;
 import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
@@ -118,6 +118,10 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     displayNameResolver: ref.watch(displayNameResolverProvider),
     plannerService: ref.watch(engagementPlannerServiceProvider),
     mentorService: ref.watch(mentorServiceProvider(studentId)),
+    // Without this the scheduler cannot resolve its proactive triggers
+    // (streak/revision/pre-lesson) and every proactive entry point is a
+    // silent no-op in the shipped app.
+    spacedRepetitionService: ref.watch(spacedRepetitionServiceProvider),
     // Vision: proactive nudges/backfill/weekly digest belong to the persisted
     // student. Without this config the scheduler falls back to `'default'`,
     // so every nudge it persists is invisible to the real student.
@@ -135,13 +139,22 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
 });
 
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return NotificationService(
+  final service = NotificationService(
     // #1221: the master "Enable Notifications" switch must gate every
     // delivery path, not only the scheduler's per-channel checks. Read
     // lazily so toggling the switch takes effect without rebuilding the
     // service (and so construction touches no Hive box).
     isDeliveryEnabled: () => ref.read(settingsProvider).studyRemindersEnabled,
   );
+  service.setAppLocalizations(ref.watch(l10nProvider) ?? (() {
+    _appProvidersLogger.w(
+        'l10nProvider returned null for notificationServiceProvider, using English fallback');
+    return lookupAppLocalizations(const Locale('en'));
+  })());
+  ref.listen(l10nProvider, (_, next) {
+    if (next != null) service.setAppLocalizations(next);
+  });
+  return service;
 });
 
 final badgeRepositoryProvider = Provider<BadgeRepository>((ref) {

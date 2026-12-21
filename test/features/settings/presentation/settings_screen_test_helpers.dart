@@ -37,6 +37,10 @@ class FakeSettingsRepository implements SettingsRepository {
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
 
+  /// Counts [getSettings] calls so tests can observe a provider invalidation
+  /// (a new controller instance loads the settings again).
+  int getSettingsCalls = 0;
+
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
@@ -50,6 +54,7 @@ class FakeSettingsRepository implements SettingsRepository {
 
   @override
   Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCalls++;
     if (_shouldThrow) return Result.failure('Simulated error');
     return Result.success(settings);
   }
@@ -621,7 +626,11 @@ class _FakeHttpClient implements HttpClient {
   Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) {
     if (hang) return Completer<HttpClientResponse>().future;
     return Future.value(
-      _FakeHttpClientResponse(statusCode, utf8.encode(body), request.headers),
+      _FakeHttpClientResponse(
+        statusCode,
+        utf8.encode(body),
+        _FakeHttpHeaders()..set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8'),
+      ),
     );
   }
 

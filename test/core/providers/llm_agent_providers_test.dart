@@ -445,14 +445,14 @@ void main() {
       expect(props.containsKey('includeProgress'), isTrue);
     });
 
-    test('registers the four off-period prep tools wired to prep categories', () {
+    test('registers the off-period prep tools wired to prep categories', () {
       final container = _createContainer();
       addTearDown(() => container.dispose());
 
       final tools = container.read(llmAgentToolsProvider);
       final names = tools.map((t) => t.name).toSet();
 
-      // Vision Next-Term §4.3: the four prep tools must be reachable by the
+      // Vision Next-Term §4.3: the prep tools must be reachable by the
       // agent. Previously they existed but were never registered in
       // [llmAgentToolsProvider], so off-period prep was dead code and its
       // spend was never attributed to a [PrepCategory].
@@ -461,10 +461,13 @@ void main() {
         'enqueue_question_variants',
         'pre_generate_lesson',
         'refresh_mastery',
+        // #3750: the mentor-facing lesson tool is the same prep work under
+        // another name, so it must carry a prep category and be gated too.
+        'generate_lesson_blocks',
       ]));
 
       final prepTools = tools.whereType<PrepTool>().toList();
-      expect(prepTools.length, 4);
+      expect(prepTools.length, 5);
 
       // Each tool attributes spend to the taskTypeKey that
       // [PrepBudgetService.spendingByCategory] reads live — the exact
@@ -477,6 +480,7 @@ void main() {
       expect(categoryByKey['ingest_pdf_to_kb'], PrepCategory.pdfIngestion.taskTypeKey);
       expect(categoryByKey['enqueue_question_variants'], PrepCategory.questionVariants.taskTypeKey);
       expect(categoryByKey['pre_generate_lesson'], PrepCategory.lessonPrep.taskTypeKey);
+      expect(categoryByKey['generate_lesson_blocks'], PrepCategory.lessonPrep.taskTypeKey);
       expect(categoryByKey['refresh_mastery'], PrepCategory.background.taskTypeKey);
 
       // The live meter the tools stamp to is the same meter the budget service
