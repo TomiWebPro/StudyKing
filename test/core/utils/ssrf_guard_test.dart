@@ -61,6 +61,14 @@ void main() {
         'https://[::1]/x',
         'https://[fe80::1]/x',
         'https://[fd00::1]/x',
+        // IPv6 forms embedding a loopback/private IPv4 (#2221).
+        'https://[::127.0.0.1]/x',
+        'https://[::ffff:127.0.0.1]/x',
+        'https://[::ffff:0:7f00:1]/x',
+        'https://[64:ff9b::7f00:1]/x',
+        'https://[64:ff9b::a9fe:a9fe]/x',
+        'https://[2002:7f00:1::]/x',
+        'https://[2001:0:4137:9e76:0:0:7f00:1]/x',
         'https://localhost/x',
         'https://metadata.google.internal/x',
       ];
@@ -110,6 +118,18 @@ void main() {
         },
       );
       expect(allowed, isTrue);
+      expect(resolverCalls, 0);
+      expect(
+        await SsrfGuard.isAllowedPublicUrl(
+          Uri.parse('https://[2606:4700:4700::1111]/x'),
+          allowedSchemes: const {'https'},
+          hostResolver: (host) async {
+            resolverCalls++;
+            return [InternetAddress('93.184.216.34')];
+          },
+        ),
+        isTrue,
+      );
       expect(resolverCalls, 0);
     });
   });

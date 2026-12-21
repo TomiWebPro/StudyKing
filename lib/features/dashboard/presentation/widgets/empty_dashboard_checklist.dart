@@ -15,9 +15,14 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class EmptyDashboardChecklist extends ConsumerStatefulWidget {
   final ChecklistProgress progress;
 
+  /// Called when the celebration's "Get Started" action is tapped, so the
+  /// host can hide the checklist once the one-time celebration is dismissed.
+  final VoidCallback? onCelebrationDismissed;
+
   const EmptyDashboardChecklist({
     super.key,
     this.progress = const ChecklistProgress(),
+    this.onCelebrationDismissed,
   });
 
   @override
@@ -27,15 +32,9 @@ class EmptyDashboardChecklist extends ConsumerStatefulWidget {
 
 class _EmptyDashboardChecklistState
     extends ConsumerState<EmptyDashboardChecklist> {
+  // Only an incomplete -> complete transition celebrates; a completed
+  // checklist at mount (app restart) never repeats the celebration.
   bool _showCelebration = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.progress.isComplete) {
-      _showCelebration = true;
-    }
-  }
 
   @override
   void didUpdateWidget(EmptyDashboardChecklist oldWidget) {
@@ -99,7 +98,10 @@ class _EmptyDashboardChecklistState
               _buildSuggestionChip(context, Icons.auto_awesome, l10n.mentor),
               const SizedBox(height: 24),
               FilledButton(
-                onPressed: () => setState(() => _showCelebration = false),
+                onPressed: () {
+                  setState(() => _showCelebration = false);
+                  widget.onCelebrationDismissed?.call();
+                },
                 child: Text(l10n.getStarted),
               ),
             ],
