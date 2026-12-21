@@ -1,3 +1,5 @@
+import 'package:studyking/core/services/lesson_pace_estimator.dart';
+
 import 'mastery_thresholds.dart';
 
 class TopicWorkload {
@@ -33,6 +35,17 @@ class SubjectWorkload {
   final double estimatedLessonsRemaining;
   final List<TopicWorkload> topicWorkloads;
 
+  /// Whole-lesson range around [estimatedLessonsRemaining] from the pace
+  /// uncertainty (ceil-based, so the bounds are never below the point).
+  /// Both are 0 in the constructor default; [RemainingWorkloadEstimator]
+  /// fills them from the shared pace when a lesson duration is supplied.
+  final int estimatedLessonsMin;
+  final int estimatedLessonsMax;
+
+  /// True when the pace was assumed (new learner / sparse practice data).
+  final bool paceIsAssumed;
+  final int paceSampleSize;
+
   const SubjectWorkload({
     required this.subjectId,
     required this.subjectTitle,
@@ -43,6 +56,10 @@ class SubjectWorkload {
     required this.overallMasteryLevel,
     required this.estimatedLessonsRemaining,
     required this.topicWorkloads,
+    this.estimatedLessonsMin = 0,
+    this.estimatedLessonsMax = 0,
+    this.paceIsAssumed = false,
+    this.paceSampleSize = 0,
   });
 }
 
@@ -52,10 +69,33 @@ class RemainingWorkloadEstimator {
   static const double masteryThreshold = MasteryThresholds.defaultThreshold;
   // Below this mastery level (50%), a topic is considered "at risk"
   static const double atRiskThreshold = 0.5;
-  // Assumed number of questions needed per lesson for workload estimation
-  static const int questionsPerLesson = 8;
+  // Historical default when no lesson duration is supplied.
+  static const int legacyQuestionsPerLesson = 8;
+
+  static const LessonPaceEstimator _paceEstimator = LessonPaceEstimator();
+
+  /// Observed (or assumed) time per question, from [LessonPaceEstimator].
+  final QuestionPace pace;
+
+  /// Lesson length the student asked for; 0 keeps the legacy default.
+  final int lessonDurationMinutes;
+
+  const RemainingWorkloadEstimator({
+    this.pace = const QuestionPace.fallback(),
+    this.lessonDurationMinutes = 0,
+  });
+
+  /// Questions one lesson can cover: duration / observed pace when both are
+  /// known, otherwise the historical assumption of 8.
+  int get questionsPerLesson => lessonDurationMinutes > 0
+      ? _paceEstimator.questionsPerLesson(
+          lessonDurationMinutes: lessonDurationMinutes,
+          pace: pace,
+        )
+      : legacyQuestionsPerLesson;
 
   double _lessonsFromCount(int count) {
+    if (questionsPerLesson <= 0) return 0;
     return count / questionsPerLesson;
   }
 
@@ -111,6 +151,16 @@ class RemainingWorkloadEstimator {
         ? 1.0
         : (totalMastered + (totalAtRisk * 0.3)) / totalQuestions;
 
+    final remainingQuestions = totalAtRisk + totalUnattempted;
+    final lessonsRange = lessonDurationMinutes > 0
+        ? _paceEstimator.lessonsForQuestions(
+            remainingQuestions: remainingQuestions,
+            lessonDurationMinutes: lessonDurationMinutes,
+            pace: pace,
+          )
+        : null;
+    final pointLessons = _lessonsFromCount(remainingQuestions);
+
     return SubjectWorkload(
       subjectId: subjectId,
       subjectTitle: subjectTitle,
@@ -119,7 +169,11 @@ class RemainingWorkloadEstimator {
       atRiskQuestions: totalAtRisk,
       unattemptedQuestions: totalUnattempted,
       overallMasteryLevel: overallMastery,
-      estimatedLessonsRemaining: _lessonsFromCount(totalAtRisk + totalUnattempted),
+      estimatedLessonsRemaining: pointLessons,
+      estimatedLessonsMin: lessonsRange?.minLessons ?? pointLessons.ceil(),
+      estimatedLessonsMax: lessonsRange?.maxLessons ?? pointLessons.ceil(),
+      paceIsAssumed: lessonsRange?.paceIsAssumed ?? false,
+      paceSampleSize: lessonsRange?.paceSampleSize ?? 0,
       topicWorkloads: topicWorkloads,
     );
   }
