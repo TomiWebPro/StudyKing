@@ -111,6 +111,9 @@ void main() {
                 currentAnswer: null,
                 isSubmitted: isSubmitted,
                 onAnswerChanged: (value) => changedAnswer = value,
+                // The real app-owned directory needs path_provider, which is
+                // not available in widget tests; point it at the temp dir.
+                recordingDirectoryResolver: () async => tempDir,
               ),
             );
 

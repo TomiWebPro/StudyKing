@@ -1,32 +1,79 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+/// Resolves the app-owned directory recordings are written to.
+///
+/// App-owned storage (application support) survives OS cache cleanup, unlike
+/// `Directory.systemTemp` whose files the OS may purge at any time. The
+/// resolver is injectable so widget tests can point it at a temp directory.
+typedef RecordingDirectoryResolver = Future<Directory> Function();
+
+Future<Directory> _defaultRecordingDirectory() async {
+  final support = await getApplicationSupportDirectory();
+  final dir = Directory(p.join(support.path, 'recordings'));
+  await dir.create(recursive: true);
+  return dir;
+}
 
 class AudioRecordingWidget extends StatefulWidget {
   final String? currentAnswer;
   final bool isSubmitted;
   final ValueChanged<String?> onAnswerChanged;
 
+  /// Overrides the app-owned recording directory in tests.
+  final RecordingDirectoryResolver? recordingDirectoryResolver;
+
   const AudioRecordingWidget({
     super.key,
     this.currentAnswer,
     this.isSubmitted = false,
     required this.onAnswerChanged,
+    this.recordingDirectoryResolver,
   });
 
   @override
   State<AudioRecordingWidget> createState() => _AudioRecordingWidgetState();
 }
 
-class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
+class _AudioRecordingWidgetState extends State<AudioRecordingWidget>
+    with InFlightStateMixin<AudioRecordingWidget> {
   static final Logger _logger = const Logger('AudioRecordingWidget');
+  static const String _toggleKey = 'toggle';
   final _audioRecorder = AudioRecorder();
   bool _isRecording = false;
   StreamSubscription<Amplitude>? _amplitudeSubscription;
   String? _localAnswer;
+  int _recordingSequence = 0;
+
+  Future<Directory> _resolveRecordingDirectory() =>
+      (widget.recordingDirectoryResolver ?? _defaultRecordingDirectory)();
+
+  /// Deletes the file of a replaced recording so re-recording does not leave
+  /// orphaned audio behind (#1466). Only files inside the app-owned
+  /// recordings directory are touched: an answer path that came from
+  /// elsewhere is never deleted.
+  Future<void> _deleteReplacedRecording(String newPath) async {
+    final previous = _localAnswer;
+    if (previous == null || previous.isEmpty || previous == newPath) return;
+    try {
+      final dir = await _resolveRecordingDirectory();
+      final file = File(previous);
+      if (!p.isWithin(dir.path, file.path)) return;
+      if (file.existsSync()) {
+        file.deleteSync();
+      }
+    } catch (e) {
+      _logger.w('Failed to delete replaced recording', e);
+    }
+  }
 
   @override
   void initState() {
@@ -56,7 +103,7 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
   /// no longer be attached to it; deleting the temp file avoids leaving an
   /// orphaned recording on disk.
   Future<void> _stopRecordingOnSubmit() async {
-    _amplitudeSubscription?.cancel();
+    unawaited(_amplitudeSubscription?.cancel());
     _amplitudeSubscription = null;
     try {
       final path = await _audioRecorder.stop();
@@ -81,15 +128,24 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
     super.dispose();
   }
 
-  Future<void> _toggleRecording() async {
+  Future<void> _toggleRecording() =>
+      runInFlight<void>(_toggleKey, _performToggle);
+
+  Future<void> _performToggle() async {
     if (_isRecording) {
       try {
         final path = await _audioRecorder.stop();
         if (!mounted) return;
-        _amplitudeSubscription?.cancel();
+        // The subscription cancel is cleanup only: awaiting it delayed the
+        // answer callback past the widget's pump window (gate-1/gate-3
+        // REWORK at e27e05d9). Master cancels it unawaited for the same
+        // reason; the answer path must not depend on it.
+        unawaited(_amplitudeSubscription?.cancel());
         _amplitudeSubscription = null;
         setState(() => _isRecording = false);
         if (path != null && path.isNotEmpty) {
+          await _deleteReplacedRecording(path);
+          if (!mounted) return;
           setState(() => _localAnswer = path);
           widget.onAnswerChanged(path);
         }
@@ -103,7 +159,14 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
       try {
         if (await _audioRecorder.hasPermission()) {
           if (!mounted) return;
-          final path = '${Directory.systemTemp.path}/recording_${DateTime.now().millisecondsSinceEpoch}.m4a';
+          // A previous start may have left a subscription behind; never
+          // overwrite it without cancelling it first.
+          await _amplitudeSubscription?.cancel();
+          _amplitudeSubscription = null;
+          final dir = await _resolveRecordingDirectory();
+          if (!mounted) return;
+          final path =
+              '${dir.path}/recording_${DateTime.now().millisecondsSinceEpoch}_${_recordingSequence++}.m4a';
           await _audioRecorder.start(const RecordConfig(), path: path);
           if (!mounted) return;
           setState(() => _isRecording = true);
@@ -115,8 +178,19 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
         }
       } catch (e) {
         _logger.w('Failed to start audio recording', e);
+        // The start may have failed before or after the recorder actually
+        // began, so mirror the recorder's own state instead of assuming.
+        var recording = false;
+        try {
+          recording = await _audioRecorder.isRecording();
+        } catch (stateError) {
+          _logger.w(
+            'Failed to read recorder state after start failure',
+            stateError,
+          );
+        }
         if (mounted) {
-          setState(() => _isRecording = false);
+          setState(() => _isRecording = recording);
         }
       }
     }
@@ -133,7 +207,9 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           OutlinedButton.icon(
-            onPressed: widget.isSubmitted ? null : _toggleRecording,
+            onPressed: widget.isSubmitted || isInFlight(_toggleKey)
+                ? null
+                : _toggleRecording,
             icon: _isRecording
                 ? const Icon(Icons.stop)
                 : Icon(hasRecording ? Icons.mic : Icons.mic_none),

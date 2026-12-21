@@ -1,4 +1,9 @@
+import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/services/live_voice.dart';
+import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -9,19 +14,29 @@ import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'dart:async' show unawaited;
+
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
 
+// #2282: these services are handed out through synchronous providers
+// (many consumers watch them), so init cannot be awaited here. Instead
+// each service makes pre-init use safe: persistence chains await the
+// in-flight init, the box load merges rather than clobbering tasks /
+// records created in the init window, and an init failure is caught
+// and logged by the service (never an unhandled async error, never a
+// silent save skip). Await `ready` where an async boundary exists.
+
 final llmTaskManagerProvider = Provider<LlmTaskManager>((ref) {
   final manager = LlmTaskManager();
-  manager.init();
+  unawaited(manager.init());
   return manager;
 });
 
 final llmUsageMeterProvider = Provider<LlmUsageMeter>((ref) {
   final meter = LlmUsageMeter();
-  meter.init();
+  unawaited(meter.init());
   ref.onDispose(meter.dispose);
   return meter;
 });
@@ -65,11 +80,15 @@ final systemMonitorServiceProvider = Provider<SystemMonitorService>((ref) {
 
 final llmResponseCacheProvider = Provider<LlmResponseCache>((ref) {
   final cache = LlmResponseCache();
-  cache.init();
+  // See #2282 note above: writes made while init is in flight are
+  // deferred by the cache until the box is ready.
+  unawaited(cache.init());
   return cache;
 });
 
 final backupLlmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);
+
+final jevApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
 final backupApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
@@ -103,6 +122,18 @@ final modelRouterProvider = Provider<ModelRouter>((ref) {
 final llmHttpClientFactoryProvider = Provider<http.Client Function()>(
   (ref) => () => http.Client(),
 );
+
+final jevDocumentServiceProvider = Provider<JevDocumentService?>((ref) {
+  final key = ref.watch(jevApiKeyProvider);
+  if (key.isEmpty) return null;
+  final client = ref.watch(llmHttpClientFactoryProvider)();
+  ref.onDispose(client.close);
+  return JevDocumentService(
+    key: key,
+    client: client,
+    meter: ref.watch(llmUsageMeterProvider),
+  );
+});
 
 final llmServiceProvider = Provider<LlmService>((ref) {
   final apiKey = ref.watch(apiKeyProvider);
@@ -139,11 +170,85 @@ final llmServiceProvider = Provider<LlmService>((ref) {
   // config changes rebuild this provider, instead of leaking it (#769).
   ref.onDispose(service.dispose);
   // Populate the per-user token bucket from the app's student id so the
-  // rate limiter actually engages (#386). Rebuilds once the id loads.
-  final studentId = ref.watch(studentIdValueProvider);
+  // rate limiter actually engages (#386). Read (do not watch) the id: a late
+  // load must not rebuild this provider and dispose an in-flight service
+  // (#2117). The listener forwards later values to the same instance.
+  final studentId = ref.read(studentIdValueProvider);
   if (studentId.isNotEmpty) {
     service.setStudentId(studentId);
   }
+  ref.listen(studentIdValueProvider, (_, next) {
+    if (next.isNotEmpty) service.setStudentId(next);
+  });
   return service;
 });
 
+/// Resolve only a direct native BYOK account. Never forward a proxy key.
+final liveVoiceFactoryProvider = Provider<LiveVoice Function()?>((ref) {
+  final base = ref.watch(apiBaseUrlProvider).trim().replaceFirst(RegExp(r'/+$'), '');
+  final key = ref.watch(apiKeyProvider);
+  final url = base.isEmpty ? ApiConfig.openAIDefaultUrl : base;
+  if (kIsWeb || ref.watch(llmProviderProvider) != LlmProvider.openAI ||
+      key.isEmpty || url != 'https://api.openai.com/v1') {
+    return null;
+  }
+  return () => OpenAiLiveVoice(key);
+});
+
+
+/// ASR engine for audio/video transcription.
+///
+/// The Whisper endpoint is OpenAI-compatible, so it reuses the credential
+/// and base URL configured for the active LLM provider (Settings → API
+/// configuration) instead of the never-populated build-time `ApiSecrets`
+/// (#829). Only providers that can expose such an endpoint enable it;
+/// otherwise the no-op engine keeps transcription on the text-LLM fallback.
+final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
+  final provider = ref.watch(llmProviderProvider);
+  final apiKey = ref.watch(apiKeyProvider);
+  final baseUrl = ref.watch(apiBaseUrlProvider);
+  final hasOpenAiCompatibleEndpoint =
+      provider == LlmProvider.openAI ||
+      (provider == LlmProvider.custom && baseUrl.isNotEmpty);
+  if (!hasOpenAiCompatibleEndpoint || apiKey.isEmpty) {
+    return NoopAsrEngine();
+  }
+  final engine = WhisperApiAsrEngine(
+    apiKey: apiKey.reveal(),
+    baseUrl: baseUrl,
+    model: ApiConfig.whisperModel,
+  );
+  // The engine is shared by the pipeline, the standalone extractor and the
+  // document extractor; this provider is its single owner.
+  ref.onDispose(engine.dispose);
+  return engine;
+});
+
+final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
+  final llmService = ref.watch(llmServiceProvider);
+  // Rich answers include drawings/graphs, so the grading client must reach a
+  // model that can actually see the submission.
+  final router = ref.watch(modelRouterProvider);
+  final evaluationModelId = router.resolve(LlmTaskType.evaluation);
+  final modelId = router.resolveMultimodal(
+    preferredModelId: evaluationModelId,
+  );
+  final asrEngine = ref.watch(whisperAsrEngineProvider);
+  return LlmAnswerEvaluator(
+    llmClient: LlmGradingMultimodalClient(
+      llmService: llmService,
+      modelId: modelId,
+    ),
+    // ASR transcripts are graded by text: a paraphrase mismatch must reach
+    // the LLM (or manual review), never an automatic incorrect verdict (#2141).
+    textLlmClient: LlmGradingTextClient(
+      llmService: llmService,
+      modelId: evaluationModelId,
+    ),
+    transcriptionService: WhisperTranscriptionService(
+      asrEngine: asrEngine,
+      language: ref.watch(localeProvider).languageCode,
+    ),
+    messages: ValidationMessagesForEvaluator.english,
+  );
+});
