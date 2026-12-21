@@ -2544,7 +2544,7 @@ void main() {
         });
       }
 
-      testWidgets('keeps plain web URLs as external resources',
+      testWidgets('keeps plain web URLs on the web page path',
           (tester) async {
         final pipeline = _FakeContentPipeline();
 
@@ -2564,7 +2564,10 @@ void main() {
         await tester.tap(saveOnlyButton);
         await tester.pump();
 
-        expect(pipeline.lastSourceType, SourceType.externalResource);
+        // #496: URL input is a web page (not a file type inferred from the
+        // path); #498 still routes video URLs to the video path, which the
+        // sibling tests above pin.
+        expect(pipeline.lastSourceType, SourceType.webPage);
       });
     });
   });

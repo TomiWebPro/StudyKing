@@ -596,10 +596,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       final inferredType = _useFilePicker && _selectedFiles.isNotEmpty
           ? _inferSourceType(_selectedFiles.first.name)
           : _useUrlInput
-              // #496: a URL is never classified by its path extension
-              // (a `.pdf` link must not become a pdf source whose extractor
-              // would persist the URL string as its text).
-              ? SourceType.webPage
+              // #496: a URL is a web page, never a document type inferred
+              // from its path extension (a `.pdf` link must not become a
+              // pdf source whose extractor would persist the URL string as
+              // its text). Media URLs keep their real extraction path
+              // (#498 video links, #2605 image/audio/video).
+              ? (_isMediaSourceType(_inferSourceType(content))
+                  ? _inferSourceType(content)
+                  : SourceType.webPage)
               : SourceType.externalResource;
       final sourceType = _resolveUploadSourceType(inferredType);
 

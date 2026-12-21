@@ -1021,16 +1021,18 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'https://example.com/notes.pdf',
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
-      expect(result.extractionMethod, 'web_no_content');
-      expect(result.errorMessage, isNotNull);
-      expect(result.errorKind, ResultErrorKind.noTextFound);
+      // Master's #1393 URL guard owns this rejection; #496 only requires
+      // that the URL itself is never persisted as extracted text.
+      expect(result.extractionMethod, 'pdf_url_unsupported');
     });
 
     test('returns error for document URL instead of persisting it (#496)',
@@ -1039,15 +1041,16 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'https://example.com/notes.docx',
         sourceType: SourceType.document,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
-      expect(result.extractionMethod, 'web_no_content');
-      expect(result.errorKind, ResultErrorKind.noTextFound);
+      expect(result.extractionMethod, 'pdf_url_unsupported');
     });
 
     test('returns error for YouTube video URL', () async {

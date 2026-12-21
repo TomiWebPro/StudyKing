@@ -572,25 +572,6 @@ class DocumentExtractor {
     String rawContent,
     SourceType sourceType,
   ) async {
-    // A bare URL (e.g. a `.pdf` link classified by its path extension,
-    // #496) is not readable material: never fall through to the
-    // `pdf_text_direct` fallback and persist the URL string itself as
-    // extracted text. The upload screen scrapes URLs into a webPage
-    // source first; anything reaching here unscraped is rejected the
-    // same way as the externalResource/webPage branches.
-    final trimmedContent = rawContent.trim();
-    if (_looksLikeUrl(trimmedContent) &&
-        !trimmedContent.contains(RegExp(r'\s'))) {
-      return ExtractionResult(
-        text: '',
-        extractionMethod: 'web_no_content',
-        errorMessage: 'This web URL could not be scraped for readable '
-            'content. Fetch the page text first or paste the material '
-            'directly.',
-        errorKind: ResultErrorKind.noTextFound,
-      );
-    }
-
     if (kIsWeb && rawContent.startsWith('file://')) {
       // #2327: never persist the `file://` URI itself as extracted text.
       return ExtractionResult(
