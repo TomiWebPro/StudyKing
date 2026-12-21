@@ -1290,8 +1290,28 @@ class TutorService {
       return result;
     }
 
-    final linked = scheduled.copyWith(
-      lessonIds: [lessonId],
+    // The generation call above can take minutes: the student may have
+    // started, finished or rescheduled the booked lesson meanwhile. Re-read
+    // before linking and never save the pre-call snapshot back over a live
+    // row (#4003) - the planner's linker guards the same way.
+    final currentResult = await _database.sessionRepository.get(scheduled.id);
+    final current = currentResult.data;
+    if (currentResult.isFailure ||
+        current == null ||
+        current.status != SessionStatus.planned ||
+        current.completed ||
+        current.endTime != null) {
+      _logger.w(
+        'Skipping link of prepared lesson $lessonId to scheduled session '
+        '${scheduled.id}: the session is no longer planned '
+        '(${currentResult.error ?? current?.status.name ?? 'missing'})',
+      );
+      return result;
+    }
+    final lessonIds = [...current.lessonIds];
+    if (!lessonIds.contains(lessonId)) lessonIds.add(lessonId);
+    final linked = current.copyWith(
+      lessonIds: lessonIds,
       lessonReady: true,
     );
     final saveResult =
