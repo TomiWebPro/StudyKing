@@ -589,7 +589,7 @@ class MentorService {
     return buffer.toString();
   }
 
-  /// Generates proactive wellbeing nudges. [isNudgeTypeEnabled] is
+  /// Generates proactive wellbeing nudges. [isNudgeEnabled] is
   /// forwarded to the wellbeing service so disabled categories are
   /// dropped before persisting (#2800).
   ///
@@ -599,10 +599,10 @@ class MentorService {
   /// plus the in-chat append after a chat turn). Persisting them in
   /// memory as well made every proactive nudge render twice.
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
-    bool Function(String nudgeType)? isNudgeTypeEnabled,
+    bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
   }) async {
     return _wellbeingService.checkWellbeingAndGenerateNudges(
-      isNudgeTypeEnabled: isNudgeTypeEnabled,
+      isNudgeEnabled: isNudgeEnabled,
     );
   }
 

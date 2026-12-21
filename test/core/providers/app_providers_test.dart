@@ -1004,7 +1004,9 @@ class _SchedulerMentor extends MentorService {
         );
 
   @override
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+    bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
+  }) async {
     return Result.success([]);
   }
 }

@@ -12,6 +12,7 @@ import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 
 class _FakeSessionRepo extends SessionRepository {
   List<Session> _allSessions = [];
@@ -102,8 +103,21 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
     if (_nudgesById.containsKey(nudge.id)) {
       return Result.failure('Duplicate nudge ${nudge.id}');
     }
-    final todayCount = (await getTodayCount(nudge.studentId)).data ?? 0;
-    if (todayCount >= EngagementNudgeRepository.maxPerStudentPerDay) {
+    final today = _nudgesById.values
+        .where((n) => n.sentAt.isSameDay(nudge.sentAt))
+        .toList();
+    final rejection = EngagementNudgeRepository.writeRejection(today, nudge);
+    if (rejection != null) return Result.failure(rejection);
+    final countResult = await getTodayCount(nudge.studentId);
+    if (countResult.isFailure) {
+      // A storage read error must never lift the cap (#1347).
+      return Result.failure('count read failed: ${countResult.error}');
+    }
+    // The seeded baseline models nudges written by other surfaces; the
+    // overwork alert has its reserved slot outside the shared budget.
+    if ((countResult.data ?? 0) >=
+            EngagementNudgeRepository.maxPerStudentPerDay &&
+        nudge.id.split('_').first != 'overwork') {
       return Result.failure('Daily nudge cap reached');
     }
     _nudgesById[nudge.id] = nudge;
@@ -516,7 +530,8 @@ void main() {
           await box.close();
         });
 
-        test('prevents additional nudges when at max per day', () async {
+        test('at max per day only the reserved overwork alert persists',
+            () async {
           Hive.init(Directory.systemTemp.path);
           final box = await Hive.openBox(HiveBoxNames.settings);
           await box.put('dailyCapMinutes', 60);
@@ -532,9 +547,18 @@ void main() {
             nudgeRepo: nudgeRepo,
           );
 
+          // The shared budget is spent by other writers, but the overwork
+          // safety alert owns a reserved slot (#2799): it must be recorded
+          // before it is shown.
           final result = await service.checkWellbeingAndGenerateNudges();
-          expect(result.data, isEmpty);
-          expect(nudgeRepo.createdNudges, isEmpty);
+          expect(result.data, hasLength(1));
+          expect(nudgeRepo.createdNudges, hasLength(1));
+          expect(nudgeRepo.createdNudges.single.id, startsWith('overwork_'));
+
+          // A repeat check neither stacks a second record nor re-reports.
+          final repeat = await service.checkWellbeingAndGenerateNudges();
+          expect(repeat.data, isEmpty);
+          expect(nudgeRepo.createdNudges, hasLength(1));
 
           await box.clear();
           await box.close();
@@ -639,8 +663,10 @@ void main() {
             masteryService: mastery,
           );
 
+          final settings = SettingsBox(overworkAlertsEnabled: false);
           final result = await service.checkWellbeingAndGenerateNudges(
-            isNudgeTypeEnabled: (type) => type != NudgeType.overwork.name,
+            isNudgeEnabled: (nudge) =>
+                settings.allowsNudge(nudge.nudgeType, nudgeId: nudge.id),
           );
 
           expect(result.data, hasLength(1));
@@ -668,16 +694,18 @@ void main() {
             masteryService: mastery,
           );
 
+          final settings = SettingsBox(revisionRemindersEnabled: false);
           final result = await service.checkWellbeingAndGenerateNudges(
-            isNudgeTypeEnabled: (type) => type != NudgeType.revision.name,
+            isNudgeEnabled: (nudge) =>
+                settings.allowsNudge(nudge.nudgeType, nudgeId: nudge.id),
           );
 
           expect(result.data, isEmpty);
           expect(nudgeRepo.createdNudges, isEmpty);
         });
 
-        test('disabling every category persists and delivers nothing',
-            () async {
+        test('a gate that rejects every candidate persists and delivers '
+            'nothing', () async {
           final now = DateTime.now();
           final sessionRepo = _FakeSessionRepo();
           sessionRepo.setTodaySessions([
@@ -694,11 +722,51 @@ void main() {
           );
 
           final result = await service.checkWellbeingAndGenerateNudges(
-            isNudgeTypeEnabled: (_) => false,
+            isNudgeEnabled: (_) => false,
           );
 
           expect(result.data, isEmpty);
           expect(nudgeRepo.createdNudges, isEmpty);
+        });
+
+        test('disabling overwork or plan adjustments keeps late-night and '
+            'streak nudges', () async {
+          // Cause-based gate, not type-based: late-night shares the
+          // overwork type and streak shares the plan-adjustment type, so a
+          // type gate would silence them (architect nudge-budget-dedupe).
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+          sessionRepo.setConsecutiveDays(7);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+          final settings = SettingsBox(
+            overworkAlertsEnabled: false,
+            planAdjustmentNotificationsEnabled: false,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges(
+            isNudgeEnabled: (nudge) =>
+                settings.allowsNudge(nudge.nudgeType, nudgeId: nudge.id),
+          );
+
+          final ids = nudgeRepo.createdNudges.map((n) => n.id).toList();
+          expect(ids.any((id) => id.startsWith('wellbeing_')), isTrue,
+              reason: 'the overwork switch must not silence late-night '
+                  'wellbeing messages');
+          expect(ids.any((id) => id.startsWith('streak_')), isTrue,
+              reason: 'the plan-adjustment switch must not silence streak '
+                  'celebrations');
+          expect(result.data, hasLength(2));
         });
       });
 

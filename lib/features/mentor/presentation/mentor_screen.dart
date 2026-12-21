@@ -115,8 +115,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       // memory by older builds are already in [_messages] as history;
       // skip nudge-box records whose text is already loaded so the
       // same message never renders twice (history + while-away block).
-      final existingContents =
-          _messages.map((m) => m.message.content).toSet();
+      final existingContents = _messages.map((m) => m.message.content).toSet();
       final newNudges =
           nudges.where((n) => !existingContents.contains(n.message)).toList();
       if (newNudges.isNotEmpty) {
@@ -125,45 +124,47 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           final nudgeMessages = newNudges
               .map(
                 (n) => ChatMessageData(
-                message: ConversationMessage(
-                  id: 'nudge_${n.id}',
-                  sessionId: 'mentor',
-                  role: MessageRole.system,
-                  type: MessageType.text,
-                  content: n.message,
-                  timestamp: DateTime.now(),
+                  message: ConversationMessage(
+                    id: 'nudge_${n.id}',
+                    sessionId: 'mentor',
+                    role: MessageRole.system,
+                    type: MessageType.text,
+                    content: n.message,
+                    timestamp: DateTime.now(),
+                  ),
+                  isComplete: true,
                 ),
-                isComplete: true,
+              )
+              .toList();
+          _messages.addAll([
+            ChatMessageData(
+              message: ConversationMessage(
+                id: 'while_away',
+                sessionId: 'mentor',
+                role: MessageRole.system,
+                type: MessageType.text,
+                content: l10n.whileYouWereAway,
+                timestamp: DateTime.now(),
               ),
-            )
-            .toList();
-        _messages.addAll([
-          ChatMessageData(
-            message: ConversationMessage(
-              id: 'while_away',
-              sessionId: 'mentor',
-              role: MessageRole.system,
-              type: MessageType.text,
-              content: l10n.whileYouWereAway,
-              timestamp: DateTime.now(),
+              isComplete: true,
             ),
-            isComplete: true,
-          ),
-          ...nudgeMessages,
-          ChatMessageData(
-            message: ConversationMessage(
-              id: 'while_away_end',
-              sessionId: 'mentor',
-              role: MessageRole.system,
-              type: MessageType.text,
-              content: l10n.endOfPendingMessages,
-              timestamp: DateTime.now(),
+            ...nudgeMessages,
+            ChatMessageData(
+              message: ConversationMessage(
+                id: 'while_away_end',
+                sessionId: 'mentor',
+                role: MessageRole.system,
+                type: MessageType.text,
+                content: l10n.endOfPendingMessages,
+                timestamp: DateTime.now(),
+              ),
+              isComplete: true,
             ),
-            isComplete: true,
-          ),
-        ]);
-      });
-      // Mark each shown nudge acted upon so it appears exactly once.
+          ]);
+        });
+      }
+      // Mark each fetched nudge acted upon so it appears exactly once: the
+      // ones already in history were delivered there, the rest just now.
       for (final nudge in nudges) {
         final markResult = await _mentorService.markNudgeActedUpon(nudge.id);
         if (markResult.isFailure) {
@@ -576,21 +577,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         _scrollToBottom();
       }
 
-      // Respect the per-category notification switches (#2800) for
-      // in-chat wellbeing nudges too, not only in the scheduler path.
+      // The same SettingsBox gate as the scheduler path (#2800): pass the
+      // whole record so the gate can decide by cause, not just type.
       final settings = ref.read(settingsProvider);
-      bool isNudgeTypeEnabled(String nudgeType) {
-        if (!settings.studyRemindersEnabled) return false;
-        return switch (nudgeType) {
-          'overwork' => settings.overworkAlertsEnabled,
-          'revision' => settings.revisionRemindersEnabled,
-          'planAdjustment' => settings.planAdjustmentNotificationsEnabled,
-          _ => true,
-        };
-      }
-
       final nudgeResult = await _mentorService.checkWellbeingAndGenerateNudges(
-        isNudgeTypeEnabled: isNudgeTypeEnabled,
+        isNudgeEnabled: (nudge) =>
+            settings.allowsNudge(nudge.nudgeType, nudgeId: nudge.id),
       );
       final nudges = nudgeResult.data ?? [];
       if (nudges.isNotEmpty && mounted) {

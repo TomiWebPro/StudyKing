@@ -700,11 +700,17 @@ class EngagementScheduler {
     // retried on the next due day, not on every daily tick (#317).
     await _persistMentorLastCheckin(now);
     try {
-      // Per-category gates (#2800): a mentor candidate whose category
-      // (overwork / revision / planAdjustment) is switched OFF must
-      // never deliver, even though the master mentor switch is on.
+      // Per-category gates (#2800): the same SettingsBox gate decides here,
+      // in the wellbeing service and in the mentor screen. The whole record
+      // is passed so the gate can distinguish causes that share a type.
+      final settings = _settingsBox;
       final result = await mentorService.checkWellbeingAndGenerateNudges(
-        isNudgeTypeEnabled: _isNotificationEnabled,
+        isNudgeEnabled: settings == null
+            ? null
+            : (nudge) => settings.allowsNudge(
+                  nudge.nudgeType,
+                  nudgeId: nudge.id,
+                ),
       );
       if (result.isFailure) {
         _logger.w('Failed to load mentor nudges: ${result.error}');
@@ -814,15 +820,9 @@ class EngagementScheduler {
   bool _isNotificationEnabled(String nudgeType) {
     final s = _settingsBox;
     if (s == null) return true;
-    if (!s.studyRemindersEnabled) return false;
-    return switch (nudgeType) {
-      'overwork' => s.overworkAlertsEnabled,
-      'revision' => s.revisionRemindersEnabled,
-      'planAdjustment' => s.planAdjustmentNotificationsEnabled,
-      'lessonReminder' => s.lessonNotificationsEnabled,
-      'weeklyDigest' => s.weeklyDigestEnabled,
-      _ => true,
-    };
+    // One gate for every category (#2800): SettingsBox owns the mapping
+    // so the scheduler, wellbeing service and mentor screen cannot drift.
+    return s.allowsNudge(nudgeType);
   }
 
   /// Runs [_checkUpcomingLessonsInner] unless a check is already in
@@ -944,35 +944,14 @@ class EngagementScheduler {
       }
       final nudges = nudgesResult.data ?? [];
       for (final nudge in nudges) {
-        // Same-day dedupe (#2799): if this cause (`overwork_…` id
-        // prefix, mirroring the repository's dedupe-key cause segment)
-        // was already recorded today, the warning already fired — a
-        // repeated evening/manual check must not re-alert. A failed
-        // pre-check fails open so the wellbeing signal is not lost.
-        final existingResult = await _nudgeRepository.getByType(
-          studentId,
-          NudgeType.overwork.name,
-        );
-        if (existingResult.isFailure) {
-          _logger.w(
-            'Failed to load existing overwork nudges before dedupe check: '
-            '${existingResult.error}',
-          );
-        } else if ((existingResult.data ?? []).any(
-          (existing) =>
-              existing.id.startsWith('overwork_') &&
-              existing.sentAt.isSameDay(_clock.now()),
-        )) {
-          _logger.d('Overwork nudge already recorded today; skipping repeat');
-          continue;
-        }
         final createResult = await _nudgeRepository.create(nudge);
         if (createResult.isFailure) {
-          // The 09:00 batch may have spent the shared 5/day budget
-          // (#2799): the overwork (wellbeing) warning must still fire
-          // even though its record was dropped. Log the drop at
-          // warning level and show the warning regardless.
+          // Never show a warning that was not recorded: the repository is
+          // the single delivery authority (dedupe, shared budget and the
+          // reserved overwork slot all live there, #1865/#1866/#2799). A
+          // rejected write is logged and left to the next check.
           _logger.w('Failed to persist overwork nudge', createResult.error);
+          continue;
         }
         final notifResult = await _notificationService.showOverworkWarning(
           id: _notificationIdCounter++,

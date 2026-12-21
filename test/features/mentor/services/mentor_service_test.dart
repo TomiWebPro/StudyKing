@@ -1898,7 +1898,7 @@ void main() {
         final service = createMentorService(masteryService: mastery);
 
         final result = await service.checkWellbeingAndGenerateNudges(
-          isNudgeTypeEnabled: (type) => type != 'revision',
+          isNudgeEnabled: (nudge) => nudge.nudgeType != 'revision',
         );
 
         expect(result.data, isEmpty);

@@ -35,17 +35,18 @@ class MentorWellbeingService {
         _localeName = localeName,
         _studentId = studentId;
 
-  /// [isNudgeTypeEnabled] optionally reports whether a nudge category
-  /// (matched against `EngagementNudgeModel.nudgeType`: `overwork`,
-  /// `revision`, `planAdjustment`) is enabled by the user (#2800).
-  /// Candidates in disabled categories are dropped before any write, so
-  /// they neither deliver a message nor consume the shared daily budget.
-  /// A null predicate keeps the legacy behaviour (every category allowed).
+  /// [isNudgeEnabled] optionally decides whether a nudge may be delivered
+  /// (#2800). It receives the whole record so the gate can decide by cause
+  /// (`overwork_` vs `wellbeing_`/`inactive_`, which share a type) - the
+  /// canonical gate is `SettingsBox.allowsNudge`. Disabled candidates are
+  /// dropped before any write, so they neither deliver a message nor
+  /// consume budget. A null predicate keeps the legacy behaviour (every
+  /// category allowed).
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
-    bool Function(String nudgeType)? isNudgeTypeEnabled,
+    bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
   }) async {
     return Result.capture(
-      () => _checkWellbeingInner(isNudgeTypeEnabled: isNudgeTypeEnabled),
+      () => _checkWellbeingInner(isNudgeEnabled: isNudgeEnabled),
       context: 'checkWellbeingAndGenerateNudges',
     );
   }
@@ -69,7 +70,7 @@ class MentorWellbeingService {
   }
 
   Future<List<String>> _checkWellbeingInner({
-    bool Function(String nudgeType)? isNudgeTypeEnabled,
+    bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
   }) async {
     final messages = <String>[];
     final todayMinutes = await _getTodayStudyMinutes();
@@ -94,16 +95,14 @@ class MentorWellbeingService {
     if (streakOrInactivity != null) candidates.add(streakOrInactivity);
     if (candidates.isEmpty) return messages;
 
-    // Drop candidates whose category the user disabled (#2800) before
-    // ordering/budgeting, so a disabled category never delivers and
-    // never spends a daily-budget slot.
+    // Drop candidates the user disabled (#2800) before ordering/writing,
+    // so a disabled category never delivers and never spends budget.
     final enabledCandidates = <({EngagementNudgeModel nudge, String message})>[];
     for (final candidate in candidates) {
-      if (isNudgeTypeEnabled != null &&
-          !isNudgeTypeEnabled(candidate.nudge.nudgeType)) {
+      if (isNudgeEnabled != null && !isNudgeEnabled(candidate.nudge)) {
         _logger.d(
-          'Skipping wellbeing nudge ${candidate.nudge.id}: category '
-          '${candidate.nudge.nudgeType} disabled by user preferences',
+          'Skipping wellbeing nudge ${candidate.nudge.id}: disabled by '
+          'user preferences',
         );
         continue;
       }
@@ -120,31 +119,13 @@ class MentorWellbeingService {
         return bySeverity != 0 ? bySeverity : a.compareTo(b);
       });
 
-    final todayNudgesResult = await _nudgeRepo.getTodayCount(_studentId);
-    if (todayNudgesResult.isFailure) {
-      // Fail closed (#1347): a failed count read is not an empty day.
-      // Treating it as zero would lift the daily cap and let a storage
-      // error create up to maxPerStudentPerDay nudges.
-      _logger.w(
-        'Failed to read today\'s nudge count; skipping nudge generation',
-        todayNudgesResult.error,
-      );
-      return messages;
-    }
-    final todayNudges = todayNudgesResult.data ?? 0;
-    final remaining =
-        EngagementNudgeRepository.maxPerStudentPerDay - todayNudges;
-    if (remaining <= 0) return messages;
-
-    // Walk the FULL ordered list and stop after [remaining] successes
-    // (#2802): slicing with `take(remaining)` would waste the last
-    // budget slot when a sliced candidate is rejected as a duplicate
-    // (nothing persisted, yet later candidates never tried). The
-    // repository re-enforces the cap at write time, so trying further
-    // candidates after a rejection is safe.
-    var successes = 0;
+    // Walk the FULL ordered list (#2802): slicing with a pre-computed
+    // remaining budget wasted the last slot when the next candidate was
+    // rejected as a duplicate (nothing persisted, yet later candidates
+    // were never tried). The repository is the single budget authority -
+    // it enforces the shared cap, the overwork reserved slot and dedupe -
+    // so this loop only decides priority order and reports what persisted.
     for (final index in order) {
-      if (successes >= remaining) break;
       final candidate = enabledCandidates[index];
       final createResult = await _nudgeRepo.create(candidate.nudge);
       if (createResult.isFailure) {
@@ -154,7 +135,6 @@ class MentorWellbeingService {
         );
         continue;
       }
-      successes++;
       messages.add(candidate.message);
     }
     return messages;

@@ -601,6 +601,107 @@ void main() {
       expect((await repository.getTodayCount('s1')).data, 1);
     });
 
+    test('overwork alert keeps a reserved slot when the shared budget is spent',
+        () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+      for (var i = 0; i < EngagementNudgeRepository.maxPerStudentPerDay; i++) {
+        final result = await repository.create(createTestNudge(
+          id: 'seed${i}_1000_s1', studentId: 's1', sentAt: now,
+        ));
+        expect(result.isSuccess, isTrue, reason: 'seed $i is within budget');
+      }
+
+      // The shared budget is spent, but the overwork safety alert has its
+      // own reserved slot: the record must persist before the warning is
+      // shown, and a morning batch cannot starve it (#2799).
+      final overwork = await repository.create(createTestNudge(
+        id: 'overwork_${now.millisecondsSinceEpoch}_s1',
+        studentId: 's1',
+        nudgeType: 'overwork',
+        sentAt: now,
+      ));
+      expect(overwork.isSuccess, isTrue);
+
+      // Only one overwork alert per day: a second one is rejected, so a
+      // recurring check cannot stack warnings either.
+      final repeat = await repository.create(createTestNudge(
+        id: 'overwork_${now.millisecondsSinceEpoch + 1}_s1',
+        studentId: 's1',
+        nudgeType: 'overwork',
+        topicId: 'topic-b',
+        sentAt: now,
+      ));
+      expect(repeat.isFailure, isTrue);
+      expect(repeat.error, contains('Overwork'));
+      expect((await repository.getByStudent('s1')).data,
+          hasLength(EngagementNudgeRepository.maxPerStudentPerDay + 1));
+    });
+
+    test('the reserved overwork slot does not lift the shared budget for '
+        'other nudges', () async {
+      final repository = repoWithBox();
+      final now = DateTime.now();
+      for (var i = 0; i < EngagementNudgeRepository.maxPerStudentPerDay; i++) {
+        await repository.create(createTestNudge(
+          id: 'seed${i}_1000_s1', studentId: 's1', sentAt: now,
+        ));
+      }
+      await repository.create(createTestNudge(
+        id: 'overwork_1000_s1',
+        studentId: 's1',
+        nudgeType: 'overwork',
+        sentAt: now,
+      ));
+
+      final another = await repository.create(createTestNudge(
+        id: 'weak_1000_s1', studentId: 's1', nudgeType: 'weakTopics', sentAt: now,
+      ));
+      expect(another.isFailure, isTrue);
+      expect(another.error, contains('cap'));
+    });
+
+    test('writeRejection is the single policy: duplicate, shared cap and '
+        'reserved overwork slot', () {
+      final now = DateTime.now();
+      final overwork = createTestNudge(
+        id: 'overwork_1_s1', studentId: 's1', nudgeType: 'overwork', sentAt: now,
+      );
+      final seeds = List.generate(
+        EngagementNudgeRepository.maxPerStudentPerDay,
+        (i) => createTestNudge(id: 'seed${i}_1_s1', studentId: 's1', sentAt: now),
+      );
+
+      expect(EngagementNudgeRepository.writeRejection([], overwork), isNull);
+      expect(
+        EngagementNudgeRepository.writeRejection(seeds, overwork),
+        isNull,
+        reason: 'the overwork alert owns a reserved slot',
+      );
+      expect(
+        EngagementNudgeRepository.writeRejection([overwork], overwork),
+        contains('Duplicate'),
+      );
+      expect(
+        EngagementNudgeRepository.writeRejection(
+            [overwork], createTestNudge(
+              id: 'overwork_2_s1',
+              studentId: 's1',
+              nudgeType: 'overwork',
+              topicId: 'topic-b',
+              sentAt: now,
+            )),
+        contains('Overwork'),
+        reason: 'at most one overwork alert per day',
+      );
+      expect(
+        EngagementNudgeRepository.writeRejection(
+            seeds,
+            createTestNudge(id: 'weak_1_s1', studentId: 's1', sentAt: now)),
+        contains('cap'),
+      );
+    });
+
     test('create returns failure (does not throw) when box is not open',
         () async {
       final repository = EngagementNudgeRepository();
