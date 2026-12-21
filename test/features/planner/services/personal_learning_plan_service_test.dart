@@ -3437,12 +3437,65 @@ void main() {
           expect(stored.dailyPlans.single.targetMinutes, 30);
         });
 
-        test('redistributeMissedWorkload runs the day after spring-forward', () async {
+        test('redistributeMissedWorkload skips a yesterday marker on the spring-forward day',
+            () async {
           // Regression (#2855): the once-per-day guard subtracted 24
-          // elapsed hours from local midnight. On the day after a
-          // spring-forward that lands at 23:00 two days back, so a marker
-          // from yesterday looked like today and redistribution was
-          // skipped for the whole day.
+          // elapsed hours from local midnight. On the spring-forward day
+          // that boundary lands on 2026-03-07T00:00, so a marker from
+          // 2026-03-07 (yesterday) classified as stale and redistribution
+          // re-ran. Calendar-day comparison keeps yesterday recent no
+          // matter how long the day is.
+          if (!_zoneObserves2026UsSpringForward()) return;
+
+          final today = DateTime(2026, 3, 8);
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: DateTime(2026, 3, 7),
+            dailyPlans: [
+              for (var i = 0; i < 4; i++)
+                DailyPlan(
+                  date: DateTime(2026, 3, 8 + i),
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 30,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 60, totalMinutes: 120,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+            planDurationDays: 4,
+            metadata: {
+              'lastRedistributionDate': DateTime(2026, 3, 7).toIso8601String(),
+            },
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 30, plan,
+            strategy: 'days:2',
+            now: today,
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          expect(saved.dailyPlans[1].targetMinutes, 30);
+          expect(saved.dailyPlans[2].targetMinutes, 30);
+        });
+
+        test('redistributeMissedWorkload skips a yesterday marker but runs for an older one after spring-forward',
+            () async {
+          // The guard deliberately keeps yesterday recent: the day a
+          // redistribution ran only becomes finalized the day after, so it
+          // must not be handled twice. A marker older than yesterday is
+          // finalized and redistribution still runs across the transition
+          // (#2855 acceptance).
           if (!_zoneObserves2026UsSpringForward()) return;
 
           final today = DateTime(2026, 3, 9);
@@ -3475,8 +3528,25 @@ void main() {
           );
           await planRepo.savePlan(plan);
 
-          final result = await svc.redistributeMissedWorkload(
+          final skipped = await svc.redistributeMissedWorkload(
             'student1', 30, plan,
+            strategy: 'days:2',
+            now: today,
+          );
+
+          expect(skipped.isSuccess, isTrue);
+          final unchanged = planRepo.storedPlan!;
+          expect(unchanged.dailyPlans[1].targetMinutes, 30);
+          expect(unchanged.dailyPlans[2].targetMinutes, 30);
+          expect(unchanged.metadata!['lastRedistributionDate'],
+              DateTime(2026, 3, 8).toIso8601String());
+
+          // Two calendar days back: finalized, so the same call runs.
+          final older = plan.copyWith(metadata: {
+            'lastRedistributionDate': DateTime(2026, 3, 7).toIso8601String(),
+          });
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 30, older,
             strategy: 'days:2',
             now: today,
           );
