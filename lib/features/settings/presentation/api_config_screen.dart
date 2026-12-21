@@ -70,7 +70,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   /// older request must not touch state owned by a newer one.
   int _modelRequestId = 0;
 
-  static String _providerLabel(LlmProvider provider) {
+  static String _providerLabel(LlmProvider provider, AppLocalizations l10n) {
     switch (provider) {
       case LlmProvider.openRouter:
         return 'OpenRouter';
@@ -79,7 +79,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       case LlmProvider.ollama:
         return 'Ollama';
       case LlmProvider.custom:
-        return 'Custom';
+        return l10n.providerLabelCustom;
     }
   }
 
@@ -96,16 +96,16 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
-  static String _keyHintFor(LlmProvider provider) {
+  static String _keyHintFor(LlmProvider provider, AppLocalizations l10n) {
     switch (provider) {
       case LlmProvider.openRouter:
         return 'sk-or-v1-...';
       case LlmProvider.openAI:
         return 'sk-...';
       case LlmProvider.ollama:
-        return 'Not required for local Ollama';
+        return l10n.localProviderNoKeyHint;
       case LlmProvider.custom:
-        return 'your-api-key';
+        return l10n.apiKeyHintCustom;
     }
   }
 
@@ -114,11 +114,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       case LlmProvider.openRouter:
         return l10n.apiKeyDescription;
       case LlmProvider.openAI:
-        return 'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
+        return l10n.openAiKeyDescription;
       case LlmProvider.ollama:
         return l10n.localProviderNoKeyNeeded('Ollama');
       case LlmProvider.custom:
-        return 'Sent as a Bearer token to your custom endpoint.';
+        return l10n.customEndpointKeyDescription;
     }
   }
 
@@ -645,9 +645,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildProviderSection(),
             const SizedBox(height: 16),
             _buildApiSection(
-              title: l10n.apiKeyForProvider(_providerLabel(_selectedProvider)),
+              title: l10n.apiKeyForProvider(_providerLabel(_selectedProvider, l10n)),
               controller: _apiKeyController,
-              hint: _keyHintFor(_selectedProvider),
+              hint: _keyHintFor(_selectedProvider, l10n),
               description: _keyDescriptionFor(_selectedProvider, l10n),
               obscureText: _obscureApiKey,
               onToggleVisibility: () => setState(() {
@@ -683,7 +683,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildApiSection(
               title: l10n.backupApiKey,
               controller: _backupApiKeyController,
-              hint: _keyHintFor(_selectedBackupProvider),
+              hint: _keyHintFor(_selectedBackupProvider, l10n),
               description: l10n.backupApiKeyDescription,
               obscureText: _obscureBackupApiKey,
               onToggleVisibility: () => setState(() {
@@ -855,7 +855,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             border: OutlineInputBorder(),
           ),
           items: LlmProvider.values.map((provider) {
-            final label = _providerLabel(provider);
+            final label = _providerLabel(provider, l10n);
             return DropdownMenuItem(
               value: provider,
               child: Row(
@@ -971,7 +971,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_providerLabel(_selectedProvider)),
+                  l10n.providerSetupGuide(_providerLabel(_selectedProvider, l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),
@@ -1096,7 +1096,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             border: OutlineInputBorder(),
           ),
           items: LlmProvider.values.map((provider) {
-            final label = _providerLabel(provider);
+            final label = _providerLabel(provider, l10n);
             return DropdownMenuItem(
               value: provider,
               child: Text(label),
@@ -1194,7 +1194,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_providerLabel(_selectedBackupProvider)),
+                  l10n.providerSetupGuide(_providerLabel(_selectedBackupProvider, l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),

@@ -64,7 +64,7 @@ class _FakeQuestionRepo extends QuestionRepository {
   }
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async {
@@ -105,6 +105,25 @@ class _FakeQuestionRepo extends QuestionRepository {
     return Result.success(null);
   }
 
+  /// When set, creates stay pending until the test completes it, so a test
+  /// can attempt a second import while the first save loop is in flight.
+  Completer<bool>? createGate;
+
+  @override
+  Future<Result<bool>> createIfTextUnique(Question question) async {
+    final gate = createGate;
+    if (gate != null) {
+      await gate.future;
+    }
+    if (_createShouldFail) return Result.failure('Hive write failed');
+    final text = question.text.trim().toLowerCase();
+    if (_questions.any((q) => q.text.trim().toLowerCase() == text)) {
+      return Result.success(false);
+    }
+    _questions.add(question);
+    return Result.success(true);
+  }
+
   @override
   Future<Result<void>> setValidationStatus(
     String questionId,
@@ -124,7 +143,7 @@ class _FakeSubjectRepo extends SubjectRepository {
   _FakeSubjectRepo(this._subjects);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => getAllShouldFail
@@ -159,7 +178,7 @@ class _FakeSourceRepo extends SourceRepository {
   _FakeSourceRepo(this._sources);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async =>
@@ -400,6 +419,24 @@ void main() {
 
       expect(find.text('No Questions Available'), findsOneWidget);
       expect(find.byIcon(Icons.help_outline), findsOneWidget);
+    });
+
+    testWidgets('search matches accented questions (#3374)', (tester) async {
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo([
+          mockQuestions.first.copyWith(text: 'Álgebra'),
+          mockQuestions.last,
+        ]),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'algebra');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.text('Álgebra'), findsOneWidget);
+      expect(find.text(mockQuestions.last.text), findsNothing);
     });
 
     testWidgets('filters questions by search query', (tester) async {
@@ -3871,5 +3908,70 @@ void main() {
         expect(markscheme.acceptableAnswers, isEmpty);
       },
     );
+  });
+
+  group('in-flight import guard', () {
+    testWidgets('a second text import cannot start while the first saves',
+        (tester) async {
+      final stored = <Question>[];
+      final repo = _FakeQuestionRepo(stored);
+      final gate = Completer<bool>();
+      repo.createGate = gate;
+      await tester.pumpWidget(
+        _buildWidget(
+          questionRepo: repo,
+          subjectRepo: _FakeSubjectRepo(subjects),
+          topicRepo: _FakeTopicRepo(topics),
+          sourceRepo: _FakeSourceRepo([]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> startImport(String text) async {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byType(PopupMenuButton<String>),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Import Backup'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          text,
+        );
+        await tester.pump();
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      await startImport('First import?');
+      // The first save loop is now awaiting the repository gate.
+      expect(stored, isEmpty);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(PopupMenuButton<String>),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final importItem = tester.widget<PopupMenuItem<String>>(
+        find.widgetWithText(PopupMenuItem<String>, 'Import Backup'),
+      );
+      expect(importItem.enabled, isFalse);
+      await tester.tap(find.text('Import Backup'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+
+      gate.complete(true);
+      await tester.pumpAndSettle();
+      expect(stored.length, 1);
+    });
   });
 }
