@@ -131,9 +131,14 @@ class SettingsUpdate {
     );
   }
 
+  /// Serializable form of the update.
+  ///
+  /// API keys are deliberately never emitted: they live in secure storage
+  /// (see `SettingsRepository`) and a serialized update may be logged,
+  /// cached or backed up. `SettingsBox.toJson()` omits them for the same
+  /// reason. Callers that need a key use the typed field or secure storage.
   Map<String, dynamic> toJson() {
     final map = <String, dynamic>{};
-    if (apiKey != null) map['apiKey'] = apiKey;
     if (apiBaseUrl != null) map['apiBaseUrl'] = apiBaseUrl;
     if (selectedModel != null) map['selectedModel'] = selectedModel;
     if (themeMode != null) map['themeMode'] = themeMode!.index;
@@ -159,7 +164,6 @@ class SettingsUpdate {
     if (lastConnectionTestMs != null) map['lastConnectionTestMs'] = lastConnectionTestMs;
     if (lastLlmError != null) map['lastLlmError'] = lastLlmError;
     if (backupLlmProviderName != null) map['backupLlmProviderName'] = backupLlmProviderName;
-    if (backupApiKey != null) map['backupApiKey'] = backupApiKey;
     if (backupBaseUrl != null) map['backupBaseUrl'] = backupBaseUrl;
     if (backupModel != null) map['backupModel'] = backupModel;
     if (ocrMode != null) map['ocrMode'] = ocrMode;
