@@ -243,13 +243,17 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     final pricing =
         TokenPricingConfig.pricingFor(modelId, recordedAt) ??
         UsageRecord.pricingConfig;
-    final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
+    // Last line of defence: a negative record would raise the remaining
+    // preparation budget above its cap (#3865).
+    final input = inputTokens < 0 ? 0 : inputTokens;
+    final output = outputTokens < 0 ? 0 : outputTokens;
+    final cost = pricing.calculateTotalCost(input, output, 0);
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
       modelId: modelId,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: input,
+      outputTokens: output,
       cost: cost,
       timestamp: recordedAt,
       success: success,

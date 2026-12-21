@@ -1023,7 +1023,7 @@ class LlmService {
       // Non-cacheable turns must not reach the shared Hive box through the
       // backup either: the backup is a full LlmService with its own cache
       // logic, so it gets neither the cache nor a cacheable turn (#2749).
-      cache: cacheable ? _cache : null,
+      cache: _cacheFor(feature, cacheable),
       retryConfig: _retryConfig,
     );
     // Propagate the per-session token-usage callback so fallback calls are
@@ -1181,7 +1181,7 @@ class LlmService {
             // Same #2749 boundary as _streamBackup: a non-cacheable turn
             // never gets a cache on the backup service, so both chat and
             // chatWithImage failover paths stay out of the Hive box.
-            cache: cacheable ? _cache : null,
+            cache: _cacheFor(feature, cacheable),
             retryConfig: _retryConfig,
           );
           // Propagate the per-session token-usage callback for the fallback call.
@@ -1341,11 +1341,7 @@ class LlmService {
     // cache cannot tell a usable verdict from a review-only response.
     // Agent turns are never cached either: the reply may execute tools, so
     // neither a stored reply nor a replayed legacy entry is safe (#2749).
-    final cache = !cacheable ||
-            feature == 'evaluation' ||
-            feature == 'teaching_evaluation'
-        ? null
-        : _cache;
+    final cache = _cacheFor(feature, cacheable);
     final cached = cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit for feature=$feature, model=$modelId');
@@ -1504,7 +1500,7 @@ class LlmService {
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
     // Same #2749 boundary as chat(): an agent turn may execute tools, so it
     // neither reads nor writes the transport cache.
-    final cache = cacheable ? _cache : null;
+    final cache = _cacheFor(feature, cacheable);
     final cached = cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
@@ -2185,11 +2181,11 @@ class LlmService {
     List<Map<String, dynamic>>? messages,
   }) {
     final inputTokens =
-        (usage?['prompt_tokens'] as int?) ??
+        _tokenCount(usage?['prompt_tokens']) ??
         promptEvalCount ??
         _estimateInputTokens(message, systemPrompt, messages: messages);
     final outputTokens =
-        (usage?['completion_tokens'] as int?) ??
+        _tokenCount(usage?['completion_tokens']) ??
         evalCount ??
         partialContent.length ~/ 4;
     _recordCompletion(
@@ -2220,10 +2216,10 @@ class LlmService {
     String? sessionId,
   }) {
     final inputTokens =
-        (usage?['prompt_tokens'] as int?) ??
+        _tokenCount(usage?['prompt_tokens']) ??
         _estimateInputTokens(message, systemPrompt);
     final outputTokens =
-        (usage?['completion_tokens'] as int?) ?? partialContent.length ~/ 4;
+        _tokenCount(usage?['completion_tokens']) ?? partialContent.length ~/ 4;
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
           ? taskId
@@ -2718,10 +2714,10 @@ class LlmService {
             responseMessage is Map ? responseMessage['content'] : null;
         final content = rawContent is String ? rawContent : null;
         final inputTokens =
-            data['prompt_eval_count'] as int? ??
+            _tokenCount(data['prompt_eval_count']) ??
             _estimateInputTokens(message, systemPrompt, messages: ollamaMessages);
         final outputTokens =
-            data['eval_count'] as int? ?? (content?.length ?? 0) ~/ 4;
+            _tokenCount(data['eval_count']) ?? (content?.length ?? 0) ~/ 4;
         _recordCompletion(
           taskId: taskId,
           feature: feature,
@@ -2885,8 +2881,8 @@ class LlmService {
             if (doneReason != null) finishReason = doneReason;
             if (done) {
               sawTerminator = true;
-              promptEvalCount = data['prompt_eval_count'] as int?;
-              evalCount = data['eval_count'] as int?;
+              promptEvalCount = _tokenCount(data['prompt_eval_count']);
+              evalCount = _tokenCount(data['eval_count']);
             }
             final content = data['message']?['content'] as String?;
             if (content != null && content.isNotEmpty) {
@@ -3409,6 +3405,20 @@ class LlmService {
   /// provider-specific count or the local estimate, the same way the failure
   /// path in [_recordStreamFailure] already does. A `null` map behaves like
   /// an absent one.
+  /// A provider-reported token count, or null when it is not a usable one:
+  /// some send decimals, and a negative count would raise the remaining
+  /// preparation budget (#3865).
+  static int? _tokenCount(Object? raw) =>
+      raw is num && raw.isFinite && raw >= 0 ? raw.toInt() : null;
+
+  /// The transport cache for a call, or null. Agent turns may execute tools
+  /// (#2749), and the cache cannot tell a usable grade from a review-only
+  /// reply, so evaluations always ask again (#3937).
+  LlmResponseCache? _cacheFor(String feature, bool cacheable) =>
+      !cacheable || feature == 'evaluation' || feature == 'teaching_evaluation'
+          ? null
+          : _cache;
+
   (int, int) _usageTokens(
     Map<String, dynamic>? usage, {
     required int estimatedInput,
@@ -3417,8 +3427,8 @@ class LlmService {
     int? evalCount,
   }) {
     final inputTokens =
-        (usage?['prompt_tokens'] as int?) ?? promptEvalCount ?? estimatedInput;
-    final outputTokens = (usage?['completion_tokens'] as int?) ??
+        _tokenCount(usage?['prompt_tokens']) ?? promptEvalCount ?? estimatedInput;
+    final outputTokens = _tokenCount(usage?['completion_tokens']) ??
         evalCount ??
         estimatedOutput;
     return (inputTokens, outputTokens);
