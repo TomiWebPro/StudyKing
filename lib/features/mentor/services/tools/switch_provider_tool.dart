@@ -136,18 +136,30 @@ class SwitchProviderTool extends AgentTool {
     // at a loopback/LAN endpoint, runs keyless (#1030); every other provider
     // needs a non-empty API key.
     String? apiKey;
+    var keyReadFailed = false;
     if (provider != LlmProvider.ollama) {
       try {
         apiKey = await resolveStoredApiKey?.call(provider);
       } catch (e) {
         _logger.w('Stored API key lookup failed for $providerName', e);
-        apiKey = null;
+        keyReadFailed = true;
       }
     }
     // One capability rule from LlmConfiguration: Ollama, or a custom provider
     // at a loopback/LAN endpoint, runs keyless (#1030); every other provider
     // needs a non-empty API key.
     if (!LlmConfiguration.isKeylessEndpoint(provider, baseUrl)) {
+      if (keyReadFailed) {
+        return {
+          'success': false,
+          'error': 'The stored API key for $providerName could not be read '
+              'from secure storage, so nothing was changed. Ask the student '
+              'to try again, or to check the key in Settings (API '
+              'configuration); never ask them to paste it in chat.',
+          'provider': providerName,
+          'apiKeySet': false,
+        };
+      }
       if (apiKey == null || apiKey.normalized.isEmpty) {
         _logger.w('Provider switch to $providerName rejected: '
             'no stored API key');
