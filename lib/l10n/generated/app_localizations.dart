@@ -12370,6 +12370,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'not equal'**
   String get mathSymbolNotEqual;
+
+  /// Action button on a Linux notification that opens StudyKing
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get notificationActionOpen;
 }
 
 class _AppLocalizationsDelegate

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -33,6 +34,23 @@ class NotificationService {
   Function(String?)? _onNotificationTap;
   AppLocalizations? _l10n;
 
+  /// English fallback for the Linux notification action button: [init] may
+  /// run during early startup before localizations resolve.
+  static const String linuxActionFallback = 'Open';
+
+  String _linuxActionName = linuxActionFallback;
+
+  /// The action-button label last handed to the Linux notification plugin.
+  @visibleForTesting
+  String get linuxDefaultActionName => _linuxActionName;
+
+  /// Localized Linux action label, or the English fallback before l10n
+  /// resolves (init can run during early startup).
+  String get _resolvedLinuxActionName {
+    final l10n = _l10n;
+    return l10n == null ? linuxActionFallback : l10n.notificationActionOpen;
+  }
+
   void setAppLocalizations(AppLocalizations l10n) {
     _l10n = l10n;
     if (_initialized) {
@@ -41,6 +59,28 @@ class NotificationService {
       // creation while still marking init final. Retry now that l10n arrived
       // so the Android channels actually exist (and pick up the locale).
       unawaited(_refreshChannels());
+      unawaited(_refreshLinuxActionName());
+    }
+  }
+
+  /// Pushes the localized Linux action label into the already-initialized
+  /// Linux plugin after a language switch: the label is read from the
+  /// initialization settings whenever a notification is added, so it must
+  /// be re-registered to take effect without a restart (#318).
+  Future<void> _refreshLinuxActionName() async {
+    final name = _resolvedLinuxActionName;
+    if (name == _linuxActionName) return;
+    _linuxActionName = name;
+    if (defaultTargetPlatform != TargetPlatform.linux) return;
+    try {
+      await plugin.initialize(
+        InitializationSettings(
+          linux: LinuxInitializationSettings(defaultActionName: name),
+        ),
+        onDidReceiveNotificationResponse: _onNotificationResponse,
+      );
+    } catch (e) {
+      _logger.w('Failed to update the Linux notification action label', e);
     }
   }
 
@@ -68,10 +108,11 @@ class NotificationService {
         requestBadgePermission: true,
         requestSoundPermission: true,
       );
-      const linuxSettings = LinuxInitializationSettings(
-        defaultActionName: 'Open',
+      _linuxActionName = _resolvedLinuxActionName;
+      final linuxSettings = LinuxInitializationSettings(
+        defaultActionName: _linuxActionName,
       );
-      const initSettings = InitializationSettings(
+      final initSettings = InitializationSettings(
         android: androidSettings,
         iOS: iosSettings,
         linux: linuxSettings,

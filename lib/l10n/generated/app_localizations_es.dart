@@ -7722,4 +7722,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'distinto de';
+
+  @override
+  String get notificationActionOpen => 'Abrir';
 }

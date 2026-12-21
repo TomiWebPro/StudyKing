@@ -9,6 +9,7 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import '../utils/logger.dart';
 import '../utils/clock.dart';
+import '../utils/string_extensions.dart';
 import '../utils/time_utils.dart';
 import '../errors/result.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -203,7 +204,7 @@ class EngagementScheduler {
   /// different schedule that must be re-armed (#1576). The DST policy is
   /// fixed (repeat at the same wall-clock time via
   /// `DateTimeComponents.time`), so it is not a separate field.
-  ({bool enabled, int hour, int minute, String zoneId})?
+  ({bool enabled, int hour, int minute, String zoneId, String localeName})?
       _lastAppliedDailyReminder;
 
   /// Settings-box key holding the ISO timestamp of the last delivered weekly
@@ -358,6 +359,9 @@ class EngagementScheduler {
       hour: settings.dailyReminderHour,
       minute: settings.dailyReminderMinute,
       zoneId: zoneId,
+      // The title/body are baked into the OS alarm when it is armed, so a
+      // language switch is a different schedule that must be re-armed (#318).
+      localeName: _l10n.localeName,
     );
     if (spec == _lastAppliedDailyReminder) return;
     try {
@@ -405,6 +409,11 @@ class EngagementScheduler {
     if (triggers != null) {
       await triggers.updateLocalization(l10n);
     }
+    // Re-arm the OS daily reminder: its title/body were fixed when it was
+    // armed, and the locale is part of the applied spec, so a language
+    // switch replaces the alarm instead of leaving it in the old language
+    // until the time/toggle changes or the app restarts (#318).
+    await _syncDailyReminderSchedule();
     return Result.success(null);
   }
 
@@ -710,9 +719,7 @@ class EngagementScheduler {
         final notifResult = await _notificationService.showMentorMessage(
           id: _notificationIdCounter++,
           title: _l10n.mentorCheckIn,
-          body: nudges.first.length > 120
-              ? '${nudges.first.substring(0, 120)}...'
-              : nudges.first,
+          body: nudges.first.truncateGraphemes(120),
         );
         if (notifResult.isFailure) {
           _logger.w('Failed to show mentor nudge notification: ${notifResult.error}');
@@ -1755,9 +1762,7 @@ class EngagementScheduler {
       return await _notificationService.showMentorMessage(
         id: _notificationIdCounter++,
         title: _l10n.mentorCheckIn,
-        body: nudge.message.length > 120
-            ? '${nudge.message.substring(0, 120)}...'
-            : nudge.message,
+        body: nudge.message.truncateGraphemes(120),
       );
     } catch (e) {
       _logger.w('Proactive nudge notify failed', e);

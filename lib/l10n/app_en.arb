@@ -9779,5 +9779,9 @@
   "mathSymbolRightArrow": "right arrow",
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
-  "mathSymbolNotEqual": "not equal"
+  "mathSymbolNotEqual": "not equal",
+  "notificationActionOpen": "Open",
+  "@notificationActionOpen": {
+    "description": "Action button on a Linux notification that opens StudyKing"
+  }
 }

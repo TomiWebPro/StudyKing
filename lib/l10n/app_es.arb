@@ -9617,5 +9617,6 @@
   "mathSymbolRightArrow": "flecha a la derecha",
   "mathSymbolGreaterOrEqual": "mayor o igual que",
   "mathSymbolLessOrEqual": "menor o igual que",
-  "mathSymbolNotEqual": "distinto de"
+  "mathSymbolNotEqual": "distinto de",
+  "notificationActionOpen": "Abrir"
 }

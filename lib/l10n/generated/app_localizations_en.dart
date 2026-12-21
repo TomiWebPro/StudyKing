@@ -7636,4 +7636,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'not equal';
+
+  @override
+  String get notificationActionOpen => 'Open';
 }
