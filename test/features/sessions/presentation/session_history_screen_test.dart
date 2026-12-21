@@ -127,7 +127,7 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String>? result;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Result<String> getStudentId() => result ?? Result.success('u1');
@@ -153,8 +153,9 @@ class _FakeQuestionRepository extends QuestionRepository {
   final bool throwOnInit;
 
   @override
-  Future<void> init() async {
+  Future<Result<void>> init() async {
     if (throwOnInit) throw Exception('question init failed');
+    return Result.success(null);
   }
 }
 
@@ -185,7 +186,7 @@ class _FakeSubjectRepository extends SubjectRepository {
   final Map<String, Subject> _subjects;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<Subject?>> get(String id) async =>
@@ -1471,6 +1472,29 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.widgetWithText(OutlinedButton, 'physics'), findsOneWidget);
+    });
+
+    testWidgets('filter chip shows Unknown fallback for a deleted subject', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'deleted-subject-xyz',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unknown'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(OutlinedButton, 'Unknown'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'deleted-subject-xyz'), findsNothing);
+      expect(find.byType(Dismissible), findsOneWidget);
     });
   });
 

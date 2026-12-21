@@ -266,7 +266,7 @@ class FakeSubjectRepository extends SubjectRepository {
   FakeSubjectRepository([this.subjects = const []]);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success(subjects);

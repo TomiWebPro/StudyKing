@@ -64,7 +64,7 @@ class _FakeQuestionRepo extends QuestionRepository {
   }
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getAll() async {
@@ -124,7 +124,7 @@ class _FakeSubjectRepo extends SubjectRepository {
   _FakeSubjectRepo(this._subjects);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Subject>>> getAll() async => getAllShouldFail
@@ -159,7 +159,7 @@ class _FakeSourceRepo extends SourceRepository {
   _FakeSourceRepo(this._sources);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async =>
@@ -400,6 +400,24 @@ void main() {
 
       expect(find.text('No Questions Available'), findsOneWidget);
       expect(find.byIcon(Icons.help_outline), findsOneWidget);
+    });
+
+    testWidgets('search matches accented questions (#3374)', (tester) async {
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo([
+          mockQuestions.first.copyWith(text: 'Álgebra'),
+          mockQuestions.last,
+        ]),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'algebra');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.text('Álgebra'), findsOneWidget);
+      expect(find.text(mockQuestions.last.text), findsNothing);
     });
 
     testWidgets('filters questions by search query', (tester) async {
