@@ -2997,6 +2997,70 @@ void main() {
     });
   });
 
+  // --- reprocess slide-deck idempotency (issue #1095) ---
+  // SlideDeckGenerator persists every chapter and the TOC as new lessons and
+  // LessonRepository has no delete API, so a default-on reprocess would
+  // append a second permanent deck for the same topic on each run.
+  group('ContentPipeline reprocess slide-deck idempotency (#1095)', () {
+    test('reprocessing the same source twice persists no extra deck',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final generator = FakeSlideDeckGenerator(Result.success([]));
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        slideDeckGenerator: generator,
+      );
+      final existing = Source(
+        id: 'src-deck',
+        title: 'T',
+        type: SourceType.pdf,
+        content: 'original content',
+        studentId: 's1',
+        extractedText: 'extracted text here',
+        topicId: 'topic-1',
+      );
+      await sourceRepo.create(existing);
+
+      final first = await pipeline.reprocessSource(
+        existing,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      expect(first.isSuccess, isTrue);
+      final second = await pipeline.reprocessSource(
+        first.data!,
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(second.isSuccess, isTrue);
+      // The topic is kept across reprocess (#1898): with the old default-on
+      // stage this was 1 then 2, i.e. a duplicated deck per run.
+      expect(generator.calls, 0);
+      // A successful run must not report a slide-deck problem it does not
+      // have (no-topic skip used to land in errorMessage).
+      expect(second.data!.errorMessage, isEmpty);
+      expect(second.data!.extractionMeta.contains('slideDeckGeneration'),
+          isFalse);
+    });
+  });
+
   // --- reprocess text reuse (issue #3335) ---
   // Reprocessing a source that already has extracted text must use that text
   // as plain text, never re-run media extraction (OCR/ASR) on it, and a failed
@@ -3062,12 +3126,10 @@ void main() {
       expect(stored.content, 'file:///tmp/x.png');
       expect(stored.contentHash, 'original-hash');
       expect(stored.type, SourceType.image);
-      // The slide-deck stage now runs by default on reprocess (#1095) and,
-      // with no topic on the source, records why it was skipped.
-      expect(
-        stored.extractionMeta,
-        '{"pageCount":3,"slideDeckGenerationSkipped":"noTopic"}',
-      );
+      // Reprocess keeps the slide-deck stage off by default (#1095): each run
+      // would append another permanent deck, and with no topic it would only
+      // record a skip problem into a successful source's errorMessage.
+      expect(stored.extractionMeta, '{"pageCount":3}');
     });
 
     test('a failed extraction on an existing source keeps stored text/chunks',

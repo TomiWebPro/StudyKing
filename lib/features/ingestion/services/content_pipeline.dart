@@ -1298,7 +1298,12 @@ class ContentPipeline {
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
-    bool generateSlideDecks = true,
+    // #1095 keeps this off for reprocess: SlideDeckGenerator persists each
+    // chapter/TOC as a NEW lesson (uuid v4) and LessonRepository has no
+    // delete API, so a default-on reprocess would append a second permanent
+    // deck for the same topic on every run (#1898 keeps the stored topicId).
+    // Callers that really want a fresh deck must opt in explicitly.
+    bool generateSlideDecks = false,
     bool generateFlashcards = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
