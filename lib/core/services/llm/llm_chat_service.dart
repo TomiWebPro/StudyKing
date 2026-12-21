@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/ssrf_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -389,6 +390,14 @@ class LlmService {
   /// (injectable so tests never touch real DNS, like `OcrExtractor`).
   final PublicHostResolver? _hostResolver;
 
+  /// Idle gap bound for the remote-image body read.
+  final Duration _imageBodyChunkTimeout;
+
+  /// Total wall-clock deadline for the remote-image body read: the
+  /// per-chunk timeout restarts on every chunk, so a slow-drip server
+  /// needs this deadline to be bounded (#3478).
+  final Duration _imageBodyDeadline;
+
   /// Mutable, post-construction hook for consumers (e.g. ConversationManager)
   /// to receive actual API-returned input + output token counts on every LLM
   /// call — including streaming turns where the provider returns usage data in
@@ -480,12 +489,16 @@ class LlmService {
     PublicHostResolver? hostResolver,
     int rateLimitCapacity = _defaultBucketCapacity,
     Duration rateLimitRefill = _defaultBucketRefill,
+    Duration imageBodyChunkTimeout = Timeouts.apiCall,
+    Duration imageBodyDeadline = Timeouts.fiveMinutes,
   }) : _httpClient = httpClient ?? http.Client(),
        _taskManager = taskManager,
        _usageMeter = usageMeter,
        _cache = cache,
        _retryConfig = retryConfig ?? const LlmRetryConfig(),
        _hostResolver = hostResolver,
+       _imageBodyChunkTimeout = imageBodyChunkTimeout,
+       _imageBodyDeadline = imageBodyDeadline,
        // Validate eagerly (#1950): impossible bucket sizing must fail at
        // construction, not on the first throttled call.
        _bucketCapacity = TokenBucket._validateCapacity(rateLimitCapacity),
@@ -1770,7 +1783,11 @@ class LlmService {
           );
         }
         final bytes = BytesBuilder(copy: false);
-        await for (final chunk in response.stream) {
+        await for (final chunk in boundedBodyStream(
+          response.stream,
+          chunkTimeout: _imageBodyChunkTimeout,
+          deadline: _imageBodyDeadline,
+        )) {
           if (bytes.length + chunk.length > _maxImageBytes) {
             return const _ImageRejected(
               _ImagePayloadError.tooLarge,
@@ -2100,6 +2117,42 @@ class LlmService {
     );
   }
 
+  /// Meters tokens actually spent on a stream a consumer abandoned before
+  /// completion (#170): the completion record never ran, but the provider
+  /// already generated the content. Leaves the task row untouched so the
+  /// caller's cancel keeps its status, and never fires the failure hooks.
+  void _recordUsageOnly({
+    required String taskId,
+    required String feature,
+    required String modelId,
+    required String message,
+    required String systemPrompt,
+    required String partialContent,
+    Map<String, dynamic>? usage,
+    String? taskType,
+    String? sessionId,
+  }) {
+    final inputTokens =
+        (usage?['prompt_tokens'] as int?) ??
+        _estimateInputTokens(message, systemPrompt);
+    final outputTokens =
+        (usage?['completion_tokens'] as int?) ?? partialContent.length ~/ 4;
+    _usageMeter?.recordUsage(
+      id: taskId.isNotEmpty
+          ? taskId
+          : 'usage_${DateTime.now().millisecondsSinceEpoch}',
+      feature: feature,
+      modelId: modelId,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      success: false,
+      taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
+      sessionId: sessionId,
+    );
+    config.onTokenUsage?.call(inputTokens, outputTokens, modelId);
+    onTokenUsage?.call(inputTokens, outputTokens, modelId);
+  }
+
   /// Use native content parts. Never retry a media request as text only.
   Future<Result<String>> transcribeMedia({
     required String modelId,
@@ -2278,6 +2331,9 @@ class LlmService {
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
+    // Set once the completion (or failure) record below owns the metering,
+    // so the finally only meters a consumer-abandoned stream (#170).
+    var usageRecorded = false;
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
     String? finishReason;
@@ -2418,10 +2474,13 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      usageRecorded = true;
       // Terminal typed completion (#1410): carries this call's finish
       // reason to the consumer instead of a shared field on the service.
       yield LlmStreamDone(finishReason: finishReason);
     } catch (e) {
+      // The failure path below owns the metering from here on.
+      usageRecorded = true;
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
         // but never fail (or complete) the cancelled task.
@@ -2459,6 +2518,23 @@ class LlmService {
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
+      // A consumer that stopped listening mid-stream (e.g. the agent loop
+      // broke on a complete tool call) never reached the completion record
+      // above: meter the tokens already spent without touching the row,
+      // which the cancel below owns (#170).
+      if (!usageRecorded && fullContent.isNotEmpty) {
+        _recordUsageOnly(
+          taskId: taskId,
+          feature: feature,
+          modelId: modelId,
+          message: message,
+          systemPrompt: systemPrompt,
+          partialContent: fullContent,
+          usage: lastUsage,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+      }
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
       // Release the per-line cancel listeners once this stream is over
       // (#2119): a successful stream never completes the completer, which
@@ -2614,6 +2690,9 @@ class LlmService {
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
+    // Set once the completion (or failure) record below owns the metering,
+    // so the finally only meters a consumer-abandoned stream (#170).
+    var usageRecorded = false;
     Map<String, dynamic>? lastUsage;
     int? promptEvalCount;
     int? evalCount;
@@ -2762,10 +2841,13 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      usageRecorded = true;
       // Terminal typed completion (#1410): carries this call's finish
       // reason to the consumer instead of a shared field on the service.
       yield LlmStreamDone(finishReason: finishReason);
     } catch (e) {
+      // The failure path below owns the metering from here on.
+      usageRecorded = true;
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
         // but never fail (or complete) the cancelled task.
@@ -2807,6 +2889,23 @@ class LlmService {
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
+      // A consumer that stopped listening mid-stream (e.g. the agent loop
+      // broke on a complete tool call) never reached the completion record
+      // above: meter the tokens already spent without touching the row,
+      // which the cancel below owns (#170).
+      if (!usageRecorded && fullContent.isNotEmpty) {
+        _recordUsageOnly(
+          taskId: taskId,
+          feature: feature,
+          modelId: modelId,
+          message: message,
+          systemPrompt: systemPrompt,
+          partialContent: fullContent,
+          usage: lastUsage,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+      }
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
       // Release the per-line cancel listeners once this stream is over
       // (#2119): a successful stream never completes the completer, which
@@ -2948,6 +3047,9 @@ class LlmService {
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
+    // Set once the completion (or failure) record below owns the metering,
+    // so the finally only meters a consumer-abandoned stream (#170).
+    var usageRecorded = false;
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
     String? finishReason;
@@ -3088,10 +3190,13 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      usageRecorded = true;
       // Terminal typed completion (#1410): carries this call's finish
       // reason to the consumer instead of a shared field on the service.
       yield LlmStreamDone(finishReason: finishReason);
     } catch (e) {
+      // The failure path below owns the metering from here on.
+      usageRecorded = true;
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
         // but never fail (or complete) the cancelled task.
@@ -3129,6 +3234,23 @@ class LlmService {
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
+      // A consumer that stopped listening mid-stream (e.g. the agent loop
+      // broke on a complete tool call) never reached the completion record
+      // above: meter the tokens already spent without touching the row,
+      // which the cancel below owns (#170).
+      if (!usageRecorded && fullContent.isNotEmpty) {
+        _recordUsageOnly(
+          taskId: taskId,
+          feature: feature,
+          modelId: modelId,
+          message: message,
+          systemPrompt: systemPrompt,
+          partialContent: fullContent,
+          usage: lastUsage,
+          taskType: taskType,
+          sessionId: sessionId,
+        );
+      }
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
       // Release the per-line cancel listeners once this stream is over
       // (#2119): a successful stream never completes the completer, which

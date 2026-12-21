@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -165,6 +166,13 @@ void main() {
       expect(formatDate(null, l10n: l10n), l10n.unknown);
     });
 
+    test('returns Unknown for the restored-timestamp sentinel, never 1970', () {
+      final l10n = AppLocalizationsEn();
+      final sentinel = DateTimeCodec.unknown;
+      expect(formatDate(sentinel, l10n: l10n), l10n.unknown);
+      expect(formatDate(sentinel), 'Unknown');
+    });
+
     test('returns formatted date for future date (tomorrow)', () {
       final tomorrow = DateTime.now().add(const Duration(days: 1));
       expect(formatDate(tomorrow), isNot('Today'));
@@ -193,6 +201,32 @@ void main() {
       expect(formatted, isNot(l10n.unknown));
     });
 
+  });
+
+
+  group('formatExportTimestamp', () {
+    test('keeps UTC timestamps as ISO-8601 with an explicit Z', () {
+      expect(
+        formatExportTimestamp(DateTime.utc(2026, 1, 2, 3, 4, 5)),
+        '2026-01-02T03:04:05.000Z',
+      );
+    });
+
+    test('converts local timestamps to UTC and always marks them with Z', () {
+      final local = DateTime(2026, 1, 2, 3, 4, 5);
+      expect(formatExportTimestamp(local), local.toUtc().toIso8601String());
+      // Dart only appends `Z` to UTC values, so a local value must be
+      // converted: an export carrying no offset is ambiguous off-device.
+      expect(formatExportTimestamp(local), endsWith('Z'));
+    });
+
+    test('preserves the instant', () {
+      final local = DateTime(2026, 6, 1, 12, 30);
+      expect(
+        DateTime.parse(formatExportTimestamp(local)).isAtSameMomentAs(local),
+        isTrue,
+      );
+    });
   });
 
 

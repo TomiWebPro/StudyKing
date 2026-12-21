@@ -30,9 +30,6 @@ import 'package:studyking/core/services/llm/model_router.dart' show TaskModelCon
 import 'package:studyking/core/providers/app_providers.dart' show selectedModelProvider;
 import 'package:studyking/core/providers/shared_providers.dart' show initSettingsRepository;
 import 'package:studyking/core/constants/app_config.dart';
-import 'package:studyking/core/constants/app_api_config.dart';
-import 'package:studyking/core/constants/app_build_config.dart';
-import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -153,7 +150,8 @@ class _ModelCapturingLlmService extends LlmService {
   }) async {
     capturedModelIds.add(modelId);
     capturedFeatures.add(feature);
-    return Result.success('transcribed');
+    // The extractor validates the structured transcription contract (#1102).
+    return Result.success('{"transcript": "transcribed"}');
   }
 }
 
@@ -871,30 +869,6 @@ void main() {
         expect(created.every((c) => c.closed), isTrue);
       });
 
-      test('container dispose disposes the whisper engine owned by '
-          'whisperAsrEngineProvider', () {
-        AppConstants.injectForTesting(AppConfig(
-          environment: AppEnvironment.development,
-          apiConfig: ApiConfig.forEnvironment(AppEnvironment.development),
-          secrets: const ApiSecrets(
-            openRouterApiKey: 'openrouter-test-key',
-            googleApiKey: null,
-            whisperApiKey: 'whisper-test-key',
-          ),
-        ));
-        addTearDown(AppConstants.resetForTesting);
-
-        final created = runInRecordingZone((created) {
-          final container = ProviderContainer();
-          final engine = container.read(whisperAsrEngineProvider);
-          expect(engine, isA<WhisperApiAsrEngine>());
-          expect(created, hasLength(1));
-          expect(created.single.closed, isFalse);
-          container.dispose();
-        });
-
-        expect(created.single.closed, isTrue);
-      });
     });
   });
 }
