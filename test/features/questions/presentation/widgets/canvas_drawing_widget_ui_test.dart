@@ -925,30 +925,87 @@ void main() {
     });
 
     group('handwriting recognition integration', () {
-      testWidgets('onTextRecognized callback is called when text is recognized', (tester) async {
+      testWidgets('drawing shows an editable draft but never auto-submits it (#3963)', (tester) async {
+        final recognized = <String>[];
         await tester.pumpWidget(buildWidget(
-          showInputModeSelector: true,
           inputMode: CanvasInputMode.handwriteText,
-          onTextRecognized: (text) {},
+          onTextRecognized: recognized.add,
         ));
         await tester.pump();
 
-        final gesture = await tester.startGesture(const Offset(100, 100));
-        await gesture.moveBy(const Offset(50, 50));
+        // A vertical stroke is exactly what the heuristic maps to 'l' at 0.6,
+        // even when the student meant a digit such as '4'.
+        final gesture = await tester.startGesture(const Offset(100, 50));
+        await gesture.moveTo(const Offset(100, 120));
+        await gesture.moveTo(const Offset(100, 180));
         await gesture.up();
         await tester.pump();
 
-        expect(find.byType(CanvasDrawingWidget), findsOneWidget);
+        expect(find.widgetWithText(TextField, 'l'), findsOneWidget,
+            reason: 'the guess is offered as a visible draft');
+        expect(recognized, isEmpty,
+            reason: 'the heuristic guess must never be submitted on its own');
       });
 
-      testWidgets('save button shows Submit Text in handwriting mode', (tester) async {
+      testWidgets('save submits the drawing, never the heuristic text (#3963)', (tester) async {
+        final recognized = <String>[];
+        Uint8List? captured;
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: recognized.add,
+          onDrawingComplete: (data) => captured = data,
+          captureOverride: () async => Uint8List.fromList([1, 2, 3]),
+        ));
+        await tester.pump();
+
+        final gesture = await tester.startGesture(const Offset(100, 50));
+        await gesture.moveTo(const Offset(100, 120));
+        await gesture.moveTo(const Offset(100, 180));
+        await gesture.up();
+        await tester.pump();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
+        await tester.pumpAndSettle();
+
+        expect(recognized, isEmpty);
+        expect(captured, isNotNull,
+            reason: 'the drawing is the student work that gets submitted');
+      });
+
+      testWidgets('edited draft is submitted only after explicit confirmation (#3963)', (tester) async {
+        final recognized = <String>[];
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onTextRecognized: recognized.add,
+        ));
+        await tester.pump();
+
+        final gesture = await tester.startGesture(const Offset(100, 50));
+        await gesture.moveTo(const Offset(100, 120));
+        await gesture.moveTo(const Offset(100, 180));
+        await gesture.up();
+        await tester.pump();
+
+        expect(recognized, isEmpty);
+
+        await tester.enterText(find.byType(TextField), '4');
+        await tester.pump();
+        await tester.tap(find.widgetWithText(TextButton, _l10n.useRecognizedText));
+        await tester.pump();
+
+        expect(recognized, ['4'],
+            reason: 'only the student-confirmed text is submitted, never the guess');
+      });
+
+      testWidgets('save button shows Save Drawing in handwriting mode', (tester) async {
         await tester.pumpWidget(buildWidget(
           showInputModeSelector: true,
           inputMode: CanvasInputMode.handwriteText,
         ));
         await tester.pump();
 
-        expect(find.text('Submit Text'), findsOneWidget);
+        expect(find.widgetWithText(ElevatedButton, _l10n.saveDrawing), findsOneWidget);
+        expect(find.widgetWithText(ElevatedButton, _l10n.submitText), findsNothing);
       });
 
       testWidgets('save button shows Save Drawing in draw mode', (tester) async {
@@ -961,29 +1018,40 @@ void main() {
         expect(find.widgetWithText(ElevatedButton, _l10n.saveDrawing), findsOneWidget);
       });
 
-      testWidgets('recognized text overlay shows in handwriting mode when text is recognized', (tester) async {
+      testWidgets('draft panel appears in handwriting mode when text is recognized', (tester) async {
         await tester.pumpWidget(buildWidget(
           showInputModeSelector: true,
           inputMode: CanvasInputMode.handwriteText,
         ));
         await tester.pump();
 
-        final gesture = await tester.startGesture(const Offset(100, 100));
-        await gesture.moveBy(const Offset(50, 50));
+        final rect = _canvasRect(tester);
+        final gesture = await tester.startGesture(rect.topLeft + const Offset(20, 20));
+        await gesture.moveTo(rect.topLeft + const Offset(20, 90));
+        await gesture.moveTo(rect.topLeft + const Offset(20, 150));
         await gesture.up();
         await tester.pump();
 
-        expect(find.byType(CanvasDrawingWidget), findsOneWidget);
+        expect(find.byType(TextField), findsOneWidget);
+        expect(find.text(_l10n.recognizedTextDraftHint), findsOneWidget);
       });
 
-      testWidgets('math mode shows LaTeX prefix in recognized text overlay', (tester) async {
+      testWidgets('math mode draft uses a monospace field', (tester) async {
         await tester.pumpWidget(buildWidget(
           showInputModeSelector: true,
           inputMode: CanvasInputMode.handwriteMath,
         ));
         await tester.pump();
 
-        expect(find.byType(CanvasDrawingWidget), findsOneWidget);
+        final rect = _canvasRect(tester);
+        final gesture = await tester.startGesture(rect.topLeft + const Offset(20, 20));
+        await gesture.moveTo(rect.topLeft + const Offset(60, 60));
+        await gesture.moveTo(rect.topLeft + const Offset(100, 100));
+        await gesture.up();
+        await tester.pump();
+
+        final field = tester.widget<TextField>(find.byType(TextField));
+        expect(field.style?.fontFamily, 'monospace');
       });
     });
 
@@ -1032,68 +1100,53 @@ void main() {
         expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
       });
     });
-    group('fresh recognition on save (#646)', () {
-      testWidgets('save emits exactly one answer with the freshly recognized text', (tester) async {
+    group('draft confirmation replaces auto-submit (#646, #3963)', () {
+      testWidgets('save emits the drawing and no recognized text', (tester) async {
         final recognized = <String>[];
-        var drawingSaves = 0;
-        await tester.pumpWidget(buildWidget(
-          inputMode: CanvasInputMode.handwriteText,
-          onTextRecognized: recognized.add,
-          onDrawingComplete: (_) => drawingSaves++,
-        ));
-
-        final rect = _canvasRect(tester);
-        final gesture = await tester.startGesture(rect.topLeft + const Offset(20, 40));
-        await gesture.moveBy(const Offset(20, 0));
-        await gesture.moveBy(const Offset(20, 0));
-        await gesture.moveBy(const Offset(20, 0));
-        await gesture.up();
-        await tester.pump();
-
-        expect(recognized, isNotEmpty);
-        final callsBeforeSave = recognized.length;
-
-        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.submitText));
-        await tester.pump();
-
-        expect(
-          recognized.length - callsBeforeSave,
-          1,
-          reason: 'one save must emit exactly one recognized answer',
-        );
-        expect(recognized.last, isNotEmpty);
-        expect(drawingSaves, 0);
-      });
-
-      testWidgets('save emits the drawing when recognition yields no text', (tester) async {
-        var textCalls = 0;
         Uint8List? captured;
         await tester.pumpWidget(buildWidget(
           inputMode: CanvasInputMode.handwriteText,
-          onTextRecognized: (_) => textCalls++,
+          onTextRecognized: recognized.add,
           onDrawingComplete: (data) => captured = data,
+          captureOverride: () async => Uint8List.fromList([9, 9]),
         ));
 
         final rect = _canvasRect(tester);
         final gesture = await tester.startGesture(rect.topLeft + const Offset(20, 40));
-        await gesture.moveBy(const Offset(2, 2));
+        await gesture.moveBy(const Offset(20, 0));
+        await gesture.moveBy(const Offset(20, 0));
+        await gesture.moveBy(const Offset(20, 0));
         await gesture.up();
         await tester.pump();
 
-        expect(textCalls, 0);
+        expect(recognized, isEmpty);
+        expect(find.byType(TextField), findsOneWidget);
 
-        await tester.runAsync(() async {
-          await tester.tap(find.widgetWithText(ElevatedButton, _l10n.submitText));
-          await tester.pump();
-          await tester.pump(const Duration(seconds: 1));
-          await Future.delayed(const Duration(milliseconds: 500));
-          await tester.pump();
-        });
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
+        await tester.pumpAndSettle();
 
-        expect(textCalls, 0);
+        expect(recognized, isEmpty, reason: 'save must not submit the heuristic text');
         expect(captured, isNotNull);
+      });
+
+      testWidgets('save reports a failed capture instead of silently succeeding', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          inputMode: CanvasInputMode.handwriteText,
+          onDrawingComplete: (_) {},
+          captureOverride: () async => null,
+        ));
+
+        final rect = _canvasRect(tester);
+        final gesture = await tester.startGesture(rect.topLeft + const Offset(20, 40));
+        await gesture.moveBy(const Offset(20, 0));
+        await gesture.up();
+        await tester.pump();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
+        await tester.pumpAndSettle();
+
+        expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
+        expect(find.text(_l10n.drawingSaved), findsNothing);
       });
     });
 

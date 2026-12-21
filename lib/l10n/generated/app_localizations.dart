@@ -2794,6 +2794,18 @@ abstract class AppLocalizations {
   /// **'Failed to save drawing. Retry.'**
   String get failedToSaveDrawing;
 
+  /// Hint under the editable draft of heuristically recognized handwriting
+  ///
+  /// In en, this message translates to:
+  /// **'We guessed this text from your drawing. Check or edit it before using it.'**
+  String get recognizedTextDraftHint;
+
+  /// Button that submits the checked or edited draft text as the answer
+  ///
+  /// In en, this message translates to:
+  /// **'Use this text'**
+  String get useRecognizedText;
+
   /// Semantic label for drawing canvas
   ///
   /// In en, this message translates to:

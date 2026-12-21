@@ -57,8 +57,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   bool _isDrawing = false;
   bool _isSaving = false;
   bool? _saveSucceeded;
-  String _recognizedText = '';
-  double _recognitionConfidence = 0.0;
+  final TextEditingController _draftController = TextEditingController();
+  bool _draftEdited = false;
 
   DrawingTool _currentTool = DrawingTool.freehand;
   Color _currentColor = Colors.black;
@@ -91,23 +91,12 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   void initState() {
     super.initState();
     _loadInitialDrawing();
-    _initRecognitionService();
-  }
-
-  void _initRecognitionService() {
     _recognitionService = HandwritingRecognitionService();
-    _recognitionService!.recognizedText.listen((result) {
-      if (mounted) {
-        setState(() {
-          _recognizedText = result.recognizedText;
-          _recognitionConfidence = result.confidence;
-        });
-      }
-    });
   }
 
   @override
   void dispose() {
+    _draftController.dispose();
     _recognitionService?.dispose();
     super.dispose();
   }
@@ -169,58 +158,6 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
                       ),
                     ),
                   ),
-                  if (_effectiveInputMode != CanvasInputMode.draw && _recognizedText.isNotEmpty)
-                    Positioned(
-                      left: 8,
-                      bottom: 8,
-                      right: 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.9),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: Theme.of(context).colorScheme.outline),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _effectiveInputMode == CanvasInputMode.handwriteMath
-                                  ? 'LaTeX: $_recognizedText'
-                                  : _recognizedText,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: Theme.of(context).colorScheme.onSurface,
-                                fontFamily: _effectiveInputMode == CanvasInputMode.handwriteMath ? 'monospace' : null,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                Icon(
-                                  _recognitionConfidence > 0.6
-                                      ? Icons.check_circle
-                                      : Icons.help_outline,
-                                  size: 12,
-                                  color: _recognitionConfidence > 0.6
-                                      ? Colors.green
-                                      : Colors.orange,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${(_recognitionConfidence * 100).round()}% ${l10n.confidence}',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                   if (isEmpty && !_isDrawing)
                     Semantics(
                       label: l10n.canvasIsEmpty,
@@ -281,6 +218,10 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
             ),
           ),
         ),
+        if (_showDraft) ...[
+          const SizedBox(height: 8),
+          _buildDraftPanel(l10n),
+        ],
         const SizedBox(height: 12),
         Row(
           children: [
@@ -289,9 +230,7 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
                 onPressed: (isEmpty || _isSaving) ? null : _handleSave,
                 child: _isSaving
                     ? ResponsiveUtils.loaderInTouchTarget(size: 16)
-                    : Text(_effectiveInputMode == CanvasInputMode.draw
-                        ? l10n.saveDrawing
-                        : l10n.submitText),
+                    : Text(l10n.saveDrawing),
               ),
             ),
             if (_saveSucceeded != null) ...[
@@ -331,8 +270,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
             final mode = selected.first;
             setState(() {
               _currentInputMode = mode;
-              _recognizedText = '';
-              _recognitionConfidence = 0.0;
+              _draftController.clear();
+              _draftEdited = false;
             });
             widget.onInputModeChanged?.call(mode);
           }
@@ -459,6 +398,54 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
     );
   }
 
+  bool get _showDraft =>
+      _effectiveInputMode != CanvasInputMode.draw &&
+      _draftController.text.isNotEmpty;
+
+  /// Editable preview of the heuristic recognition. The guess is never
+  /// submitted on its own: the student checks or edits it and then explicitly
+  /// uses it, or saves the drawing instead.
+  Widget _buildDraftPanel(AppLocalizations l10n) {
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Theme.of(context).colorScheme.outline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _draftController,
+            style: TextStyle(
+              fontSize: 14,
+              color: Theme.of(context).colorScheme.onSurface,
+              fontFamily:
+                  _effectiveInputMode == CanvasInputMode.handwriteMath ? 'monospace' : null,
+            ),
+            decoration: const InputDecoration(isDense: true, border: InputBorder.none),
+            onChanged: (_) => setState(() => _draftEdited = true),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            l10n.recognizedTextDraftHint,
+            style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton.icon(
+              onPressed: _useDraftText,
+              icon: const Icon(Icons.check, size: 16),
+              label: Text(l10n.useRecognizedText),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildGrid(BuildContext context) {
     return Container(
       decoration: BoxDecoration(border: Border.all(color: Theme.of(context).colorScheme.outlineVariant)),
@@ -535,29 +522,36 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
         }
       }
     });
-    final recognizedText = _triggerRecognition();
-    if (recognizedText != null) {
-      widget.onTextRecognized?.call(recognizedText);
-    }
+    _updateDraft();
   }
 
-  String? _triggerRecognition() {
-    if (_effectiveInputMode == CanvasInputMode.draw) return null;
-    if (_strokes.isEmpty) return null;
+  /// Refreshes the editable draft from the current strokes.
+  ///
+  /// The heuristic result is a guess only: it fills the draft field (unless
+  /// the student already edited it) and is never forwarded as the answer
+  /// without an explicit use-text action.
+  void _updateDraft() {
+    if (_effectiveInputMode == CanvasInputMode.draw) return;
+    if (_strokes.isEmpty) return;
 
     final mode = _effectiveInputMode == CanvasInputMode.handwriteMath
         ? RecognitionMode.math
         : RecognitionMode.text;
 
     final result = _recognitionService?.recognizeStrokes(_strokes, mode);
-    if (result == null || result.recognizedText.isEmpty) return null;
-    if (mounted) {
-      setState(() {
-        _recognizedText = result.recognizedText;
-        _recognitionConfidence = result.confidence;
-      });
-    }
-    return result.recognizedText;
+    if (result == null || result.recognizedText.isEmpty) return;
+    if (!mounted) return;
+    setState(() {
+      if (!_draftEdited) {
+        _draftController.text = result.recognizedText;
+      }
+    });
+  }
+
+  void _useDraftText() {
+    final text = _draftController.text.trim();
+    if (text.isEmpty) return;
+    widget.onTextRecognized?.call(text);
   }
 
   void _saveToUndo() => _history.pushUndoSnapshot();
@@ -573,6 +567,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   void _handleClear() {
     setState(() {
       _history.clear();
+      _draftController.clear();
+      _draftEdited = false;
     });
   }
 
@@ -582,18 +578,10 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
       _saveSucceeded = null;
     });
     try {
-      if (_effectiveInputMode == CanvasInputMode.draw) {
-        if (!await _emitDrawingData()) return;
-      } else {
-        // #646: use the fresh recognition result exactly once instead of the
-        // possibly-stale _recognizedText field.
-        final recognizedText = _triggerRecognition();
-        if (recognizedText != null) {
-          widget.onTextRecognized?.call(recognizedText);
-        } else if (!await _emitDrawingData()) {
-          return;
-        }
-      }
+      // The heuristic text is never submitted here: the drawing is the
+      // student's actual work. A text answer goes through the explicit
+      // draft confirmation instead.
+      if (!await _emitDrawingData()) return;
       _history.trimStacks();
       if (mounted) {
         setState(() {

@@ -1985,6 +1985,14 @@
   "@failedToSaveDrawing": {
     "description": "Error message for drawing save failure"
   },
+  "recognizedTextDraftHint": "Adivinamos este texto a partir de tu dibujo. Revísalo o edítalo antes de usarlo.",
+  "@recognizedTextDraftHint": {
+    "description": "Hint under the editable draft of heuristically recognized handwriting"
+  },
+  "useRecognizedText": "Usar este texto",
+  "@useRecognizedText": {
+    "description": "Button that submits the checked or edited draft text as the answer"
+  },
   "drawingCanvas": "Lienzo de dibujo",
   "@drawingCanvas": {
     "description": "Semantic label for drawing canvas"

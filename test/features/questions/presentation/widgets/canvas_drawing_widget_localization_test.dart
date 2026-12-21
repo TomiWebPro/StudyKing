@@ -75,7 +75,7 @@ void main() {
       expect(find.text(enL10n.writeHere), findsOneWidget);
     });
 
-    testWidgets('recognition confidence label is localized in es', (tester) async {
+    testWidgets('recognition draft hint is localized in es', (tester) async {
       await tester.pumpWidget(
         buildLocalizedCanvasWidget(
           locale: esLocale,
@@ -86,13 +86,13 @@ void main() {
 
       await drawDiagonalStroke(tester);
 
-      // A straight diagonal stroke is heuristically recognized as '=' with
-      // 0.5 confidence, so the badge must read "50% Confianza".
-      expect(find.text('50% ${esL10n.confidence}'), findsOneWidget);
-      expect(find.text('50% confidence'), findsNothing);
+      expect(find.text(esL10n.recognizedTextDraftHint), findsOneWidget);
+      expect(find.text(enL10n.recognizedTextDraftHint), findsNothing);
+      expect(find.text(esL10n.useRecognizedText), findsOneWidget);
+      expect(find.text(enL10n.useRecognizedText), findsNothing);
     });
 
-    testWidgets('recognition confidence label is localized in en', (tester) async {
+    testWidgets('recognition draft hint is localized in en', (tester) async {
       await tester.pumpWidget(
         buildLocalizedCanvasWidget(
           locale: enLocale,
@@ -103,10 +103,11 @@ void main() {
 
       await drawDiagonalStroke(tester);
 
-      expect(find.text('50% ${enL10n.confidence}'), findsOneWidget);
+      expect(find.text(enL10n.recognizedTextDraftHint), findsOneWidget);
+      expect(find.text(enL10n.useRecognizedText), findsOneWidget);
     });
 
-    testWidgets('submit text button label is localized in es', (tester) async {
+    testWidgets('save button label is localized in es in handwriting mode', (tester) async {
       await tester.pumpWidget(
         buildLocalizedCanvasWidget(
           locale: esLocale,
@@ -115,11 +116,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text(esL10n.submitText), findsOneWidget);
-      expect(find.text('Submit Text'), findsNothing);
+      expect(find.text(esL10n.saveDrawing), findsOneWidget);
+      expect(find.text('Save Drawing'), findsNothing);
     });
 
-    testWidgets('submit text button label is localized in en', (tester) async {
+    testWidgets('save button label is localized in en in handwriting mode', (tester) async {
       await tester.pumpWidget(
         buildLocalizedCanvasWidget(
           locale: enLocale,
@@ -128,7 +129,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text(enL10n.submitText), findsOneWidget);
+      expect(find.text(enL10n.saveDrawing), findsOneWidget);
     });
 
     testWidgets('save drawing button label stays localized in es draw mode',

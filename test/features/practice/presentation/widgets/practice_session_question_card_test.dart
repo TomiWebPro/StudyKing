@@ -17,6 +17,7 @@ import 'package:studyking/core/providers/service_providers.dart'
 import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
+import 'package:studyking/features/questions/presentation/painters/drawing_painter.dart';
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/math_input_toolbar.dart';
@@ -561,6 +562,39 @@ void main() {
       canvas.onTextRecognized?.call('3x + 2');
 
       expect(captured, equals('3x + 2'));
+    });
+
+    testWidgets('canvas heuristic draft is never submitted as the answer (#3963)', (tester) async {
+      final answers = <String?>[];
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.canvas),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => answers.add(v),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Text'));
+      await tester.pumpAndSettle();
+
+      final canvasRect = tester.getRect(
+        find.byWidgetPredicate((w) => w is CustomPaint && w.painter is DrawingPainter),
+      );
+      // A vertical stroke is what the heuristic maps to 'l', even when the
+      // student meant '4'.
+      final gesture = await tester.startGesture(canvasRect.topLeft + const Offset(30, 40));
+      await gesture.moveTo(canvasRect.topLeft + const Offset(30, 100));
+      await gesture.moveTo(canvasRect.topLeft + const Offset(30, 160));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TextField), findsOneWidget,
+          reason: 'the guess is shown as an editable draft');
+      expect(answers, isEmpty,
+          reason: 'the heuristic guess must never become the student answer');
     });
 
     testWidgets('shows image vision upload affordance for canvas questions', (tester) async {

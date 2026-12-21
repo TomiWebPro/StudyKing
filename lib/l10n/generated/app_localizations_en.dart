@@ -1635,6 +1635,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get failedToSaveDrawing => 'Failed to save drawing. Retry.';
 
   @override
+  String get recognizedTextDraftHint =>
+      'We guessed this text from your drawing. Check or edit it before using it.';
+
+  @override
+  String get useRecognizedText => 'Use this text';
+
+  @override
   String get drawingCanvas => 'Drawing canvas';
 
   @override

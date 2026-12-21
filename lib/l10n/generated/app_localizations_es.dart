@@ -1652,6 +1652,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get failedToSaveDrawing => 'Error al guardar el dibujo. Reintente.';
 
   @override
+  String get recognizedTextDraftHint =>
+      'Adivinamos este texto a partir de tu dibujo. Revísalo o edítalo antes de usarlo.';
+
+  @override
+  String get useRecognizedText => 'Usar este texto';
+
+  @override
   String get drawingCanvas => 'Lienzo de dibujo';
 
   @override

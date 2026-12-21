@@ -9,6 +9,9 @@ enum RecognitionMode { text, math }
 
 class RecognitionResult {
   final String recognizedText;
+
+  /// Heuristic estimate derived from stroke geometry - not a measured
+  /// probability. Callers must never feed it into grading or mastery.
   final double confidence;
   final RecognitionMode mode;
 
