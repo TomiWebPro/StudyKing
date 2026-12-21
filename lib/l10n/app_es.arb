@@ -9295,6 +9295,15 @@
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
   },
+  "prepBudgetTotalShare": "Total asignado: {percent}% del presupuesto de preparación",
+  "@prepBudgetTotalShare": {
+    "description": "Total share of the preparation budget allocated across all category caps, which partition one reference budget",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
   "prepQueuedSectionTitle": "Preparación en cola",
   "@prepQueuedSectionTitle": {
     "description": "Section title listing off-period prep jobs that are waiting to run"

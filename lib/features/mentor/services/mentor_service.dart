@@ -182,7 +182,9 @@ class MentorService {
       }
       // The agent's own memory store backs the wellbeing/profile reads in
       // MentorContextBuilder, so it must be open before the first chat turn
-      // (issue #2436: initMemory had no production caller).
+      // (issue #2436: initMemory had no production caller). This await also
+      // joins the open AgentFactory.create starts fire-and-forget, so mentor
+      // tools that recall/own facts see a ready store (issue #1038).
       try {
         await _agent?.initMemory();
       } catch (e) {
