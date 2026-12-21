@@ -205,12 +205,30 @@ class FakeLlmTaskManager extends LlmTaskManager {
 TestNavigatorObserver? testNavigatorObserver;
 late FakeLlmTaskManager manager;
 
+/// In-memory usage meter: no Hive box is opened and no usage is recorded,
+/// so the portal's prep budget starts empty in every test.
+class _FakeLlmUsageMeter extends LlmUsageMeter {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      const <String, int>{};
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
+      const <String, double>{};
+
+  @override
+  Map<String, int> getTotalTokensPerTaskType() => const <String, int>{};
+}
+
 Widget _buildTestApp(FakeLlmTaskManager manager, {PrepBudgetService? prepBudgetService}) {
   return ProviderScope(
     overrides: [
       llmTaskManagerProvider.overrideWithValue(manager),
       prepBudgetServiceProvider.overrideWithValue(
-        prepBudgetService ?? PrepBudgetService(meter: LlmUsageMeter()),
+        prepBudgetService ?? PrepBudgetService(meter: _FakeLlmUsageMeter()),
       ),
     ],
     child: MaterialApp(

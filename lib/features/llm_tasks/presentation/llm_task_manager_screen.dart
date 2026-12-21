@@ -14,6 +14,7 @@ import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../providers/llm_task_providers.dart';
 
@@ -25,6 +26,8 @@ class LlmTaskManagerScreen extends ConsumerStatefulWidget {
 }
 
 class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
+  static final Logger _logger = const Logger('LlmTaskManagerScreen');
+
   LlmTaskService? _taskService;
   final Set<String> _notifiedFailedTaskIds = {};
   bool _inDidChangeDependencies = false;
@@ -623,12 +626,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 children: [
                   if (task.deferredReason != null)
                     TextButton.icon(
-                      onPressed: queue.retryNow,
+                      onPressed: () => _retryQueuedTask(queue, task),
                       icon: const Icon(Icons.play_arrow, size: 18),
                       label: Text(l10n.prepTryNow),
                     ),
                   TextButton.icon(
-                    onPressed: () => queue.cancel(task.id),
+                    onPressed: () => queue.cancel(task),
                     icon: const Icon(Icons.close, size: 18),
                     label: Text(l10n.cancelTask),
                     style: TextButton.styleFrom(foregroundColor: cs.error),
@@ -640,6 +643,28 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
         ),
       ),
     );
+  }
+
+  /// Runs one queued prep task on demand (#2006): exactly the card the
+  /// student tapped, never the oldest task in the queue. A failing executor
+  /// must not surface as an unhandled async error - it is logged and reported
+  /// with a snackbar instead.
+  Future<void> _retryQueuedTask(PrepQueueService queue, IdleTask task) async {
+    try {
+      await queue.retryTask(task.id);
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Try-now failed for queued prep task "${task.id}"',
+        e,
+        stackTrace,
+      );
+      if (!mounted) return;
+      final l10n = AppLocalizations.of(context);
+      if (l10n == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.prepTryNowFailed)),
+      );
+    }
   }
 
   String _deferralReasonLabel(
