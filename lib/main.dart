@@ -434,6 +434,7 @@ Future<Result<void>> _runAppInitialization({
       final loadedSettings = settingsResult.data;
       if (loadedSettings == null) {
         _mainLogger.w('Error loading initial settings: null payload');
+        return Result<void>.failure('Settings could not be loaded');
       } else {
         settings = loadedSettings;
         // Hand the loaded settings to the caller, which applies them
@@ -474,7 +475,10 @@ Future<Result<void>> _runAppInitialization({
         );
       }
     } else {
+      // Settings gate startup: carrying on would leave the API key unloaded
+      // for the whole session while reporting success.
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
+      return Result<void>.failure(settingsResult.error);
     }
 
     // Run auto-backup check
