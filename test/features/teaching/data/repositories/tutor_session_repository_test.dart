@@ -281,6 +281,27 @@ void main() {
         final result = await repository.getAllSessions();
         expect(result, isA<SuccessResult<List<TutorSession>>>());
       });
+
+      test('returns failure on a closed box instead of an empty list (#2418)',
+          () async {
+        final closedRepository = TutorSessionRepository();
+
+        final result = await closedRepository.getAllSessions();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to get all'));
+      });
+
+      test('an empty open box still returns success with an empty list',
+          () async {
+        final emptyRepository = TutorSessionRepository()
+          ..attachBox(_FakeTutorSessionBox());
+
+        final result = await emptyRepository.getAllSessions();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+      });
     });
 
     group('getStudentSessions', () {
@@ -354,20 +375,40 @@ void main() {
         await repository.saveSession(createSession(id: 's2', status: SessionStatus.planned));
         await repository.saveSession(createSession(id: 's3', status: SessionStatus.completed));
         await repository.saveSession(createSession(id: 's4', status: SessionStatus.inProgress));
-        final activeResult = await repository.getActiveSessions();
+        final activeResult = await repository.getActiveSessions('student-1');
         expect(activeResult.isSuccess, true);
         final active = activeResult.data!;
         expect(active.length, 2);
         expect(active.every((s) => s.status == SessionStatus.inProgress), isTrue);
       });
 
+      test('scopes to the requested student and sorts newest first', () async {
+        await repository.saveSession(createSession(
+          id: 'own-old', studentId: 'stu1', status: SessionStatus.inProgress,
+          startTime: DateTime(2025, 1, 1, 9)));
+        await repository.saveSession(createSession(
+          id: 'own-new', studentId: 'stu1', status: SessionStatus.inProgress,
+          startTime: DateTime(2025, 1, 3, 9)));
+        await repository.saveSession(createSession(
+          id: 'other-student', studentId: 'stu2',
+          status: SessionStatus.inProgress,
+          startTime: DateTime(2025, 1, 2, 9)));
+
+        final result = await repository.getActiveSessions('stu1');
+
+        expect(result.isSuccess, true);
+        // Only the requested student's sessions, deterministic newest-first
+        // order so callers taking `.first` resume the right one (#2659).
+        expect(result.data!.map((s) => s.id).toList(), ['own-new', 'own-old']);
+      });
+
       test('returns empty when no active sessions', () async {
         await repository.saveSession(createSession(id: 's1', status: SessionStatus.completed));
-        expect((await repository.getActiveSessions()).data, isEmpty);
+        expect((await repository.getActiveSessions('student-1')).data, isEmpty);
       });
 
       test('works when box has no sessions', () async {
-        expect((await repository.getActiveSessions()).data, isEmpty);
+        expect((await repository.getActiveSessions('student-1')).data, isEmpty);
       });
     });
 
@@ -501,6 +542,28 @@ void main() {
         expect(stats['averageAccuracy'], 0.0);
       });
 
+      test(
+          'zero-question completed sessions do not lower averageAccuracy (#1364)',
+          () async {
+        await repository.saveSession(createSession(
+          id: 's1', studentId: 'stu1', status: SessionStatus.completed,
+          questionsAsked: 10, questionsCorrect: 8,
+        ));
+        // Explanation-only lesson: completed but no questions asked, so
+        // its accuracy is a hard 0.0 and must not count in the mean.
+        await repository.saveSession(createSession(
+          id: 's2', studentId: 'stu1', status: SessionStatus.completed,
+          questionsAsked: 0, questionsCorrect: 0,
+        ));
+        final statsResult = await repository.getSessionStats('stu1');
+        expect(statsResult.isSuccess, true);
+        final stats = statsResult.data!;
+        // The zero-question session is still a completed session...
+        expect(stats['completedSessions'], 2);
+        // ...but it does not drag the accuracy of the graded one to 0.4.
+        expect(stats['averageAccuracy'], 0.8);
+      });
+
       test('totalHours is computed from elapsed time for completed sessions', () async {
         final start = DateTime.now().subtract(const Duration(hours: 2));
         await repository.saveSession(createSession(
@@ -575,11 +638,12 @@ void main() {
       });
 
       group('getAllSessions', () {
-        test('handles box error gracefully (returns empty)', () async {
+        test('returns failure (not empty list) when box read fails (#2418)', () async {
           errorBox.throwOnValues = true;
           final result = await repository.getAllSessions();
-          expect(result.isSuccess, true);
-          expect(result.data, isEmpty);
+          expect(result.isFailure, true);
+          expect(result.error, contains('Failed to get all'));
+          expect(result.data, isNull);
         });
       });
 
@@ -602,7 +666,7 @@ void main() {
       group('getActiveSessions', () {
         test('returns failure when box.values throws', () async {
           errorBox.throwOnValues = true;
-          final result = await repository.getActiveSessions();
+          final result = await repository.getActiveSessions('student-1');
           expect(result.isFailure, true);
         });
       });

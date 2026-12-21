@@ -217,14 +217,12 @@ class MasteryGraphService {
     required String questionId,
     String? markscheme,
     String? correctAnswer,
-    List<String>? options,
     String? explanation,
   }) {
     return questionEvaluationRepo.migrateFromLegacy(
       questionId: questionId,
       markscheme: markscheme,
       correctAnswer: correctAnswer,
-      options: options,
       explanation: explanation,
     );
   }

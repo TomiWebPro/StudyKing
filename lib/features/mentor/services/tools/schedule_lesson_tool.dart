@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:uuid/uuid.dart';
 
 /// Agent tool that proposes and then (after explicit student confirmation)
 /// schedules a lesson.
@@ -12,36 +14,38 @@ import 'package:uuid/uuid.dart';
 /// > "This mode should NOT silently alter schedules or commitments without
 /// > explicit user confirmation when important changes are involved."
 ///
-/// The tool therefore never books on its first invocation:
+/// The tool never books on its own: it records the proposal as a
+/// [PendingActionModel] and the student's explicit tap in the Planner UI
+/// (Pending Actions) executes it through `ActionExecutor`. The tool result
+/// never carries a consumable confirmation token, so a model-only loop cannot
+/// confirm its own proposal (issue #166, same shape as `create_plan`).
 ///
-/// 1. First call validates the request, stores it in memory, and returns
-///    `requiresConfirmation: true` plus a one-time `confirmationToken`.
-/// 2. The model must show the proposal to the student and ask them to confirm.
-/// 3. Only after the student explicitly agrees does the model call the tool
-///    again with the same arguments plus that token; only then is
-///    [PlannerService.scheduleLesson] invoked.
-///
-/// The token is single-use and bound to the exact topic/time/duration, so a
-/// stale or edited proposal can never be booked with an earlier token.
+/// Validation still happens before proposing: the topic must exist, belong to
+/// the given subject and the scheduled time must be in the future, so the
+/// student is never asked to confirm a request that could not be booked.
 class ScheduleLessonTool extends AgentTool {
   static final Logger _logger = const Logger('ScheduleLessonTool');
 
-  /// Pending proposals are short-lived and bounded so a chatty model cannot
-  /// grow the in-memory store without limit.
-  static const int _maxPendingProposals = 32;
-  static const Duration _proposalTtl = Duration(minutes: 15);
+  /// Tolerance for a scheduledTime that is "now": the model may propose the
+  /// current minute and execution latency must not make it look past.
+  static const Duration _pastGrace = Duration(minutes: 1);
   static const int minDurationMinutes = 1;
   static const int maxDurationMinutes = 240;
 
   final PlannerService _plannerService;
   final String _localeName;
-  final Map<String, _ScheduleProposal> _pendingProposals = {};
+  final Clock _clock;
+  final PendingActionRepository _pendingActionRepo;
 
   ScheduleLessonTool({
     required PlannerService plannerService,
     required String localeName,
+    Clock? clock,
+    PendingActionRepository? pendingActionRepo,
   }) : _plannerService = plannerService,
-       _localeName = localeName;
+       _localeName = localeName,
+       _clock = clock ?? SystemClock(),
+       _pendingActionRepo = pendingActionRepo ?? PendingActionRepository();
 
   @override
   String get name => 'schedule_lesson';
@@ -49,12 +53,16 @@ class ScheduleLessonTool extends AgentTool {
   @override
   String get description =>
       'Propose a lesson/session for a specific topic at a given time. '
-      'IMPORTANT: the first call only creates a proposal and returns '
-      'requiresConfirmation=true plus a confirmationToken; it does NOT book '
-      'anything. Show the proposed topic, time and duration to the student and '
-      'ask them to explicitly confirm. Only after the student agrees, call this '
-      'tool again with the SAME arguments plus the returned confirmationToken. '
-      'Never claim a lesson is scheduled before the confirmation call succeeds.';
+      'Call this only when the student explicitly asks to book or schedule a '
+      'lesson. Do NOT call it for mere mentions of lessons, questions about '
+      'scheduling, negations ("don\'t schedule anything"), or hypotheticals — '
+      'answer those in chat instead. '
+      'IMPORTANT: this tool never books anything itself. It records the '
+      'proposal as a pending action that the student must confirm themselves '
+      'in the Planner UI (Pending Actions) — there is no token you can use to '
+      'confirm it yourself. Present the proposed topic, time and duration to '
+      'the student and tell them to confirm it in the Planner. Never claim a '
+      'lesson is scheduled before the student confirms.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -74,13 +82,6 @@ class ScheduleLessonTool extends AgentTool {
         'minimum': minDurationMinutes,
         'maximum': maxDurationMinutes,
       },
-      'confirmationToken': {
-        'type': 'string',
-        'description':
-            'The confirmationToken returned by the first (proposal) call. '
-            'Provide it only after the student has explicitly confirmed the '
-            'exact proposal. Omit it to create a proposal.',
-      },
     },
     'required': ['topicId', 'topicTitle', 'subjectId', 'scheduledTime'],
   };
@@ -94,7 +95,11 @@ class ScheduleLessonTool extends AgentTool {
     // failure instead of letting FormatException escape execute().
     final scheduledTimeRaw = args['scheduledTime'];
     DateTime? scheduledTime;
+    var hasTimeOfDay = false;
     if (scheduledTimeRaw is String && scheduledTimeRaw.isNotEmpty) {
+      // A date-only string ("2026-12-16") parses to 00:00 and would silently
+      // book a midnight lesson; require an explicit time of day.
+      hasTimeOfDay = scheduledTimeRaw.contains(':');
       try {
         scheduledTime = DateTime.parse(scheduledTimeRaw);
       } catch (e) {
@@ -112,6 +117,18 @@ class ScheduleLessonTool extends AgentTool {
       return {'success': false, 'message': l10n.toolScheduleLessonInvalidTime};
     }
 
+    // A past scheduledTime books an already-overdue session, arms a past
+    // reminder and shows permanently overdue in adherence (#2029). Reject it
+    // (with a small grace for "now") before any proposal or booking happens.
+    final now = _clock.now();
+    if (!hasTimeOfDay || scheduledTime.isBefore(now.subtract(_pastGrace))) {
+      _logger.w(
+        'schedule_lesson rejected scheduledTime=$scheduledTimeRaw '
+        '(now=${now.toIso8601String()}, hasTimeOfDay=$hasTimeOfDay)',
+      );
+      return {'success': false, 'message': l10n.toolScheduleLessonPastTime};
+    }
+
     final topicId = args['topicId']?.toString() ?? '';
     final topicTitle = args['topicTitle']?.toString() ?? '';
     final subjectId = args['subjectId']?.toString() ?? '';
@@ -123,6 +140,46 @@ class ScheduleLessonTool extends AgentTool {
       return {
         'success': false,
         'message': 'topicId, topicTitle and subjectId are required.',
+      };
+    }
+
+    // The ids come from the model, so they may be hallucinated. Resolve the
+    // topic before proposing: booking a session for a topic that does not
+    // exist persists a phantom session that no getBySubject/getByTopic query
+    // can ever link back to the syllabus (#2312).
+    final topicResult = await _plannerService.topicRepository.get(topicId);
+    if (topicResult.isFailure) {
+      _logger.w(
+        'schedule_lesson could not verify topicId=$topicId',
+        topicResult.error,
+      );
+      return {
+        'success': false,
+        'message': 'Could not verify topic "$topicId"; no lesson has been '
+            'booked. Retry, or ask the student to pick a topic from their '
+            'syllabus.',
+      };
+    }
+    final topic = topicResult.data;
+    if (topic == null) {
+      _logger.w('schedule_lesson rejected unknown topicId=$topicId');
+      return {
+        'success': false,
+        'message': 'Unknown topicId "$topicId": no such topic exists. Use a '
+            'topic id from the student\'s syllabus (for example via '
+            'get_syllabus_structure) instead of inventing one.',
+      };
+    }
+    if (topic.subjectId != subjectId) {
+      _logger.w(
+        'schedule_lesson rejected subject mismatch: topicId=$topicId belongs '
+        'to subject ${topic.subjectId}, got subjectId=$subjectId',
+      );
+      return {
+        'success': false,
+        'message': 'subjectId "$subjectId" does not match topic "$topicId", '
+            'which belongs to subject "${topic.subjectId}". Use the topic\'s '
+            'actual subject id.',
       };
     }
 
@@ -140,113 +197,97 @@ class ScheduleLessonTool extends AgentTool {
             '$maxDurationMinutes minutes (got $durationMinutes).',
       };
     }
-    final token = args['confirmationToken']?.toString().trim() ?? '';
+    final studentId = _plannerService.studentId;
+    if (studentId.isEmpty) {
+      _logger.w(
+        'schedule_lesson could not resolve the student id; refusing to propose',
+      );
+      return {'success': false, 'message': l10n.toolScheduleLessonFail};
+    }
 
-    if (token.isNotEmpty) {
-      final pending = _pendingProposals[token];
-      if (pending == null) {
-        _logger.w(
-          'schedule_lesson received unknown or expired confirmationToken',
-        );
-      } else if (!pending.matches(
-        topicId: topicId,
-        subjectId: subjectId,
-        scheduledTime: scheduledTime,
-        durationMinutes: durationMinutes,
-      )) {
-        _logger.w(
-          'schedule_lesson confirmationToken does not match the current '
-          'proposal; refusing to book the edited request',
-        );
-        _pendingProposals.remove(token);
-      } else {
-        // Single-use: consume before scheduling so a retry cannot double-book.
-        _pendingProposals.remove(token);
-        final successResult = await _plannerService.scheduleLesson(
-          topicId: topicId,
-          topicTitle: topicTitle,
-          subjectId: subjectId,
-          scheduledTime: scheduledTime,
-          durationMinutes: durationMinutes,
-        );
-        final success = successResult.data ?? false;
-        return {
-          'success': success,
-          'message': success
-              ? l10n.toolScheduleLessonResult(topicTitle)
-              : l10n.toolScheduleLessonFail,
-        };
+    // The normalized proposal the student will confirm: exactly the values
+    // ActionExecutor books when they tap Accept in the Planner UI.
+    final proposalArgs = <String, dynamic>{
+      'topicId': topicId,
+      'topicTitle': topicTitle,
+      'subjectId': subjectId,
+      'scheduledTime': scheduledTime.toIso8601String(),
+      'durationMinutes': durationMinutes,
+    };
+
+    final initResult = await _pendingActionRepo.init();
+    if (initResult.isFailure) {
+      _logger.w(
+        'schedule_lesson could not open the pending-action store: '
+        '${initResult.error}',
+      );
+      return {'success': false, 'message': l10n.toolScheduleLessonFail};
+    }
+
+    // Never queue the same proposal twice: a chatty model re-calling the tool
+    // must not flood the student with duplicate pending actions.
+    final pendingResult = await _pendingActionRepo.getPending(studentId);
+    if (pendingResult.isFailure) {
+      _logger.w(
+        'schedule_lesson could not read pending actions: '
+        '${pendingResult.error}',
+      );
+      return {'success': false, 'message': l10n.toolScheduleLessonFail};
+    }
+    PendingActionModel? action;
+    for (final candidate
+        in pendingResult.data ?? const <PendingActionModel>[]) {
+      if (candidate.actionType == PendingActionType.schedule.name &&
+          _sameProposal(candidate.payload, proposalArgs)) {
+        action = candidate;
+        break;
       }
     }
 
-    final newToken = const Uuid().v4();
-    _pendingProposals[newToken] = _ScheduleProposal(
-      topicId: topicId,
-      subjectId: subjectId,
-      scheduledTime: scheduledTime,
-      durationMinutes: durationMinutes,
-      createdAt: DateTime.now(),
-    );
-    _prunePendingProposals();
+    if (action == null) {
+      action = PendingActionModel(
+        id: 'schedule_lesson_${DateTime.now().microsecondsSinceEpoch}',
+        studentId: studentId,
+        actionType: PendingActionType.schedule.name,
+        topicTitle: topicTitle,
+        payload: {'tool': name, ...proposalArgs},
+      );
+      final createResult = await _pendingActionRepo.create(action);
+      if (createResult.isFailure) {
+        _logger.w(
+          'schedule_lesson failed to record the pending action: '
+          '${createResult.error}',
+        );
+        return {'success': false, 'message': l10n.toolScheduleLessonFail};
+      }
+    }
 
     return {
       'success': false,
       'requiresConfirmation': true,
-      'confirmationToken': newToken,
-      'proposal': {
-        'topicId': topicId,
-        'topicTitle': topicTitle,
-        'subjectId': subjectId,
-        'scheduledTime': scheduledTime.toIso8601String(),
-        'durationMinutes': durationMinutes,
-      },
+      'pendingActionId': action.id,
+      'proposal': proposalArgs,
       // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
       // stay in `en`); the model paraphrases this for the student.
       'message':
-          'No lesson has been booked. Present this proposal to the '
-          'student ("$topicTitle" on ${scheduledTime.toIso8601String()} for '
-          '$durationMinutes minutes) and ask them to explicitly confirm. Only '
-          'after they agree, call schedule_lesson again with the same '
-          'arguments plus confirmationToken "$newToken".',
+          'No lesson has been booked. The proposal was recorded as a pending '
+          'action. Ask the student to open the Planner and confirm it under '
+          'Pending Actions. You cannot confirm it yourself: there is no token '
+          'to re-call this tool with. Never claim a lesson is scheduled '
+          'before the student confirms.',
     };
   }
 
-  void _prunePendingProposals() {
-    final now = DateTime.now();
-    _pendingProposals.removeWhere(
-      (_, proposal) => now.difference(proposal.createdAt) > _proposalTtl,
-    );
-    while (_pendingProposals.length > _maxPendingProposals) {
-      _pendingProposals.remove(_pendingProposals.keys.first);
+  /// Whether a stored pending-action payload describes the same booking as
+  /// [proposal]. Payload values survive Hive round-trips as JSON scalars, so
+  /// compare their string forms.
+  static bool _sameProposal(Object? stored, Map<String, dynamic> proposal) {
+    if (stored is! Map) return false;
+    for (final entry in proposal.entries) {
+      if (stored[entry.key]?.toString() != entry.value?.toString()) {
+        return false;
+      }
     }
-  }
-}
-
-class _ScheduleProposal {
-  final String topicId;
-  final String subjectId;
-  final DateTime scheduledTime;
-  final int durationMinutes;
-  final DateTime createdAt;
-
-  const _ScheduleProposal({
-    required this.topicId,
-    required this.subjectId,
-    required this.scheduledTime,
-    required this.durationMinutes,
-    required this.createdAt,
-  });
-
-  bool matches({
-    required String topicId,
-    required String subjectId,
-    required DateTime scheduledTime,
-    required int durationMinutes,
-  }) {
-    return this.topicId == topicId &&
-        this.subjectId == subjectId &&
-        this.scheduledTime.millisecondsSinceEpoch ==
-            scheduledTime.millisecondsSinceEpoch &&
-        this.durationMinutes == durationMinutes;
+    return true;
   }
 }
