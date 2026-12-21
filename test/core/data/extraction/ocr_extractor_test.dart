@@ -716,6 +716,14 @@ void main() {
           'https://[::1]/x.png',
           'https://[fe80::1]/x.png',
           'https://[fd00::1]/x.png',
+          // IPv6 forms embedding a loopback/private IPv4 (#2221).
+          'https://[::127.0.0.1]/x.png',
+          'https://[::ffff:127.0.0.1]/x.png',
+          'https://[::ffff:0:7f00:1]/x.png',
+          'https://[64:ff9b::7f00:1]/x.png',
+          'https://[64:ff9b::a9fe:a9fe]/x.png',
+          'https://[2002:7f00:1::]/x.png',
+          'https://[2001:0:4137:9e76:0:0:7f00:1]/x.png',
           'https://user:pass@example.com/x.png',
           'http://example.com/x.png',
           'https://localhost/x.png',
@@ -741,6 +749,32 @@ void main() {
         }
       },
     );
+
+    test('allows an ordinary public IPv6 image URL', () async {
+      final mlKitResult = OcrEngineResult(
+        text: 'seen',
+        confidence: 0.9,
+        segments: const [OcrSegment('seen', 0.9)],
+        engineName: 'ml_kit',
+      );
+      final body = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0x00, 0x01]);
+      final client = _CappedFakeHttpClient(
+        contentLength: body.length,
+        chunks: [body],
+      );
+      final extractor = runBounded(
+        client: client,
+        mlKitResult: Result.success(mlKitResult),
+      );
+      final result = await extractor.extractText(
+        rawContent: 'https://[2606:4700:4700::1111]/x.png',
+        sourceUrl: null,
+      );
+      expect(result.text, 'seen');
+      expect(client.requestedUrls, hasLength(1));
+      expect(client.requestedUrls.single.host, '2606:4700:4700::1111');
+      extractor.dispose();
+    });
 
     test('blocks a hostname resolving to a private address', () async {
       final client = _CappedFakeHttpClient(contentLength: 0, chunks: const []);

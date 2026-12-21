@@ -58,6 +58,15 @@ void main() {
       expect(LessonSection.fromJson({'duration': double.nan}).durationMinutes, 10);
     });
 
+    test('fromJson accepts the durationMinutes key as a fallback', () {
+      final section = LessonSection.fromJson({
+        'title': 'Intro',
+        'durationMinutes': 15.0,
+        'type': 'exercise',
+      });
+      expect(section.durationMinutes, 15);
+    });
+
     test('supports all LessonSectionType values', () {
       for (final type in LessonSectionType.values) {
         final section = LessonSection(
@@ -331,6 +340,24 @@ void main() {
       expect(restored, isNotNull);
       expect(restored!.goals.length, plan.goals.length);
       expect(restored.totalDurationMinutes, plan.totalDurationMinutes);
+    });
+
+    test('parses integral-double duration and estimatedDifficulty', () {
+      final json = '''
+      {
+        "goals": ["Goal"],
+        "sections": [
+          {"title": "Intro", "duration": 10.0, "type": "explanation"}
+        ],
+        "checkpoints": [],
+        "estimatedDifficulty": 3.0
+      }
+      ''';
+      final plan = LessonPlan.fromJson(json);
+      expect(plan, isNotNull);
+      expect(plan!.sections.single.durationMinutes, 10);
+      expect(plan.estimatedDifficulty, 3);
+      expect(plan.totalDurationMinutes, 10);
     });
 
     test('estimatedDifficulty defaults to 3 when missing', () {

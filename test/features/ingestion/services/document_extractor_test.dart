@@ -10,6 +10,7 @@ import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/local_file_uri.dart';
@@ -139,6 +140,35 @@ DocumentExtractor buildExtractorWithTranscription(
   );
 }
 
+class _FakeTranscriptionPipeline extends TranscriptionPipeline {
+  final Result<TranscriptionResult> outcome;
+
+  _FakeTranscriptionPipeline(this.outcome)
+      : super(extractor: FakeTranscriptionExtractor());
+
+  @override
+  Future<Result<TranscriptionResult>> transcribe({
+    required String rawContent,
+    String? sourceUrl,
+  }) async =>
+      outcome;
+}
+
+DocumentExtractor buildExtractorWithPipeline(
+  Result<TranscriptionResult> outcome,
+) {
+  return DocumentExtractor(
+    modelId: 'm',
+    localeName: 'en',
+    ocrExtractor: FakeOcrExtractor(
+      const OcrExtractionResult(text: '', extractionMethod: 'x'),
+    ),
+    pdfExtractor: FakePdfExtractor(),
+    transcriptionExtractor: FakeTranscriptionExtractor(),
+    transcriptionPipeline: _FakeTranscriptionPipeline(outcome),
+  );
+}
+
 DocumentExtractor buildExtractorWithRealPdf() {
   // Real PdfExtractor (no fake) so binary/scanned-PDF behaviour is exercised
   // end to end; OCR/transcription stay faked because those paths are not
@@ -165,10 +195,12 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'My lecture notes',
         sourceType: SourceType.lectureNotes,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.text, 'My lecture notes');
       expect(result.extractionMethod, 'direct');
@@ -184,10 +216,12 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: html,
         sourceType: SourceType.webPage,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.extractionMethod, 'html_stripped');
       expect(result.text, contains('reasonably long'));
@@ -198,10 +232,12 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'Plain pdf text content here.',
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.extractionMethod, 'pdf_text_direct');
       expect(result.text, 'Plain pdf text content here.');
@@ -213,10 +249,10 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final result = (await extractor.extractText(
         rawContent: 'https://example.com/paper.pdf',
         sourceType: SourceType.pdf,
-      );
+      )).data!;
 
       // A URL is a reference, not readable content (#1393): it must never
       // be persisted as extractedText and sent to the LLM as study material.
@@ -231,10 +267,10 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final result = (await extractor.extractText(
         rawContent: 'data:application/pdf;base64,JVBERi0xLjQK',
         sourceType: SourceType.document,
-      );
+      )).data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -250,11 +286,13 @@ void main() {
         ),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'file:///x.png',
         pickedFilePath: '/x.png',
         sourceType: SourceType.image,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.text, 'OCR extracted text');
       expect(result.extractionMethod, 'ocr');
@@ -272,11 +310,13 @@ void main() {
         ),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'file:///x.png',
         pickedFilePath: '/x.png',
         sourceType: SourceType.image,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.errorMessage, 'boom');
@@ -291,10 +331,12 @@ void main() {
 
       final longText = 'a' * (DocumentExtractor.maxCharsPerSource + 100);
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: longText,
         sourceType: SourceType.lectureNotes,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.truncated, isTrue);
       expect(result.truncationNote, isNotNull);
@@ -309,10 +351,12 @@ void main() {
 
       final shortText = 'a' * (DocumentExtractor.maxCharsPerSource - 1);
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: shortText,
         sourceType: SourceType.lectureNotes,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.truncated, isFalse);
       expect(result.truncationNote, isNull);
@@ -328,11 +372,13 @@ void main() {
         ),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'file:///x.png',
         pickedFilePath: '/x.png',
         sourceType: SourceType.image,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.truncated, isFalse);
@@ -350,10 +396,12 @@ void main() {
       // giant SourceChunk holding the entire raw content.
       final longText = 'a' * (DocumentExtractor.maxCharsPerSource + 5000);
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: longText,
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.truncated, isTrue);
       expect(result.text.length, DocumentExtractor.maxCharsPerSource);
@@ -382,10 +430,12 @@ void main() {
       final paragraph = 'w' * 2000;
       final longText = List.filled(150, paragraph).join('\n\n');
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: longText,
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.truncated, isTrue);
       expect(result.text.length, DocumentExtractor.maxCharsPerSource);
@@ -405,10 +455,12 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'Plain pdf text content here.',
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.truncated, isFalse);
       expect(result.chunks.length, 1);
@@ -428,11 +480,11 @@ void main() {
           maxInputBytes: 1024,
         );
 
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.extractionMethod, 'file_too_large');
@@ -456,11 +508,11 @@ void main() {
           maxInputBytes: 1024,
         );
 
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
 
         expect(result.isError, isFalse, reason: result.errorMessage);
         expect(result.text, content);
@@ -487,11 +539,11 @@ void main() {
           SourceType.externalResource,
           SourceType.lectureNotes,
         ]) {
-          final result = await extractor.extractText(
+          final result = (await extractor.extractText(
             rawContent: 'file://$path',
             pickedFilePath: path,
             sourceType: sourceType,
-          );
+          )).data!;
 
           expect(result.isError, isTrue, reason: '$sourceType');
           expect(result.extractionMethod, 'file_too_large',
@@ -518,22 +570,22 @@ void main() {
         final belowPath = '${dir.path}/notes.txt';
         const below = 'Below the ceiling, this text still reads fine.';
         await File(belowPath).writeAsString(below);
-        final belowResult = await extractor.extractText(
+        final belowResult = (await extractor.extractText(
           rawContent: 'file://$belowPath',
           pickedFilePath: belowPath,
           sourceType: SourceType.externalResource,
-        );
+        )).data!;
         expect(belowResult.isError, isFalse, reason: belowResult.errorMessage);
         expect(belowResult.text, below);
 
         // Exactly at the ceiling is still accepted (`<=` in the guard).
         final atPath = '${dir.path}/at-ceiling.txt';
         await File(atPath).writeAsString('y' * 1024);
-        final atResult = await extractor.extractText(
+        final atResult = (await extractor.extractText(
           rawContent: 'file://$atPath',
           pickedFilePath: atPath,
           sourceType: SourceType.externalResource,
-        );
+        )).data!;
         expect(atResult.isError, isFalse, reason: atResult.errorMessage);
         expect(atResult.text.length, 1024);
       } finally {
@@ -571,11 +623,11 @@ void main() {
             const OcrExtractionResult(text: '', extractionMethod: 'x'),
             maxInputBytes: 1024,
           );
-          final result = await extractor.extractText(
+          final result = (await extractor.extractText(
             rawContent: 'file://$path',
             pickedFilePath: path,
             sourceType: SourceType.externalResource,
-          );
+          )).data!;
 
           // `length()` is a stat and still works on the unreadable file; any
           // attempt to buffer the bytes would surface as file_unreadable.
@@ -601,10 +653,12 @@ void main() {
           'Section 1.1 The Scientific Method\n\n'
           'The scientific method is a systematic approach.';
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: textbookText,
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.chunks, isNotEmpty);
       expect(result.chunks.first.heading, 'Chapter 1 Introduction to Biology');
@@ -618,10 +672,12 @@ void main() {
       final textbookText = 'Chapter 1\n\n'
           'Content of the first chapter in the textbook.';
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: textbookText,
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.chunks, isNotEmpty);
       expect(result.chunks.first.heading, 'Chapter 1');
@@ -635,10 +691,12 @@ void main() {
       final textbookText = 'Section 2.3 The Cell Structure\n\n'
           'Cells have a nucleus and cytoplasm.';
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: textbookText,
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.chunks, isNotEmpty);
       expect(result.chunks.first.heading, 'Section 2.3 The Cell Structure');
@@ -652,10 +710,12 @@ void main() {
       final textbookText = 'chapter 1 introduction\n\n'
           'Some content here.';
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: textbookText,
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.chunks, isNotEmpty);
       expect(result.chunks.first.heading, 'chapter 1 introduction');
@@ -669,10 +729,12 @@ void main() {
       final textbookText = '1.1 The Scientific Method\n\n'
           'This section describes the scientific method in detail.';
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: textbookText,
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.chunks, isNotEmpty);
       expect(result.chunks.first.heading, '1.1 The Scientific Method');
@@ -686,10 +748,12 @@ void main() {
       final textbookText = 'The value of pi is 3.14 and is irrational.\n\n'
           'Some content here.';
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: textbookText,
         sourceType: SourceType.pdf,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.chunks, isNotEmpty);
       // "3.14" starts mid-line, not at start of a paragraph, so should not be a heading
@@ -771,11 +835,13 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        final result = await extractor.extractText(
+        final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
         );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
         return result.text;
       } finally {
         await dir.delete(recursive: true);
@@ -831,10 +897,12 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'https://example.com/lecture-notes',
         sourceType: SourceType.lectureNotes,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -847,10 +915,12 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'http://example.com/resource',
         sourceType: SourceType.externalResource,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -863,10 +933,12 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'https://example.com/article',
         sourceType: SourceType.webPage,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -879,10 +951,12 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
         sourceType: SourceType.video,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -895,10 +969,12 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'https://example.com/video.mp4',
         sourceType: SourceType.video,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -911,11 +987,13 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'file:///path/to/video.mp4',
         pickedFilePath: '/path/to/video.mp4',
         sourceType: SourceType.video,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -928,10 +1006,12 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'https://example.com/audio.mp3',
         sourceType: SourceType.audio,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -944,11 +1024,13 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'file:///path/to/audio.mp3',
         pickedFilePath: '/path/to/audio.mp3',
         sourceType: SourceType.audio,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -965,10 +1047,12 @@ void main() {
         ),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'https://example.com/video.mp4',
         sourceType: SourceType.video,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -997,10 +1081,10 @@ void main() {
         ),
       );
 
-      final result = await extractor.extractText(
+      final result = (await extractor.extractText(
         rawContent: 'https://example.com/video.mp4',
         sourceType: SourceType.video,
-      );
+      )).data!;
 
       expect(result.isError, isTrue);
       expect(
@@ -1021,10 +1105,10 @@ void main() {
         ),
       );
 
-      final result = await extractor.extractText(
+      final result = (await extractor.extractText(
         rawContent: 'https://example.com/audio.mp3',
         sourceType: SourceType.audio,
-      );
+      )).data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -1043,14 +1127,100 @@ void main() {
         ),
       );
 
-      final result = await extractor.extractText(
+      final resultOutcome = await extractor.extractText(
         rawContent: 'https://example.com/video.mp4',
         sourceType: SourceType.video,
       );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
       expect(result.isError, isFalse);
       expect(result.text, 'Real transcript content from the video');
       expect(result.extractionMethod, 'transcribed_llm');
+    });
+
+    test('video uses injected transcription pipeline success', () async {
+      final extractor = buildExtractorWithPipeline(
+        Result.success(
+          const TranscriptionResult(
+            text: 'Pipeline video transcript',
+            extractionMethod: 'chunked_asr',
+          ),
+        ),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'file:///tmp/clip.mp4',
+        sourceType: SourceType.video,
+        pickedFilePath: '/tmp/clip.mp4',
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isFalse);
+      expect(result.text, 'Pipeline video transcript');
+      expect(result.extractionMethod, 'chunked_asr');
+    });
+
+    test('video surfaces transcription pipeline failure', () async {
+      final extractor = buildExtractorWithPipeline(
+        Result.failure('pipeline exploded'),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'file:///tmp/clip.mp4',
+        sourceType: SourceType.video,
+        pickedFilePath: '/tmp/clip.mp4',
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'video_transcription_failed');
+      expect(result.errorMessage, contains('pipeline exploded'));
+    });
+
+    test('audio uses injected transcription pipeline success', () async {
+      final extractor = buildExtractorWithPipeline(
+        Result.success(
+          const TranscriptionResult(
+            text: 'Pipeline audio transcript',
+            extractionMethod: 'chunked_asr',
+          ),
+        ),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'file:///tmp/audio.mp3',
+        sourceType: SourceType.audio,
+        pickedFilePath: '/tmp/audio.mp3',
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isFalse);
+      expect(result.text, 'Pipeline audio transcript');
+      expect(result.extractionMethod, 'chunked_asr');
+    });
+
+    test('audio surfaces transcription pipeline failure', () async {
+      final extractor = buildExtractorWithPipeline(
+        Result.failure('pipeline exploded'),
+      );
+
+      final resultOutcome = await extractor.extractText(
+        rawContent: 'file:///tmp/audio.mp3',
+        sourceType: SourceType.audio,
+        pickedFilePath: '/tmp/audio.mp3',
+      );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'audio_transcription_failed');
+      expect(result.errorMessage, contains('pipeline exploded'));
     });
   });
 
@@ -1257,11 +1427,13 @@ void main() {
       final filePath = '${dir.path}/doc.pdf';
       await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
       try {
-        final result = await extractor.extractText(
+        final resultOutcome = await extractor.extractText(
           rawContent: 'file://$filePath',
           pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
         expect(result.isError, isFalse);
         expect(result.figures.length, 2);
@@ -1315,11 +1487,13 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        final result = await extractor.extractText(
+        final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
         );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
         expect(result.isError, isFalse, reason: result.errorMessage);
         return result.text;
       } finally {
@@ -1398,11 +1572,13 @@ void main() {
       final filePath = '${dir.path}/doc.pdf';
       await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
       try {
-        final result = await extractor.extractText(
+        final resultOutcome = await extractor.extractText(
           rawContent: 'file://$filePath',
           pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
 
         expect(result.isError, isFalse);
         expect(result.truncated, isTrue);
@@ -1485,11 +1661,13 @@ void main() {
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
 
-        final result = await extractor.extractText(
+        final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
         );
+      expect(resultOutcome.isSuccess, isTrue);
+      final result = resultOutcome.data!;
 
         expect(result.isError, isFalse);
         expect(result.figures.length, 1);
@@ -1536,11 +1714,13 @@ void main() {
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
 
-        final result = await extractor.extractText(
+        final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
           sourceType: SourceType.document,
           pickedFilePath: path,
         );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
 
         // A figures-only office document is not a successful text
         // extraction (#3712): success with empty text made the pipeline
@@ -1572,11 +1752,13 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        final outcome = await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
         );
+        expect(outcome.isSuccess, isTrue);
+        return outcome.data!;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -1708,11 +1890,13 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        final result = await extractor.extractText(
+        final resultOutcome = await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
         );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
         expect(result.isError, isFalse);
         return result.text;
       } finally {
@@ -1790,11 +1974,13 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        final outcome = await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
         );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        return outcome.data!;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -1865,11 +2051,13 @@ void main() {
       final filePath = '${dir.path}/doc.pdf';
       await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
       try {
-        final result = await extractor.extractText(
+        final resultOutcome = await extractor.extractText(
           rawContent: 'file://$filePath',
           pickedFilePath: filePath,
           sourceType: SourceType.pdf,
         );
+        expect(resultOutcome.isSuccess, isTrue);
+        final result = resultOutcome.data!;
 
         expect(result.isError, isFalse, reason: result.errorMessage);
         expect(result.chunks, isNotEmpty);
@@ -1916,11 +2104,13 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        final outcome = await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
         );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        return outcome.data!;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -1984,11 +2174,13 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        final outcome = await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
         );
+        expect(outcome.isSuccess, isTrue, reason: '${outcome.error}');
+        return outcome.data!;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -2087,11 +2279,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        return (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: sourceType,
-        );
+        )).data!;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -2159,11 +2351,11 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final result = (await extractor.extractText(
         rawContent: 'file:///definitely/missing/sk-notes-2327.txt',
         pickedFilePath: '/definitely/missing/sk-notes-2327.txt',
         sourceType: SourceType.externalResource,
-      );
+      )).data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -2176,11 +2368,11 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final result = (await extractor.extractText(
         rawContent: 'file:///definitely/missing/sk-notes-2327.txt',
         pickedFilePath: '/definitely/missing/sk-notes-2327.txt',
         sourceType: SourceType.document,
-      );
+      )).data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
@@ -2301,11 +2493,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
         expect(result.isError, isFalse, reason: result.errorMessage);
         return result.text;
       } finally {
@@ -2397,11 +2589,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        return (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -2480,11 +2672,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        return (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -2616,11 +2808,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
         expect(result.isError, isFalse, reason: result.errorMessage);
         return result.text;
       } finally {
@@ -2666,11 +2858,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
         expect(result.isError, isFalse, reason: result.errorMessage);
         return result.text;
       } finally {
@@ -2730,11 +2922,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        return (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -2773,11 +2965,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        return (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -2821,11 +3013,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        return await extractor.extractText(
+        return (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.externalResource,
-        );
+        )).data!;
       } finally {
         await dir.delete(recursive: true);
       }
@@ -3044,11 +3236,11 @@ void main() {
         await File(path).writeAsBytes(bytes);
 
         final extractor = buildExtractorWithRealPdf();
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.pdf,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
@@ -3076,11 +3268,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
@@ -3125,11 +3317,11 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.textbook,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
@@ -3148,11 +3340,11 @@ void main() {
         await File(path).writeAsString(content);
 
         final extractor = buildExtractorWithRealPdf();
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
 
         expect(result.isError, isFalse);
         expect(result.text, content);
@@ -3172,11 +3364,11 @@ void main() {
         await File(path).writeAsString(content);
 
         final extractor = buildExtractorWithRealPdf();
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
 
         expect(result.isError, isFalse);
         expect(result.text, content);
@@ -3199,11 +3391,11 @@ void main() {
         await File(path).writeAsString(content);
 
         final extractor = buildExtractorWithRealPdf();
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.pdf,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
@@ -3231,11 +3423,11 @@ void main() {
           await File(path).writeAsBytes(bytes);
 
           final extractor = buildExtractorWithRealPdf();
-          final result = await extractor.extractText(
+          final result = (await extractor.extractText(
             rawContent: 'file://$path',
             pickedFilePath: path,
             sourceType: SourceType.pdf,
-          );
+          )).data!;
 
           expect(result.isError, isTrue);
           expect(result.text, isEmpty);
@@ -3254,11 +3446,11 @@ void main() {
         await File(path).writeAsString('cell biology notes ' * 20);
 
         final extractor = buildExtractorWithRealPdf();
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
@@ -3278,11 +3470,11 @@ void main() {
         await File(path).writeAsString(content);
 
         final extractor = buildExtractorWithRealPdf();
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
 
         expect(result.isError, isFalse, reason: result.errorMessage);
         expect(result.text, content);
@@ -3306,11 +3498,11 @@ void main() {
           await File(path).writeAsBytes(bytes);
 
           final extractor = buildExtractorWithRealPdf();
-          final result = await extractor.extractText(
+          final result = (await extractor.extractText(
             rawContent: 'file://$path',
             pickedFilePath: path,
             sourceType: SourceType.pdf,
-          );
+          )).data!;
 
           expect(result.isError, isTrue);
           expect(result.text, isEmpty);
@@ -3328,11 +3520,11 @@ void main() {
         await File(path).writeAsBytes(<int>[]);
 
         final extractor = buildExtractorWithRealPdf();
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.pdf,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
@@ -3353,11 +3545,11 @@ void main() {
         await File(path).writeAsBytes(bytes);
 
         final extractor = buildExtractorWithRealPdf();
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
@@ -3382,11 +3574,11 @@ void main() {
         await File(path).writeAsBytes(bytes);
 
         final extractor = buildExtractorWithRealPdf();
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           pickedFilePath: path,
           sourceType: SourceType.document,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
@@ -3409,10 +3601,10 @@ void main() {
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
 
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           sourceType: SourceType.lectureNotes,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
@@ -3435,11 +3627,11 @@ void main() {
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
 
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$secret',
           sourceType: SourceType.document,
           pickedFilePath: picked,
-        );
+        )).data!;
 
         expect(result.isError, isTrue);
         expect(result.text, isEmpty);
@@ -3458,11 +3650,11 @@ void main() {
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
 
-        final result = await extractor.extractText(
+        final result = (await extractor.extractText(
           rawContent: 'file://$path',
           sourceType: SourceType.lectureNotes,
           pickedFilePath: path,
-        );
+        )).data!;
 
         expect(result.isError, isFalse, reason: result.errorMessage);
         expect(result.text, 'Readable picked notes.');
@@ -3476,11 +3668,11 @@ void main() {
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
       );
 
-      final result = await extractor.extractText(
+      final result = (await extractor.extractText(
         rawContent: 'plain pasted notes',
         sourceType: SourceType.audio,
         sourceUrl: 'file:///etc/passwd',
-      );
+      )).data!;
 
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);

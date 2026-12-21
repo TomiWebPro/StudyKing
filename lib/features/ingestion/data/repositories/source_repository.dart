@@ -177,7 +177,7 @@ class SourceChunkIndex {
     String? subjectId,
     int limit = 10,
   }) {
-    final normalizedQuery = query.normalized;
+    final normalizedQuery = query.searchFold;
     if (normalizedQuery.isEmpty) return const [];
     final matches = <SourceChunkSearchMatch>[];
     for (final source in _sources) {
@@ -192,7 +192,7 @@ class SourceChunkIndex {
       // so such sources stay findable instead of silently invisible (#2026).
       for (final chunk in _chunksFor(source)) {
         final text = chunk.text;
-        if (text.normalized.contains(normalizedQuery)) {
+        if (text.searchFold.contains(normalizedQuery)) {
           matches.add(SourceChunkSearchMatch(
             sourceId: source.id,
             sourceTitle: source.title,

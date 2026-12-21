@@ -8,6 +8,7 @@ import 'package:xml/xml.dart';
 import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/local_file_uri.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
@@ -110,72 +111,74 @@ class DocumentExtractor {
             TranscriptionExtractor(llmService: llmService, modelId: modelId, localeName: localeName, asrEngine: asrEngine),
         _transcriptionPipeline = transcriptionPipeline;
 
-  Future<ExtractionResult> extractText({
+  Future<Result<ExtractionResult>> extractText({
     required String rawContent,
     required SourceType sourceType,
     String? sourceUrl,
     String? pickedFilePath,
   }) async {
-    // #3496: `file://` content is only opened when the app itself got that
-    // exact path from the file picker. Pasted text and restored sources can
-    // carry arbitrary paths (`file:///home/<user>/.ssh/id_rsa`), so anything
-    // not matching the picker path is rejected before any file is touched.
-    if (firstUntrustedLocalFileUri([rawContent, sourceUrl], pickedFilePath) !=
-        null) {
-      _logger.w(
-        'Refusing to open a local file reference that did not come from '
-        'the file picker',
-      );
-      return ExtractionResult(
-        text: '',
-        extractionMethod: 'file_uri_untrusted',
-        errorMessage: untrustedLocalFileUriMessage,
-      );
-    }
-    late ExtractionResult result;
-    switch (sourceType) {
-      case SourceType.pdf:
-      case SourceType.document:
-      case SourceType.textbook:
-      case SourceType.syllabus:
-        result = await _extractPdfOrDocument(rawContent, sourceType);
-        break;
-      case SourceType.lectureNotes:
-      case SourceType.externalResource:
-        // A bare URL is not readable content: the student must scrape it first
-        // (or paste real text). Never persist a URL string as `extractedText`
-        // so downstream LLM stages never run on a URL as if it were material.
-        // A `file://` URI (e.g. a picked .txt upload) is not readable content
-        // either (#2327): read the referenced file instead of storing its path.
-        if (_isFileUri(rawContent)) {
-          result = await _extractTextFile(rawContent);
-        } else {
-          result = _looksLikeUrl(rawContent)
-              ? ExtractionResult(
-                  text: '',
-                  extractionMethod: 'web_no_content',
-                  errorMessage:
-                      'This web URL could not be scraped for readable '
-                      'content. Fetch the page text first or paste the material '
-                      'directly.',
-                )
-              : ExtractionResult(text: rawContent, extractionMethod: 'direct');
-        }
-        break;
-      case SourceType.webPage:
-        result = _extractWebPage(rawContent, sourceUrl);
-        break;
-      case SourceType.image:
-        result = await _extractImage(rawContent, pickedFilePath);
-        break;
-      case SourceType.video:
-        result = await _extractVideo(rawContent, sourceUrl);
-        break;
-      case SourceType.audio:
-        result = await _extractAudio(rawContent, sourceUrl);
-        break;
-    }
-    return _truncateIfExceeds(result);
+    return Result.capture(() async {
+      // #3496: `file://` content is only opened when the app itself got that
+      // exact path from the file picker. Pasted text and restored sources can
+      // carry arbitrary paths (`file:///home/<user>/.ssh/id_rsa`), so anything
+      // not matching the picker path is rejected before any file is touched.
+      if (firstUntrustedLocalFileUri([rawContent, sourceUrl], pickedFilePath) !=
+          null) {
+        _logger.w(
+          'Refusing to open a local file reference that did not come from '
+          'the file picker',
+        );
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'file_uri_untrusted',
+          errorMessage: untrustedLocalFileUriMessage,
+        );
+      }
+      late ExtractionResult result;
+      switch (sourceType) {
+        case SourceType.pdf:
+        case SourceType.document:
+        case SourceType.textbook:
+        case SourceType.syllabus:
+          result = await _extractPdfOrDocument(rawContent, sourceType);
+          break;
+        case SourceType.lectureNotes:
+        case SourceType.externalResource:
+          // A bare URL is not readable content: the student must scrape it first
+          // (or paste real text). Never persist a URL string as `extractedText`
+          // so downstream LLM stages never run on a URL as if it were material.
+          // A `file://` URI (e.g. a picked .txt upload) is not readable content
+          // either (#2327): read the referenced file instead of storing its path.
+          if (_isFileUri(rawContent)) {
+            result = await _extractTextFile(rawContent);
+          } else {
+            result = _looksLikeUrl(rawContent)
+                ? ExtractionResult(
+                    text: '',
+                    extractionMethod: 'web_no_content',
+                    errorMessage:
+                        'This web URL could not be scraped for readable '
+                        'content. Fetch the page text first or paste the material '
+                        'directly.',
+                  )
+                : ExtractionResult(text: rawContent, extractionMethod: 'direct');
+          }
+          break;
+        case SourceType.webPage:
+          result = _extractWebPage(rawContent, sourceUrl);
+          break;
+        case SourceType.image:
+          result = await _extractImage(rawContent, pickedFilePath);
+          break;
+        case SourceType.video:
+          result = await _extractVideo(rawContent, sourceUrl);
+          break;
+        case SourceType.audio:
+          result = await _extractAudio(rawContent, sourceUrl);
+          break;
+      }
+      return _truncateIfExceeds(result);
+    }, context: 'DocumentExtractor.extractText');
   }
 
   /// Enforces the per-source character ceiling. If the extracted text exceeds
@@ -934,12 +937,26 @@ class DocumentExtractor {
     String? sourceUrl,
   ) async {
     final pipeline = _transcriptionPipeline;
-    final result = pipeline != null
-        ? await pipeline.transcribe(rawContent: rawContent, sourceUrl: sourceUrl)
-        : await _transcriptionExtractor.transcribeVideo(
-            rawContent: rawContent,
-            sourceUrl: sourceUrl,
-          );
+    final TranscriptionResult result;
+    if (pipeline != null) {
+      final pipelineResult = await pipeline.transcribe(
+          rawContent: rawContent, sourceUrl: sourceUrl);
+      if (pipelineResult.isFailure || pipelineResult.data == null) {
+        _logger.w(
+            'Transcription pipeline failed for video', pipelineResult.error);
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'video_transcription_failed',
+          errorMessage: pipelineResult.error ?? 'Transcription failed',
+        );
+      }
+      result = pipelineResult.data!;
+    } else {
+      result = await _transcriptionExtractor.transcribeVideo(
+        rawContent: rawContent,
+        sourceUrl: sourceUrl,
+      );
+    }
 
     if (result.text.isNotEmpty) {
       return ExtractionResult(
@@ -992,12 +1009,26 @@ class DocumentExtractor {
     String? sourceUrl,
   ) async {
     final pipeline = _transcriptionPipeline;
-    final result = pipeline != null
-        ? await pipeline.transcribe(rawContent: rawContent, sourceUrl: sourceUrl)
-        : await _transcriptionExtractor.transcribeAudio(
-            rawContent: rawContent,
-            sourceUrl: sourceUrl,
-          );
+    final TranscriptionResult result;
+    if (pipeline != null) {
+      final pipelineResult = await pipeline.transcribe(
+          rawContent: rawContent, sourceUrl: sourceUrl);
+      if (pipelineResult.isFailure || pipelineResult.data == null) {
+        _logger.w(
+            'Transcription pipeline failed for audio', pipelineResult.error);
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'audio_transcription_failed',
+          errorMessage: pipelineResult.error ?? 'Transcription failed',
+        );
+      }
+      result = pipelineResult.data!;
+    } else {
+      result = await _transcriptionExtractor.transcribeAudio(
+        rawContent: rawContent,
+        sourceUrl: sourceUrl,
+      );
+    }
 
     if (result.text.isNotEmpty) {
       return ExtractionResult(
