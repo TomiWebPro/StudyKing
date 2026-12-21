@@ -97,6 +97,7 @@ class ToolCallStreamParser {
   ParsedToolCall? _call;
   final List<ParsedToolCall> _calls = [];
   bool _sawMarker = false;
+  bool _rejectedArguments = false;
 
   /// The first completed call, if the marker grammar produced one.
   ParsedToolCall? get call => _call;
@@ -113,6 +114,10 @@ class ToolCallStreamParser {
   /// completed into a call. Callers use this to tell "the model tried to call
   /// a tool" apart from "the model replied with nothing".
   bool get sawMarker => _sawMarker;
+
+  /// True when an `ARGUMENTS:` payload arrived that can never decode, as
+  /// opposed to a call the stream merely cut short.
+  bool get rejectedArguments => _rejectedArguments;
 
   /// Tool name of a marker that never completed into a call, when it was
   /// already read. Used only to name the tool in a parse-error observation.
@@ -373,6 +378,7 @@ class ToolCallStreamParser {
     }
     if (_i >= _buf.length) return false;
     if (_buf[_i] != '{') {
+      _rejectedArguments = true;
       _failClosed();
       return false;
     }
@@ -404,6 +410,7 @@ class ToolCallStreamParser {
     } catch (e) {
       _logger.w('TOOL_CALL ARGUMENTS payload is not valid JSON: $e');
     }
+    _rejectedArguments = true;
     _failClosed();
     return false;
   }
