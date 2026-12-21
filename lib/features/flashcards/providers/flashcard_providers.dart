@@ -38,6 +38,7 @@ final flashcardReviewServiceProvider = Provider<FlashcardReviewService>((ref) {
     dailyReviewLimit: () => ref.read(settingsProvider).srDailyReviewLimit,
     minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
     maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
+    minEaseFactor: () => ref.read(settingsProvider).srMinEaseFactor,
   );
 });
 

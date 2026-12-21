@@ -254,21 +254,30 @@ class SettingsRepository {
       'srMinIntervalDays': 'srMinIntervalDays',
       'srMaxIntervalDays': 'srMaxIntervalDays',
       'srDailyReviewLimit': 'srDailyReviewLimit',
+      'srMinEaseFactor': 'srMinEaseFactor',
       'dailyCapMinutes': 'dailyCapMinutes',
       'autoBackupIntervalDays': 'autoBackupIntervalDays',
     };
     var migrated = false;
+    final migratedRawKeys = <String>[];
     legacyKeys.forEach((rawKey, typedKey) {
       if (map.containsKey(typedKey)) return;
       final value = box.get(rawKey);
       if (value is num) {
-        map[typedKey] = value.toInt();
+        map[typedKey] =
+            typedKey == 'srMinEaseFactor' ? value.toDouble() : value.toInt();
         migrated = true;
+        migratedRawKeys.add(rawKey);
       }
     });
     if (!migrated) return;
     try {
       await box.put(_settingsKey, map);
+      // The record is now the single source (#2773): drop migrated raw
+      // keys so a stale raw value can never shadow the typed record.
+      for (final rawKey in migratedRawKeys) {
+        await box.delete(rawKey);
+      }
     } catch (e) {
       // The migrated values are still returned in-memory; the next read
       // retries the persist.
@@ -632,6 +641,8 @@ class SettingsRepository {
             SrConfig.defaultMaxIntervalDays,
         srDailyReviewLimit: (box.get('srDailyReviewLimit') as num?)?.toInt() ??
             SrConfig.defaultDailyReviewLimit,
+        srMinEaseFactor: (box.get('srMinEaseFactor') as num?)?.toDouble() ??
+            SrConfig.defaultMinEaseFactor,
         dailyCapMinutes: (box.get('dailyCapMinutes') as num?)?.toInt() ?? 0,
         autoBackupIntervalDays:
             (box.get('autoBackupIntervalDays') as num?)?.toInt() ?? 0,

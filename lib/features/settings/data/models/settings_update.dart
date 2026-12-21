@@ -37,6 +37,7 @@ class SettingsUpdate {
   final int? srMinIntervalDays;
   final int? srMaxIntervalDays;
   final int? srDailyReviewLimit;
+  final double? srMinEaseFactor;
   final int? dailyCapMinutes;
   final int? autoBackupIntervalDays;
   final bool? weakTopicsEnabled;
@@ -77,6 +78,7 @@ class SettingsUpdate {
     this.srMinIntervalDays,
     this.srMaxIntervalDays,
     this.srDailyReviewLimit,
+    this.srMinEaseFactor,
     this.dailyCapMinutes,
     this.autoBackupIntervalDays,
     this.weakTopicsEnabled,
@@ -118,6 +120,7 @@ class SettingsUpdate {
     int? srMinIntervalDays,
     int? srMaxIntervalDays,
     int? srDailyReviewLimit,
+    double? srMinEaseFactor,
     int? dailyCapMinutes,
     int? autoBackupIntervalDays,
     bool? weakTopicsEnabled,
@@ -158,6 +161,7 @@ class SettingsUpdate {
       srMinIntervalDays: srMinIntervalDays ?? this.srMinIntervalDays,
       srMaxIntervalDays: srMaxIntervalDays ?? this.srMaxIntervalDays,
       srDailyReviewLimit: srDailyReviewLimit ?? this.srDailyReviewLimit,
+      srMinEaseFactor: srMinEaseFactor ?? this.srMinEaseFactor,
       dailyCapMinutes: dailyCapMinutes ?? this.dailyCapMinutes,
       autoBackupIntervalDays:
           autoBackupIntervalDays ?? this.autoBackupIntervalDays,
@@ -206,6 +210,7 @@ class SettingsUpdate {
       srMinIntervalDays: srMinIntervalDays,
       srMaxIntervalDays: srMaxIntervalDays,
       srDailyReviewLimit: srDailyReviewLimit,
+      srMinEaseFactor: srMinEaseFactor,
       dailyCapMinutes: dailyCapMinutes,
       autoBackupIntervalDays: autoBackupIntervalDays,
       weakTopicsEnabled: weakTopicsEnabled,
@@ -253,6 +258,7 @@ class SettingsUpdate {
     if (srMinIntervalDays != null) map['srMinIntervalDays'] = srMinIntervalDays;
     if (srMaxIntervalDays != null) map['srMaxIntervalDays'] = srMaxIntervalDays;
     if (srDailyReviewLimit != null) map['srDailyReviewLimit'] = srDailyReviewLimit;
+    if (srMinEaseFactor != null) map['srMinEaseFactor'] = srMinEaseFactor;
     if (dailyCapMinutes != null) map['dailyCapMinutes'] = dailyCapMinutes;
     if (autoBackupIntervalDays != null) map['autoBackupIntervalDays'] = autoBackupIntervalDays;
     if (weakTopicsEnabled != null) {

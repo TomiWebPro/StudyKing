@@ -59,6 +59,7 @@ final spacedRepetitionServiceProvider = Provider<SpacedRepetitionService>((ref) 
     dailyReviewLimit: () => ref.read(settingsProvider).srDailyReviewLimit,
     minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
     maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
+    minEaseFactor: () => ref.read(settingsProvider).srMinEaseFactor,
   );
 });
 
@@ -84,6 +85,7 @@ final masteryRecorderProvider = Provider<MasteryRecorder>((ref) {
     evaluator: ref.watch(llmAnswerEvaluatorProvider),
     minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
     maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
+    minEaseFactor: () => ref.read(settingsProvider).srMinEaseFactor,
   );
 });
 

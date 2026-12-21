@@ -22,6 +22,7 @@ class SpacedRepetitionService {
   final int Function() _dailyReviewLimit;
   final int Function() _minIntervalDays;
   final int Function() _maxIntervalDays;
+  final double Function() _minEaseFactor;
 
   SpacedRepetitionService({
     required QuestionRepository questionRepo,
@@ -30,6 +31,7 @@ class SpacedRepetitionService {
     int Function()? dailyReviewLimit,
     int Function()? minIntervalDays,
     int Function()? maxIntervalDays,
+    double Function()? minEaseFactor,
   })  : _questionRepo = questionRepo,
         _attemptRepo = attemptRepo,
         _srEngine = srEngine ?? SpacedRepetitionEngine(),
@@ -38,7 +40,9 @@ class SpacedRepetitionService {
         _minIntervalDays =
             minIntervalDays ?? (() => SrConfig.defaultMinIntervalDays),
         _maxIntervalDays =
-            maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays);
+            maxIntervalDays ?? (() => SrConfig.defaultMaxIntervalDays),
+        _minEaseFactor =
+            minEaseFactor ?? (() => SrConfig.defaultMinEaseFactor);
 
   /// Get questions due for review based on next_review date.
   /// Uses [isDue] as the single due predicate.
@@ -135,6 +139,7 @@ class SpacedRepetitionService {
         currentData: srData,
         minInterval: Duration(days: _minIntervalDays()),
         maxInterval: Duration(days: _maxIntervalDays()),
+        minEaseFactor: _minEaseFactor(),
       );
 
       final updated = question.copyWith(
