@@ -1240,25 +1240,7 @@ void main() {
         expect(fields[2], isNot(contains('%')));
       });
 
-      test('every row has a constant field count and no stray whitespace', () async {
-        int fieldCount(String row) {
-          var fields = 1;
-          var inQuotes = false;
-          for (var i = 0; i < row.length; i++) {
-            final ch = row[i];
-            if (ch == '"') {
-              if (inQuotes && i + 1 < row.length && row[i + 1] == '"') {
-                i++; // escaped quote
-              } else {
-                inQuotes = !inQuotes;
-              }
-            } else if (ch == ',' && !inQuotes) {
-              fields++;
-            }
-          }
-          return fields;
-        }
-
+      test('section headers are exact and every row matches its section width', () async {
         final now = DateTime.now();
         mockRepo.setAttempts([
           StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
@@ -1266,10 +1248,43 @@ void main() {
 
         final csv = (await tracker.exportProgressCSV('student1')).data!;
 
+        // No stray whitespace around separators (all values are quoted).
         expect(csv, isNot(contains('" ,')));
         expect(csv, isNot(contains(' ,"')));
-        final counts = csv.split('\n').map(fieldCount).toSet();
-        expect(counts, equals({4}));
+
+        final rows = csv
+            .split('\n')
+            .where((line) => line.isNotEmpty)
+            .map(_parseCsvRow)
+            .toList();
+
+        // A section header is the row whose second field names the section.
+        final headerIndices = <int>[
+          for (var i = 0; i < rows.length; i++)
+            if (rows[i].length >= 2 && const {'Metric', 'Week', 'Badge Name'}.contains(rows[i][1])) i,
+        ];
+        expect(headerIndices, hasLength(3), reason: 'stats, trend and badges sections expected');
+
+        // Regression (#832): the first column is the student id, and the
+        // header must name it like its rows do. On merge-base b8d7b2a1 these
+        // were "Date", "Weekly Trend" and "Badges".
+        // Rectangular CSV (#1123): every section is padded to 4 fields.
+        expect(rows[headerIndices[0]], <String>['Student ID', 'Metric', 'Value', '']);
+        expect(rows[headerIndices[1]], <String>['Student ID', 'Week', 'Attempts', 'Accuracy']);
+        expect(rows[headerIndices[2]], <String>['Student ID', 'Badge Name', 'Date Unlocked', '']);
+
+        for (var s = 0; s < headerIndices.length; s++) {
+          final start = headerIndices[s];
+          final end = s + 1 < headerIndices.length ? headerIndices[s + 1] : rows.length;
+          final width = rows[start].length;
+          for (var i = start + 1; i < end; i++) {
+            expect(rows[i], hasLength(width),
+                reason: 'row $i ${rows[i]} must have its section header\'s $width columns');
+          }
+        }
+
+        // The whole file is one rectangular CSV: constant 4-field width.
+        expect(rows.map((row) => row.length).toSet(), equals({4}));
       });
     });
 

@@ -685,7 +685,8 @@ class StudyProgressTracker {
 
       // Every section is padded to the same 4-field width so the whole
       // file is one rectangular CSV (RFC 4180 parsers reject ragged rows).
-      csvLines.add('"Date","Metric","Value",""');
+      // The first column is the student id (header fixed in #832).
+      csvLines.add('"Student ID","Metric","Value",""');
 
       csvLines.add('${_csvField(studentId)},${_csvField('totalAttempts')},${_csvField(stats['totalAttempts'])},""');
       csvLines.add('${_csvField(studentId)},${_csvField('correctAttempts')},${_csvField(stats['correctAttempts'])},""');
@@ -695,14 +696,14 @@ class StudyProgressTracker {
       csvLines.add('${_csvField(studentId)},${_csvField('weeklyActivity')},${_csvField(stats['weeklyActivity'])},""');
       csvLines.add('${_csvField(studentId)},${_csvField('dailyActivity')},${_csvField(stats['dailyActivity'])},""');
 
-      csvLines.add('"Weekly Trend","Week","Attempts","Accuracy"');
+      csvLines.add('"Student ID","Week","Attempts","Accuracy"');
       for (var item in trend) {
         // The week token (`2026-W12`) is generated from integers, so it
         // needs no quoting; the other fields go through _csvField.
         csvLines.add('${_csvField(studentId)},${item['week']}-W${'${item['weekNumber']}'.padLeft(2, '0')},${_csvField(item['attempts'])},${_csvField(item['accuracy'])}');
       }
 
-      csvLines.add('"Badges","Badge Name","Date Unlocked",""');
+      csvLines.add('"Student ID","Badge Name","Date Unlocked",""');
       for (var badge in badges) {
         csvLines.add('${_csvField(studentId)},${_csvField(badge['name'])},${_csvField(badge['unlockedAt'])},""');
       }

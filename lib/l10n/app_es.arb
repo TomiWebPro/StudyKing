@@ -9519,6 +9519,26 @@
       "provider": { "type": "String" }
     }
   },
+  "providerLabelCustom": "Personalizado",
+  "@providerLabelCustom": {
+    "description": "Provider picker label for a user-defined endpoint"
+  },
+  "localProviderNoKeyHint": "No se requiere para Ollama local",
+  "@localProviderNoKeyHint": {
+    "description": "API key field hint for the local Ollama provider"
+  },
+  "apiKeyHintCustom": "tu-clave-api",
+  "@apiKeyHintCustom": {
+    "description": "API key field hint for a custom provider"
+  },
+  "openAiKeyDescription": "Se envía a OpenAI. Obtenga su clave en https://platform.openai.com/api-keys",
+  "@openAiKeyDescription": {
+    "description": "Explains where the OpenAI API key is sent and where to get it"
+  },
+  "customEndpointKeyDescription": "Se envía como token Bearer a su endpoint personalizado.",
+  "@customEndpointKeyDescription": {
+    "description": "Explains how the API key is sent to a custom endpoint"
+  },
   "refreshModels": "Actualizar modelos disponibles",
   "@refreshModels": {
     "description": "Tooltip for reloading the model list from the provider"
@@ -9571,5 +9591,31 @@
   "resetLocalDataConfirmWord": "BORRAR",
   "resetLocalDataFailed": "No se pudieron restablecer los datos locales. Inténtelo de nuevo o reinicie la aplicación.",
   "localDataResetRestoreHint": "Los datos locales se restablecieron. Puede restaurar una copia de seguridad si tiene una.",
-  "restoreBackup": "Restaurar copia"
+  "restoreBackup": "Restaurar copia",
+  "insertMathSymbol": "Insertar {name}",
+  "@insertMathSymbol": {
+    "description": "Accessible label for a math toolbar button; {name} is the spoken name of the symbol",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mathSymbolPower": "potencia",
+  "mathSymbolSubscript": "subíndice",
+  "mathSymbolSquareRoot": "raíz cuadrada",
+  "mathSymbolPi": "pi",
+  "mathSymbolTheta": "theta",
+  "mathSymbolAlpha": "alfa",
+  "mathSymbolBeta": "beta",
+  "mathSymbolInfinity": "infinito",
+  "mathSymbolSum": "sumatoria",
+  "mathSymbolIntegral": "integral",
+  "mathSymbolFraction": "fracción",
+  "mathSymbolPlusMinus": "más menos",
+  "mathSymbolTimes": "multiplicación",
+  "mathSymbolRightArrow": "flecha a la derecha",
+  "mathSymbolGreaterOrEqual": "mayor o igual que",
+  "mathSymbolLessOrEqual": "menor o igual que",
+  "mathSymbolNotEqual": "distinto de"
 }
