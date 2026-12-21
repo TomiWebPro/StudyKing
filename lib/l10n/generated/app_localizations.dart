@@ -806,12 +806,6 @@ abstract class AppLocalizations {
   /// **'There are no questions for the selected subject/topic. Start creating questions!'**
   String get noQuestionsForSelectedSubject;
 
-  /// Dialog content when loading questions from the repository failed (not an empty result)
-  ///
-  /// In en, this message translates to:
-  /// **'Could not load the questions. Check your connection and try again.'**
-  String get failedToLoadQuestions;
-
   /// Label for time stat
   ///
   /// In en, this message translates to:

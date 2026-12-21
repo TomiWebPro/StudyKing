@@ -498,10 +498,6 @@ class AppLocalizationsEs extends AppLocalizations {
       'No hay preguntas para la materia/tema seleccionado. ¡Comience a crear preguntas!';
 
   @override
-  String get failedToLoadQuestions =>
-      'No se pudieron cargar las preguntas. Verifique su conexión e inténtelo de nuevo.';
-
-  @override
   String get time => 'Tiempo';
 
   @override
