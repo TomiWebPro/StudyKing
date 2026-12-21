@@ -37,10 +37,17 @@ class PracticeSessionService {
 
   DateTime get sessionStartTime => _sessionStartTime;
 
-  void startTimer() {
+  /// Starts (or restarts) the elapsed timer. When [startedAt] is given the
+  /// session keeps its original start time, so a resumed session's duration
+  /// and adherence minutes cover the whole study period (#3437).
+  void startTimer({DateTime? startedAt}) {
     _timer?.cancel();
-    _sessionStartTime = _clock.now();
-    elapsedNotifier.value = Duration.zero;
+    _sessionStartTime = startedAt ?? _clock.now();
+    // A fresh timer starts at zero; a resumed one keeps the elapsed time of
+    // the study period it continues.
+    elapsedNotifier.value = startedAt == null
+        ? Duration.zero
+        : _clock.now().difference(_sessionStartTime);
     _timer = Timer.periodic(Timeouts.second, (timer) {
       elapsedNotifier.value = _clock.now().difference(_sessionStartTime);
     });
@@ -69,13 +76,17 @@ class PracticeSessionService {
   Future<Result<void>> autoSaveSession({
     required int questionsAnswered,
     required int correctAnswers,
+    String? sessionId,
   }) async {
     try {
       final startTime = _sessionStartTime;
       final now = _clock.now();
       final endTime = now.isBefore(startTime) ? startTime : now;
       final duration = endTime.difference(startTime).inMilliseconds;
-      final id = const Uuid().v4();
+      // Reusing the in-progress draft id makes the final save replace the
+      // draft's row instead of adding a second session for one study
+      // period (#3482).
+      final id = sessionId ?? const Uuid().v4();
 
       final session = Session(
         id: id,

@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdProvider, studentIdValueProvider;
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
 import 'package:studyking/features/teaching/services/feedback_analyzer.dart';
@@ -17,6 +19,8 @@ Future<String> _activeStudentId(Ref ref) async {
   }
   return studentId;
 }
+
+final _lessonFeedbackLogger = const Logger('LessonFeedbackProviders');
 
 final lessonFeedbackRepositoryProvider =
     Provider<LessonFeedbackRepository>((ref) {
@@ -36,15 +40,18 @@ final lessonFeedbackNeedsReviewProvider =
   final repo = ref.watch(lessonFeedbackRepositoryProvider);
   final studentId = await _activeStudentId(ref);
   final reportedResult = await repo.getReportedByStudent(studentId);
-  final reported = reportedResult.fold(
-    (data) => data,
-    (error) => <LessonFeedbackModel>[],
+  final reported = reportedResult.requireData(
+    logger: _lessonFeedbackLogger,
+    context: 'Failed to load reported feedback for review',
   );
   final byStudentResult = await repo.getByStudent(studentId);
-  final lowRated = byStudentResult.fold(
-    (data) => data.where((f) => f.starRating > 0 && f.starRating <= 2).toList(),
-    (error) => <LessonFeedbackModel>[],
-  );
+  final lowRated = byStudentResult
+      .requireData(
+        logger: _lessonFeedbackLogger,
+        context: 'Failed to load all feedback for review',
+      )
+      .where((f) => f.starRating > 0 && f.starRating <= 2)
+      .toList();
   final seen = <String>{};
   final merged = <LessonFeedbackModel>[
     ...reported,
@@ -63,10 +70,8 @@ final reportedLessonFeedbackProvider =
   final repo = ref.watch(lessonFeedbackRepositoryProvider);
   final studentId = await _activeStudentId(ref);
   final result = await repo.getReportedByStudent(studentId);
-  return result.fold(
-    (data) => data,
-    (error) {
-      return <LessonFeedbackModel>[];
-    },
+  return result.requireData(
+    logger: _lessonFeedbackLogger,
+    context: 'Failed to load reported lesson feedback',
   );
 });

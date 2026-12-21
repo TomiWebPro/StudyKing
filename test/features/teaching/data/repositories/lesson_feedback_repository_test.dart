@@ -88,6 +88,14 @@ LessonFeedbackModel makeFeedback({
   );
 }
 
+class _FailingOpenBoxLessonFeedbackRepository
+    extends LessonFeedbackRepository {
+  @override
+  Future<void> openBox(String boxName) async {
+    throw Exception('Failed to open box');
+  }
+}
+
 void main() {
   group('LessonFeedbackRepository (fake)', () {
     late FakeLessonFeedbackRepository repo;
@@ -108,6 +116,46 @@ void main() {
       expect(stored.data, hasLength(1));
       expect(stored.data!.first.sentiment, 'positive');
       expect(stored.data!.first.starRating, 4);
+    });
+
+    test('submitFeedback is idempotent per messageId (#1749)', () async {
+      final first = await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'M1',
+        sentiment: 'positive',
+      );
+      final second = await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'M1',
+        sentiment: 'negative',
+      );
+      expect(first.isSuccess, isTrue);
+      expect(second.isSuccess, isTrue);
+      // The duplicate returns the original row id and stores no new row.
+      expect(second.data, first.data);
+      final stored = await repo.getByMessage('M1');
+      expect(stored.data, hasLength(1));
+      expect(stored.data!.first.sentiment, 'positive');
+    });
+
+    test('submitFeedback stores separate rows for different messages',
+        () async {
+      await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'M1',
+        sentiment: 'positive',
+      );
+      await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'M2',
+        sentiment: 'negative',
+      );
+      expect((await repo.getByMessage('M1')).data, hasLength(1));
+      expect((await repo.getByMessage('M2')).data, hasLength(1));
     });
 
     test('getByLesson filters by lessonId', () async {
@@ -174,6 +222,13 @@ void main() {
       await Hive.deleteBoxFromDisk('lesson_feedback');
     });
 
+    test('init returns Result.failure when box open fails', () async {
+      final failingRepo = _FailingOpenBoxLessonFeedbackRepository();
+      final result = await failingRepo.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Failed to open box'));
+    });
+
     test('init opens box and saveFeedback persists', () async {
       final submit = await repo.submitFeedback(
         studentId: 's1',
@@ -207,6 +262,26 @@ void main() {
       final reported = await repo.getReportedByStudent('s1');
       expect(reported.data, hasLength(1));
       expect(reported.data!.first.id, 'mine');
+    });
+
+    test('submitFeedback twice for one message stores exactly one row (#1749)',
+        () async {
+      final first = await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'msg-1',
+        sentiment: 'positive',
+      );
+      final second = await repo.submitFeedback(
+        studentId: 's1',
+        targetType: 'explanation',
+        messageId: 'msg-1',
+        sentiment: 'negative',
+      );
+      expect(second.data, first.data);
+      final byMessage = await repo.getByMessage('msg-1');
+      expect(byMessage.data, hasLength(1));
+      expect(byMessage.data!.first.sentiment, 'positive');
     });
 
     test('deleteFeedback removes an entry', () async {

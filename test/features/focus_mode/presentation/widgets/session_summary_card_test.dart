@@ -25,6 +25,7 @@ Session _session({
   int plannedDurationMinutes = 25,
   int actualDurationMs = 1500000,
   bool completed = true,
+  SessionStatus? status,
 }) {
   return Session(
     id: id,
@@ -34,6 +35,7 @@ Session _session({
     plannedDurationMinutes: plannedDurationMinutes,
     actualDurationMs: actualDurationMs,
     completed: completed,
+    status: status ?? (completed ? SessionStatus.completed : SessionStatus.planned),
     type: SessionType.focus,
   );
 }
@@ -248,6 +250,30 @@ void main() {
       expect(find.text('7/10'), findsOneWidget);
     });
 
+    testWidgets('shows mastery delta with resolved topic titles', (tester) async {
+      final focusSession = FocusSession(
+        id: 'fs1',
+        studentId: 'student-1',
+        startTime: DateTime(2026, 5, 14, 10, 0),
+        endTime: DateTime(2026, 5, 14, 10, 30),
+        durationMinutes: 30,
+        questionsAnswered: 10,
+        correctAnswers: 7,
+        accuracy: 0.7,
+        masteryChanges: const {'topic-uuid-1': 0.2},
+      );
+
+      await tester.pumpWidget(_buildTestApp(
+        SessionSummaryCard(
+          lastPracticeSession: focusSession,
+          topicTitles: const {'topic-uuid-1': 'Cell Biology'},
+        ),
+      ));
+
+      expect(find.text('Cell Biology: +20.0%'), findsOneWidget);
+      expect(find.textContaining('topic-uuid-1'), findsNothing);
+    });
+
     testWidgets('hides practice performance when no lastPracticeSession', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         const SessionSummaryCard(),
@@ -313,7 +339,7 @@ void main() {
       expect(find.byIcon(Icons.check_circle), findsAtLeast(1));
     });
 
-    testWidgets('shows correct icon for incomplete session', (tester) async {
+    testWidgets('shows schedule icon for a planned session', (tester) async {
       final now = DateTime(2026, 5, 14, 10, 30);
       final sessions = [
         _session(
@@ -328,7 +354,75 @@ void main() {
         SessionSummaryCard(recentSessions: sessions),
       ));
 
+      expect(find.byIcon(Icons.schedule), findsOneWidget);
+      expect(find.byIcon(Icons.cancel), findsNothing);
+    });
+
+    testWidgets(
+        'renders distinct icons for in-progress, planned and cancelled sessions (#2798)',
+        (tester) async {
+      final now = DateTime(2026, 5, 14, 10, 30);
+      final sessions = [
+        _session(
+          id: 'running',
+          startTime: now,
+          actualDurationMs: 600000,
+          completed: false,
+          status: SessionStatus.inProgress,
+        ),
+        _session(
+          id: 'upcoming',
+          startTime: now.add(const Duration(hours: 1)),
+          actualDurationMs: 0,
+          completed: false,
+          status: SessionStatus.planned,
+        ),
+        _session(
+          id: 'cancelled',
+          startTime: now.subtract(const Duration(hours: 1)),
+          actualDurationMs: 0,
+          completed: false,
+          status: SessionStatus.cancelled,
+        ),
+      ];
+
+      await tester.pumpWidget(_buildTestApp(
+        SessionSummaryCard(recentSessions: sessions),
+      ));
+
+      expect(find.byIcon(Icons.timelapse), findsOneWidget);
+      expect(find.byIcon(Icons.schedule), findsOneWidget);
       expect(find.byIcon(Icons.cancel), findsOneWidget);
+    });
+
+    testWidgets('never shows the cancel icon for running or upcoming sessions (#2798)',
+        (tester) async {
+      final now = DateTime(2026, 5, 14, 10, 30);
+      final sessions = [
+        _session(
+          id: 'running',
+          startTime: now,
+          completed: false,
+          status: SessionStatus.inProgress,
+        ),
+        _session(
+          id: 'upcoming',
+          startTime: now.add(const Duration(hours: 1)),
+          completed: false,
+          status: SessionStatus.planned,
+        ),
+      ];
+
+      await tester.pumpWidget(_buildTestApp(
+        SessionSummaryCard(recentSessions: sessions),
+      ));
+
+      final cancelIcon = tester.widgetList<Icon>(find.byIcon(Icons.cancel));
+      expect(cancelIcon, isEmpty);
+      final errorIcons = tester
+          .widgetList<Icon>(find.byType(Icon))
+          .where((i) => i.color == Theme.of(tester.element(find.byType(SessionSummaryCard))).colorScheme.error);
+      expect(errorIcons, isEmpty);
     });
 
     testWidgets('renders today stat with seconds format', (tester) async {
