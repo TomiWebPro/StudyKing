@@ -180,6 +180,20 @@ void main() {
       expect(find.text('Sign out – Done'), findsNothing);
     });
 
+    testWidgets('the current picker option is marked selected (#3949)', (tester) async {
+      await pumpWithSettings(tester);
+
+      await scrollToWidget(tester, find.text('Session Duration'));
+      await tester.tap(find.text('Session Duration'));
+      await tester.pumpAndSettle();
+
+      final rows = tester.widgetList<ListTile>(find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(ListTile),
+      ));
+      expect(rows.where((row) => row.selected), hasLength(1));
+    });
+
     testWidgets('tapping timeout shows timeout dialog with slider', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(requestTimeoutSeconds: 120));
 
