@@ -84,8 +84,17 @@ class _MockHttpClient extends http.BaseClient {
   }
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    throw UnimplementedError('send not used in tests');
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    // The extractor reads every HTTP body through send() so it can bound it
+    // (#3764); keep the existing get()-style fakes working by streaming the
+    // canned response back.
+    final response = await _onGet(request.url);
+    return http.StreamedResponse(
+      Stream.fromIterable([response.bodyBytes]),
+      response.statusCode,
+      contentLength: response.contentLength,
+      headers: response.headers,
+    );
   }
 }
 
@@ -689,6 +698,30 @@ void main() {
 
         expect(result.text, 'Hello world');
         expect(result.extractionMethod, 'youtube_transcript_fetched');
+        extractor.dispose();
+      });
+
+      test('rejects a transcript body past the byte ceiling', () async {
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript')) {
+            // Past the 10 MB ceiling: must never be ingested as a transcript.
+            return http.Response('x' * (10 * 1024 * 1024 + 1), 200);
+          }
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
         extractor.dispose();
       });
 

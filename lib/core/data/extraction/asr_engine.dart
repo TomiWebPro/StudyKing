@@ -3,6 +3,8 @@ import 'dart:io' show File;
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/constants/timeouts.dart';
+import 'package:studyking/core/utils/bounded_body_stream.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'transcription_extractor.dart';
 
@@ -24,6 +26,10 @@ class WhisperApiAsrEngine implements AsrEngine {
   /// [dispose]) rather than injected by the caller.
   final bool _ownsClient;
   static final Logger _logger = const Logger('WhisperApiAsrEngine');
+
+  /// Sends may wait on server-side transcription of long audio; the body
+  /// read is separately bounded by [readBoundedBody].
+  static const Duration _sendTimeout = Timeouts.fiveMinutes;
 
   WhisperApiAsrEngine({
     String? apiKey,
@@ -94,23 +100,42 @@ class WhisperApiAsrEngine implements AsrEngine {
         request.fields['language'] = language;
       }
 
-      final streamedResponse = await _httpClient.send(request);
-      final response = await http.Response.fromStream(streamedResponse);
+      final streamedResponse =
+          await _httpClient.send(request).timeout(_sendTimeout);
+      // Bound the body (#3764): a self-hosted Whisper server must not be
+      // able to buffer an unbounded response.
+      final bodyResult = await readBoundedBody(
+        streamedResponse,
+        chunkTimeout: Timeouts.apiCall,
+        deadline: _sendTimeout,
+      );
+      if (bodyResult.isFailure) {
+        _logger.w('Whisper API response rejected: ${bodyResult.error}');
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api_error',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrException,
+            technicalDetail: bodyResult.error,
+          ),
+        );
+      }
+      final responseBody = bodyResult.data!;
 
-      if (response.statusCode != 200) {
-        _logger.w('Whisper API returned status ${response.statusCode}: ${response.body}');
+      if (streamedResponse.statusCode != 200) {
+        _logger.w('Whisper API returned status ${streamedResponse.statusCode}: $responseBody');
         return TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_api_error',
           failure: TranscriptionFailure(
             TranscriptionErrorCode.asrHttpError,
-            params: {'statusCode': response.statusCode},
-            technicalDetail: response.body,
+            params: {'statusCode': streamedResponse.statusCode},
+            technicalDetail: responseBody,
           ),
         );
       }
 
-      return _parseWhisperResponse(response.body);
+      return _parseWhisperResponse(responseBody);
     } catch (e) {
       _logger.w('Whisper API transcription failed', e);
       return TranscriptionResult(

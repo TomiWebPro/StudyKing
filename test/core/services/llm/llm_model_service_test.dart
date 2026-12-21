@@ -25,6 +25,31 @@ class _FakeHttpClient extends http.BaseClient {
   }
 }
 
+/// Fake client whose body streams past any sane byte ceiling and records
+/// whether the reader cancelled it (#3764).
+class _OversizeStreamHttpClient extends http.BaseClient {
+  static const int chunkSize = 1024 * 1024;
+  static const int chunkCount = 20;
+  bool cancelled = false;
+  int deliveredChunks = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    Stream<List<int>> body() async* {
+      try {
+        for (var i = 0; i < chunkCount; i++) {
+          deliveredChunks++;
+          yield List<int>.filled(chunkSize, 0x20);
+        }
+      } finally {
+        cancelled = true;
+      }
+    }
+
+    return http.StreamedResponse(body(), 200);
+  }
+}
+
 void main() {
   group('AiModel', () {
     group('constructor', () {
@@ -413,6 +438,19 @@ void main() {
         final result = await service.fetchAvailableModels();
         expect(result.isFailure, isTrue);
         expect(result.errorKind, ResultErrorKind.malformedResponse);
+      });
+
+      test('rejects a body past the byte ceiling', () async {
+        final client = _OversizeStreamHttpClient();
+
+        final service =
+            ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.responseTooLarge);
+        expect(client.deliveredChunks, lessThan(_OversizeStreamHttpClient.chunkCount));
+        expect(client.cancelled, isTrue);
       });
 
       test('returns failure on network error', () async {

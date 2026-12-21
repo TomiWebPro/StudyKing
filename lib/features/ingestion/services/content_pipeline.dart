@@ -363,6 +363,10 @@ class ContentPipeline {
         return l10n.pipelineErrorEncryptedFile;
       case ResultErrorKind.noTextFound:
         return l10n.pipelineErrorNoTextFound;
+      // An oversized provider body is unusable input, like a malformed one;
+      // the raw technical detail stays in the logs.
+      case ResultErrorKind.responseTooLarge:
+        return l10n.pipelineErrorMalformedResponse;
       case ResultErrorKind.network:
       case ResultErrorKind.unknown:
         return msg;

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
+import '../../../core/utils/bounded_body_stream.dart';
 import '../../../core/utils/logger.dart';
 import 'llm_chat_service.dart';
 
@@ -225,7 +226,17 @@ class ModelListingService {
     required AiModel Function(dynamic model) parse,
     Map<String, String>? headers,
   }) async {
-    final response = await _httpClient.get(Uri.parse(url), headers: headers);
+    final request = http.Request('GET', Uri.parse(url));
+    if (headers != null) request.headers.addAll(headers);
+    final response =
+        await _httpClient.send(request).timeout(Timeouts.apiCall);
+    // Bound the body (#3764): a hostile or broken provider must not be able
+    // to buffer an unbounded response.
+    final bodyResult = await readBoundedBody(
+      response,
+      chunkTimeout: Timeouts.apiCall,
+      deadline: Timeouts.apiCall * 2,
+    );
 
     if (response.statusCode != 200) {
       final message =
@@ -233,9 +244,16 @@ class ModelListingService {
       _logger.w(message);
       return Result.failure(message, errorKind: classifyResultError(message));
     }
+    if (bodyResult.isFailure) {
+      _logger.w('Unusable $providerName models response: ${bodyResult.error}');
+      return Result.failure(
+        bodyResult.error,
+        errorKind: bodyResult.errorKind,
+      );
+    }
 
     try {
-      final decoded = json.decode(response.body);
+      final decoded = json.decode(bodyResult.data!);
       final models = decoded is Map<String, dynamic> ? decoded[listKey] : null;
       if (models is! List) {
         final message =
