@@ -290,7 +290,9 @@ void main() {
 
       expect(result['success'], isTrue);
       expect(result['model'], '42');
-      expect(receivedCalls.first['apiKey'], '12345');
+      // #2500: a key passed as a tool argument is never forwarded; the
+      // stored settings key is the only source.
+      expect(receivedCalls.first['apiKey'], 'sk-stored-test-key');
       expect(receivedCalls.first['model'], '42');
     });
 
