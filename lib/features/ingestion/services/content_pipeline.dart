@@ -41,11 +41,15 @@ typedef ProcessingProgressCallback = void Function(ProcessingStatus status, Stri
 class _QuestionValidationOutcome {
   final int validatedCount;
   final int needsReviewCount;
+
+  /// Questions that passed or failed but whose status could not be saved.
+  final int unsavedCount;
   final List<String> warnings;
 
   const _QuestionValidationOutcome({
     required this.validatedCount,
     required this.needsReviewCount,
+    this.unsavedCount = 0,
     required this.warnings,
   });
 
@@ -1084,6 +1088,19 @@ class ContentPipeline {
           }
           updated = recorded.data!;
         }
+        if (validation.unsavedCount > 0) {
+          final recorded = await _recordStageProblem(
+            updated,
+            'questionValidationUnsavedCount',
+            validation.unsavedCount,
+            '${validation.unsavedCount} generated question(s) could not have '
+                'their validation status saved.',
+          );
+          if (recorded.isFailure) {
+            return Result.failure(recorded.error);
+          }
+          updated = recorded.data!;
+        }
         updated = _updateStatus(updated, ProcessingStatus.completed);
 
         if (updated.topicId.isEmpty && questionIds.isNotEmpty) {
@@ -1460,6 +1477,7 @@ class ContentPipeline {
 
     var validatedCount = 0;
     var needsReviewCount = 0;
+    var unsavedCount = 0;
     final seenNormalizedTexts = <String>{};
 
     for (final questionId in questionIds) {
@@ -1485,12 +1503,15 @@ class ContentPipeline {
       }
       final targetStatus = _questionValidator.statusForReasons(reasons);
 
+      var saved = true;
       if (question.validationStatus != targetStatus) {
         final updateResult = await _questionRepository.setValidationStatus(
           questionId,
           targetStatus,
         );
         if (updateResult.isFailure) {
+          saved = false;
+          unsavedCount++;
           _logger.w(
             'Failed to transition question $questionId to '
             '${targetStatus.name}',
@@ -1503,7 +1524,7 @@ class ContentPipeline {
       }
 
       if (reasons.isEmpty) {
-        validatedCount++;
+        if (saved) validatedCount++;
       } else {
         needsReviewCount++;
         warnings.add(
@@ -1515,6 +1536,7 @@ class ContentPipeline {
     return _QuestionValidationOutcome(
       validatedCount: validatedCount,
       needsReviewCount: needsReviewCount,
+      unsavedCount: unsavedCount,
       warnings: warnings,
     );
   }
