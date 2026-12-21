@@ -7676,6 +7676,15 @@ class AppLocalizationsEs extends AppLocalizations {
   String get restoreBackup => 'Restaurar copia';
 
   @override
+  String get reorderTopic => 'Reordenar tema';
+
+  @override
+  String get moveTopicUp => 'Mover hacia arriba';
+
+  @override
+  String get moveTopicDown => 'Mover hacia abajo';
+
+  @override
   String insertMathSymbol(String name) {
     return 'Insertar $name';
   }
