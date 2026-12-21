@@ -112,6 +112,7 @@ class FakeStreamingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     chatMessages.add(message);
     chatModels.add(modelId);
@@ -196,6 +197,7 @@ const Set<String> registeredToolNames = {
   'schedule_lesson',
   'schedule_rest_day',
   'wellbeing_adjust_schedule',
+  'remember_student_fact',
   'switch_syllabus_focus',
   'switch_provider',
   'create_plan',

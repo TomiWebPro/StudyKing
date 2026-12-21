@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
@@ -23,10 +24,11 @@ import 'package:studyking/features/focus_mode/data/models/focus_session_type.dar
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider;
+import 'package:studyking/core/providers/service_providers.dart' show StudentIdResolver;
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
@@ -71,7 +73,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   Map<String, dynamic>? _todayStats;
   int _weeklyMs = 0;
   List<Session> _recentSessions = [];
-  int _lastTickMs = 0;
 
   List<Subject> _subjects = [];
   Map<String, int> _dueCounts = {};
@@ -113,35 +114,27 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _service.hasActiveSession) {
-      unawaited(_reconcileBackgroundTime());
+    if (state == AppLifecycleState.resumed) {
+      if (_service.hasActiveSession) {
+        // Lifts only the lifecycle pause: a student's explicit pause is
+        // never cleared by returning to the foreground (#204).
+        _service.resumeFromLifecycle();
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      // One semantics for study time (canonical-suspended-study-time):
+      // leaving the foreground pauses the clock instead of letting
+      // suspended time accrue and reconciling it back on resume.
+      if (_service.hasActiveSession) {
+        _service.pauseForLifecycle();
+      }
     }
     if (state == AppLifecycleState.paused && _inBreak) {
       _breakTimer?.cancel();
     } else if (state == AppLifecycleState.resumed && _inBreak && _breakRemaining > 0) {
       _startBreakTimer();
     }
-  }
-
-  Future<void> _reconcileBackgroundTime() async {
-    if (!_service.hasActiveSession || _lastTickMs <= 0) return;
-    final expectedMs = DateTime.now().millisecondsSinceEpoch - _lastTickMs;
-    if (expectedMs <= 2000) return;
-    final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
-    final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
-    _service.reconcileElapsedMs(clampedMs);
-    if (_service.elapsedMs >= maxPlannedMs) {
-      // The completion persists the session: surface a failed save like
-      // every other call site instead of discarding the Result.
-      final result = await _service.completeSession();
-      if (result.isFailure && mounted) {
-        final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.failedToSaveSession(result.error ?? ''))),
-        );
-      }
-    }
-    _checkMidSessionCap();
   }
 
   Future<void> _initService() async {
@@ -152,10 +145,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
       try {
         final focusSessionRepo = await ref.read(focusSessionRepositoryProvider.future);
-        var studentId = ref.read(studentIdValueProvider);
-        if (studentId.isEmpty) {
-          studentId = await ref.read(studentIdProvider.future);
-        }
+        final studentId = await ref.requireStudentId();
         final lastSessionResult = await focusSessionRepo.getLatest(studentId);
         if (lastSessionResult.isSuccess) {
           final latest = lastSessionResult.data!;
@@ -291,10 +281,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // The sync id is empty until the async load resolves; awaiting the
       // provider guarantees the badge is stored under the real student id,
       // never under ''.
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      final studentId = await ref.requireStudentId();
       if (studentId.isEmpty) {
         _logger.w('Badge check skipped: student id not resolved');
         return;
@@ -311,13 +298,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final planAdapter = ref.read(planOrchestratorProvider);
       final elapsedSeconds = session.actualDurationMs ~/ msPerSecond;
       final actualMinutes = (elapsedSeconds / 60).ceil().clamp(1, 480);
-      // studentIdValueProvider is '' until the async load resolves on a
-      // fresh launch; await the future so the first action is attributed
-      // to the real student id, never '' (#765).
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      // The first action on a fresh launch must be attributed to the real
+      // student id, never '' (#765).
+      final studentId = await ref.requireStudentId();
       await planAdapter.recordActivity(
         studentId: studentId,
         actualMinutes: actualMinutes,
@@ -335,6 +318,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     if (!_service.hasActiveSession || _capDialogOpen) return;
     try {
       final exceededResult = await _service.isDailyCapExceededMidSession();
+      if (exceededResult.isFailure) {
+        // A failed cap read is not "no cap": the daily limit is a safety
+        // limit, so the failure is surfaced and the student decides to
+        // retry or end the session instead of silently continuing past it
+        // (#1288).
+        _logger.w(
+          'Failed to check mid-session daily cap; failing closed',
+          exceededResult.error,
+        );
+        await _showCapCheckFailedDialog();
+        return;
+      }
       final exceeded = exceededResult.data ?? false;
       // The session may have ended while the cap check was in flight
       // (tick auto-complete / background reconciliation); showing the
@@ -382,14 +377,64 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
       }
     } catch (e) {
-      _logger.w('Failed to complete session', e);
+      _logger.w('Failed to check mid-session daily cap', e);
       _capDialogOpen = false;
     }
   }
 
+  /// The cap state is unknown because the read failed. Fail closed: warn
+  /// and offer Retry (re-run the check) or End Session, rather than
+  /// assuming there is no limit (#1288).
+  Future<void> _showCapCheckFailedDialog() async {
+    if (!mounted || _capDialogOpen || !_service.hasActiveSession) return;
+    _capDialogOpen = true;
+    bool retry = false;
+    try {
+      final l10n = AppLocalizations.of(context)!;
+      retry = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(l10n.somethingWentWrong),
+              content: Text(l10n.errorOccurred),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(l10n.endSession),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(l10n.retry),
+                ),
+              ],
+            ),
+          ) ??
+          false;
+    } finally {
+      _capDialogOpen = false;
+    }
+    if (!mounted) return;
+    if (retry) {
+      if (_service.hasActiveSession) await _checkMidSessionCap();
+      return;
+    }
+    // The session may have ended while the dialog was open.
+    if (!_service.hasActiveSession) return;
+    final endResult = await _service.completeSession();
+    if (endResult.isFailure) {
+      _logger.w('Failed to end session after cap check failure', endResult.error);
+      if (mounted) {
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.failedToSaveSession(endResult.error ?? ''))),
+        );
+      }
+      return;
+    }
+    if (mounted) setState(() {});
+  }
+
   void _onTick(int elapsedMs) {
     if (mounted) {
-      _lastTickMs = DateTime.now().millisecondsSinceEpoch;
       setState(() {});
       if (elapsedMs - _lastMidSessionCapCheckMs >= msPerMinute) {
         _lastMidSessionCapCheckMs = elapsedMs;
@@ -432,18 +477,21 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final statsResult = await _service.getTodayStats(type: SessionType.focus);
       final weeklyResult =
           await _service.getWeeklyDurationMs(type: SessionType.focus);
-      final recentResult = await _service.getRecentSessions();
+      // Filter by type in the service, before its 10-row limit: filtering
+      // here after the limit hid older focus sessions behind newer
+      // non-focus ones (#3395).
+      final recentResult =
+          await _service.getRecentSessions(type: SessionType.focus);
       final stats = statsResult.data ?? <String, dynamic>{};
       final weekly = weeklyResult.data ?? 0;
-      final recent = (recentResult.data ?? [])
-          .where((s) => s.type == SessionType.focus)
-          .toList();
+      final recent = recentResult.data ?? [];
       if (mounted) {
         setState(() {
           _todayStats = stats;
           _weeklyMs = weekly;
           _recentSessions = recent;
-          _statsError = false;
+          // A failed recent read is an error, not an empty list.
+          _statsError = recentResult.isFailure;
         });
       }
     } catch (e) {
@@ -552,9 +600,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               effectiveSubjectId == widget.preselectedSubjectId
           ? widget.preselectedTopicId
           : null;
+      // Per-student stats and exports key off Session.studentId, so an
+      // empty id silently excludes every focus-timer session (#1548).
+      // Resolve it like the rest of the screen: use the sync value and
+      // await the provider only while it has not loaded yet.
+      final studentId = await ref.requireStudentId();
+      if (!mounted) return;
       final result = await _service.startSession(
         plannedDurationMinutes: _selectedMinutes,
         type: SessionType.focus,
+        studentId: studentId,
         subjectId: effectiveSubjectId,
         topicId: topicId,
       );
@@ -608,10 +663,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _captureMasteryBefore() async {
     try {
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      final studentId = await ref.requireStudentId();
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isSuccess && weakResult.data != null) {
@@ -641,11 +693,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     _hubLaunching = true;
     if (mounted) setState(() {});
     final l10n = AppLocalizations.of(context)!;
-    var studentId = ref.read(studentIdValueProvider);
+    var studentId = '';
     try {
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      studentId = await ref.requireStudentId();
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isFailure || weakResult.data == null || weakResult.data!.isEmpty) {
@@ -930,6 +980,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 weeklyMs: _weeklyMs,
                 recentSessions: _recentSessions,
                 lastPracticeSession: _lastFocusSession,
+                topicTitles:
+                    ref.watch(topicTitlesProvider).valueOrNull ?? const {},
               ),
           ],
             ),
@@ -1015,7 +1067,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   label: _studyMode ? l10n.practice : l10n.focus,
                   child: Switch(
                     value: _studyMode,
-                    onChanged: (_service.hasActiveSession || _inBreak)
+                    // Inline practice wins over both body branches, so
+                    // flipping the toggle while it is active would change
+                    // nothing visible (#2160).
+                    onChanged: (_service.hasActiveSession ||
+                            _inBreak ||
+                            _inlinePracticeActive)
                         ? null
                         : (v) => setState(() => _studyMode = v),
                   ),
@@ -1377,11 +1434,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final startedAt = _inlinePracticeStartedAt ?? DateTime.now();
     final practicedSubject = _inlinePracticeSubject;
     final masteryBefore = Map<String, double>.of(_masteryBeforeValues);
-    var studentId = ref.read(studentIdValueProvider);
+    var studentId = '';
     // Capture every provider-backed dependency synchronously, while the
     // widget is alive: awaiting them later must not touch a disposed
-    // ref when the user pops the screen mid-completion (#1620).
-    final studentIdFuture = studentId.isEmpty ? ref.read(studentIdProvider.future) : null;
+    // ref when the user pops the screen mid-completion (#1620). The
+    // student-id future only awaits the async load when the sync value
+    // is still empty (#765).
+    final studentIdFuture = ref.requireStudentId();
     final masteryService = ref.read(masteryGraphServiceProvider);
     final focusSessionRepoFuture = ref.read(focusSessionRepositoryProvider.future);
     final now = DateTime.now();
@@ -1391,9 +1450,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     Map<String, TopicPerformance> topicBreakdown = {};
 
     try {
-      if (studentIdFuture != null) {
-        studentId = await studentIdFuture;
-      }
+      studentId = await studentIdFuture;
 
       for (final entry in perTopic.entries) {
         final topicId = entry.key;
@@ -1479,10 +1536,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Widget _buildBreakView(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
-    return Semantics(
-      liveRegion: true,
-      label: l10n.breakRemainingLabel(formatTimer(Duration(seconds: _breakRemaining), l10n: l10n)),
-      child: Card(
+    return Card(
       margin: EdgeInsets.zero,
       child: Padding(
         padding: ResponsiveUtils.cardPadding(context),
@@ -1490,20 +1544,37 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           children: [
             Icon(Icons.self_improvement, size: ResponsiveUtils.emptyStateIconSize(context), color: cs.tertiary),
             const SizedBox(height: 16),
-            Text(
-              l10n.breakTime,
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: AppWeight.emphasis,
-                color: cs.tertiary,
+            // The heading is the view's only live region: its label is
+            // constant while the countdown ticks, so the break is announced
+            // once on mount instead of every second (#3349, #1376).
+            Semantics(
+              container: true,
+              liveRegion: true,
+              label: l10n.breakTime,
+              child: ExcludeSemantics(
+                child: Text(
+                  l10n.breakTime,
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    fontWeight: AppWeight.emphasis,
+                    color: cs.tertiary,
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 8),
             FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(
-                formatTimer(Duration(seconds: _breakRemaining), l10n: l10n),
-                style: theme.textTheme.displayLarge?.copyWith(
-                  fontWeight: AppWeight.emphasis,
+              child: Semantics(
+                container: true,
+                // Readable on demand, never announced per tick (#3349).
+                label: l10n.breakRemainingLabel(formatTimer(Duration(seconds: _breakRemaining), l10n: l10n)),
+                child: ExcludeSemantics(
+                  child: Text(
+                    formatTimer(Duration(seconds: _breakRemaining), l10n: l10n),
+                    style: theme.textTheme.displayLarge?.copyWith(
+                      fontWeight: AppWeight.emphasis,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -1535,7 +1606,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           ],
         ),
       ),
-    ),
     );
   }
 
@@ -1623,8 +1693,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 Icon(Icons.quickreply, color: cs.primary, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
+                  // The header must name the strategy that actually loaded
+                  // the questions (and is recorded on the saved session),
+                  // not a hardcoded Quick Practice (#1879).
                   child: Text(subject != null
-                      ? '${l10n.quickPractice} — ${subject.name}'
+                      ? '${_labelForSessionType(_sessionType, l10n)} — ${subject.name}'
                       : l10n.reviewDueQuestions,
                     style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title)),
                 ),
@@ -1779,7 +1852,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     label: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(_iconForSessionType(type), size: 16),
+                        Icon(
+                          _iconForSessionType(type),
+                          size: 16,
+                          color: selected
+                              ? theme.colorScheme.onSecondaryContainer
+                              : theme.colorScheme.onSurfaceVariant,
+                        ),
                         const SizedBox(width: 6),
                         Flexible(child: Text(_labelForSessionType(type, l10n))),
                       ],

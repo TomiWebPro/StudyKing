@@ -1,13 +1,22 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 
 class _FakeHttpClient extends http.BaseClient {
   Future<http.Response> Function(http.Request)? handler;
   final List<http.Request> requests = [];
+  bool closed = false;
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
+  }
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -31,6 +40,7 @@ void main() {
     group('constructor', () {
       test('stores apiKey', () {
         final service = EmbeddingService(apiKey: 'test-key');
+        addTearDown(service.dispose);
         expect(service.apiKey, 'test-key');
       });
     });
@@ -443,6 +453,127 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, [1.0, 2.0]);
         expect(client.requests, hasLength(1));
+      });
+    });
+
+    group('request timeout', () {
+      test('returns a failure instead of hanging when the request never completes',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) => Completer<http.Response>().future;
+
+        final service = EmbeddingService(
+          apiKey: 'key',
+          httpClient: client,
+          requestTimeout: const Duration(milliseconds: 50),
+        );
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Embedding request timed out');
+      });
+    });
+
+    group('http client lifecycle', () {
+      test('does not close a caller-injected client', () {
+        final client = _FakeHttpClient();
+        final service = EmbeddingService(apiKey: 'key', httpClient: client);
+
+        service.dispose();
+
+        expect(
+          client.closed,
+          isFalse,
+          reason: 'an injected client stays owned by its caller',
+        );
+      });
+
+      test('closes an internally created client on dispose', () {
+        final client = _FakeHttpClient();
+        final service = EmbeddingService(
+          apiKey: 'key',
+          httpClientFactory: () => client,
+        );
+
+        service.dispose();
+
+        expect(client.closed, isTrue);
+      });
+    });
+
+    group('usage metering', () {
+      http.Response embeddingResponse({Map<String, dynamic>? usage}) =>
+          http.Response(
+            jsonEncode({
+              'data': [
+                {'embedding': [0.1, 0.2]}
+              ],
+              if (usage != null) 'usage': usage,
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+
+      test('records prompt tokens under the embeddings task type', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => embeddingResponse(
+              usage: {'prompt_tokens': 7, 'total_tokens': 7},
+            );
+        final meter = LlmUsageMeter();
+        addTearDown(meter.dispose);
+        final service = EmbeddingService(
+          apiKey: 'key',
+          httpClient: client,
+          usageMeter: meter,
+        );
+
+        final result = await service.embed(
+          text: 'Hello world',
+          modelId: 'text-embedding-3-small',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final records = meter.getRecords();
+        expect(records, hasLength(1));
+        expect(records.single.feature, 'embeddings');
+        expect(records.single.modelId, 'text-embedding-3-small');
+        expect(records.single.inputTokens, 7);
+        expect(records.single.outputTokens, 0);
+        expect(records.single.taskType, 'embeddings');
+      });
+
+      test('records nothing when the response has no usage', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => embeddingResponse();
+        final meter = LlmUsageMeter();
+        addTearDown(meter.dispose);
+        final service = EmbeddingService(
+          apiKey: 'key',
+          httpClient: client,
+          usageMeter: meter,
+        );
+
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+
+        expect(result.isSuccess, isTrue);
+        expect(meter.getRecords(), isEmpty);
+      });
+
+      test('records nothing when the request fails', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response('Server Error', 500);
+        final meter = LlmUsageMeter();
+        addTearDown(meter.dispose);
+        final service = EmbeddingService(
+          apiKey: 'key',
+          httpClient: client,
+          usageMeter: meter,
+        );
+
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(meter.getRecords(), isEmpty);
       });
     });
   });

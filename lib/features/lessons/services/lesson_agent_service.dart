@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:uuid/uuid.dart';
@@ -9,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
@@ -18,6 +18,11 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class LessonAgentService {
   static final Logger _logger = const Logger('LessonAgentService');
+
+  /// Per-call ceiling for source text interpolated into a lesson prompt (#939),
+  /// mirroring the slide-deck (8000) and flashcard (8000) generators so a
+  /// 250k-char textbook cannot overflow a small-context model in one call.
+  static const int maxSourceCharsPerLessonPrompt = 8000;
 
   final LlmService _llmService;
   final String _modelId;
@@ -58,6 +63,12 @@ class LessonAgentService {
         '';
     _taskManager?.startTask(taskId);
 
+    // Run-scoped attribution id: stamped (via the ambient [prepAttributionKey]
+    // zone value, exactly like IdleExecutor #575) as the default sessionId on
+    // every per-call LlmTask created during this run, so concurrent
+    // tutor/prep work is never charged to this lesson (#2242).
+    final attributionId = taskId.isNotEmpty ? taskId : 'lesson_${const Uuid().v4()}';
+
     try {
       final blocksResult = await runZoned(
         () => _generateLessonBlocks(
@@ -68,10 +79,13 @@ class LessonAgentService {
           feature,
           taskType,
         ),
-        // Spend ownership (#2780): per-call tasks created inside lesson
-        // generation are stamped with this task's id, so their tokens/cost
-        // roll up into it and survive the task cap evicting the children.
-        zoneValues: {llmTaskParentKey: taskId},
+        zoneValues: {
+          prepAttributionKey: attributionId,
+          // Spend ownership (#2780): per-call tasks created inside lesson
+          // generation are stamped with this task's id, so their tokens/cost
+          // roll up into it and survive the task cap evicting the children.
+          if (taskId.isNotEmpty) llmTaskParentKey: taskId,
+        },
       );
       if (blocksResult.isFailure) {
         _taskManager?.failTask(
@@ -99,8 +113,9 @@ class LessonAgentService {
 
       // Completes with the spend already rolled up from the per-call
       // children (#2780): no re-sum over manager.tasks, which could
-      // undercount once the cap evicted a child.
-      _taskManager?.completeTask(taskId);
+      // undercount once the cap evicted a child. Flags the parent as the
+      // aggregated owner so portal totals count it once (#889).
+      _taskManager?.completeAggregatedTask(taskId);
       return Result.success(lesson);
     } catch (e) {
       _logger.w('Failed to generate lesson', e);
@@ -184,26 +199,30 @@ class LessonAgentService {
   }
 
   List<LessonBlock> _parseBlocks(String llmResponse, String subjectId) {
-    try {
-      // Unwrap only an outer JSON fence. Slide content can contain its own
-      // Markdown fences for plots, diagrams and formulas.
-      final fenced = RegExp(
-        r'^```(?:json)?\s*\n(.*)\n\s*```$',
-        caseSensitive: false,
-        dotAll: true,
-      ).firstMatch(llmResponse.trim());
-      final data = jsonDecode(fenced?[1] ?? llmResponse);
-      if (data is List) {
-        return data.map((item) => _parseBlock(item, subjectId)).whereType<LessonBlock>().toList();
-      }
-      if (data is Map && data.containsKey('blocks')) {
-        return (data['blocks'] as List).map((item) => _parseBlock(item, subjectId)).whereType<LessonBlock>().toList();
-      }
-    } catch (e) {
-      _logger.w('Failed to parse LLM lesson blocks, trying text fallback', e);
+    // Shared envelope decoder (architect redirect on #2540): unwraps an outer
+    // fence without truncating inner ones, and a wrongly shaped wrapper is a
+    // failure instead of a silent empty list.
+    final itemsResult = LlmJson.decodeItems(
+      llmResponse,
+      itemsKey: 'blocks',
+      context: 'LessonAgentService',
+    );
+    if (itemsResult.isFailure) {
+      _logger.w(
+        'Failed to parse LLM lesson blocks, trying text fallback: '
+        '${itemsResult.error}',
+      );
+      return _parseBlocksFromText(llmResponse, subjectId);
     }
 
-    return _parseBlocksFromText(llmResponse, subjectId);
+    final blocksResult = LlmJson.mapItems<LessonBlock>(
+      itemsResult.data!,
+      context: 'LessonAgentService',
+      parse: (item) => _parseBlock(item, subjectId),
+    );
+    // All items malformed means no blocks: the caller reports generation
+    // failure instead of text-parsing the raw JSON as prose.
+    return blocksResult.data ?? const <LessonBlock>[];
   }
 
   /// One anchored block-marker match, reused for both detection and
@@ -294,12 +313,18 @@ class LessonAgentService {
     return blocks;
   }
 
+  /// LLM JSON field types vary (`123` vs `"123"`, `"2"` vs `2`); each field is
+  /// coerced so one badly typed value does not discard the whole block
+  /// (#2540), matching the slide parser's policy (#709).
   LessonBlock? _parseBlock(dynamic item, String subjectId) {
     try {
-      final map = item as Map<String, dynamic>;
-      final typeStr = map['type'] as String? ?? 'text';
+      if (item is! Map<String, dynamic>) {
+        _logger.w('Skipping malformed lesson block: $item');
+        return null;
+      }
+      final typeStr = _coerceText(item['type']) ?? 'text';
       final type = LessonBlockType.values.firstWhere(
-        (t) => t.name == typeStr,
+        (t) => t.name == typeStr.normalized,
         orElse: () => LessonBlockType.text,
       );
       return LessonBlock(
@@ -307,13 +332,49 @@ class LessonAgentService {
         subjectId: subjectId,
         lessonId: '',
         type: type,
-        content: map['content'] as String? ?? '',
-        order: (map['order'] as num?)?.toInt() ?? 0,
+        content: _coerceText(item['content']) ?? '',
+        order: _coerceOrder(item['order']) ?? 0,
+        answerKey: _coerceText(item['answerKey']) ?? '',
+        options: _coerceOptions(item['options']),
       );
     } catch (e) {
       _logger.w('Skipping malformed lesson block', e);
       return null;
     }
+  }
+
+  /// Coerces the LLM `options` field into a list of choice labels.
+  ///
+  /// The prompt asks for a JSON array; a bare string is tolerated as a
+  /// single option so a badly typed field does not silently turn a
+  /// multiple-choice quiz into a short-answer one. Anything else means the
+  /// producer declared no options, which the UI treats as authoritative
+  /// (no dash-line guessing).
+  static List<String> _coerceOptions(dynamic value) {
+    if (value is List) {
+      return value
+          .map((option) => option?.toString().trim() ?? '')
+          .where((option) => option.isNotEmpty)
+          .toList();
+    }
+    if (value is String && value.trim().isNotEmpty) {
+      return [value.trim()];
+    }
+    return const [];
+  }
+
+  static String? _coerceText(dynamic value) {
+    if (value == null) return null;
+    return value is String ? value : value.toString();
+  }
+
+  static int? _coerceOrder(dynamic value) {
+    if (value is num) return value.isFinite ? value.toInt() : null;
+    if (value is String) {
+      final parsed = int.tryParse(value) ?? double.tryParse(value);
+      if (parsed is num && parsed.isFinite) return parsed.toInt();
+    }
+    return null;
   }
 
   String _buildLessonPrompt(String topicTitle, String localeName) {
@@ -339,8 +400,20 @@ class LessonAgentService {
     String? taskType,
   }) async {
     try {
+      // Bound the prompt like the sibling generators (#939): truncate oversized
+      // source text instead of interpolating up to 250k chars into one call.
+      var boundedSourceContent = sourceContent;
+      if (sourceContent.length > maxSourceCharsPerLessonPrompt) {
+        _logger.w(
+          'Truncating lesson source from ${sourceContent.length} to '
+          '$maxSourceCharsPerLessonPrompt chars for topic $topicId',
+        );
+        boundedSourceContent =
+            '${sourceContent.substring(0, maxSourceCharsPerLessonPrompt)}\n...[truncated]';
+      }
       final prompt = lookupAppLocalizations(Locale(localeName))
-          .lessonBuildPromptFromSource(sourceContent, topicTitle, localeName);
+          .lessonBuildPromptFromSource(
+              boundedSourceContent, topicTitle, localeName);
 
       final result = await _llmService.chat(
         message: prompt,

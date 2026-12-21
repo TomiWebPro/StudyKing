@@ -218,6 +218,60 @@ void main() {
       expect(breakdown.first['adherence'], equals(1.0));
     });
 
+    test('a day whose plan target changed mid-day uses the latest target',
+        () async {
+      final day = DateTime.now().subtract(const Duration(days: 1)).dateOnly;
+      final morning = PlanAdherenceModel(
+        id: 'morning',
+        studentId: 'student-1',
+        date: day.add(const Duration(hours: 9)),
+        plannedQuestions: 10,
+        actualQuestions: 5,
+        plannedMinutes: 60,
+        actualMinutes: 30,
+        adherenceScore: 0.5,
+      );
+      final evening = PlanAdherenceModel(
+        id: 'evening',
+        studentId: 'student-1',
+        date: day.add(const Duration(hours: 15)),
+        plannedQuestions: 20,
+        actualQuestions: 5,
+        plannedMinutes: 120,
+        actualMinutes: 30,
+        adherenceScore: 0.25,
+      );
+      // Mirror the repository's newest-first order.
+      repo = FakePlanAdherenceRepository([evening, morning]);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+      final breakdown = result['perDayBreakdown'] as List;
+      expect(breakdown.length, equals(1));
+      // The regenerated plan target (evening) wins over the morning
+      // snapshot, while actuals are summed across both sessions.
+      expect(breakdown.single['plannedQuestions'], equals(20));
+      expect(breakdown.single['plannedMinutes'], equals(120));
+      expect(breakdown.single['actualQuestions'], equals(10));
+      expect(breakdown.single['actualMinutes'], equals(60));
+      expect(
+        breakdown.single['adherence'],
+        equals(double.parse(
+          calculateAdherenceScore(
+            plannedQuestions: 20,
+            actualQuestions: 10,
+            plannedMinutes: 120,
+            actualMinutes: 60,
+          ).toStringAsFixed(2),
+        )),
+      );
+    });
+
     test('lists each low-adherence date only once', () async {
       final day = DateTime.now().subtract(const Duration(days: 1)).dateOnly;
       // Two same-day records that aggregate to a low day (4/10
@@ -384,6 +438,89 @@ void main() {
       final result = await tool.execute({'days': 'not-a-number'});
 
       expect(result['totalDays'], equals(2));
+    });
+
+    test('propagates a failed adherence read as an error, not "no data"',
+        () async {
+      repo = FakePlanAdherenceRepository()..failOnGetByDateRange = true;
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('adherence box unavailable'));
+      expect(result['trend'], isNull,
+          reason: 'a failed read must not look like insufficient data');
+      expect(result['recommendation'], isNot(contains('No adherence data')),
+          reason: 'the model must not tell the student they had no activity');
+    });
+
+    for (final badDays in [-30, 0]) {
+      test('clamps days=$badDays to a one-day window', () async {
+        final recent = _recordAt(
+          'recent',
+          DateTime.now().subtract(const Duration(hours: 3)),
+          0.9,
+        );
+        final older = _recordAt(
+          'older',
+          DateTime.now().subtract(const Duration(days: 5)),
+          0.5,
+        );
+        repo = FakePlanAdherenceRepository([recent, older]);
+        orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+        final tool = GetAdherenceTrendsTool(
+          orchestrator: orchestrator,
+          studentIdService: studentIdService,
+        );
+
+        final result = await tool.execute({'days': badDays});
+
+        // Clamped to 1: the 5-day-old record is outside the window
+        // instead of the window extending into the future.
+        expect(result['totalDays'], equals(1));
+        expect(result['averageAdherence'], equals(0.9));
+      });
+    }
+
+    test('clamps days above 365 and echoes the clamped value', () async {
+      final veryOld = _recordAt(
+        'very-old',
+        DateTime.now().subtract(const Duration(days: 400)),
+        0.2,
+      );
+      final inRange = _recordAt(
+        'in-range',
+        DateTime.now().subtract(const Duration(days: 300)),
+        0.8,
+      );
+      repo = FakePlanAdherenceRepository([veryOld, inRange]);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'days': 100000});
+
+      expect(result['totalDays'], equals(1),
+          reason: 'the 400-day-old record is outside the 365-day cap');
+
+      // The empty branch must echo the clamped window, never the raw value.
+      final emptyRepo = FakePlanAdherenceRepository();
+      final emptyTool = GetAdherenceTrendsTool(
+        orchestrator: FakePlanAdherenceOrchestrator(emptyRepo),
+        studentIdService: studentIdService,
+      );
+      final empty = await emptyTool.execute({'days': 100000});
+      expect(empty['recommendation'], contains('past 365 days'));
     });
   });
 }
