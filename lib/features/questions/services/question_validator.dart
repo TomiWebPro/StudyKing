@@ -1,5 +1,6 @@
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Extra caller-supplied check over raw generated question data (#2746).
@@ -136,6 +137,17 @@ class QuestionValidator {
   ValidationStatus statusForReasons(List<String> reasons) =>
       reasons.isEmpty ? ValidationStatus.approved : ValidationStatus.needsReview;
 
+  /// Whether [key] lists several options, each one known and named once. A
+  /// key that is one whole option is matched before this, so commas inside an
+  /// option survive (#3310).
+  static bool _namesOptions(String key, List<String> options) {
+    final picked = MultiAnswerCodec.decode(key);
+    final known = {for (final option in options) option.trim()};
+    return picked.isNotEmpty &&
+        picked.toSet().length == picked.length &&
+        picked.every(known.contains);
+  }
+
   List<String> _answerKeyReasons({
     required QuestionType type,
     required String correctAnswer,
@@ -149,7 +161,9 @@ class QuestionValidator {
         if (options.length < 2) reasons.add('fewer than 2 options');
         if (correctAnswer.normalized.isEmpty) {
           reasons.add('empty correct answer');
-        } else if (!options.contains(correctAnswer)) {
+        } else if (!options.contains(correctAnswer) &&
+            !(type == QuestionType.multiChoice &&
+                _namesOptions(correctAnswer, options))) {
           reasons.add('correct answer not in options');
         }
         break;

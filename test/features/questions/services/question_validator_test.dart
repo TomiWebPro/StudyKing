@@ -30,6 +30,20 @@ Question _question({
 }
 
 void main() {
+  test('a multi-choice key may list several known options once (#3310)', () {
+    List<String> reasons(String key) => const QuestionValidator().validateData({
+          'text': 'Pick',
+          'type': 'multiChoice',
+          'options': ['A', 'B', 'C, D'],
+          'correctAnswer': key,
+          'explanation': 'because',
+        });
+    expect(reasons('B,A'), isEmpty);
+    expect(reasons('C, D'), isEmpty);
+    expect(reasons('A,Z'), contains('correct answer not in options'));
+    expect(reasons('A,A'), contains('correct answer not in options'));
+  });
+
   group('QuestionValidator (#2746 shared validator)', () {
     const validator = QuestionValidator();
 
