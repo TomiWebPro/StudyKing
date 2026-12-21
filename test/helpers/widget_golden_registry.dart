@@ -20,6 +20,8 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/study_chart.dart';
+import 'package:studyking/core/services/live_voice.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/widgets/animated_bar_chart.dart';
 import 'package:studyking/core/widgets/chart_legend.dart';
 import 'package:studyking/core/widgets/conversation_input.dart';
@@ -27,6 +29,7 @@ import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/gradient_container.dart';
+import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/widgets/mermaid_diagram.dart';
@@ -36,10 +39,12 @@ import 'package:studyking/core/widgets/practice_performance_card.dart';
 import 'package:studyking/core/widgets/result_state_view.dart';
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/core/widgets/snackbar_utils.dart';
+import 'package:studyking/core/widgets/source_filter_chip.dart';
 import 'package:studyking/core/widgets/splash_screen.dart';
 import 'package:studyking/core/widgets/stat_tile.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
@@ -136,8 +141,11 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     name: 'error_retry_widget_retrying',
     files: ['error_retry_widget.dart'],
     height: 480,
-    build: (context, l10n) =>
-        ErrorRetryWidget(message: l10n.lessonsLoadFailed, onRetry: () {}, retrying: true),
+    build: (context, l10n) => ErrorRetryWidget(
+      message: l10n.lessonsLoadFailed,
+      onRetry: () {},
+      retrying: true,
+    ),
   ),
   WidgetGoldenEntry(
     name: 'empty_state_widget',
@@ -362,24 +370,27 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     files: ['snackbar_utils.dart'],
     height: 220,
     inset: false,
-    build: (context, l10n) =>
-        _OverlayFixture((context) => showErrorSnackBar(context, l10n.errorOccurred)),
+    build: (context, l10n) => _OverlayFixture(
+      (context) => showErrorSnackBar(context, l10n.errorOccurred),
+    ),
   ),
   WidgetGoldenEntry(
     name: 'shared_success_snackbar',
     files: ['snackbar_utils.dart'],
     height: 220,
     inset: false,
-    build: (context, l10n) =>
-        _OverlayFixture((context) => showSuccessSnackBar(context, l10n.sessionDeleted)),
+    build: (context, l10n) => _OverlayFixture(
+      (context) => showSuccessSnackBar(context, l10n.sessionDeleted),
+    ),
   ),
   WidgetGoldenEntry(
     name: 'shared_info_snackbar',
     files: ['snackbar_utils.dart'],
     height: 220,
     inset: false,
-    build: (context, l10n) =>
-        _OverlayFixture((context) => showInfoSnackBar(context, l10n.noActiveSession)),
+    build: (context, l10n) => _OverlayFixture(
+      (context) => showInfoSnackBar(context, l10n.noActiveSession),
+    ),
   ),
   WidgetGoldenEntry(
     name: 'mermaid_diagram',
@@ -410,8 +421,9 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     name: 'rich_content_renderer',
     files: ['rich_content_renderer.dart'],
     height: 360,
-    build: (context, l10n) =>
-        const RichContentRenderer(content: r'The energy is $E = mc^2$ exactly.'),
+    build: (context, l10n) => const RichContentRenderer(
+      content: r'The energy is $E = mc^2$ exactly.',
+    ),
   ),
   WidgetGoldenEntry(
     name: 'shimmer_widget',
@@ -455,6 +467,62 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
       subjectId: 's1',
       topicId: 't1',
       onChanged: (_) {},
+    ),
+  ),
+  WidgetGoldenEntry(
+    name: 'safe_dropdown',
+    files: ['safe_dropdown.dart'],
+    height: 140,
+    build: (context, l10n) {
+      final dropdown = safeDropdown<String>(
+        items: [
+          const DropdownMenuItem(value: 'algebra', child: Text('Algebra')),
+          const DropdownMenuItem(value: 'geometry', child: Text('Geometry')),
+          // Duplicate value: the first occurrence wins.
+          const DropdownMenuItem(
+            value: 'algebra',
+            child: Text('Algebra (duplicate)'),
+          ),
+        ],
+        // A stale/deleted id falls back to a still-present one; the rendered
+        // dropdown never hits DropdownButton's "exactly one item" assertion.
+        current: 'deleted-topic',
+        fallback: 'geometry',
+      );
+      return DropdownButton<String>(
+        value: dropdown.value,
+        items: dropdown.items,
+        onChanged: (_) {},
+      );
+    },
+  ),
+  WidgetGoldenEntry(
+    name: 'source_filter_chip',
+    files: ['source_filter_chip.dart'],
+    height: 120,
+    build: (context, l10n) => Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        SourceFilterChip(label: 'Syllabus.pdf', onDeleted: () {}),
+        SourceFilterChip(label: 'Lecture notes.pdf', onDeleted: () {}),
+      ],
+    ),
+  ),
+  WidgetGoldenEntry(
+    name: 'live_voice_dialog',
+    files: ['live_voice_dialog.dart'],
+    height: 780,
+    inset: false,
+    build: (context, l10n) => LiveVoiceDialog(
+      session: _FixtureLiveVoice(),
+      lesson: LiveLesson(
+        clock: _FixedClock(),
+        locale: 'en',
+        messages: const [],
+        topic: 'Algebra',
+      ),
+      clock: _FixedClock(),
     ),
   ),
 ];
@@ -539,4 +607,45 @@ class _OverlayFixtureState extends State<_OverlayFixture> {
 
   @override
   Widget build(BuildContext context) => const SizedBox.expand();
+}
+
+class _FixedClock implements Clock {
+  @override
+  DateTime now() => DateTime.utc(2026, 1, 1, 12);
+}
+
+/// Minimal in-memory [LiveVoice] so the dialog golden needs no WebRTC,
+/// microphone or network. It never notifies from [start], keeping the render
+/// deterministic (no running stopwatch, no periodic setState).
+class _FixtureLiveVoice extends ChangeNotifier implements LiveVoice {
+  @override
+  String get name => 'StudyKing voice';
+
+  @override
+  LivePhase phase = LivePhase.active;
+
+  @override
+  String get caption => 'Try dividing by the common factor first.';
+
+  @override
+  bool muted = false;
+
+  @override
+  List<SpokenTurn> get transcript => const [];
+
+  @override
+  Future<Result<void>> start(LiveLesson lesson) async => Result.success(null);
+
+  @override
+  Future<Result<void>> stop() async {
+    phase = LivePhase.ended;
+    return Result.success(null);
+  }
+
+  @override
+  Result<void> toggleMute() {
+    muted = !muted;
+    notifyListeners();
+    return Result.success(null);
+  }
 }
