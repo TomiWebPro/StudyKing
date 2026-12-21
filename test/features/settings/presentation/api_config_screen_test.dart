@@ -191,6 +191,7 @@ Widget buildApiConfigScreen({
   TestNavigatorObserver? navigatorObserver,
   SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -214,7 +215,7 @@ Widget buildApiConfigScreen({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: const ApiConfigScreen(),
     ),
@@ -233,6 +234,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   TestNavigatorObserver? navigatorObserver,
   SettingsRepository? settingsRepository,
   FakeSecureApiKeyService? secureApiKeyService,
+  Locale locale = const Locale('en'),
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -249,6 +251,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     navigatorObserver: navigatorObserver,
     settingsRepository: settingsRepository,
     secureApiKeyService: secureApiKeyService,
+    locale: locale,
   ));
   await tester.pumpAndSettle();
 }
@@ -2503,6 +2506,226 @@ void main() {
     });
   });
 
+  group('provider field localization (#435)', () {
+    Future<void> pumpFor(
+      WidgetTester tester, {
+      required LlmProvider provider,
+      required Locale locale,
+      String baseUrl = 'https://example.com/v1',
+    }) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.reset);
+      await pumpApiConfigScreen(
+        tester,
+        initialProvider: provider,
+        initialBaseUrl: baseUrl,
+        locale: locale,
+      );
+    }
+
+    testWidgets('OpenAI key description is localized in English', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.openAI, locale: const Locale('en'));
+
+      expect(
+        find.text('Sent to OpenAI. Get your key from https://platform.openai.com/api-keys'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Custom provider label, hint and description are localized in English', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.custom, locale: const Locale('en'), baseUrl: '');
+
+      expect(find.text('Custom API Key'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(DropdownButtonFormField<LlmProvider>).first,
+          matching: find.text('Custom'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('your-api-key'), findsOneWidget);
+      expect(find.text('Sent as a Bearer token to your custom endpoint.'), findsOneWidget);
+    });
+
+    testWidgets('Ollama key hint is localized in English', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.ollama, locale: const Locale('en'), baseUrl: 'http://localhost:11434');
+
+      expect(find.text('Not required for local Ollama'), findsOneWidget);
+    });
+
+    testWidgets('Custom provider strings are translated in Spanish', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.custom, locale: const Locale('es'), baseUrl: '');
+
+      expect(find.text('Clave de API de Personalizado'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(DropdownButtonFormField<LlmProvider>).first,
+          matching: find.text('Personalizado'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('tu-clave-api'), findsOneWidget);
+      expect(find.text('Se envía como token Bearer a su endpoint personalizado.'), findsOneWidget);
+    });
+
+    testWidgets('OpenAI key description is translated in Spanish', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.openAI, locale: const Locale('es'));
+
+      expect(
+        find.text('Se envía a OpenAI. Obtenga su clave en https://platform.openai.com/api-keys'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Ollama key hint is translated in Spanish', (tester) async {
+      await pumpFor(tester, provider: LlmProvider.ollama, locale: const Locale('es'), baseUrl: 'http://localhost:11434');
+
+      expect(find.text('No se requiere para Ollama local'), findsOneWidget);
+    });
+  });
+
+  group('Model listing request identity (#595)', () {
+    Future<_ControlledHttpOverrides> pumpWithControlledHttp(
+      WidgetTester tester, {
+      String initialBaseUrl = 'https://openrouter.ai/api/v1',
+    }) async {
+      final overrides = _ControlledHttpOverrides();
+      HttpOverrides.global = overrides;
+      addTearDown(() => HttpOverrides.global = null);
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-test',
+        initialBaseUrl: initialBaseUrl,
+        initialSelectedModel: '',
+      );
+      return overrides;
+    }
+
+    Future<_ControlledRequest> tapRefreshAndCaptureRequest(
+      WidgetTester tester,
+      _ControlledHttpOverrides overrides,
+    ) async {
+      await tester.tap(find.byIcon(Icons.refresh));
+      for (var i = 0; i < 20 && overrides.requests.isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(overrides.requests, hasLength(1));
+      return overrides.requests.single;
+    }
+
+    Future<void> switchProviderToOllama(WidgetTester tester) async {
+      // Bounded pumps: pumpAndSettle cannot settle while the loading spinner
+      // animates and would advance fake time past the 15s API timeout.
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Ollama').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // #417: switching with an entered key shows the provider-changed
+      // dialog, which would otherwise block the next tap.
+      if (find.text('OK').evaluate().isNotEmpty) {
+        await tester.tap(find.text('OK'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    testWidgets('discards a model list that completes after a provider switch',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+      expect(request.url.host, 'openrouter.ai');
+
+      await switchProviderToOllama(tester);
+
+      request.complete(body: '{"data":[{"id":"openrouter/stale-model"}]}');
+      await tester.pumpAndSettle();
+
+      // Open the menu so the assertion is not vacuous: items only exist then.
+      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Custom model…'), findsWidgets);
+      expect(find.text('openrouter/stale-model'), findsNothing);
+      expect(find.text('Something went wrong'), findsNothing);
+      // The completed stale request still releases its own spinner.
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+    });
+
+    testWidgets('discards a model list that completes after the base URL is edited',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+
+      await tester.enterText(
+          find.byType(TextField).at(1), 'https://edited.example.com/v1');
+      await tester.pump();
+
+      request.complete(body: '{"data":[{"id":"openrouter/stale-url-model"}]}');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Custom model…'), findsWidgets);
+      expect(find.text('openrouter/stale-url-model'), findsNothing);
+    });
+
+    testWidgets('discards a model list that completes after the API key is edited',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+
+      await tester.enterText(find.byType(TextField).first, 'sk-rotated-key');
+      await tester.pump();
+
+      request.complete(body: '{"data":[{"id":"openrouter/stale-key-model"}]}');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Custom model…'), findsWidgets);
+      expect(find.text('openrouter/stale-key-model'), findsNothing);
+    });
+
+    testWidgets('applies a model list that completes while inputs are unchanged',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+
+      request.complete(body: '{"data":[{"id":"openrouter/fresh-model"}]}');
+      await tester.pumpAndSettle();
+
+      // The model menu is only built when opened.
+      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('openrouter/fresh-model'), findsOneWidget);
+    });
+
+    testWidgets('a stale failure does not set the model load error',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+
+      await switchProviderToOllama(tester);
+
+      request.complete(statusCode: 500);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsNothing);
+    });
+
+    testWidgets('a current failure still sets the model load error',
+        (tester) async {
+      final overrides = await pumpWithControlledHttp(tester);
+      final request = await tapRefreshAndCaptureRequest(tester, overrides);
+
+      request.complete(statusCode: 500);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+    });
+  });
   group('Provider key isolation (#417)', () {
     testWidgets(
         'switching provider swaps the API key instead of leaking the previous one',
@@ -2641,4 +2864,76 @@ void main() {
       );
     });
   });
+}
+
+/// HTTP fake for the model listing race (#595): requests are recorded and
+/// their responses are released explicitly by the test.
+class _ControlledHttpOverrides extends HttpOverrides {
+  final List<_ControlledRequest> requests = [];
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _ControlledHttpClient(this);
+}
+
+class _ControlledHttpClient extends _FakeHttpClient {
+  _ControlledHttpClient(this.overrides);
+
+  final _ControlledHttpOverrides overrides;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    final request = _ControlledRequest(url);
+    overrides.requests.add(request);
+    return request;
+  }
+}
+
+class _ControlledRequest extends _FakeHttpClientRequest {
+  _ControlledRequest(this.url) {
+    method = 'GET';
+    uri = url;
+  }
+
+  final Uri url;
+  final Completer<_ControlledResponseData> _response =
+      Completer<_ControlledResponseData>();
+
+  void complete({int statusCode = 200, String body = ''}) {
+    if (!_response.isCompleted) {
+      _response.complete(_ControlledResponseData(statusCode, body));
+    }
+  }
+
+  @override
+  Future<HttpClientResponse> close() async =>
+      _ControlledResponse(await _response.future);
+}
+
+class _ControlledResponseData {
+  _ControlledResponseData(this.statusCode, this.body);
+
+  final int statusCode;
+  final String body;
+}
+
+class _ControlledResponse extends _FakeHttpClientResponse {
+  _ControlledResponse(_ControlledResponseData data)
+      : _body = utf8.encode(data.body) {
+    statusCode = data.statusCode;
+    contentLength = _body.length;
+  }
+
+  final List<int> _body;
+
+  @override
+  StreamSubscription<List<int>> listen(void Function(List<int> event)? onData,
+      {Function? onError, void Function()? onDone, bool? cancelOnError}) {
+    return Stream<List<int>>.value(_body).listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+  }
 }

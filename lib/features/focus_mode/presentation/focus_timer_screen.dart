@@ -487,18 +487,21 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final statsResult = await _service.getTodayStats(type: SessionType.focus);
       final weeklyResult =
           await _service.getWeeklyDurationMs(type: SessionType.focus);
-      final recentResult = await _service.getRecentSessions();
+      // Filter by type in the service, before its 10-row limit: filtering
+      // here after the limit hid older focus sessions behind newer
+      // non-focus ones (#3395).
+      final recentResult =
+          await _service.getRecentSessions(type: SessionType.focus);
       final stats = statsResult.data ?? <String, dynamic>{};
       final weekly = weeklyResult.data ?? 0;
-      final recent = (recentResult.data ?? [])
-          .where((s) => s.type == SessionType.focus)
-          .toList();
+      final recent = recentResult.data ?? [];
       if (mounted) {
         setState(() {
           _todayStats = stats;
           _weeklyMs = weekly;
           _recentSessions = recent;
-          _statsError = false;
+          // A failed recent read is an error, not an empty list.
+          _statsError = recentResult.isFailure;
         });
       }
     } catch (e) {
