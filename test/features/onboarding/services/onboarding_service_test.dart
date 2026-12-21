@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/onboarding/services/onboarding_service.dart';
 import 'package:studyking/features/onboarding/services/onboarding_storage.dart';
 
@@ -14,6 +15,7 @@ void main() {
     group('isOnboardingNeeded', () {
       test('returns true when neither flag is set', () async {
         final result = await service.isOnboardingNeeded();
+        expect(result.isSuccess, isTrue);
         expect(result.data, isTrue);
       });
 
@@ -32,11 +34,21 @@ void main() {
 
     group('markCompleted', () {
       test('persists completed flag', () async {
-        await service.markCompleted();
+        final mark = await service.markCompleted();
+        expect(mark.isSuccess, isTrue);
         final needed = await service.isOnboardingNeeded();
         expect(needed.data, isFalse);
         final firstLaunch = await service.isFirstLaunch();
         expect(firstLaunch.data, isFalse);
+      });
+
+      test('propagates storage failure as Result.failure', () async {
+        final svc = OnboardingService(
+          storage: _FailingOnboardingStorage(),
+        );
+        final result = await svc.markCompleted();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('write failed'));
       });
     });
 
@@ -155,25 +167,35 @@ void main() {
         final result = await svc.isFirstLaunch();
         expect(result.data, isFalse);
       });
+
+      test('resetOnboarding clears both flags', () async {
+        await service.markCompleted();
+        await service.markDontShowAgain();
+        final reset = await service.resetOnboarding();
+        expect(reset.isSuccess, isTrue);
+        final needed = await service.isOnboardingNeeded();
+        expect(needed.data, isTrue);
+      });
     });
 
-    group('error-state: storage throwing', () {
-      test('isOnboardingNeeded surfaces failure instead of silent true', () async {
+    group('error-state: storage returning failure', () {
+      test('isOnboardingNeeded surfaces failure instead of silent true',
+          () async {
         final svc = OnboardingService(
-          storage: _ThrowingOnboardingStorage(),
+          storage: _FailingGetOnboardingStorage(),
         );
         final result = await svc.isOnboardingNeeded();
         expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
       });
 
-      test('markCompleted failure surfaces instead of silent success', () async {
+      test('isFirstLaunch surfaces failure instead of silent true', () async {
         final svc = OnboardingService(
-          storage: _ThrowingOnboardingStorage(),
+          storage: _FailingGetOnboardingStorage(),
         );
-        final marked = await svc.markCompleted();
-        expect(marked.isFailure, isTrue);
-        final result = await svc.isOnboardingNeeded();
+        final result = await svc.isFirstLaunch();
         expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
       });
 
       test('markCompleted returns failure when the write fails', () async {
@@ -206,32 +228,100 @@ void main() {
         final result = await svc.resetOnboarding();
         expect(result.isFailure, isTrue);
       });
+
+      test(
+          'isOnboardingNeeded surfaces failure when only the '
+          'dont-show-again read fails', () async {
+        final svc = OnboardingService(
+          storage: _SelectiveFailOnboardingStorage(
+            failGetKeys: {OnboardingService.dontShowAgainKey},
+          ),
+        );
+        final result = await svc.isOnboardingNeeded();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('read failed'));
+      });
+
+      test(
+          'resetOnboarding returns failure when the second write fails '
+          'after the first succeeds', () async {
+        final svc = OnboardingService(
+          storage: _SelectiveFailOnboardingStorage(
+            failSetKeys: {OnboardingService.dontShowAgainKey},
+          ),
+        );
+        final result = await svc.resetOnboarding();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('write failed'));
+      });
     });
   });
 }
 
-/// Reads succeed (nothing stored) but writes throw — the Hive
-/// failure mode where a swallowed error used to look like success.
-class _WriteFailingOnboardingStorage implements OnboardingStorage {
+class _FailingOnboardingStorage implements OnboardingStorage {
   @override
-  Future<bool> getBool(String key, {bool defaultValue = false}) async {
-    return defaultValue;
+  Future<Result<bool>> getBool(String key,
+      {bool defaultValue = false}) async {
+    return Result.failure('read failed');
   }
 
   @override
-  Future<void> setBool(String key, bool value) async {
-    throw Exception('Storage write failure');
+  Future<Result<void>> setBool(String key, bool value) async {
+    return Result.failure('write failed');
   }
 }
 
-class _ThrowingOnboardingStorage implements OnboardingStorage {
+/// Reads succeed (nothing stored) but writes fail with a Result failure —
+/// the Hive failure mode where a swallowed error used to look like success.
+class _WriteFailingOnboardingStorage implements OnboardingStorage {
   @override
-  Future<bool> getBool(String key, {bool defaultValue = false}) async {
-    throw Exception('Storage failure');
+  Future<Result<bool>> getBool(String key,
+      {bool defaultValue = false}) async {
+    return Result.success(defaultValue);
   }
 
   @override
-  Future<void> setBool(String key, bool value) async {
-    throw Exception('Storage failure');
+  Future<Result<void>> setBool(String key, bool value) async {
+    return Result.failure('Storage write failure');
+  }
+}
+
+class _SelectiveFailOnboardingStorage implements OnboardingStorage {
+  final Set<String> failGetKeys;
+  final Set<String> failSetKeys;
+
+  _SelectiveFailOnboardingStorage({
+    this.failGetKeys = const {},
+    this.failSetKeys = const {},
+  });
+
+  @override
+  Future<Result<bool>> getBool(String key,
+      {bool defaultValue = false}) async {
+    if (failGetKeys.contains(key)) {
+      return Result.failure('read failed: $key');
+    }
+    return Result.success(defaultValue);
+  }
+
+  @override
+  Future<Result<void>> setBool(String key, bool value) async {
+    if (failSetKeys.contains(key)) {
+      return Result.failure('write failed: $key');
+    }
+    return Result.success(null);
+  }
+}
+
+class _FailingGetOnboardingStorage implements OnboardingStorage {
+  @override
+  Future<Result<bool>> getBool(String key,
+      {bool defaultValue = false}) async {
+    return Result.failure('Storage failure');
+  }
+
+  @override
+  Future<Result<void>> setBool(String key, bool value) async {
+    return Result.success(null);
   }
 }

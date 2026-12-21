@@ -1,0 +1,77 @@
+{
+  "_comment": "Shrink-only baseline for the §3.2 verdict-to-issue traceability lint (scenario_validation_test.dart). Entries are FAIL/PARTIAL step verdicts in dry-run-test/*.md that have no GitHub issue reference yet. Delete an entry when the scenario is re-traced (#3695) or the gap gets its own issue. The lint fails on any NEW unmapped verdict and on stale entries.",
+  "known": [
+    {
+      "scenario": "scenario_multisubject_juggling",
+      "step": 3,
+      "verdict": "PARTIAL",
+      "reason": "switch_syllabus_focus registered but per-subject pacing may not be intuitive"
+    },
+    {
+      "scenario": "scenario_multisubject_juggling",
+      "step": 4,
+      "verdict": "PARTIAL",
+      "reason": "scheduling works but no subject-aware guidance in the tool description"
+    },
+    {
+      "scenario": "scenario_new_user_learn_chemistry",
+      "step": 1,
+      "verdict": "PARTIAL",
+      "reason": "onboarding does not mention the AI mentor or grant model"
+    },
+    {
+      "scenario": "scenario_new_user_learn_chemistry",
+      "step": 2,
+      "verdict": "FAIL",
+      "reason": "no first-run nudge to upload a syllabus or textbook"
+    },
+    {
+      "scenario": "scenario_new_user_learn_chemistry",
+      "step": 3,
+      "verdict": "PARTIAL",
+      "reason": "CreatePlanTool wired but the agent path is unreachable without an API key"
+    },
+    {
+      "scenario": "scenario_new_user_learn_chemistry",
+      "step": 5,
+      "verdict": "FAIL",
+      "reason": "hasMeaningfulData returns a generic message instead of a syllabus-guided prompt"
+    },
+    {
+      "scenario": "scenario_offline_low_end_device_stress",
+      "step": 5,
+      "verdict": "FAIL",
+      "reason": "no file-size ceiling or device-aware ingestion guidance"
+    },
+    {
+      "scenario": "scenario_practice_mistake_review",
+      "step": 3,
+      "verdict": "PARTIAL",
+      "reason": "variants are enqueued but not immediately served for remediation"
+    },
+    {
+      "scenario": "scenario_practice_review_adaptive",
+      "step": 5,
+      "verdict": "PARTIAL",
+      "reason": "mastery model tracks stats but the review UI is sparse"
+    },
+    {
+      "scenario": "scenario_teacher_feedback_loop",
+      "step": 1,
+      "verdict": "PARTIAL",
+      "reason": "pacing feedback not handled in the teaching prompt"
+    },
+    {
+      "scenario": "scenario_teacher_feedback_loop",
+      "step": 4,
+      "verdict": "PARTIAL",
+      "reason": "mastery stats exist but are not surfaced post-lesson automatically"
+    },
+    {
+      "scenario": "scenario_teacher_feedback_loop",
+      "step": 5,
+      "verdict": "PARTIAL",
+      "reason": "feedback is logged but not fed back into lesson generation"
+    }
+  ]
+}

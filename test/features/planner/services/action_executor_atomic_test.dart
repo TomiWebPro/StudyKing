@@ -31,6 +31,7 @@ class _OrderFakePlanner extends PlannerService {
     required String sessionId,
     required DateTime newStartTime,
     int durationMinutes = defaultSessionDurationMinutes,
+    DateTime? expectedStartTime,
   }) async {
     calls.add('reschedule:$sessionId');
     if (rescheduleShouldFail) return Result.failure('move failed');
