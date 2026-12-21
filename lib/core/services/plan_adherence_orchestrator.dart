@@ -241,8 +241,8 @@ class PlanAdherenceOrchestrator {
           avgAdherenceResult.error ?? 'Failed to read average adherence',
         );
       }
-      final lowDays = lowDaysResult.data ?? 0;
-      final avgAdherence = avgAdherenceResult.data ?? 0.0;
+      final lowDays = lowDaysResult.requireData();
+      final avgAdherence = avgAdherenceResult.requireData();
       final missedMinutesResult = await _computeMissedMinutes(
         studentId,
         lowDays,
@@ -260,7 +260,7 @@ class PlanAdherenceOrchestrator {
           missedMinutesResult.error ?? 'Failed to compute missed minutes',
         );
       }
-      final missedMinutes = missedMinutesResult.data ?? 0;
+      final missedMinutes = missedMinutesResult.requireData();
 
       AdherenceDeviation result;
       if (lowDays >= 7) {
@@ -333,7 +333,7 @@ class PlanAdherenceOrchestrator {
           recordsResult.error ?? 'Failed to read adherence records',
         );
       }
-      final records = recordsResult.data ?? [];
+      final records = recordsResult.requireData();
       if (records.isEmpty) return Result.success(0);
 
       final inputs = MissedMinutesCalculator.collapse(records);
@@ -805,7 +805,7 @@ class PlanAdherenceOrchestrator {
         );
         return Result.success(1.0);
       }
-      final avg = avgResult.data ?? 0.0;
+      final avg = avgResult.requireData();
       // Monotonic in adherence: 0.0 never yields a heavier plan than
       // 0.1 (both clamp to the 0.5 floor).
       return Result.success((avg + 0.3).clamp(0.5, 1.0));

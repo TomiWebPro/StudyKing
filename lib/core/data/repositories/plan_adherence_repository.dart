@@ -203,7 +203,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       return Result.failure(
           metricsResult.error ?? 'Failed to read adherence records');
     }
-    final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    final metrics = metricsResult.requireData();
     return Result.capture(() async {
       // One mean per calendar day before averaging (#521): raw-row means
       // let a day with three sessions weigh three times a day with one.
@@ -244,7 +244,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.failure(
             metricsResult.error ?? 'Failed to read adherence records');
       }
-      final metrics = metricsResult.data ?? [];
+      final metrics = metricsResult.requireData();
       if (metrics.isEmpty) return Result.success(0);
       final rest = restDays.map((d) => d.dateOnly).toSet();
 
