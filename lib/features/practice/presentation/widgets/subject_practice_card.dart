@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/focus_ring.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -31,9 +32,12 @@ class SubjectPracticeCard extends StatelessWidget {
         margin: EdgeInsets.only(
           bottom: ResponsiveUtils.verticalSpacing(context),
         ),
-        child: InkWell(
-          onTap: onTap,
+        child: FocusRing(
           borderRadius: AppRadius.circularMd,
+          child: InkWell(
+            focusColor: Colors.transparent,
+            onTap: onTap,
+            borderRadius: AppRadius.circularMd,
           child: Padding(
             padding: ResponsiveUtils.cardPadding(context),
             child: Row(
@@ -97,6 +101,7 @@ class SubjectPracticeCard extends StatelessWidget {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

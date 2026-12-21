@@ -77,6 +77,31 @@ class _ChipLabelColor extends WidgetStateColor {
   int get hashCode => Object.hash(defaultColor, selectedColor, disabledColor);
 }
 
+/// Value-equal focused-state ring, so identically configured [ThemeData]
+/// instances stay equal (#2527, #3948).
+class _FocusRingSide extends WidgetStateProperty<BorderSide?> {
+  _FocusRingSide(this.ringColor, {this.idle});
+
+  final Color ringColor;
+  final BorderSide? idle;
+
+  @override
+  BorderSide? resolve(Set<WidgetState> states) =>
+      states.contains(WidgetState.focused)
+      ? BorderSide(color: ringColor, width: 2)
+      : idle;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _FocusRingSide &&
+          other.ringColor == ringColor &&
+          other.idle == idle;
+
+  @override
+  int get hashCode => Object.hash(ringColor, idle);
+}
+
 class AppTheme {
   static TextTheme createTextTheme(double fontSize) {
     return TextTheme(
@@ -161,6 +186,19 @@ class AppTheme {
   static const double _largeTargetMin = 56;
   static const double _defaultTargetMin = 48;
 
+  /// A 2px keyboard-focus ring for themed buttons (#3948).
+  ///
+  /// Material's default focus indication is a ~12% tint (~1.2:1 between the
+  /// focused and unfocused control); the ring is the explicit indicator that
+  /// clears the 3:1 WCAG 2.4.11 focus-appearance guidance. [ringColor] must
+  /// contrast with whatever the ring sits on: [ColorScheme.primary] for
+  /// transparent controls, [ColorScheme.onPrimary] for primary-filled ones.
+  /// [idle] keeps a resting border (e.g. the outlined button's outline).
+  static WidgetStateProperty<BorderSide?> _focusRingSide(
+    Color ringColor, {
+    BorderSide? idle,
+  }) => _FocusRingSide(ringColor, idle: idle);
+
   // RoundSliderOverlayShape has no ==/hashCode, so a fresh instance per
   // _baseTheme call makes otherwise identical ThemeData unequal. Shared
   // const instances keep SliderThemeData value-equal (#2527).
@@ -220,6 +258,8 @@ class AppTheme {
       colorScheme: colorScheme,
       scaffoldBackgroundColor: colorScheme.surface,
       disabledColor: colorScheme.onSurface.withValues(alpha: 0.38),
+      // Kept as the soft tint for controls without an explicit ring; the
+      // >=3:1 keyboard indicator is the focused-state ring below (#3948).
       focusColor: colorScheme.primary.withValues(alpha: 0.12),
       hoverColor: colorScheme.primary.withValues(alpha: 0.06),
       splashFactory: InkSparkle.splashFactory,
@@ -246,6 +286,7 @@ class AppTheme {
             Size.square(largeTouchTargets ? 56 : 48),
           ),
           visualDensity: VisualDensity.standard,
+          side: _focusRingSide(colorScheme.primary),
         ),
       ),
       tabBarTheme: TabBarThemeData(
@@ -376,7 +417,7 @@ class AppTheme {
             largeTouchTargets ? _largeTargetMin : _defaultTargetMin,
           ),
           shape: AppRadius.roundedSm,
-        ),
+        ).copyWith(side: _focusRingSide(colorScheme.primary)),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
@@ -396,7 +437,7 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
-        ),
+        ).copyWith(side: _focusRingSide(colorScheme.onPrimary)),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -414,7 +455,7 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
-        ),
+        ).copyWith(side: _focusRingSide(colorScheme.onPrimary)),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
@@ -428,6 +469,11 @@ class AppTheme {
               : const Size(_defaultTargetMin, _defaultTargetMin),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.sm),
+          ),
+        ).copyWith(
+          side: _focusRingSide(
+            colorScheme.primary,
+            idle: BorderSide(color: colorScheme.outline),
           ),
         ),
       ),

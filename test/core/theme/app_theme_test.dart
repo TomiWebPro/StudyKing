@@ -905,6 +905,110 @@ void main() {
       }
     });
   });
+
+  group('keyboard focus ring (#3948)', () {
+    final Map<String, ThemeData Function()> themes = {
+      'light': AppTheme.lightTheme,
+      'dark': AppTheme.darkTheme,
+      'high-contrast light': AppTheme.highContrastLightTheme,
+      'high-contrast dark': AppTheme.highContrastDarkTheme,
+    };
+
+    BorderSide focusedSide(WidgetStateProperty<BorderSide?>? property) {
+      final BorderSide? side = property?.resolve({WidgetState.focused});
+      expect(side, isNotNull, reason: 'focused side must resolve');
+      return side!;
+    }
+
+    test('icon buttons resolve a 2px primary ring when focused', () {
+      for (final entry in themes.entries) {
+        final theme = entry.value();
+        final side = focusedSide(theme.iconButtonTheme.style!.side);
+        expect(side.width, 2, reason: entry.key);
+        expect(side.color, theme.colorScheme.primary, reason: entry.key);
+      }
+    });
+
+    test('focus rings clear 3:1 against every surface they sit on', () {
+      for (final entry in themes.entries) {
+        final theme = entry.value();
+        // Transparent-background controls: the ring sits on the surface or a
+        // card/container tone, so it must clear 3:1 on each.
+        final iconRing = focusedSide(theme.iconButtonTheme.style!.side);
+        final textRing = focusedSide(theme.textButtonTheme.style!.side);
+        final outlinedRing = focusedSide(
+          theme.outlinedButtonTheme.style!.side,
+        );
+        for (final surface in textSurfaces(theme).entries) {
+          for (final ring in {
+            'iconButton': iconRing,
+            'textButton': textRing,
+            'outlinedButton': outlinedRing,
+          }.entries) {
+            final ratio = contrastRatio(ring.value.color, surface.value);
+            expect(
+              ratio,
+              greaterThanOrEqualTo(3),
+              reason: '${entry.key}: ${ring.key} focus ring on '
+                  '${surface.key} is ${ratio.toStringAsFixed(2)}:1',
+            );
+          }
+        }
+      }
+    });
+
+    test('primary-filled buttons ring in onPrimary against their fill', () {
+      for (final entry in themes.entries) {
+        final theme = entry.value();
+        for (final button in {
+          'filled': theme.filledButtonTheme.style!,
+          'elevated': theme.elevatedButtonTheme.style!,
+        }.entries) {
+          final ring = focusedSide(button.value.side);
+          final fill =
+              button.value.backgroundColor?.resolve({}) ??
+              theme.colorScheme.primary;
+          expect(ring.color, theme.colorScheme.onPrimary, reason: entry.key);
+          expect(ring.width, 2, reason: entry.key);
+          final ratio = contrastRatio(ring.color, fill);
+          expect(
+            ratio,
+            greaterThanOrEqualTo(3),
+            reason: '${entry.key}: ${button.key} focus ring on its fill is '
+                '${ratio.toStringAsFixed(2)}:1',
+          );
+        }
+      }
+    });
+
+    test('outlined buttons keep their resting outline and swap to the ring', () {
+      for (final entry in themes.entries) {
+        final theme = entry.value();
+        final style = theme.outlinedButtonTheme.style!;
+        expect(
+          style.side!.resolve({}),
+          BorderSide(color: theme.colorScheme.outline),
+          reason: entry.key,
+        );
+        expect(
+          style.side!.resolve({WidgetState.focused})!.color,
+          theme.colorScheme.primary,
+          reason: entry.key,
+        );
+      }
+    });
+
+    test('the 12% tint is kept for controls without an explicit ring', () {
+      for (final entry in themes.entries) {
+        final theme = entry.value();
+        expect(
+          theme.focusColor,
+          theme.colorScheme.primary.withValues(alpha: 0.12),
+          reason: entry.key,
+        );
+      }
+    });
+  });
 }
 
 /// A named ink/surface pair whose contrast is asserted.

@@ -3,6 +3,7 @@ export 'conversation_input.dart';
 export 'dialog_utils.dart';
 export 'empty_state_widget.dart';
 export 'error_retry_widget.dart';
+export 'focus_ring.dart';
 export 'gradient_container.dart';
 export 'loading_indicator.dart';
 export 'loading_screen.dart';

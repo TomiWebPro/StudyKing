@@ -164,15 +164,18 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
       button: true,
       child: Card(
         margin: const EdgeInsets.only(bottom: 12),
-        child: InkWell(
-          onTap: () {
-            Navigator.pushNamed(
-              context,
-              AppRoutes.subjectDetail,
-              arguments: subject,
-            );
-          },
+        child: FocusRing(
           borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            focusColor: Colors.transparent,
+            onTap: () {
+              Navigator.pushNamed(
+                context,
+                AppRoutes.subjectDetail,
+                arguments: subject,
+              );
+            },
+            borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: ResponsiveUtils.cardPadding(context),
             decoration: BoxDecoration(
@@ -277,6 +280,7 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
                 DirectionalChevron(size: 16),
               ],
             ),
+          ),
           ),
         ),
       ),
