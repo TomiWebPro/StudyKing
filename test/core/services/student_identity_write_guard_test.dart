@@ -17,8 +17,6 @@ const Map<String, int> _remainingFallbackSites = {
   'lib/core/services/study_progress_tracker.dart': 3,
   'lib/features/ingestion/presentation/upload_screen.dart': 1,
   'lib/features/mentor/presentation/mentor_screen.dart': 1,
-  'lib/features/mentor/services/tools/get_adherence_trends_tool.dart': 1,
-  'lib/features/mentor/services/tools/get_syllabus_structure_tool.dart': 1,
   'lib/features/mentor/services/tools/ingest_pdf_to_kb_tool.dart': 1,
   'lib/features/mentor/services/tools/read_source_content_tool.dart': 2,
   'lib/features/mentor/services/tools/refresh_mastery_tool.dart': 1,
@@ -29,7 +27,6 @@ const Map<String, int> _remainingFallbackSites = {
   'lib/features/planner/services/personal_learning_plan_service.dart': 1,
   'lib/features/planner/services/planner_service.dart': 1,
   'lib/features/practice/presentation/screens/practice_screen.dart': 4,
-  'lib/features/practice/services/exam_session_service.dart': 1,
   'lib/features/sessions/services/study_timer_service.dart': 1,
   'lib/features/settings/presentation/settings_screen.dart': 1,
 };
