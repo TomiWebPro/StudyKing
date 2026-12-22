@@ -64,7 +64,10 @@ class EmptyStateWidget extends StatelessWidget {
                   width: 320,
                   child: FilledButton.icon(
                     onPressed: onAction,
-                    icon: actionIcon == null ? null : Icon(actionIcon),
+                    icon: actionIcon == null
+                        ? null
+                        : Icon(actionIcon,
+                            size: ResponsiveUtils.iconSize(context, 18)),
                     label: Text(actionLabel!, textAlign: TextAlign.center),
                   ),
                 ),

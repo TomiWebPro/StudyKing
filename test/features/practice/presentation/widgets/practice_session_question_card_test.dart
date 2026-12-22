@@ -238,6 +238,65 @@ void main() {
       expect(tileFor('D').value, isTrue);
     });
 
+    testWidgets(
+        'joins two multi-choice selections with the canonical comma separator',
+        (tester) async {
+      // #1887: the widget must emit the shared codec's encoding, not the
+      // legacy '||' join, so grading decodes the same selection.
+      String? captured;
+      Widget card(String? currentAnswer) => PracticeSessionQuestionCard(
+            question: question(
+              type: QuestionType.multiChoice,
+              options: ['Alpha', 'Beta', 'Gamma'],
+              correctAnswer: 'Alpha,Beta',
+            ),
+            currentAnswer: currentAnswer,
+            isSubmitted: false,
+            isFeedbackVisible: false,
+            onAnswerSelected: (v) => captured = v,
+          );
+
+      await tester.pumpWidget(buildApp(card(null)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alpha'));
+      expect(captured, 'Alpha');
+
+      // Rebuild as the controlled parent would, with the new answer.
+      await tester.pumpWidget(buildApp(card(captured)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Beta'));
+      expect(captured, 'Alpha,Beta');
+    });
+
+    testWidgets('restores a legacy ||-joined draft and heals option case',
+        (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            type: QuestionType.multiChoice,
+            options: ['Alpha', 'Beta', 'Gamma'],
+            correctAnswer: 'Alpha,Beta',
+          ),
+          // Stored by an older widget: legacy separator + case drift.
+          currentAnswer: 'alpha||BETA',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [true, true, false]);
+
+      await tester.tap(find.text('Gamma'));
+      expect(captured, 'Alpha,Beta,Gamma');
+    });
+
     testWidgets('does not call onAnswerSelected when submitted for multi choice', (tester) async {
       String? captured;
       await tester.pumpWidget(buildApp(

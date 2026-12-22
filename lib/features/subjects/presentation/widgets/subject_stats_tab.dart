@@ -264,13 +264,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Flexible(
-                            child: Text(
-                              l10n.overallScore,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
+                          Expanded(child: Text(l10n.overallScore)),
                           Text(
                             formatPercent(avgScore, l10n.localeName),
                             style: TextStyle(
@@ -382,7 +376,7 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Flexible(
+                        Expanded(
                           child: Text(
                             l10n.masteredOfTotal(
                               formatDecimal(
@@ -396,8 +390,6 @@ class _SubjectStatsTabState extends State<SubjectStatsTab> {
                                 maxFractionDigits: 0,
                               ),
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         Text(
