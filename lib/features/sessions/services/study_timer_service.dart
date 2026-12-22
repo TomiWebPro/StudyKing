@@ -4,6 +4,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/active_elapsed.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
@@ -22,8 +23,17 @@ class StudyTimerService {
   final String? fixedStudentId;
   Timer? _timer;
   Session? _currentSession;
-  int _elapsedMs = 0;
+  /// Canonical active-elapsed measurement: suspended/background time is
+  /// folded out by pausing at the lifecycle boundary, never guessed back
+  /// from wall-clock deltas (canonical-suspended-study-time, #2451).
+  late final ActiveElapsed _activeElapsed;
+  /// Explicit pause (student pressed Pause, or automatic completion gave
+  /// up and left the session for a manual retry). Never cleared by an app
+  /// lifecycle event (#204).
   bool _isPaused = false;
+  /// Pause caused by the app leaving the foreground. Tracked separately so
+  /// returning to the foreground cannot silently clear a student's pause.
+  bool _lifecyclePaused = false;
   Future<Result<Session>>? _completingFuture;
   Future<Result<Session>>? _cancellingFuture;
   /// Bounded backoff retry for a failed automatic completion (#2253):
@@ -34,7 +44,6 @@ class StudyTimerService {
   static const int _maxAutoCompleteRetries = 3;
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
-  DateTime? _lastTickTime;
 
   StudyTimerService({
     required SessionRepository repository,
@@ -45,7 +54,9 @@ class StudyTimerService {
   })  : _repository = repository,
         _notificationService = notificationService,
         _clock = clock ?? SystemClock(),
-        _studentIdService = studentIdService;
+        _studentIdService = studentIdService {
+    _activeElapsed = ActiveElapsed(clock: _clock);
+  }
 
   /// The profile whose sessions this timer reads and writes. Every
   /// per-student repository read is scoped to it (#2876).
@@ -54,9 +65,9 @@ class StudyTimerService {
 
   SessionRepository get repository => _repository;
   Session? get currentSession => _currentSession;
-  int get elapsedMs => _elapsedMs;
-  int get elapsedSeconds => _elapsedMs ~/ msPerSecond;
-  bool get isPaused => _isPaused;
+  int get elapsedMs => _activeElapsed.elapsed.inMilliseconds;
+  int get elapsedSeconds => _activeElapsed.elapsed.inSeconds;
+  bool get isPaused => _isPaused || _lifecyclePaused;
   bool get hasActiveSession => _currentSession != null;
 
   void addOnSessionComplete(void Function(Session) callback) {
@@ -75,20 +86,26 @@ class StudyTimerService {
     _onTick.remove(callback);
   }
 
-  Result<void> reconcileElapsedMs(int expectedMs) {
-    if (!hasActiveSession || _isPaused) return Result.success(null);
-    _elapsedMs += expectedMs;
-    // Reset the tick clock so the next periodic tick measures only
-    // post-reconcile time. Without this, `_lastTickTime` still points
-    // at the tick before the (suspended) background period and the
-    // next tick re-adds up to 5 s of the gap already counted here.
-    _lastTickTime = _clock.now();
+  /// Credits [expectedMs] of foreground-active time the periodic tick could
+  /// not observe (e.g. a long frame).
+  ///
+  /// Returns `true` in [Result.data] when the credit reached the planned
+  /// duration and completion was started, so callers know they must not
+  /// complete the session again for the same boundary.
+  ///
+  /// Suspended time must never reach here: leaving the foreground pauses the
+  /// measurement through the app-lifecycle observer instead of letting it
+  /// accrue and reconciling it afterwards.
+  Result<bool> reconcileElapsedMs(int expectedMs) {
+    if (!hasActiveSession || isPaused) return Result.success(false);
+    _activeElapsed.credit(Duration(milliseconds: expectedMs));
     final plannedSeconds = (_currentSession!.plannedDurationMinutes ?? 25) * 60;
-    if (_elapsedMs ~/ msPerSecond >= plannedSeconds) {
+    if (_activeElapsed.elapsed.inSeconds >= plannedSeconds) {
       _timer?.cancel();
       _completeInBackground();
+      return Result.success(true);
     }
-    return Result.success(null);
+    return Result.success(false);
   }
 
   Future<Result<int>> getDailyCapMinutes() async {
@@ -147,7 +164,22 @@ class StudyTimerService {
     }
   }
 
-  Future<Result<bool>> isDailyCapExceededMidSession() async {
+  Future<Result<bool>> isDailyCapExceededMidSession() {
+    return isDailyCapExceeded(
+      currentSessionElapsed: Duration(milliseconds: elapsedMs),
+    );
+  }
+
+  /// True when today's study total plus [currentSessionElapsed] reaches the
+  /// configured daily cap.
+  ///
+  /// Focus mode passes its active session elapsed (via
+  /// [isDailyCapExceededMidSession]); practice, exam and tutor surfaces track
+  /// elapsed themselves and pass it here so the same overwork limit covers
+  /// them too (#3945).
+  Future<Result<bool>> isDailyCapExceeded({
+    Duration currentSessionElapsed = Duration.zero,
+  }) async {
     try {
       final capResult = await getDailyCapMinutes();
       if (capResult.isFailure) return Result.failure(capResult.error);
@@ -163,7 +195,7 @@ class StudyTimerService {
       // Add the current session's elapsed time (mirrors isDailyCapReached's
       // `todayMinutes + additionalMinutes`) instead of subtracting it, which
       // double-removes it and delays the daily-limit dialog.
-      final withCurrent = totalMs + _elapsedMs;
+      final withCurrent = totalMs + currentSessionElapsed.inMilliseconds;
       return Result.success((withCurrent ~/ msPerMinute) >= capMinutes);
     } catch (e) {
       _logger.w('Failed to check mid-session cap', e);
@@ -236,8 +268,9 @@ class StudyTimerService {
       _autoCompleteRetryTimer = null;
       _autoCompleteFailures = 0;
       _currentSession = session;
-      _elapsedMs = 0;
+      _activeElapsed.start();
       _isPaused = false;
+      _lifecyclePaused = false;
       _startTimer();
       _logger.i('Session started: ${session.id} type: ${type.name}');
       return Result.success(session);
@@ -254,35 +287,29 @@ class StudyTimerService {
   void _resetSessionState() {
     _timer?.cancel();
     _timer = null;
-    _lastTickTime = null;
     _currentSession = null;
-    _elapsedMs = 0;
+    _activeElapsed.reset();
     _isPaused = false;
+    _lifecyclePaused = false;
   }
 
   void _startTimer() {
     _timer?.cancel();
-    _lastTickTime = _clock.now();
     _timer = Timer.periodic(Timeouts.second, (_) {
-      final now = _clock.now();
-      final diff = _lastTickTime != null ? now.difference(_lastTickTime!).inMilliseconds : msPerSecond;
-      _lastTickTime = now;
+      if (isPaused) return;
+      final elapsedMs = _activeElapsed.elapsed.inMilliseconds;
 
-      if (!_isPaused) {
-        _elapsedMs += diff.clamp(500, 5000);
+      for (final cb in _onTick) {
+        cb(elapsedMs);
+      }
 
-        for (final cb in _onTick) {
-          cb(_elapsedMs);
-        }
-
-        final tickSession = _currentSession;
-        if (tickSession != null &&
-            _completingFuture == null &&
-            tickSession.plannedDurationMinutes != null &&
-            _elapsedMs ~/ msPerSecond >= tickSession.plannedDurationMinutes! * 60) {
-          _timer?.cancel();
-          _completeInBackground();
-        }
+      final tickSession = _currentSession;
+      if (tickSession != null &&
+          _completingFuture == null &&
+          tickSession.plannedDurationMinutes != null &&
+          elapsedMs ~/ msPerSecond >= tickSession.plannedDurationMinutes! * 60) {
+        _timer?.cancel();
+        _completeInBackground();
       }
     });
   }
@@ -290,7 +317,9 @@ class StudyTimerService {
   Result<void> pauseSession() {
     if (_currentSession == null) return Result.success(null);
     _isPaused = true;
-    _lastTickTime = null;
+    // Fold the running segment now: time spent after this call (background)
+    // is not study time.
+    _activeElapsed.pause();
     // A paused session must not be auto-completed behind the user's back.
     _autoCompleteRetryTimer?.cancel();
     _autoCompleteRetryTimer = null;
@@ -301,8 +330,34 @@ class StudyTimerService {
   Result<void> resumeSession() {
     if (_currentSession == null) return Result.success(null);
     _isPaused = false;
-    _lastTickTime = _clock.now();
+    // Do not restart the clock while the app is still in the background:
+    // the lifecycle pause owns the measurement until it is lifted.
+    if (!_lifecyclePaused) _activeElapsed.resume();
     _logger.i('Session resumed');
+    return Result.success(null);
+  }
+
+  /// Pauses the measurement because the app left the foreground
+  /// (paused/inactive/hidden). Tracked apart from [pauseSession] so a
+  /// student's explicit pause survives the return to the foreground (#204).
+  Result<void> pauseForLifecycle() {
+    if (_currentSession == null) return Result.success(null);
+    if (_lifecyclePaused) return Result.success(null);
+    _lifecyclePaused = true;
+    _activeElapsed.pause();
+    _logger.i('Session paused by lifecycle');
+    return Result.success(null);
+  }
+
+  /// Lifts the lifecycle pause when the app returns to the foreground.
+  /// Resumes the measurement only when no explicit pause is active, so a
+  /// student who paused before backgrounding stays paused (#204).
+  Result<void> resumeFromLifecycle() {
+    if (_currentSession == null) return Result.success(null);
+    if (!_lifecyclePaused) return Result.success(null);
+    _lifecyclePaused = false;
+    if (!_isPaused) _activeElapsed.resume();
+    _logger.i('Session resumed from lifecycle');
     return Result.success(null);
   }
 
@@ -376,7 +431,13 @@ class StudyTimerService {
         'Automatic session completion failed $_maxAutoCompleteRetries times; '
         'leaving the session paused for a manual retry',
       );
-      if (_currentSession != null) _isPaused = true;
+      if (_currentSession != null) {
+        _isPaused = true;
+        // Pausing the flag alone would leave the measurement running: with
+        // no tick timer, elapsed would keep growing until the manual retry
+        // persisted the inflated duration (#204 gate-3).
+        _activeElapsed.pause();
+      }
       return;
     }
     _autoCompleteFailures++;
@@ -399,31 +460,42 @@ class StudyTimerService {
   void _restoreAfterFailedComplete(
     Session session,
     int elapsedMs,
-    bool isPaused,
+    bool userPaused,
     Session completingSession,
   ) {
     // A newer session may have replaced this one while the save was
     // in flight; never clobber it with the stale snapshot.
     if (!identical(_currentSession, completingSession)) return;
     _currentSession = session;
-    _elapsedMs = elapsedMs;
-    _isPaused = isPaused;
+    _activeElapsed.start(from: Duration(milliseconds: elapsedMs));
+    _isPaused = userPaused;
+    // The lifecycle pause is deliberately NOT restored from the snapshot:
+    // the app may have backgrounded or returned while the save was in
+    // flight, and the live flag is the current truth (#204 review).
+    if (isPaused) _activeElapsed.pause();
     final plannedMs = (session.plannedDurationMinutes ?? 25) * msPerMinute;
-    if (_elapsedMs < plannedMs) {
+    if (_activeElapsed.elapsed.inMilliseconds < plannedMs) {
       _startTimer();
+    } else {
+      // The boundary is already reached: the bounded backoff retry owns
+      // the next completion attempt, and no tick timer runs meanwhile.
+      // Freeze the restored segment or it keeps accruing unobserved
+      // waiting time into the retried actualDurationMs (#204 gate-3).
+      _activeElapsed.pause();
     }
   }
 
   Future<Result<Session>> _completeSession() async {
     final previousSession = _currentSession!;
-    final previousElapsedMs = _elapsedMs;
-    final previousIsPaused = _isPaused;
+    final previousElapsedMs = this.elapsedMs;
+    final previousUserPaused = _isPaused;
 
     _timer?.cancel();
+    _activeElapsed.pause();
     final now = _clock.now();
     final completingSession = previousSession.copyWith(
       endTime: now,
-      actualDurationMs: _elapsedMs,
+      actualDurationMs: _activeElapsed.elapsed.inMilliseconds,
       completed: true,
       status: SessionStatus.completed,
     );
@@ -440,7 +512,7 @@ class StudyTimerService {
       _restoreAfterFailedComplete(
         previousSession,
         previousElapsedMs,
-        previousIsPaused,
+        previousUserPaused,
         completingSession,
       );
       return Result.failure(e.toString());
@@ -450,7 +522,7 @@ class StudyTimerService {
       _restoreAfterFailedComplete(
         previousSession,
         previousElapsedMs,
-        previousIsPaused,
+        previousUserPaused,
         completingSession,
       );
       return Result.failure(saveResult.error);
@@ -465,8 +537,9 @@ class StudyTimerService {
     final elapsedMs = completingSession.actualDurationMs;
     if (identical(_currentSession, completingSession)) {
       _currentSession = null;
-      _elapsedMs = 0;
+      _activeElapsed.reset();
       _isPaused = false;
+      _lifecyclePaused = false;
     }
     // The completion succeeded: drop any pending backoff retry (#2253).
     _autoCompleteRetryTimer?.cancel();
@@ -531,10 +604,11 @@ class StudyTimerService {
     }
 
     _timer?.cancel();
+    _activeElapsed.pause();
     final now = _clock.now();
     final cancelled = session.copyWith(
       endTime: now,
-      actualDurationMs: _elapsedMs,
+      actualDurationMs: _activeElapsed.elapsed.inMilliseconds,
       completed: false,
       status: SessionStatus.cancelled,
     );
@@ -556,8 +630,9 @@ class StudyTimerService {
     // flight; never clobber it with the stale snapshot.
     if (identical(_currentSession, cancelled)) {
       _currentSession = null;
-      _elapsedMs = 0;
+      _activeElapsed.reset();
       _isPaused = false;
+      _lifecyclePaused = false;
     }
     // Cancelled: drop any pending backoff retry (#2253).
     _autoCompleteRetryTimer?.cancel();

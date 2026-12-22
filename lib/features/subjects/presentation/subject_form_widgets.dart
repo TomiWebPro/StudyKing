@@ -91,10 +91,15 @@ class SubjectColorSelector extends StatelessWidget {
           children: ColorUtils.availableColors.map((colorString) {
             final isSelected = selectedColor == colorString;
             final color = ColorUtils.stringToColor(colorString);
-            return InkWell(
+            return MergeSemantics(
+              child: Semantics(
+                button: true,
+                selected: isSelected,
+                child: InkWell(
               onTap: () => onColorSelected(colorString),
               borderRadius: BorderRadius.circular(20),
               child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
@@ -126,6 +131,8 @@ class SubjectColorSelector extends StatelessWidget {
                       ),
                     ),
                   ],
+                ),
+              ),
                 ),
               ),
             );
@@ -165,9 +172,10 @@ class SubjectFormFields extends StatelessWidget {
         children: [
           Autocomplete<String>(
             optionsBuilder: (TextEditingValue value) {
-              if (value.text.isEmpty) return [];
+              final query = value.text.searchFold;
+              if (query.isEmpty) return [];
               final matches = syllabusAutocompleteSuggestions.where(
-                (s) => s.normalized.contains(value.text.normalized),
+                (s) => s.searchFold.contains(query),
               );
 
               return matches.take(10);
@@ -220,9 +228,10 @@ class SubjectFormFields extends StatelessWidget {
           const SizedBox(height: 16),
           Autocomplete<String>(
             optionsBuilder: (TextEditingValue value) {
-              if (value.text.isEmpty) return [];
+              final query = value.text.searchFold;
+              if (query.isEmpty) return [];
               return syllabusAutocompleteSuggestions.where(
-                (s) => s.normalized.contains(value.text.normalized),
+                (s) => s.searchFold.contains(query),
               );
             },
             optionsViewBuilder: (context, onSelected, options) {
