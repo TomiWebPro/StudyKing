@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:studyking/core/data/box_rewrite.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -390,27 +391,25 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       return;
     }
     try {
-      // The clear must fully complete before the puts start. Firing
-      // both unawaited lets Hive's async keystore updates interleave,
-      // which nondeterministically either drops the just-written
-      // records or leaves stale ones behind for the next init().
-      await box.clear();
-      for (final record in _records) {
-        await box.put(record.id, record.toJson());
-      }
-      await box.put(lifetimeAggregatesKey, {
-        'tokens': Map<String, int>.of(_lifetimeTokensByTaskType),
-        'cost': Map<String, double>.of(_lifetimeCostByTaskType),
-      });
-      await box.put(windowAggregatesKey, {
-        for (final bucket in _windowBuckets.entries)
-          '${bucket.key}': {
-            for (final type in bucket.value.entries)
-              type.key: {
-                'tokens': type.value.tokens,
-                'cost': type.value.cost,
-              },
-          },
+      // Snapshot: a record added while a write is pending must not change the
+      // list being iterated. rewriteBox also drops keys that no longer exist,
+      // and it keeps the reserved aggregate keys because they are in the map.
+      await rewriteBox(box, {
+        for (final record in List.of(_records)) record.id: record.toJson(),
+        lifetimeAggregatesKey: {
+          'tokens': Map<String, int>.of(_lifetimeTokensByTaskType),
+          'cost': Map<String, double>.of(_lifetimeCostByTaskType),
+        },
+        windowAggregatesKey: {
+          for (final bucket in _windowBuckets.entries)
+            '${bucket.key}': {
+              for (final type in bucket.value.entries)
+                type.key: {
+                  'tokens': type.value.tokens,
+                  'cost': type.value.cost,
+                },
+            },
+        },
       });
     } catch (e) {
       _logger.w('Failed to persist usage records to box', e);
@@ -451,13 +450,17 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     final pricing =
         TokenPricingConfig.pricingFor(modelId, recordedAt) ??
         const TokenPricingConfig();
-    final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
+    // Last line of defence: a negative record would raise the remaining
+    // preparation budget above its cap (#3865).
+    final input = inputTokens < 0 ? 0 : inputTokens;
+    final output = outputTokens < 0 ? 0 : outputTokens;
+    final cost = pricing.calculateTotalCost(input, output, 0);
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
       modelId: modelId,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      inputTokens: input,
+      outputTokens: output,
       cost: cost,
       timestamp: recordedAt,
       success: success,

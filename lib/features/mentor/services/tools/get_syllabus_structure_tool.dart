@@ -70,12 +70,27 @@ class GetSyllabusStructureTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final subjectId = AgentTool.stringArg(args, 'subjectId');
-    final topicId = AgentTool.stringArg(args, 'topicId');
+    // Models often send "" for an argument they do not mean to set (#2140).
+    String? optionalId(String key) {
+      final value = AgentTool.stringArg(args, key)?.trim() ?? '';
+      return value.isEmpty ? null : value;
+    }
+
+    final subjectId = optionalId('subjectId');
+    final topicId = optionalId('topicId');
     final includePrerequisites =
         AgentTool.boolArg(args, 'includePrerequisites') ?? true;
     final includeProgress = AgentTool.boolArg(args, 'includeProgress') ?? true;
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    // Only progress is per student; the structure itself needs no id.
+    var studentId = '';
+    if (includeProgress) {
+      final (studentId: id, :error) = AgentTool.readStudentId(
+        _studentIdService.getStudentId(),
+        tool: name,
+      );
+      if (error != null) return error;
+      studentId = id!;
+    }
 
     if (subjectId == null) {
       return _listAllSubjects(

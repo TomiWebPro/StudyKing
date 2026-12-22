@@ -2783,6 +2783,10 @@
   "@errorOccurred": {
     "description": "Generic error message"
   },
+  "remainingTopics": "Remaining",
+  "@remainingTopics": {
+    "description": "Label for syllabus topics that are neither mastered nor weak"
+  },
   "inProgress": "In Progress",
   "@inProgress": {
     "description": "Status label for in-progress items"
@@ -3810,6 +3814,13 @@
     }
   },
   "milestoneOfWithDeadline": "{title} - Due {deadline}",
+  "toggleSlideControls": "Show or hide slide controls",
+  "noQuestionsMatchFilters": "No questions match your filters",
+  "voiceListeningFailed": "Failed to start listening",
+  "weakTopicAlerts": "Weak topic reminders",
+  "weakTopicAlertsDescription": "Nudges about topics where your mastery is low.",
+  "milestoneStatusOverdue": "Overdue",
+  "milestoneStatusUpcoming": "Upcoming",
   "@milestoneOfWithDeadline": {
     "description": "Milestone with deadline",
     "placeholders": {

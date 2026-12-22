@@ -2755,6 +2755,10 @@
   "@errorOccurred": {
     "description": "Generic error message"
   },
+  "remainingTopics": "Pendientes",
+  "@remainingTopics": {
+    "description": "Label for syllabus topics that are neither mastered nor weak"
+  },
   "inProgress": "En progreso",
   "@inProgress": {
     "description": "Status label for in-progress items"
@@ -3769,6 +3773,13 @@
     }
   },
   "milestoneOfWithDeadline": "{title} - Vence {deadline}",
+  "toggleSlideControls": "Mostrar u ocultar los controles de las diapositivas",
+  "noQuestionsMatchFilters": "Ninguna pregunta coincide con los filtros",
+  "weakTopicAlerts": "Recordatorios de temas débiles",
+  "weakTopicAlertsDescription": "Avisos sobre los temas que menos dominas.",
+  "voiceListeningFailed": "No se pudo empezar a escuchar",
+  "milestoneStatusOverdue": "Atrasado",
+  "milestoneStatusUpcoming": "Próximo",
   "@milestoneOfWithDeadline": {
     "description": "Milestone with deadline",
     "placeholders": {
