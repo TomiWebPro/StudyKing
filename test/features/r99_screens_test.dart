@@ -1,4 +1,3 @@
-// ignore_for_file: discarded_futures, unawaited_futures
 // Every screen of the golden registry, and the main tabs, in the
 // experimental 1999 interface: nothing may overflow, and text and tap targets
 // must meet the same guidelines as in the regular one.
