@@ -531,5 +531,33 @@ void main() {
         contains(HiveBoxNames.settings),
       );
     });
+
+    testWidgets('backup export failure shows the failure in an error SnackBar',
+        (tester) async {
+      // Regression (#980): a Result.failure from exportAllData fell through
+      // silently after the confirmation dialog closed.
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final backupService = _FakeBackupService();
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        backupService: backupService,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Export Backup'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(backupService.exportedBoxData, hasLength(1));
+      expect(
+        find.text('Failed to export backup: stopped by fake'),
+        findsOneWidget,
+      );
+    });
   });
 }

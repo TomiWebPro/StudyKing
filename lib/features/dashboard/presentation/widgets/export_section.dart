@@ -552,6 +552,21 @@ class ExportSection extends ConsumerWidget {
       }
 
       final result = await backupService.exportAllData(boxData: boxData);
+      if (result.isFailure) {
+        if (context.mounted) {
+          _logger.w('Dashboard backup export failed', result.error);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.backupExportFailedWithError(
+                  result.error ?? l10n.somethingWentWrong,
+                ),
+              ),
+            ),
+          );
+        }
+        return;
+      }
       if (result.isSuccess && context.mounted) {
         final filePath = result.data!;
         final fileSize = await XFile(filePath).length();

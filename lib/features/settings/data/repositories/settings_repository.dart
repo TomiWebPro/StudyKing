@@ -1,15 +1,13 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/serial_executor.dart';
 import '../../../../core/constants/app_api_config.dart';
 import '../models/settings_box.dart';
 import '../models/settings_update.dart';
@@ -19,28 +17,25 @@ import '../models/user_profile_model.dart';
 class SettingsRepository {
   static final _logger = const Logger('SettingsRepository');
   final SecureApiKeyService _keys;
-  SettingsRepository({
-    SecureApiKeyService? keys,
-    @visibleForTesting Box<dynamic>? settingsBox,
-    @visibleForTesting Box<dynamic>? profileBox,
-  })  : _keys = keys ?? SecureApiKeyService(),
-        _settingsBox = settingsBox,
-        _profileBox = profileBox;
+  SettingsRepository({SecureApiKeyService? keys}):_keys=keys??SecureApiKeyService();
 
   Box<dynamic>? _settingsBox;
   Box<dynamic>? _profileBox;
+
+  // Serializes profile record + active-pointer saves so two concurrent
+  // saves cannot interleave their writes (record, record, pointer, pointer).
+  // Static so all repository instances in the isolate share one queue, like
+  // [_settingsWriteQueue] (#2611) - the guarantee must hold across instances.
+  static final SerializedWriteQueue _profileSaveQueue = SerializedWriteQueue();
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
 
-  /// Serializes settings-document writes. Each read-modify-write cycle
-  /// ([updateSettings], [updateStats], [clearSettings]) waits for the
-  /// previous one, so two overlapping calls cannot read the same snapshot and
-  /// clobber each other's fields (#2263). The mechanism is the shared
-  /// [SerialExecutor], not a private queue.
-  final SerialExecutor _writes = SerialExecutor();
-
-  Future<Result<T>> _serialized<T>(Future<Result<T>> Function() action) =>
-      _writes.run(action);
+  /// Serializes every write to the settings box (the settings map and the
+  /// auxiliary top-level keys) so overlapping read-modify-write calls cannot
+  /// discard each other's fields (#2611). Static so all repository instances
+  /// in the isolate share one queue.
+  static final SerializedWriteQueue _settingsWriteQueue = SerializedWriteQueue();
+  static const String _settingsQueueKey = 'settings_box';
 
   /// Replaces the Hive boxes used by this repository.
   ///
@@ -52,8 +47,6 @@ class SettingsRepository {
     if (profile != null) _profileBox = profile;
   }
 
-  /// Defensive: call sites still null-check the returned box, but this helper
-  /// only returns success with an open, non-null box.
   Result<Box<dynamic>> _requireSettingsBox() {
     final box = _settingsBox;
     if (box == null || !box.isOpen) {
@@ -72,8 +65,8 @@ class SettingsRepository {
 
   Future<Result<void>> init() async {
     try {
-      _settingsBox ??= await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
-      _profileBox ??= await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
+      _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      _profileBox = await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
       final migrated = await _migrateCredentials(_settingsBox!);
       if (migrated.isFailure) return migrated;
       return await _dropLegacyProviderKey(_settingsBox!);
@@ -132,6 +125,39 @@ class SettingsRepository {
     return _keys.getForService(service);
   }
 
+  /// Reads a value stored outside the settings map (daily cap, SR config,
+  /// backup metadata). Returns [defaultValue] when the box is unavailable or
+  /// the stored value does not match [T].
+  Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) {
+      return Result.failure(boxResult.error);
+    }
+    try {
+      final stored = boxResult.data!.get(key, defaultValue: defaultValue);
+      return Result.success(stored is T ? stored : defaultValue);
+    } catch (e) {
+      _logger.w('Failed to read auxiliary settings value "$key"', e);
+      return Result.failure('Failed to read auxiliary settings value: $e');
+    }
+  }
+
+  /// Writes a value stored outside the settings map (daily cap, SR config,
+  /// backup metadata) through the same serialized write path as the map.
+  Future<Result<void>> saveAuxiliaryValue(String key, dynamic value) {
+    return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      final boxResult = _requireSettingsBox();
+      if (boxResult.isFailure) return Result.failure(boxResult.error);
+      try {
+        await boxResult.data!.put(key, value);
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to save auxiliary settings value "$key"', e);
+        return Result.failure('Failed to save auxiliary settings value: $e');
+      }
+    });
+  }
+
   Future<Result<void>> saveProvider(LlmProvider provider) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
@@ -188,72 +214,55 @@ class SettingsRepository {
     }
   }
 
-  Future<Result<void>> saveProfileData(UserProfile profile) async {
+  Future<Result<void>> saveProfileData(UserProfile profile) {
     final boxResult = _requireProfileBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    if (boxResult.isFailure) {
+      return Future.value(Result.failure(boxResult.error));
+    }
     final box = boxResult.data;
     if (box == null) {
       _logger.w('Settings box unavailable (null payload)');
-      return Result.failure('Settings box unavailable');
+      return Future.value(Result.failure('Settings box unavailable'));
     }
-    try {
-      final hadRecord = box.containsKey(profile.id);
-      final previousRecord = box.get(profile.id);
-      final previousPointer = box.get(_currentProfileKey);
-      await box.put(profile.id, profile);
+    // Serialized: the record + pointer pair commits atomically relative to
+    // other saves, with a compensating rollback if the pointer write fails.
+    return _profileSaveQueue.run(_currentProfileKey, () async {
       try {
-        await box.put(_currentProfileKey, profile.id);
-      } catch (e) {
-        // The pointer write failed: undo the record write (and any pointer
-        // change) so the box is not left half-updated.
-        await _rollbackProfileWrite(
-          box,
-          recordId: profile.id,
-          hadRecord: hadRecord,
-          previousRecord: previousRecord,
-          previousPointer: previousPointer,
-        );
-        _logger.w('Failed to save the profile pointer', e);
-        return Result.failure('Failed to save the profile pointer: $e');
+        final existed = box.containsKey(profile.id);
+        final previousProfile = existed ? box.get(profile.id) : null;
+        await box.put(profile.id, profile);
+        try {
+          await box.put(_currentProfileKey, profile.id);
+        } catch (e, stackTrace) {
+          // Roll back the record so no orphan remains behind a stale pointer.
+          try {
+            if (previousProfile != null) {
+              await box.put(profile.id, previousProfile);
+            } else {
+              await box.delete(profile.id);
+            }
+          } catch (compensationError, compensationStack) {
+            _logger.w(
+              'Failed to roll back profile record after pointer write failure',
+              compensationError,
+              compensationStack,
+            );
+          }
+          _logger.w('Failed to save profile', e, stackTrace);
+          return Result.failure('Failed to save profile: $e');
+        }
+        return Result.success(null);
+      } catch (e, stackTrace) {
+        _logger.w('Failed to save profile', e, stackTrace);
+        return Result.failure('Failed to save profile: $e');
       }
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to save profile', e);
-      return Result.failure('Failed to save profile: $e');
-    }
-  }
-
-  Future<void> _rollbackProfileWrite(
-    Box<dynamic> box, {
-    required String recordId,
-    required bool hadRecord,
-    required Object? previousRecord,
-    required Object? previousPointer,
-  }) async {
-    try {
-      if (hadRecord) {
-        await box.put(recordId, previousRecord);
-      } else {
-        await box.delete(recordId);
-      }
-      if (previousPointer != null) {
-        await box.put(_currentProfileKey, previousPointer);
-      } else {
-        await box.delete(_currentProfileKey);
-      }
-    } catch (e) {
-      _logger.w('Failed to roll back profile write', e);
-    }
+    });
   }
 
   Future<Result<UserProfile?>> getProfileData() async {
     final boxResult = _requireProfileBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data;
-    if (box == null) {
-      _logger.w('Settings box unavailable (null payload)');
-      return Result.failure('Settings box unavailable');
-    }
+    final box = boxResult.data!;
     try {
       final currentId = box.get(_currentProfileKey);
       if (currentId is String) {
@@ -270,10 +279,15 @@ class SettingsRepository {
         ));
       }
 
+      // Read-only fallback: never persist the adopted pointer here. Reads
+      // must not change identity state; saveProfileData owns the pointer.
       for (final key in box.keys) {
         final value = box.get(key);
         if (value is UserProfile) {
-          await box.put(_currentProfileKey, value.id);
+          _logger.w(
+            'Current profile pointer is missing or dangling; returning '
+            'stored profile ${value.id} without persisting the pointer',
+          );
           return Result.success(value);
         }
       }
@@ -287,11 +301,7 @@ class SettingsRepository {
   Future<Result<SettingsBox>> getSettings() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data;
-    if (box == null) {
-      _logger.w('Settings box unavailable (null payload)');
-      return Result.failure('Settings box unavailable');
-    }
+    final box = boxResult.data!;
     try {
 
       final stored = box.get(_settingsKey);
@@ -340,98 +350,90 @@ class SettingsRepository {
     }
   }
 
-  Future<Result<void>> updateSettings(SettingsUpdate update) =>
-      _serialized(() => _updateSettingsNow(update));
+  Future<Result<void>> updateSettings(SettingsUpdate update) {
+    // Re-read inside the critical section: read-modify-write of the whole
+    // settings map must not interleave with another writer (#2611).
+    return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      final boxResult = _requireSettingsBox();
+      if (boxResult.isFailure) return Result.failure(boxResult.error);
+      final box = boxResult.data!;
+      try {
+        final currentResult = await getSettings();
+        if (currentResult.isFailure) return Result.failure(currentResult.error);
 
-  Future<Result<void>> _updateSettingsNow(SettingsUpdate update) async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data;
-    if (box == null) {
-      _logger.w('Settings box unavailable (null payload)');
-      return Result.failure('Settings box unavailable');
-    }
-    try {
-      final currentResult = await getSettings();
-      if (currentResult.isFailure) return Result.failure(currentResult.error);
-      final currentSettings = currentResult.data;
-      if (currentSettings == null) {
-        _logger.w('Failed to update settings: null payload');
-        return Result.failure('Failed to update settings: null payload');
-      }
+        final updated = currentResult.data!.copyWith(
+          apiBaseUrl: update.apiBaseUrl,
+          selectedModel: update.selectedModel,
+          llmProviderName: update.llmProviderName,
+          lastConnectionTestMs: update.lastConnectionTestMs,
+          lastLlmError: update.lastLlmError,
+          backupLlmProviderName: update.backupLlmProviderName,
+          backupBaseUrl: update.backupBaseUrl,
+          backupModel: update.backupModel,
+          themeModeEnum: update.themeMode,
+          fontSize: update.fontSize,
+          studyRemindersEnabled: update.studyRemindersEnabled,
+          requestTimeoutSeconds: update.requestTimeoutSeconds,
+          sessionDurationMinutes: update.sessionDurationMinutes,
+          highContrastEnabled: update.highContrastEnabled,
+          largeTouchTargets: update.largeTouchTargets,
+          reduceMotion: update.reduceMotion,
+          boldText: update.boldText,
+          revisionRemindersEnabled: update.revisionRemindersEnabled,
+          lessonNotificationsEnabled: update.lessonNotificationsEnabled,
+          overworkAlertsEnabled: update.overworkAlertsEnabled,
+          planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
+          weeklyDigestEnabled: update.weeklyDigestEnabled,
+          breakDurationSeconds: update.breakDurationSeconds,
+          dailyReminderHour: update.dailyReminderHour,
+          dailyReminderMinute: update.dailyReminderMinute,
+          firstFocusVisit: update.firstFocusVisit,
+          dailyReminderEnabled: update.dailyReminderEnabled,
+          ocrMode: update.ocrMode,
+        );
 
-      final updated = currentSettings.copyWith(
-        apiBaseUrl: update.apiBaseUrl,
-        selectedModel: update.selectedModel,
-        llmProviderName: update.llmProviderName,
-        lastConnectionTestMs: update.lastConnectionTestMs,
-        lastLlmError: update.lastLlmError,
-        backupLlmProviderName: update.backupLlmProviderName,
-        backupBaseUrl: update.backupBaseUrl,
-        backupModel: update.backupModel,
-        themeModeEnum: update.themeMode,
-        fontSize: update.fontSize,
-        studyRemindersEnabled: update.studyRemindersEnabled,
-        requestTimeoutSeconds: update.requestTimeoutSeconds,
-        sessionDurationMinutes: update.sessionDurationMinutes,
-        highContrastEnabled: update.highContrastEnabled,
-        largeTouchTargets: update.largeTouchTargets,
-        reduceMotion: update.reduceMotion,
-        boldText: update.boldText,
-        revisionRemindersEnabled: update.revisionRemindersEnabled,
-        lessonNotificationsEnabled: update.lessonNotificationsEnabled,
-        overworkAlertsEnabled: update.overworkAlertsEnabled,
-        planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
-        weeklyDigestEnabled: update.weeklyDigestEnabled,
-        breakDurationSeconds: update.breakDurationSeconds,
-        dailyReminderHour: update.dailyReminderHour,
-        dailyReminderMinute: update.dailyReminderMinute,
-        firstFocusVisit: update.firstFocusVisit,
-        dailyReminderEnabled: update.dailyReminderEnabled,
-        ocrMode: update.ocrMode,
-      );
+        // Write the settings record first and the API keys afterwards (#1489):
+        // a failing box write must not leave the old settings paired with a new
+        // key. The previous values are snapshotted so a failing key write can
+        // put both sides back.
+        final previousSettings = box.get(_settingsKey);
+        final previousApiKey =
+            update.apiKey != null ? await _keys.getApiKey() : null;
+        final previousBackupApiKey =
+            update.backupApiKey != null ? await _keys.getBackupApiKey() : null;
 
-      // Write the settings record first and the API keys afterwards (#1489):
-      // a failing box write must not leave the old settings paired with a new
-      // key. The previous values are snapshotted so a failing key write can
-      // put both sides back.
-      final previousSettings = box.get(_settingsKey);
-      final previousApiKey =
-          update.apiKey != null ? await _keys.getApiKey() : null;
-      final previousBackupApiKey =
-          update.backupApiKey != null ? await _keys.getBackupApiKey() : null;
+        await box.put(_settingsKey, updated.toJson());
 
-      await box.put(_settingsKey, updated.toJson());
-
-      if (update.apiKey != null) {
-        final saved = await _keys.saveApiKey(update.apiKey!);
-        if (saved.isFailure) {
-          await _rollbackUpdate(
-            box,
-            previousSettings: previousSettings,
-            previousApiKey: previousApiKey,
-            previousBackupApiKey: previousBackupApiKey,
-          );
-          return saved;
+        if (update.apiKey != null) {
+          final saved = await _keys.saveApiKey(update.apiKey!);
+          if (saved.isFailure) {
+            await _rollbackUpdate(
+              box,
+              previousSettings: previousSettings,
+              previousApiKey: previousApiKey,
+              previousBackupApiKey: previousBackupApiKey,
+            );
+            return saved;
+          }
         }
-      }
-      if (update.backupApiKey != null) {
-        final saved = await _keys.saveBackupApiKey(update.backupApiKey!);
-        if (saved.isFailure) {
-          await _rollbackUpdate(
-            box,
-            previousSettings: previousSettings,
-            previousApiKey: previousApiKey,
-            previousBackupApiKey: previousBackupApiKey,
-          );
-          return saved;
+        if (update.backupApiKey != null) {
+          final saved = await _keys.saveBackupApiKey(update.backupApiKey!);
+          if (saved.isFailure) {
+            await _rollbackUpdate(
+              box,
+              previousSettings: previousSettings,
+              previousApiKey: previousApiKey,
+              previousBackupApiKey: previousBackupApiKey,
+            );
+            return saved;
+          }
         }
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to update settings', e);
+        return Result.failure('Failed to update settings: $e');
       }
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to update settings', e);
-      return Result.failure('Failed to update settings: $e');
-    }
+    });
   }
 
   /// Best-effort rollback of a partially applied [updateSettings]: restores
@@ -476,65 +478,52 @@ class SettingsRepository {
     int? sessionCount,
     int? studyTimeMs,
     int? questions,
-  }) =>
-      _serialized(() async {
-        final boxResult = _requireSettingsBox();
-        if (boxResult.isFailure) return Result.failure(boxResult.error);
-        final box = boxResult.data;
-        if (box == null) {
-          _logger.w('Settings box unavailable (null payload)');
-          return Result.failure('Settings box unavailable');
-        }
-        try {
-          final currentResult = await getSettings();
-          if (currentResult.isFailure) return Result.failure(currentResult.error);
-          final currentSettings = currentResult.data;
-          if (currentSettings == null) {
-            _logger.w('Failed to update stats: null payload');
-            return Result.failure('Failed to update stats: null payload');
-          }
+  }) {
+    // Same critical section as updateSettings: stats and settings share the
+    // one settings map, so one must never overwrite the other (#2611).
+    return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      final boxResult = _requireSettingsBox();
+      if (boxResult.isFailure) return Result.failure(boxResult.error);
+      final box = boxResult.data!;
+      try {
+        final currentResult = await getSettings();
+        if (currentResult.isFailure) return Result.failure(currentResult.error);
 
-          final updated = currentSettings.copyWith(
-            totalSessionCount: sessionCount,
-            totalStudyTimeMs: studyTimeMs,
-            totalQuestions: questions,
-          );
-          await box.put(_settingsKey, updated.toJson());
-          return Result.success(null);
-        } catch (e) {
-          _logger.w('Failed to update stats', e);
-          return Result.failure('Failed to update stats: $e');
-        }
-      });
+        final updated = currentResult.data!.copyWith(
+          totalSessionCount: sessionCount,
+          totalStudyTimeMs: studyTimeMs,
+          totalQuestions: questions,
+        );
+        await box.put(_settingsKey, updated.toJson());
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to update stats', e);
+        return Result.failure('Failed to update stats: $e');
+      }
+    });
+  }
 
-  Future<Result<void>> clearSettings() =>
-      _serialized(() async {
-        final boxResult = _requireSettingsBox();
-        if (boxResult.isFailure) return Result.failure(boxResult.error);
-        final box = boxResult.data;
-        if (box == null) {
-          _logger.w('Settings box unavailable (null payload)');
-          return Result.failure('Settings box unavailable');
-        }
-        try {
-          final cleared = await _keys.clearAll();
-          if (cleared.isFailure) return cleared;
-          await box.clear();
-          return Result.success(null);
-        } catch (e) {
-          _logger.w('Failed to clear settings', e);
-          return Result.failure('Failed to clear settings: $e');
-        }
-      });
+  Future<Result<void>> clearSettings() {
+    return _settingsWriteQueue.run(_settingsQueueKey, () async {
+      final boxResult = _requireSettingsBox();
+      if (boxResult.isFailure) return Result.failure(boxResult.error);
+      final box = boxResult.data!;
+      try {
+        final cleared = await _keys.clearAll();
+        if (cleared.isFailure) return cleared;
+        await box.clear();
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Failed to clear settings', e);
+        return Result.failure('Failed to clear settings: $e');
+      }
+    });
+  }
 
   Future<Result<void>> clearProfile() async {
     final boxResult = _requireProfileBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data;
-    if (box == null) {
-      _logger.w('Settings box unavailable (null payload)');
-      return Result.failure('Settings box unavailable');
-    }
+    final box = boxResult.data!;
     try {
       await box.clear();
       return Result.success(null);

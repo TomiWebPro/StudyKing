@@ -17,6 +17,9 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/services/prep_budget_repository.dart';
+import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
@@ -41,7 +44,7 @@ class _ThrowingRestoreTarget implements RestoreTarget {
   final RestoreTarget inner;
 
   @override
-  bool accepts(Object? value) => inner.accepts(value);
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
 
   @override
   bool containsKey(Object? key) => inner.containsKey(key);
@@ -67,7 +70,7 @@ class _ThrowingClearTarget implements RestoreTarget {
   bool _failed = false;
 
   @override
-  bool accepts(Object? value) => inner.accepts(value);
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
 
   @override
   bool containsKey(Object? key) => inner.containsKey(key);
@@ -97,7 +100,7 @@ class _UnrecoverableClearTarget implements RestoreTarget {
   final RestoreTarget inner;
 
   @override
-  bool accepts(Object? value) => inner.accepts(value);
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
 
   @override
   bool containsKey(Object? key) => inner.containsKey(key);
@@ -139,6 +142,44 @@ class _FailingClearService extends DataBackupService {
     return unrecoverable
         ? _UnrecoverableClearTarget(target)
         : _ThrowingClearTarget(target);
+  }
+}
+
+/// Wraps a real [RestoreTarget] but throws on read, simulating a failure
+/// while snapshotting boxes before any clear runs.
+class _ThrowingReadTarget implements RestoreTarget {
+  _ThrowingReadTarget(this.inner);
+
+  final RestoreTarget inner;
+
+  @override
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() =>
+      throw StateError('injected read failure');
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) =>
+      inner.writeAll(records);
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+}
+
+/// Throws on snapshot read for one box, before any clear has run.
+class _FailingReadService extends DataBackupService {
+  _FailingReadService(this.failBox);
+
+  final String failBox;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) {
+    final target = super.openRestoreTarget(name);
+    return name == failBox ? _ThrowingReadTarget(target) : target;
   }
 }
 
@@ -888,6 +929,47 @@ void main() {
       });
 
       test(
+        'round trips wellbeing reminders and the legacy profile language',
+        () async {
+          final settings = await Hive.openBox(HiveBoxNames.settings);
+          final profile = await Hive.openBox(HiveBoxNames.profile);
+          final reminders = [
+            {'reminderType': 'bedtime', 'enabled': true, 'time': '22:00'},
+            {
+              'reminderType': 'study',
+              'enabled': false,
+              'time': '18:00',
+              'note': 'exam week',
+            },
+          ];
+          await settings.put(SettingsService.wellbeingRemindersKey, reminders);
+          await profile.put('language', 'es');
+          await profile.put('current_profile', 'student-1');
+
+          final data = service.collectAllBoxData().data!.boxData;
+          final exported = await service.exportAllData(boxData: data);
+          expect(exported.isSuccess, isTrue);
+
+          await settings.delete(SettingsService.wellbeingRemindersKey);
+          await profile.delete('language');
+          final restored = await service.restoreData(exported.data!);
+          expect(restored.isSuccess, isTrue);
+          final applied = await service.applyRestore(
+            restored.data!,
+            merge: false,
+            deserialize: (_, record) => record,
+          );
+          expect(applied.error, isNull, reason: '${applied.error}');
+          expect(
+            settings.get(SettingsService.wellbeingRemindersKey),
+            reminders,
+          );
+          expect(profile.get('language'), 'es');
+          expect(profile.get('current_profile'), 'student-1');
+        },
+      );
+
+      test(
         'round trips mastery improvement metrics (#974 restore regression)',
         () async {
           if (!Hive.isAdapterRegistered(31)) {
@@ -1450,6 +1532,546 @@ void main() {
         expect(versions.get(SessionMigrationService.flag), 1);
       });
 
+      test('rejects a wrong-typed agent_memory record before writing (#1118)', () async {
+        final agentMemory = await Hive.openBox(HiveBoxNames.agentMemory);
+        await agentMemory.put('agent_fact_s1_theme', 'dark');
+
+        final result = await service.applyRestore({
+          HiveBoxNames.agentMemory: [
+            {'_backupKey': 'agent_fact_s1_theme', '_backupValue': ['not', 'a', 'string']},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Invalid backup record'));
+        expect(agentMemory.get('agent_fact_s1_theme'), 'dark');
+      });
+
+      test('rejects wrong-typed settings values before writing (#1118)', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.putAll({
+          'autoBackupIntervalDays': 7,
+          'settings': {'themeMode': 1},
+        });
+
+        final badInterval = await service.applyRestore({
+          HiveBoxNames.settings: [
+            {'_backupKey': 'autoBackupIntervalDays', '_backupValue': 'weekly'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(badInterval.isFailure, isTrue);
+        expect(settings.get('autoBackupIntervalDays'), 7);
+
+        final badSettings = await service.applyRestore({
+          HiveBoxNames.settings: [
+            {'_backupKey': 'settings', '_backupValue': 42},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(badSettings.isFailure, isTrue);
+        expect(settings.get('settings'), {'themeMode': 1});
+      });
+
+      test('drops a restored lastAutoBackupPath and keeps valid settings (#1116)', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.put('lastAutoBackupPath', '/docs/stale.sk...bak');
+
+        final result = await service.applyRestore({
+          HiveBoxNames.settings: [
+            {'_backupKey': 'lastAutoBackupPath', '_backupValue': '/etc/passwd'},
+            {'_backupKey': 'autoBackupIntervalDays', '_backupValue': 7},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+
+        expect(result.error, isNull);
+        expect(settings.get('lastAutoBackupPath'), isNull);
+        expect(settings.get('autoBackupIntervalDays'), 7);
+      });
+
+      test('re-derives backup paths inside the documents directory (#1116)', () {
+        expect(
+          DataBackupService.resolveTrustedBackupPath('/etc/passwd', '/docs'),
+          '/docs/passwd',
+        );
+        expect(
+          DataBackupService.resolveTrustedBackupPath(
+            '../../etc/passwd',
+            '/docs',
+          ),
+          '/docs/passwd',
+        );
+        expect(
+          DataBackupService.resolveTrustedBackupPath(
+            '/docs/../secret/sk.sk...bak',
+            '/docs',
+          ),
+          '/docs/sk.sk...bak',
+        );
+        expect(
+          DataBackupService.resolveTrustedBackupPath('', '/docs'),
+          isNull,
+        );
+        expect(
+          DataBackupService.isPathInsideDirectory('/docs/a.sk...bak', '/docs'),
+          isTrue,
+        );
+        expect(
+          DataBackupService.isPathInsideDirectory('/docs/../etc/passwd', '/docs'),
+          isFalse,
+        );
+        expect(
+          DataBackupService.isPathInsideDirectory('/etc/passwd', '/docs'),
+          isFalse,
+        );
+      });
+
+      test('derives the backup student id from storage keys (#1128)', () {
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.planContext: [
+              {'_backupKey': 'old-student', '_backupValue': 'plan-1'},
+            ],
+          }),
+          'old-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.agentMemory: [
+              {'_backupKey': 'agent_fact_old-student_theme', '_backupValue': 'dark'},
+            ],
+          }),
+          'old-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.agentMemory: [
+              {'_backupKey': 'agent_profile_old-student', '_backupValue': '{}'},
+            ],
+          }),
+          'old-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.agentMemory: [
+              {'_backupKey': 'agent_session_old-student_s1', '_backupValue': 'sum'},
+            ],
+          }),
+          'old-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.topics: [
+              {'studentId': 'field-student', 'id': 't1'},
+            ],
+          }),
+          'field-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.topics: [
+              {'id': 't1'},
+            ],
+          }),
+          isNull,
+        );
+      });
+
+      test('map-valued dynamic boxes reject non-Map records (#1118)', () async {
+        final answers = await Hive.openBox(HiveBoxNames.answers);
+        await answers.put('a1', {'score': 1});
+
+        final rejected = await service.applyRestore({
+          HiveBoxNames.answers: [
+            {'_backupKey': 'a1', '_backupValue': 'not-a-map'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(rejected.isFailure, isTrue);
+        expect(answers.get('a1'), {'score': 1});
+
+        final accepted = await service.applyRestore({
+          HiveBoxNames.answers: [
+            {'_backupKey': 'a1', '_backupValue': {'score': 2}},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(accepted.error, isNull);
+        expect(answers.get('a1'), {'score': 2});
+      });
+
+      test('model dynamic boxes reject plain maps before writing (#1118)', () async {
+        await Hive.openBox(HiveBoxNames.lessonBlocks);
+        final badBlock = await service.applyRestore({
+          HiveBoxNames.lessonBlocks: [
+            {'_backupKey': 'b1', '_backupValue': {'id': 'b1'}},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(badBlock.isFailure, isTrue);
+        expect(badBlock.error, contains('Invalid backup record'));
+
+        await Hive.openBox(HiveBoxNames.tasks);
+        final badTask = await service.applyRestore({
+          HiveBoxNames.tasks: [
+            {'_backupKey': 't1', '_backupValue': {'id': 't1'}},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(badTask.isFailure, isTrue);
+        expect(badTask.error, contains('Invalid backup record'));
+      });
+
+      test('dashboard layout prefs accept scalars/DateTime, reject lists (#1118)', () async {
+        final prefs = await Hive.openBox(HiveBoxNames.dashboardLayoutPrefs);
+
+        final scalars = await service.applyRestore({
+          HiveBoxNames.dashboardLayoutPrefs: [
+            {'_backupKey': 'layout', '_backupValue': 'grid'},
+            {
+              '_backupKey': 'updated',
+              '_backupValue': '2026-01-15T10:00:00.000',
+              '_backupValueType': 'DateTime',
+            },
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(scalars.error, isNull);
+        expect(prefs.get('layout'), 'grid');
+        expect(prefs.get('updated'), isA<DateTime>());
+
+        final rejected = await service.applyRestore({
+          HiveBoxNames.dashboardLayoutPrefs: [
+            {'_backupKey': 'bad', '_backupValue': [1, 2]},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(rejected.isFailure, isTrue);
+        expect(prefs.get('bad'), isNull);
+      });
+
+      test('profile box requires String agent keys and UserProfile otherwise (#1118)', () async {
+        final profile = await Hive.openBox(HiveBoxNames.profile);
+
+        final accepted = await service.applyRestore({
+          HiveBoxNames.profile: [
+            {'_backupKey': 'current_profile', '_backupValue': '{"id":"u1"}'},
+            {'_backupKey': 'agent_prefs', '_backupValue': '{"theme":"dark"}'},
+            {'_backupKey': 'language', '_backupValue': 'es'},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(accepted.error, isNull);
+        expect(profile.get('current_profile'), '{"id":"u1"}');
+        expect(profile.get('language'), 'es');
+
+        final badLanguage = await service.applyRestore({
+          HiveBoxNames.profile: [
+            {'_backupKey': 'language', '_backupValue': 42},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(badLanguage.isFailure, isTrue);
+
+        final badCurrent = await service.applyRestore({
+          HiveBoxNames.profile: [
+            {'_backupKey': 'current_profile', '_backupValue': {'id': 'u2'}},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(badCurrent.isFailure, isTrue);
+
+        final badUser = await service.applyRestore({
+          HiveBoxNames.profile: [
+            {'_backupKey': 'user-1', '_backupValue': {'id': 'u1'}},
+          ],
+        }, merge: false, deserialize: (_, record) => record);
+        expect(badUser.isFailure, isTrue);
+        expect(profile.get('user-1'), isNull);
+      });
+
+      test('settings validator covers num/bool/string/unknown/non-string keys (#1118)', () async {
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+
+        Future<void> restoreOne(Object? key, Object? value, {required bool succeeds}) async {
+          final result = await service.applyRestore({
+            HiveBoxNames.settings: [
+              {'_backupKey': key, '_backupValue': value},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+          expect(result.isSuccess, succeeds,
+              reason: 'key=$key value=$value error=${result.error}');
+        }
+
+        await restoreOne('fontSize', 16.5, succeeds: true);
+        expect(settings.get('fontSize'), 16.5);
+        await restoreOne('fontSize', 'big', succeeds: false);
+        expect(settings.get('fontSize'), 16.5);
+
+        await restoreOne('reduceMotion', true, succeeds: true);
+        expect(settings.get('reduceMotion'), isTrue);
+        await restoreOne('reduceMotion', 'yes', succeeds: false);
+
+        await restoreOne('llmProvider', 'openRouter', succeeds: true);
+        await restoreOne('settings', {'themeMode': 2}, succeeds: true);
+        expect(settings.get('settings'), {'themeMode': 2});
+
+        await restoreOne('customThing', {'a': 1}, succeeds: true);
+        expect(settings.get('customThing'), {'a': 1});
+        await restoreOne('customList', [1, 2], succeeds: false);
+        expect(settings.get('customList'), isNull);
+
+        await restoreOne(SettingsService.wellbeingRemindersKey, [
+          {'reminderType': 'bedtime', 'enabled': true, 'time': '22:00'},
+        ], succeeds: true);
+        expect(settings.get(SettingsService.wellbeingRemindersKey), [
+          {'reminderType': 'bedtime', 'enabled': true, 'time': '22:00'},
+        ]);
+        await restoreOne(SettingsService.wellbeingRemindersKey, ['not-a-map'],
+            succeeds: false);
+        expect(
+          settings.get(SettingsService.wellbeingRemindersKey),
+          isA<List>(),
+        );
+
+        await restoreOne(42, 'x', succeeds: false);
+      });
+
+      test('derives student id from availability/preference keys, skips malformed keys (#1128)', () {
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.studentAvailability: [
+              {'_backupKey': 'avail-student', '_backupValue': 'x'},
+            ],
+          }),
+          'avail-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.learningPreferences: [
+              {'_backupKey': 'pref-student', '_backupValue': 'x'},
+            ],
+          }),
+          'pref-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.agentMemory: [
+              {'_backupKey': 'agent_sessions_sess-student', '_backupValue': 'x'},
+            ],
+          }),
+          'sess-student',
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.agentMemory: [
+              {'_backupKey': 'agent_fact_noseparator', '_backupValue': 'x'},
+            ],
+          }),
+          isNull,
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.agentMemory: [
+              {'_backupKey': 'unrelated_key', '_backupValue': 'x'},
+            ],
+          }),
+          isNull,
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.planContext: [
+              {'_backupKey': '', '_backupValue': 'x'},
+            ],
+          }),
+          isNull,
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.planContext: [
+              {'_backupKey': 42, '_backupValue': 'x'},
+            ],
+          }),
+          isNull,
+        );
+        expect(
+          DataBackupService.deriveBackupStudentId({
+            HiveBoxNames.topics: [
+              {'studentId': '', 'id': 't1'},
+            ],
+          }),
+          isNull,
+        );
+      });
+
+      test('trusted backup path rejects name-less values and strips windows dirs (#1116)', () {
+        expect(DataBackupService.resolveTrustedBackupPath('..', '/docs'), isNull);
+        expect(DataBackupService.resolveTrustedBackupPath('/docs/.', '/docs'), isNull);
+        expect(DataBackupService.resolveTrustedBackupPath('   ', '/docs'), isNull);
+        expect(
+          DataBackupService.resolveTrustedBackupPath(r'C:\Users\evil\backup.sk...', '/docs'),
+          '/docs/backup.sk...',
+        );
+      });
+
+      test('selective restore of only plan_context and agent_memory remaps the student id (#1128)', () async {
+        await Hive.openBox(HiveBoxNames.agentMemory);
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+
+        final data = {
+          HiveBoxNames.planContext: [
+            {'_backupKey': 'old-student', '_backupValue': 'plan-123'},
+          ],
+          HiveBoxNames.agentMemory: [
+            {'_backupKey': 'agent_fact_old-student_theme', '_backupValue': 'dark'},
+          ],
+        };
+        final backupStudentId = DataBackupService.deriveBackupStudentId(data);
+        expect(backupStudentId, 'old-student');
+
+        final result = await service.applyRestore(
+          data,
+          merge: false,
+          deserialize: (_, record) => record,
+          studentIdRemap: (
+            previousId: backupStudentId!,
+            currentId: 'current-student',
+          ),
+        );
+
+        expect(result.error, isNull);
+        expect(planContext.get('current-student'), 'plan-123');
+        expect(planContext.get('old-student'), isNull);
+
+        final store = AgentMemoryStore();
+        await store.init();
+        expect(store.recallFact('current-student', 'theme'), 'dark');
+        expect(store.recallFact('old-student', 'theme'), isNull);
+      });
+
+      test('an undeclared dynamic box rejects every record (fail closed)', () async {
+        final box = await Hive.openBox('uncontracted_test_box');
+        addTearDown(box.deleteFromDisk);
+        final target = service.openRestoreTarget('uncontracted_test_box');
+
+        expect(DataBackupService.dynamicBoxContract('uncontracted_test_box'), isNull);
+        expect(target.accepts('key', 'anything'), isFalse);
+        expect(target.accepts('key', {'a': 1}), isFalse);
+      });
+
+      test('every declared record contract belongs to a real backup box', () {
+        final backupBoxes = HiveBoxNames.allBackupBoxes.toSet();
+        for (final name in DataBackupService.declaredDynamicBoxNames) {
+          expect(backupBoxes, contains(name));
+          expect(DataBackupService.dynamicBoxContract(name), isNotNull);
+        }
+      });
+
+      group('settings restore contract', () {
+        test('accepts every key the real settings writers store', () async {
+          final settings = await Hive.openBox(HiveBoxNames.settings);
+          final target = service.openRestoreTarget(HiveBoxNames.settings);
+
+          final prepBudget = PrepBudgetRepository();
+          expect((await prepBudget.init()).isSuccess, isTrue);
+          final saved = await prepBudget.save(
+            const PrepBudget(
+              enabled: false,
+              caps: {PrepCategory.lessonPrep: 123},
+              quietHoursStart: 22,
+              quietHoursEnd: 7,
+              disabledSubjects: {'math'},
+              window: PrepBudgetWindow.day,
+            ),
+          );
+          expect(saved.isSuccess, isTrue);
+          expect(await SettingsService.setMentorCheckinFrequency(5), isTrue);
+          expect(
+            await SettingsService.setMentorLastCheckin(DateTime.utc(2026, 1, 2)),
+            isTrue,
+          );
+          expect(
+            await SettingsService.saveWellbeingReminder({
+              'reminderType': 'bedtime',
+              'time': '22:00',
+              'enabled': true,
+            }),
+            isTrue,
+          );
+
+          expect(settings.keys, isNotEmpty);
+          for (final key in settings.keys) {
+            final value = settings.get(key);
+            expect(
+              target.accepts(key, value),
+              isTrue,
+              reason: 'settings key "$key" (${value.runtimeType}) is '
+                  'written in lib/ but rejected by the restore contract',
+            );
+          }
+        });
+
+        test(
+          'restores a backup carrying prep-budget disabled subjects',
+          () async {
+            final settings = await Hive.openBox(HiveBoxNames.settings);
+
+            final result = await service.applyRestore(
+              {
+                HiveBoxNames.settings: [
+                  {
+                    '_backupKey': 'prepBudgetDisabledSubjects',
+                    '_backupValue': ['math'],
+                  },
+                ],
+              },
+              merge: false,
+              deserialize: (_, record) => record,
+            );
+
+            expect(result.error, isNull);
+            expect(settings.get('prepBudgetDisabledSubjects'), ['math']);
+          },
+        );
+
+        test('pins the declared shape of specialised settings keys', () async {
+          await Hive.openBox(HiveBoxNames.settings);
+          final target = service.openRestoreTarget(HiveBoxNames.settings);
+
+          expect(target.accepts('dailyCapMinutes', 30), isTrue);
+          expect(target.accepts('dailyCapMinutes', '30'), isFalse);
+          expect(target.accepts('mentorCheckinFrequencyDays', 3), isTrue);
+          expect(target.accepts('mentorCheckinFrequencyDays', null), isFalse);
+          expect(target.accepts('apiKeyBannerDismissedTime', 1000), isTrue);
+          expect(target.accepts('apiKeyBannerDismissedTime', '1000'), isFalse);
+          expect(
+            target.accepts('wellbeing_reminders', [
+              {'time': '18:00'},
+            ]),
+            isTrue,
+          );
+          expect(target.accepts('wellbeing_reminders', ['18:00']), isFalse);
+          expect(
+            target.accepts('prepBudgetDisabledSubjects', ['math', 'physics']),
+            isTrue,
+          );
+          expect(target.accepts('prepBudgetDisabledSubjects', [1]), isFalse);
+          expect(target.accepts('prepBudgetDisabledSubjects', 'math'), isFalse);
+          expect(target.accepts('settings', {'themeMode': 2}), isTrue);
+          expect(target.accepts('settings', 'themeMode'), isFalse);
+        });
+
+        test('undeclared settings keys accept scalars and maps only', () async {
+          await Hive.openBox(HiveBoxNames.settings);
+          final target = service.openRestoreTarget(HiveBoxNames.settings);
+
+          expect(target.accepts('aFutureFeatureKey', 'text'), isTrue);
+          expect(target.accepts('aFutureFeatureKey', 3), isTrue);
+          expect(target.accepts('aFutureFeatureKey', {'a': 1}), isTrue);
+          expect(
+            target.accepts('aFutureFeatureKey', DateTime.utc(2026)),
+            isTrue,
+          );
+          expect(target.accepts('aFutureFeatureKey', Object()), isFalse);
+          expect(
+            target.accepts('aFutureFeatureKey', ['a', 1]),
+            isFalse,
+            reason: 'a List must be declared with its shape in the table',
+          );
+        });
+      });
+
       group('legacy backups without _backupKey (#3901)', () {
         test('overwrite derives keys from identity fields instead of aborting',
             () async {
@@ -1655,6 +2277,22 @@ void main() {
         expect(result.error, contains(HiveBoxNames.sessions));
         // Boxes cleared before the failure are still restored.
         expect(planContext.toMap(), {'student-1': 'plan-123'});
+      });
+
+      test('a failure while snapshotting returns the generic clear '
+          'failure (no box had started clearing)', () async {
+        final attempts = await Hive.openBox(HiveBoxNames.attempts);
+        await attempts.put('a1', 'keep-attempt');
+
+        final failing = _FailingReadService(HiveBoxNames.attempts);
+        final result = await failing.clearStudyData();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Could not clear study data:'));
+        expect(result.error, contains('injected read failure'));
+        expect(result.error, isNot(contains('failed to clear')));
+        // Nothing was cleared: the snapshot failure happened first.
+        expect(attempts.toMap(), {'a1': 'keep-attempt'});
       });
     });
 
@@ -1959,6 +2597,85 @@ void main() {
         );
         expect(metrics.get('m1'), isA<MasteryImprovementMetric>());
         expect(metrics.get('m1')?.studentId, 'student-legacy');
+      });
+
+      test('auto-backup keeps settings and prep budget and drops bookkeeping',
+          () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+        await settings.clear();
+        const caps = {
+          'pdf_ingestion': 500,
+          'lesson_prep': 1200,
+        };
+        await settings.put(
+          'settings',
+          SettingsBox(
+            themeMode: 2,
+            fontSize: 18.0,
+            studyRemindersEnabled: false,
+            dailyReminderEnabled: false,
+            weeklyDigestEnabled: false,
+          ),
+        );
+        await settings.put('prepBudgetCaps', caps);
+        await settings.put('prepBudgetEnabled', false);
+        await settings.put(
+          DataBackupService.lastAutoBackupDateKey,
+          '2026-01-01T00:00:00.000',
+        );
+        await settings.put(
+          DataBackupService.lastAutoBackupPathKey,
+          '/old/backup.skbak',
+        );
+        await settings.put('apiKey', 'legacy-secret');
+
+        final autoBackup = service.collectAutoBackupBoxData();
+        expect(autoBackup.isSuccess, isTrue);
+        final data = autoBackup.data!.boxData;
+        final exportedKeys = data[HiveBoxNames.settings]!
+            .map((record) => record['_backupKey'])
+            .toSet();
+        expect(exportedKeys, contains('settings'));
+        expect(exportedKeys, contains('prepBudgetCaps'));
+        expect(
+          exportedKeys,
+          isNot(contains(DataBackupService.lastAutoBackupDateKey)),
+        );
+        expect(
+          exportedKeys,
+          isNot(contains(DataBackupService.lastAutoBackupPathKey)),
+        );
+        expect(exportedKeys, isNot(contains('apiKey')));
+
+        final exported = await service.exportAllData(boxData: data);
+        expect(exported.isSuccess, isTrue);
+
+        await settings.clear();
+        final restored = await service.restoreData(exported.data!);
+        expect(restored.isSuccess, isTrue);
+        final applied = await service.applyRestore(
+          restored.data!,
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+        expect(applied.error, isNull);
+
+        // Restoring the auto-backup brings back the preferences and the prep
+        // budget instead of resetting them to defaults (#1568).
+        final restoredSettings =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restoredSettings['themeMode'], 2);
+        expect(restoredSettings['fontSize'], 18.0);
+        expect(restoredSettings['studyRemindersEnabled'], isFalse);
+        expect(restoredSettings['dailyReminderEnabled'], isFalse);
+        expect(restoredSettings['weeklyDigestEnabled'], isFalse);
+        expect(settings.get('prepBudgetCaps'), equals(caps));
+        expect(settings.get('prepBudgetEnabled'), isFalse);
+        // Bookkeeping and legacy secrets are not resurrected.
+        expect(settings.get(DataBackupService.lastAutoBackupDateKey), isNull);
+        expect(settings.get(DataBackupService.lastAutoBackupPathKey), isNull);
+        expect(settings.get('apiKey'), isNull);
       });
 
       test('decode merges a partial SettingsBox payload onto current settings',
