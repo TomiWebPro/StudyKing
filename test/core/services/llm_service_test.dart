@@ -1,4 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -7,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 
 void main() {
@@ -88,7 +91,7 @@ void main() {
         expect(result.error, contains('API key is empty'));
       });
 
-      test('localizes the missing-key error for the current locale (#2440)',
+      test('reports the missing-key setup issue; the UI localizes it (#2440)',
           () async {
         const config = LlmConfiguration(
           provider: LlmProvider.openRouter,
@@ -103,7 +106,14 @@ void main() {
           modelId: 'test-model',
         );
         expect(result.isFailure, isTrue);
-        expect(result.error, contains('La clave de API está vacía'));
+        // The service returns the canonical English message; no English is
+        // shown to the user because UI surfaces render the typed issue.
+        expect(result.error, contains('API key is empty'));
+        final es = lookupAppLocalizations(const ui.Locale('es'));
+        expect(
+          LlmProviderSetupIssue.missingApiKey.localizedMessage(es),
+          isNot(contains('API key')),
+        );
       });
 
       test('calls OpenRouter provider successfully', () async {
@@ -404,6 +414,89 @@ void main() {
           modelId: 'm',
         );
         await expectLater(stream, emits(startsWith('API key not configured')));
+      });
+    });
+
+    group('chatStream with imageDataUrl', () {
+      test('sends image_url part on OpenRouter without base64 in text',
+          () async {
+        Map<String, dynamic>? capturedBody;
+        final mockClient = MockClient((request) async {
+          capturedBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            'data: ${jsonEncode({
+              "choices": [
+                {"delta": {"content": "I see a fraction"}}
+              ]
+            })}\n'
+            'data: [DONE]\n'
+            '\n',
+            200,
+          );
+        });
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'test_key',
+        );
+        final service = LlmService(config: config, httpClient: mockClient);
+        const imageDataUrl = 'data:image/jpeg;base64,abcd1234';
+        final chunks = await service
+            .chatStream(
+              message: 'Analyze the work.',
+              modelId: 'openrouter-model',
+              imageDataUrl: imageDataUrl,
+            )
+            .toList();
+
+        expect(chunks.join(), contains('I see a fraction'));
+        final messages = capturedBody!['messages'] as List;
+        final userMessage = messages.last as Map<String, dynamic>;
+        final content = userMessage['content'] as List;
+        final textPart = content
+            .firstWhere((p) => (p as Map)['type'] == 'text') as Map;
+        expect(textPart['text'] as String, isNot(contains('data:image')));
+        expect(textPart['text'] as String, isNot(contains('abcd1234')));
+        final imagePart = content
+            .firstWhere((p) => (p as Map)['type'] == 'image_url') as Map;
+        expect((imagePart['image_url'] as Map)['url'], equals(imageDataUrl));
+      });
+
+      test('sends images entry on Ollama without base64 in text', () async {
+        Map<String, dynamic>? capturedBody;
+        final mockClient = MockClient((request) async {
+          capturedBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            '${jsonEncode({
+              "message": {"content": "Nice work"},
+              "done": false
+            })}\n'
+            '${jsonEncode({
+              "done": true,
+              "prompt_eval_count": 5,
+              "eval_count": 3
+            })}\n',
+            200,
+          );
+        });
+
+        const config = LlmConfiguration(provider: LlmProvider.ollama);
+        final service = LlmService(config: config, httpClient: mockClient);
+        const imageDataUrl = 'data:image/jpeg;base64,abcd1234';
+        final chunks = await service
+            .chatStream(
+              message: 'Analyze the work.',
+              modelId: 'llama-model',
+              imageDataUrl: imageDataUrl,
+            )
+            .toList();
+
+        expect(chunks.join(), contains('Nice work'));
+        final messages = capturedBody!['messages'] as List;
+        final userMessage = messages.last as Map<String, dynamic>;
+        expect(userMessage['content'], isNot(contains('data:image')));
+        expect(userMessage['content'], isNot(contains('abcd1234')));
+        expect(userMessage['images'], equals(['abcd1234']));
       });
     });
 

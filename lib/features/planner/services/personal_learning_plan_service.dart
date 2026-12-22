@@ -11,6 +11,7 @@ import 'package:studyking/features/practice/data/repositories/mastery_graph_repo
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/planner/services/syllabus_resolver.dart';
@@ -23,6 +24,7 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
 import 'package:studyking/features/planner/services/redistribution_window.dart';
@@ -40,7 +42,7 @@ class PlanGenerationConfig {
     this.planDurationDays = defaultPlanDurationDays,
     this.targetQuestionsPerDay = defaultQuestionsPerDay,
     this.targetMinutesPerDay = defaultMinutesPerDay,
-    this.masteryThreshold = defaultMasteryThreshold,
+    this.masteryThreshold = MasteryThresholds.defaultThreshold,
     this.maxQuestionsPerTopic = defaultMaxQuestionsPerTopic,
     this.includeRestDays = false,
     this.restDayFrequency = defaultPlanDurationDays,
@@ -53,8 +55,10 @@ class PersonalLearningPlanService {
   final MasteryGraphRepository _repository;
   final TopicRepository _topicRepository;
   final PlanRepository _planRepository;
+  final PlanContextRepository _planContextRepository;
   final PlanAdherenceRepository _adherenceRepository;
   final QuestionRepository _questionRepository;
+  final SubjectRepository _subjectRepository;
   final RoadmapRepository _roadmapRepository;
   final SyllabusResolver? _syllabusResolver;
   final PlannerAdvisorStrategy? _advisor;
@@ -68,9 +72,11 @@ class PersonalLearningPlanService {
     MasteryGraphRepository? repository,
     TopicRepository? topicRepository,
     PlanRepository? planRepository,
+    PlanContextRepository? planContextRepository,
     PlanAdherenceRepository? adherenceRepository,
     RoadmapRepository? roadmapRepository,
     QuestionRepository? questionRepository,
+    SubjectRepository? subjectRepository,
     SyllabusResolver? syllabusResolver,
     PlannerAdvisorStrategy? advisor,
     StudentIdService? studentIdService,
@@ -81,9 +87,12 @@ class PersonalLearningPlanService {
         _repository = repository ?? MasteryGraphRepository(),
         _topicRepository = topicRepository ?? TopicRepository(),
         _planRepository = planRepository ?? PlanRepository(),
+        _planContextRepository =
+            planContextRepository ?? PlanContextRepository(),
         _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
         _roadmapRepository = roadmapRepository ?? RoadmapRepository(),
         _questionRepository = questionRepository ?? QuestionRepository(),
+        _subjectRepository = subjectRepository ?? SubjectRepository(),
         _syllabusResolver = syllabusResolver,
         _advisor = advisor,
         _studentIdService = studentIdService,
@@ -150,7 +159,10 @@ class PersonalLearningPlanService {
     final dependencyMap = {for (var d in dependencies) d.topicId: d};
 
     var completedTopicIds = topicMastery
-        .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+        .where((s) => MasteryThresholds.isMastered(
+              s.accuracy,
+              threshold: config.masteryThreshold,
+            ))
         .map((s) => s.topicId)
         .toSet();
 
@@ -167,10 +179,17 @@ class PersonalLearningPlanService {
       );
     }
 
+    var emptyCoursePlan = false;
     if (courseName.isNotEmpty) {
       try {
-        final subjectRepo = SubjectRepository();
-        await subjectRepo.init();
+        final subjectRepo = _subjectRepository;
+        final subjectInitResult = await subjectRepo.init();
+        if (subjectInitResult.isFailure) {
+          _logger.w(
+            'Failed to initialize subject repository for mastery filtering',
+            subjectInitResult.error,
+          );
+        }
         final subjectsResult = await subjectRepo.getAll();
         if (subjectsResult.isSuccess) {
           final matchingSubject = (subjectsResult.data ?? []).where(
@@ -182,10 +201,20 @@ class PersonalLearningPlanService {
             if (topicsResult.isSuccess) {
               final subjectTopicIds = (topicsResult.data ?? []).map((t) => t.id).toSet();
               final filteredMastery = topicMastery.where((s) => subjectTopicIds.contains(s.topicId)).toList();
-              if (filteredMastery.isNotEmpty) {
+              // A course-scoped plan must only use that subject's mastery.
+              // Keeping another subject's states when the filter matches
+              // nothing would schedule Physics topics under a Chemistry
+              // plan and skew the summary denominator (#519), so an empty
+              // filter falls back to the course's empty-mastery plan.
+              if (filteredMastery.isEmpty) {
+                emptyCoursePlan = true;
+              } else {
                 topicMastery = filteredMastery;
                 completedTopicIds = topicMastery
-                    .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+                    .where((s) => MasteryThresholds.isMastered(
+                          s.accuracy,
+                          threshold: config.masteryThreshold,
+                        ))
                     .map((s) => s.topicId)
                     .toSet();
               }
@@ -196,11 +225,26 @@ class PersonalLearningPlanService {
         _logger.w('Failed to resolve subject for mastery filtering', e);
       }
     }
+    if (emptyCoursePlan) {
+      return _buildEmptyMasteryPlan(
+        studentId: studentId,
+        courseName: courseName,
+      );
+    }
 
     final allTopics = <String, Topic>{};
     if (syllabusGoals != null) {
       for (final goal in syllabusGoals) {
         final topicsResult = await _topicRepository.getBySubject(goal.subjectId);
+        if (topicsResult.isFailure) {
+          _logger.w(
+            'Failed to load syllabus topics for subject ${goal.subjectId}',
+            topicsResult.error,
+          );
+          return Result.failure(
+            topicsResult.error ?? 'Failed to load syllabus topics',
+          );
+        }
         final topics = topicsResult.data ?? [];
         for (final topic in topics) {
           allTopics[topic.id] = topic;
@@ -237,22 +281,85 @@ class PersonalLearningPlanService {
       );
     }
 
+    // A non-empty syllabus goal that resolves to no topics and has no
+    // mastery recommendations must not yield a successful all-empty plan.
+    if (syllabusGoals != null &&
+        syllabusGoals.isNotEmpty &&
+        allTopics.isEmpty &&
+        recommendations.isEmpty) {
+      _logger.w(
+        'Syllabus plan requested for ${syllabusGoals.length} subject(s) '
+        'but no topics resolved and no mastery recommendations exist',
+      );
+      return Result.failure(
+        'No topics could be loaded for the syllabus subjects; '
+        'cannot generate a plan with no topics.',
+      );
+    }
+
     recommendations.sort((a, b) => b.priority.compareTo(a.priority));
 
     List<List<String>>? learningLevels;
     final resolver = _syllabusResolver;
     if (resolver != null) {
       try {
-        final subjectId = syllabusGoals != null
-            ? syllabusGoals.first.subjectId
-            : studentId;
-        final resolved = await resolver.resolveSyllabus(
-          subjectId: subjectId,
-          studentId: studentId,
-          l10n: _l10n,
-        );
-        if (resolved.isSuccess && resolved.data!.isNotEmpty) {
-          learningLevels = resolver.buildLearningLevels(resolved.data!);
+        // Resolve levels per distinct subject id present in this plan:
+        // the syllabus goals' subjects, the syllabus topics fetched
+        // above, and the subjects backing the recommendations. The
+        // student id is never a subject id — passing it queried
+        // `getBySubject(studentId)`, matched nothing, and silently
+        // dropped learning-level ordering on the primary path.
+        final subjectIds = <String>{};
+        if (syllabusGoals != null) {
+          for (final goal in syllabusGoals) {
+            if (goal.subjectId.isNotEmpty) subjectIds.add(goal.subjectId);
+          }
+        }
+        for (final topic in allTopics.values) {
+          if (topic.subjectId.isNotEmpty) subjectIds.add(topic.subjectId);
+        }
+        try {
+          await _topicRepository.init();
+          final topicsResult = await _topicRepository.getAll();
+          if (topicsResult.isSuccess) {
+            final recommendationTopicIds =
+                recommendations.map((r) => r.topicId).toSet();
+            for (final topic in topicsResult.data ?? const <Topic>[]) {
+              if (recommendationTopicIds.contains(topic.id) &&
+                  topic.subjectId.isNotEmpty) {
+                subjectIds.add(topic.subjectId);
+              }
+            }
+          } else {
+            _logger.w(
+              'Failed to load topics for syllabus resolution: '
+              '${topicsResult.error ?? 'unknown error'}',
+            );
+          }
+        } catch (e) {
+          _logger.w('Failed to read topics for syllabus resolution', e);
+        }
+
+        if (subjectIds.isNotEmpty) {
+          final allNodes = <SyllabusTopicNode>[];
+          for (final subjectId in subjectIds) {
+            final resolved = await resolver.resolveSyllabus(
+              subjectId: subjectId,
+              studentId: studentId,
+              l10n: _l10n,
+            );
+            if (resolved.isSuccess && resolved.data!.isNotEmpty) {
+              allNodes.addAll(resolved.data!);
+            } else if (resolved.isFailure) {
+              _logger.w(
+                'Failed to resolve syllabus for subject $subjectId: '
+                '${resolved.error ?? 'unknown error'}',
+              );
+            }
+          }
+          if (allNodes.isNotEmpty) {
+            learningLevels = resolver.buildLearningLevels(allNodes);
+          }
         }
       } catch (e) {
         _logger.w('Failed to resolve syllabus', e);
@@ -300,6 +407,21 @@ class PersonalLearningPlanService {
     );
 
     final linkedPlans = await _linkQuestionsToDailyPlans(dailyPlans);
+
+    // Never report a syllabus plan that schedules nothing as generated.
+    if (syllabusGoals != null &&
+        syllabusGoals.isNotEmpty &&
+        linkedPlans.every((d) => d.priorityTopics.isEmpty)) {
+      _logger.w(
+        'Syllabus plan generation produced no scheduled topics '
+        'for ${syllabusGoals.length} subject(s)',
+      );
+      return Result.failure(
+        'No topics could be scheduled for the syllabus subjects; '
+        'cannot generate a plan with no topics.',
+      );
+    }
+
     final totalSyllabusTopics = allTopics.isNotEmpty
         ? allTopics.length
         : topicMastery.length;
@@ -345,9 +467,17 @@ class PersonalLearningPlanService {
 
     try {
       await _planRepository.init();
-      await _planRepository.savePlan(plan);
+      final saveResult = await _planRepository.savePlan(plan);
+      if (saveResult.isFailure) {
+        // A failed write must not be reported as a generated plan (#517):
+        // the caller would show success while nothing was persisted.
+        _logger.w('Failed to save generated plan', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
     } catch (e) {
       _logger.w('Failed to save generated plan', e);
+      return Result.failure(
+          'PersonalLearningPlanService._buildPlan: $e');
     }
 
     return Result.success(plan);
@@ -364,8 +494,14 @@ class PersonalLearningPlanService {
     String? resolvedSubjectId;
     final realTopics = <Topic>[];
     try {
-      final subjectRepo = SubjectRepository();
-      await subjectRepo.init();
+      final subjectRepo = _subjectRepository;
+      final subjectInitResult = await subjectRepo.init();
+      if (subjectInitResult.isFailure) {
+        _logger.w(
+          'Failed to initialize subject repository for empty mastery plan',
+          subjectInitResult.error,
+        );
+      }
       final subjectsResult = await subjectRepo.getAll();
       if (subjectsResult.isSuccess) {
         final matchingSubject = (subjectsResult.data ?? []).where(
@@ -478,11 +614,12 @@ class PersonalLearningPlanService {
 
     final linkedPlans = await _linkQuestionsToDailyPlans(dailyPlans);
 
-    final summary = PlanSummary(
-      totalQuestions: config.targetQuestionsPerDay * totalDays,
-      totalMinutes: (config.targetMinutesPerDay * totalDays).round(),
+    // Fold the day targets rather than multiplying the daily config by the
+    // plan length: rest days carry zero targets, so a multiplication counts
+    // them as full workload and breaks the summary == dailyPlans invariant.
+    final summary = PlanSummary.fromDailyPlans(
+      linkedPlans,
       newTopics: topicNames.length,
-      reviewTopics: 0,
       estimatedCoverage: useRealTopics ? 0.5 : (useSeedTopics ? 0.5 : 0.3),
       focusAreas: topicNames.take(3).toList(),
     );
@@ -511,9 +648,16 @@ class PersonalLearningPlanService {
 
     try {
       await _planRepository.init();
-      await _planRepository.savePlan(plan);
+      final saveResult = await _planRepository.savePlan(plan);
+      if (saveResult.isFailure) {
+        // Same failure-as-success class as _buildPlan (#517/#546).
+        _logger.w('Failed to save empty mastery plan', saveResult.error);
+        return Result.failure(saveResult.error);
+      }
     } catch (e) {
       _logger.w('Failed to save empty mastery plan', e);
+      return Result.failure(
+          'PersonalLearningPlanService._buildEmptyMasteryPlan: $e');
     }
 
     return Result.success(plan);
@@ -586,7 +730,14 @@ class PersonalLearningPlanService {
     List<DailyPlan> dailyPlans,
   ) async {
     try {
-      await _questionRepository.init();
+      final initResult = await _questionRepository.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to initialize question repository for linking questions',
+          initResult.error,
+        );
+        return dailyPlans;
+      }
       final allQuestions = await _questionRepository.getAll();
       final now = DateTime.now();
 
@@ -684,6 +835,16 @@ class PersonalLearningPlanService {
       final plannedQuestions = todayPlan?.targetQuestions ?? 0;
       final plannedMinutes = todayPlan?.targetMinutes ?? 0;
 
+      // Rest days and days outside the plan have no planned workload.
+      // Recording a session against 0/0 would score it as perfect
+      // adherence and inflate the average, completed days and streaks
+      // (#520); there is nothing to adhere to, so nothing is recorded.
+      if (plannedQuestions == 0 && plannedMinutes == 0) {
+        _logger.d(
+            'No planned workload for $studentId today (rest day or outside the plan); skipping adherence record');
+        return Result.success(null);
+      }
+
       // One record per calendar day: several sessions finish per day, so
       // sum the new actuals onto today's existing rows and keep a single
       // planned target. Scoring each session against the whole-day target
@@ -736,25 +897,50 @@ class PersonalLearningPlanService {
         planId: planId ?? plan.planId,
       );
 
-      final createResult = await _adherenceRepository.create(model);
-      if (createResult.isFailure) {
-        _logger.w(
-            'Failed to persist daily adherence for $studentId',
-            createResult.error);
-        return Result.failure(createResult.error);
+      // Collapse legacy same-day duplicates BEFORE writing the merged row:
+      // `create` is a put by id, so writing first and then failing to delete
+      // a superseded row would leave the merged totals next to the raw rows,
+      // and the next session would sum them again (double-count, #1336).
+      // Superseded rows already deleted are restored when a later delete (or
+      // the merged write) fails, so the raw rows stay intact and the next
+      // call re-merges correctly.
+      final superseded = existingToday.skip(1).toList();
+      final deleted = <PlanAdherenceModel>[];
+      Future<void> restoreDeleted() async {
+        for (final r in deleted) {
+          final restore = await _adherenceRepository.create(r);
+          if (restore.isFailure) {
+            _logger.w(
+              'Failed to restore superseded adherence record ${r.id}',
+              restore.error,
+            );
+          }
+        }
       }
 
-      // Collapse legacy same-day duplicates: the merged record above now
-      // carries the day totals, so the superseded rows must go for the
-      // one-record-per-day invariant to hold.
-      for (final r in existingToday.skip(1)) {
+      for (final r in superseded) {
         final deleteResult = await _adherenceRepository.delete(r.id);
         if (deleteResult.isFailure) {
           _logger.w(
             'Failed to delete superseded adherence record ${r.id}',
             deleteResult.error,
           );
+          await restoreDeleted();
+          return Result.failure(
+            deleteResult.error ??
+                'Failed to delete superseded adherence record ${r.id}',
+          );
         }
+        deleted.add(r);
+      }
+
+      final createResult = await _adherenceRepository.create(model);
+      if (createResult.isFailure) {
+        _logger.w(
+            'Failed to persist daily adherence for $studentId',
+            createResult.error);
+        await restoreDeleted();
+        return Result.failure(createResult.error);
       }
 
       // A day still in progress must never trigger redistribution: an
@@ -839,14 +1025,34 @@ class PersonalLearningPlanService {
         }
       }
 
-      if (adherenceScore >= lowAdherenceThreshold && todayPlan != null) {
-        final completedTopicIds = todayPlan.priorityTopics
-            .map((t) => t.topicId)
-            .toList();
-        if (completedTopicIds.isNotEmpty) {
-          final roadmapResult = await linkDailyPlanToRoadmap(studentId, completedTopicIds);
-          if (roadmapResult.isFailure) {
-            _logger.w('Failed to update roadmap milestones during adherence record: ${roadmapResult.error}');
+      // Milestones only complete for topics with actual study evidence:
+      // a day-level score cannot tell which priority topic the questions
+      // belonged to, so a half-done day used to complete every milestone
+      // touched by the plan without any of those topics being studied
+      // (#518). The mastery state's attempt log is the per-topic evidence.
+      if (adherenceScore >= lowAdherenceThreshold &&
+          todayPlan != null &&
+          !todayPlan.isRestDay &&
+          todayPlan.priorityTopics.isNotEmpty) {
+        final masteryResult = await _repository.getAllMasteryStates(studentId);
+        if (masteryResult.isFailure) {
+          _logger.w('Failed to read mastery states for roadmap linking',
+              masteryResult.error);
+        } else {
+          final attemptedToday = (masteryResult.data ?? [])
+              .where((s) =>
+                  s.totalAttempts > 0 && s.lastAttempt.dateOnly == todayStart)
+              .map((s) => s.topicId)
+              .toSet();
+          final completedTopicIds = todayPlan.priorityTopics
+              .map((t) => t.topicId)
+              .where(attemptedToday.contains)
+              .toList();
+          if (completedTopicIds.isNotEmpty) {
+            final roadmapResult = await linkDailyPlanToRoadmap(studentId, completedTopicIds);
+            if (roadmapResult.isFailure) {
+              _logger.w('Failed to update roadmap milestones during adherence record: ${roadmapResult.error}');
+            }
           }
         }
       }
@@ -880,11 +1086,19 @@ class PersonalLearningPlanService {
         if (changed) {
           final completedCount = updatedMilestones.where((m) => m.isCompleted).length;
           final newPercentage = (completedCount / updatedMilestones.length * 100);
-          await _roadmapRepository.saveRoadmap(roadmap.copyWith(
+          final saveResult = await _roadmapRepository.saveRoadmap(roadmap.copyWith(
             milestones: updatedMilestones,
             completionPercentage: newPercentage,
             status: newPercentage >= 100 ? 'completed' : roadmap.status,
           ));
+          // A discarded save Result would report success while the
+          // milestone completion was never persisted (#518).
+          if (saveResult.isFailure) {
+            _logger.w(
+                'Failed to save roadmap ${roadmap.id} after completing milestones',
+                saveResult.error);
+            return Result.failure(saveResult.error);
+          }
         }
       }
       return Result.success(null);
@@ -986,6 +1200,21 @@ class PersonalLearningPlanService {
         for (var j = 0; j < windowIndexes.length; j++)
           windowIndexes[j]: extras[j],
       };
+      final applied = extras.fold<int>(0, (sum, e) => sum + e);
+      if (applied < missedMinutes) {
+        // The rest is cap loss tracked in #516; keep a trace here so a
+        // later retry can be reasoned about.
+        _logger.w(
+          'Redistribution for $studentId placed $applied of $missedMinutes '
+          'missed minutes; ${missedMinutes - applied} remain unplaced',
+        );
+      }
+      if (applied == 0) {
+        // Nothing was placed (no budget, or every receiving day was full):
+        // do not stamp lastRedistributionDate, or ranRecently would block
+        // today's catch-up even though no minute was redistributed (#1337).
+        return Result.success(null);
+      }
 
       final updatedPlans = [
         for (var i = 0; i < plan.dailyPlans.length; i++)
@@ -1011,7 +1240,7 @@ class PersonalLearningPlanService {
         ..['lastRedistributionBaseTargets'] = baseTargets;
       final updated = plan.copyWith(
         dailyPlans: updatedPlans,
-        summary: _summaryWithTotalsFrom(plan.summary, updatedPlans),
+        summary: summaryWithTotalsFrom(plan.summary, updatedPlans),
         metadata: updatedMetadata,
       );
       final saveResult = await _planRepository.savePlan(updated);
@@ -1027,6 +1256,13 @@ class PersonalLearningPlanService {
   }
 
   Future<Result<void>> extendPlan(String studentId, int extraDays) async {
+    // Reject non-positive input before loading or saving (#1346): the loop
+    // adds no days for extraDays <= 0 while planDurationDays would still be
+    // adjusted, shrinking the duration below the real number of daily plans.
+    if (extraDays < 1) {
+      _logger.w('extendPlan rejected non-positive extraDays: $extraDays');
+      return Result.failure('extraDays must be at least 1');
+    }
     try {
       await _planRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
@@ -1064,7 +1300,7 @@ class PersonalLearningPlanService {
       final extendedPlans = [...plan.dailyPlans, ...newPlans];
       final updated = plan.copyWith(
         dailyPlans: extendedPlans,
-        summary: _summaryWithTotalsFrom(plan.summary, extendedPlans),
+        summary: summaryWithTotalsFrom(plan.summary, extendedPlans),
         planDurationDays: plan.planDurationDays + extraDays,
       );
 
@@ -1174,6 +1410,12 @@ class PersonalLearningPlanService {
     final uniqueTopicIds = sortedRecs.map((r) => r.topicId).toSet();
     final topicData = await _prefetchTopicData(uniqueTopicIds, studentId);
 
+    // Topics not yet scheduled stay pending across days instead of being
+    // consumed permanently (the day loop cycles `sortedRecs`), and topics
+    // scheduled on earlier generated days count as satisfying prerequisites
+    // for later days.
+    final plannedCompletedTopicIds = <String>{...completedTopicIds};
+
     for (var day = 1; day <= config.planDurationDays; day++) {
       final isRestDay = config.includeRestDays && day % config.restDayFrequency == 0;
 
@@ -1205,6 +1447,11 @@ class PersonalLearningPlanService {
       var rejected = 0;
       final scheduledToday = <String>{};
 
+      // Prerequisites satisfied by real completion or by topics scheduled
+      // on earlier generated days. Topics scheduled today only unblock
+      // dependents from tomorrow, so snapshot at the start of the day.
+      final completedForToday = Set<String>.from(plannedCompletedTopicIds);
+
       while (questionsToday < config.targetQuestionsPerDay &&
              minutesToday < config.targetMinutesPerDay &&
              sortedRecs.isNotEmpty &&
@@ -1217,13 +1464,18 @@ class PersonalLearningPlanService {
         final dependency = dependencyMap[rec.topicId];
 
         final readinessScore = topicData[rec.topicId]?.readinessScore ?? 0.5;
+        // Do not gate a topic on its own readiness: an unstudied topic
+        // (readiness 0.0, or 0.5 when no mastery state exists) is exactly
+        // what the plan should schedule. Passing null keeps only the
+        // prerequisite check, matching get_syllabus_structure_tool.
         final isReady = dependency?.isReady(
-              completedTopicIds.toList(),
-              readinessScore,
+              completedForToday.toList(),
+              null,
             ) ??
             true;
 
         if (!isReady) {
+          // Deferred, not dropped: reconsider on a later day.
           recommendationIndex++;
           rejected++;
           continue;
@@ -1301,6 +1553,10 @@ class PersonalLearningPlanService {
         targetMinutes: minutesToday.round(),
         focus: _generateFocus(priorityTopics, courseName: courseName),
       ));
+
+      plannedCompletedTopicIds.addAll(
+        priorityTopics.map((t) => t.topicId),
+      );
     }
 
     return dailyPlans;
@@ -1373,21 +1629,22 @@ class PersonalLearningPlanService {
   }
 
   /// Recomputes the stored summary totals from [dailyPlans] after a
-  /// mutation that changes day targets (extend, redistribute), keeping
-  /// the invariant `summary.totalMinutes/totalQuestions == fold over
-  /// dailyPlans` that summary cards and pace calculation rely on.
-  /// Topic counts, coverage, focus areas and the workload distribution
+  /// mutation that changes day targets (extend, redistribute, pace, rest
+  /// day), keeping the invariant `summary.totalMinutes/totalQuestions ==
+  /// fold over dailyPlans` that summary cards and pace calculation rely
+  /// on. Topic counts, coverage, focus areas and the workload distribution
   /// describe the plan's content, which those mutations do not change,
   /// so they are preserved from [current].
-  PlanSummary _summaryWithTotalsFrom(
+  ///
+  /// Static so [PlannerService]'s pace/rest-day mutations recompute the
+  /// summary through the same helper instead of duplicating the invariant
+  /// (#544).
+  static PlanSummary summaryWithTotalsFrom(
     PlanSummary current,
     List<DailyPlan> dailyPlans,
   ) {
-    return PlanSummary(
-      totalQuestions:
-          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
-      totalMinutes:
-          dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+    return PlanSummary.fromDailyPlans(
+      dailyPlans,
       newTopics: current.newTopics,
       reviewTopics: current.reviewTopics,
       estimatedCoverage: current.estimatedCoverage,
@@ -1402,9 +1659,6 @@ class PersonalLearningPlanService {
     int totalSyllabusTopics = 0,
     String courseName = '',
   }) {
-    final totalQuestions = dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions);
-    final totalMinutes = dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes);
-
     final uniqueTopics = <String>{};
     for (final plan in dailyPlans) {
       for (final topic in plan.priorityTopics) {
@@ -1433,9 +1687,8 @@ class PersonalLearningPlanService {
         .map((r) => r.topicId)
         .toList();
 
-    return PlanSummary(
-      totalQuestions: totalQuestions,
-      totalMinutes: totalMinutes,
+    return PlanSummary.fromDailyPlans(
+      dailyPlans,
       newTopics: newTopics,
       reviewTopics: reviewTopics,
       estimatedCoverage: _calculateCoverage(uniqueTopics.length, totalSyllabusTopics),
@@ -1493,17 +1746,53 @@ class PersonalLearningPlanService {
     }
 
     final readyTopics = statesResult.data!
-        .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index && s.currentStreak >= 3)
+        .where((s) =>
+            MasteryThresholds.isMastered(
+              s.accuracy,
+              threshold: config.masteryThreshold,
+            ) &&
+            s.currentStreak >= 3)
         .map((s) => s.topicId)
         .toList();
 
     return Result.success(readyTopics);
   }
 
+  /// Active plan id for [studentId] (plan-context pointer, then the
+  /// loaded plan), or null for the student-wide legacy read.
+  /// Resolution failures are logged and fall through.
+  Future<String?> _resolveActivePlanId(String studentId) async {
+    try {
+      await _planContextRepository.init();
+      final activeResult =
+          await _planContextRepository.getActivePlanId(studentId);
+      final activeId = activeResult.data;
+      if (activeResult.isSuccess &&
+          activeId != null &&
+          activeId.isNotEmpty) {
+        return activeId;
+      }
+    } catch (e) {
+      _logger.w('Failed to resolve active plan id from plan context', e);
+    }
+    try {
+      final planResult = await _planRepository.loadPlan(studentId);
+      final planId = planResult.data?.planId;
+      if (planId != null && planId.isNotEmpty) return planId;
+    } catch (e) {
+      _logger.w('Failed to resolve active plan id from loaded plan', e);
+    }
+    return null;
+  }
+
   Future<Result<double>> getCurrentAdherence(String studentId) async {
     try {
       await _adherenceRepository.init();
-      final result = await _adherenceRepository.getAverageAdherence(studentId);
+      final planId = await _resolveActivePlanId(studentId);
+      final result = planId != null
+          ? await _adherenceRepository.getAverageAdherenceForPlan(
+              studentId, planId)
+          : await _adherenceRepository.getAverageAdherence(studentId);
       if (result.isFailure) {
         _logger.w('Failed to get current adherence: ${result.error}');
         return Result.failure(result.error);
@@ -1518,7 +1807,11 @@ class PersonalLearningPlanService {
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId) async {
     try {
       await _adherenceRepository.init();
-      final result = await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
+      final planId = await _resolveActivePlanId(studentId);
+      final result = planId != null
+          ? await _adherenceRepository.getConsecutiveLowAdherenceDaysForPlan(
+              studentId, planId)
+          : await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
       if (result.isFailure) {
         _logger.w('Failed to get consecutive low adherence days: ${result.error}');
         return Result.failure(result.error);

@@ -41,6 +41,26 @@ void main() {
       expect(result, equals('cached response'));
     });
 
+    test('never stores an empty response (#580)', () {
+      cache.set('model-a', 'system prompt', 'user message', '');
+      expect(cache.size, equals(0));
+      expect(cache.get('model-a', 'system prompt', 'user message'), isNull);
+    });
+
+    test('treats a pre-existing empty entry as a miss (#580)', () async {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final key = cache.buildKey('model-a', 'system prompt', 'user message');
+      await box.put(key, {
+        'response': '',
+        'expiresAt':
+            DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch,
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+        'modelId': 'model-a',
+      });
+
+      expect(cache.get('model-a', 'system prompt', 'user message'), isNull);
+    });
+
     test('generates deterministic keys for same inputs', () {
       final key1 = cache.buildKey('model-a', 'system prompt', 'user message');
       final key2 = cache.buildKey('model-a', 'system prompt', 'user message');
@@ -119,6 +139,45 @@ void main() {
       expect(uninitCache.size, equals(0));
     });
 
+    // #2282: a set made while init is in flight (the provider handed
+    // the cache out before init completed) is deferred until the box
+    // is ready instead of being silently dropped.
+    test('set while init is in flight is applied once ready', () async {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      await box.clear();
+
+      final pending = LlmResponseCache();
+      final initFuture = pending.init();
+      pending.set('model-x', 'sp', 'msg', 'resp-x');
+      await initFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(pending.get('model-x', 'sp', 'msg'), equals('resp-x'));
+    });
+
+    // #2282: invalidate/clear issued while init is in flight must run
+    // against the box once it is ready, exactly like set().
+    test('invalidate and clear while init is in flight are deferred',
+        () async {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      await box.clear();
+      await box.put('k1', {
+        'response': 'r',
+        'expiresAt': DateTime.now()
+            .add(const Duration(minutes: 5))
+            .millisecondsSinceEpoch,
+      });
+
+      final pending = LlmResponseCache();
+      final initFuture = pending.init();
+      pending.invalidate('model-x');
+      pending.clear();
+      await initFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(box.length, 0);
+    });
+
     test('get and size are safe after the underlying box is closed', () async {
       cache.set('model-a', 'sp', 'msg', 'resp');
       final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
@@ -164,6 +223,10 @@ void main() {
       );
       // Conversational call sites.
       expect(cache.ttlForFeature('mentor'), equals(const Duration(minutes: 5)));
+      expect(
+        cache.ttlForFeature('conversation_intent'),
+        equals(const Duration(minutes: 5)),
+      );
       // Evaluation call sites.
       expect(
         cache.ttlForFeature('teaching_evaluation'),
@@ -349,6 +412,60 @@ void main() {
       expect(cache.get('model-a', 'sp', 'msg1'), equals('resp1'));
       expect(cache.get('model-a', 'sp', 'msg2'), equals('resp2'));
       expect(cache.size, equals(2));
+    });
+
+    test(
+        'does not persist a switch_provider response carrying an API key '
+        '(#2749)', () async {
+      const secretResponse = 'TOOL_CALL: switch_provider\n'
+          'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-secret-381"}';
+      cache.set('model-a', 'sp', 'switch please', secretResponse);
+
+      expect(cache.get('model-a', 'sp', 'switch please'), isNull);
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final persisted = box.values
+          .map((entry) => entry['response'].toString())
+          .join('\n');
+      expect(persisted, isNot(contains('sk-live-secret-381')));
+      expect(persisted, isNot(contains('TOOL_CALL:')));
+    });
+
+    test('does not persist a bare secret-shaped response (#2749)', () async {
+      cache.set('model-a', 'sp', 'leak', '{"apiKey":"sk-live-secret-381"}');
+      cache.set('model-a', 'sp', 'leak2', 'here is sk-live-secret-381 ok');
+
+      expect(cache.get('model-a', 'sp', 'leak'), isNull);
+      expect(cache.get('model-a', 'sp', 'leak2'), isNull);
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final persisted = box.values
+          .map((entry) => entry['response'].toString())
+          .join('\n');
+      expect(persisted, isNot(contains('sk-live-secret-381')));
+    });
+
+    test('still caches ordinary non-tool responses (#2749)', () {
+      cache.set('model-a', 'sp', 'ordinary', 'plain lesson summary');
+      expect(cache.get('model-a', 'sp', 'ordinary'), 'plain lesson summary');
+    });
+
+    test(
+        'discards a legacy secret-bearing entry instead of replaying it '
+        '(#2749)', () async {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final key = cache.buildKey('model-a', 'sp', 'legacy switch');
+      await box.put(key, {
+        'response': 'TOOL_CALL: switch_provider\n'
+            'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-secret-381"}',
+        'expiresAt': DateTime.now()
+            .add(const Duration(minutes: 5))
+            .millisecondsSinceEpoch,
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+        'modelId': 'model-a',
+      });
+
+      expect(cache.get('model-a', 'sp', 'legacy switch'), isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(box.get(key), isNull);
     });
   });
 }

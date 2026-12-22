@@ -1,13 +1,16 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:studyking/core/utils/media_url_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/providers/llm_providers.dart' show modelRouterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/providers/ocr_provider.dart';
@@ -20,6 +23,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/presentation/widgets/ingestion_progress_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class UploadScreen extends ConsumerStatefulWidget {
@@ -52,8 +56,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   List<Subject> _subjects = [];
   bool _subjectsLoadFailed = false;
   bool _isUploading = false;
+  // True between a cancel request and the moment the run actually ends: the
+  // upload stays in flight (buttons disabled) until the pipeline returns.
+  bool _isCancelling = false;
+  // Cancellation token of the current full-pipeline run (#484), so a cancel
+  // here never aborts an unrelated run on the shared pipeline.
+  PipelineCancelToken? _runToken;
   // Set when the student deliberately cancels an in-flight upload. The
-  // pipeline then reports `Pipeline cancelled` as a failure, which must not
+  // pipeline then reports a cancellation failure, which must not
   // be rendered as an upload error banner (#2538).
   bool _userCancelled = false;
   _UploadError? _error;
@@ -190,6 +200,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _error = null;
         _errorDetail = '';
         _isUploading = false;
+        _isCancelling = false;
+        _runToken = null;
         _processingStage = null;
         _processingStageDescription = '';
       });
@@ -199,6 +211,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _error = _UploadError.uploadFailed;
       _errorDetail = _friendlyUploadError(error);
       _isUploading = false;
+      _isCancelling = false;
+      _runToken = null;
     });
   }
 
@@ -206,8 +220,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     try {
       final result = await FilePicker.pickFiles(
         type: FileType.custom,
+        // Every format DocumentExtractor can read must be selectable here:
+        // the picker used to omit xlsx/pptx/odt/pages/numbers/key/rtf even
+        // though the extractor implements them (#497).
         allowedExtensions: [
-          'pdf', 'txt', 'md', 'jpg', 'jpeg', 'png', 'docx', 'epub',
+          'pdf', 'txt', 'md', 'markdown', 'rtf',
+          'jpg', 'jpeg', 'png',
+          'docx', 'epub', 'xlsx', 'pptx', 'odt', 'pages', 'numbers', 'key',
           'mp3', 'mp4', 'wav', 'm4a', 'ogg', 'webm',
         ],
         withData: false,
@@ -221,6 +240,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               .map((pf) => XFile(pf.path ?? '', name: pf.name))
               .toList();
           _useFilePicker = true;
+          // A picked file supersedes URL mode: otherwise the hidden URL
+          // stays the submitted content and becomes the file's sourceUrl.
+          _useUrlInput = false;
         });
       }
     } catch (e) {
@@ -249,6 +271,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         setState(() {
           _selectedFiles = [photo];
           _useFilePicker = true;
+          // Same as _pickFile: a captured photo leaves URL mode, so a stale
+          // URL is not submitted as the content/sourceUrl of the upload.
+          _useUrlInput = false;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.imageCaptured)),
@@ -272,6 +297,23 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   ContentPipeline _getPipeline() {
     if (widget.pipeline != null) return widget.pipeline!;
     return ref.read(contentPipelineProvider);
+  }
+
+  /// Cancels the running upload pipeline. Keeps the upload in flight until
+  /// the run actually ends (#484): only then does its continuation clear the
+  /// progress card.
+  void _cancelProcessing() {
+    setState(() {
+      _userCancelled = true;
+      _isCancelling = true;
+    });
+    final runToken = _runToken;
+    final pipeline = _getPipeline();
+    if (runToken != null) {
+      pipeline.cancelRun(runToken);
+    } else {
+      pipeline.cancel();
+    }
   }
 
   BulkIngestionService? _getBulkIngestionService() {
@@ -351,13 +393,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (!mounted) return;
     final files = _selectedFiles.map((f) {
       final fileName = f.name;
-      final sourceType =
-          _isSyllabus ? SourceType.syllabus : _inferSourceType(fileName);
       return BulkUploadFile(
         filePath: f.path,
         fileName: fileName,
         title: _titleController.text.trim(),
-        sourceType: sourceType,
+        sourceType: _resolveUploadSourceType(_inferSourceType(fileName)),
+        syllabusMode: _isSyllabus,
         subjectId: _selectedSubjectId ?? '',
         generateQuestions: _generateQuestions,
         generateLessons: _generateLessons,
@@ -463,6 +504,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   Future<void> _submitContent({bool fullPipeline = false}) async {
     if (_isUploading) return;
+    // A new submit supersedes the previous outcome: hide the stale success
+    // banner up front so every path (bulk enqueue included) starts clean.
+    // The banner is never cleared right after being shown (#1317).
+    if (_uploadSucceeded) {
+      setState(() => _uploadSucceeded = false);
+    }
     final title = _titleController.text.trim();
     final content = _useUrlInput
         ? _urlController.text.trim()
@@ -507,6 +554,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
     setState(() {
       _isUploading = true;
+      _isCancelling = false;
       _userCancelled = false;
       _processingStage = null;
       _processingStageDescription = '';
@@ -528,7 +576,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           : _useUrlInput
               ? _inferSourceType(content)
               : SourceType.externalResource;
-      final sourceType = _isSyllabus ? SourceType.syllabus : inferredType;
+      final sourceType = _resolveUploadSourceType(inferredType);
 
       // Save Only (fullPipeline: false) must never run the LLM pipeline,
       // even when generation toggles are on (several default to on). The
@@ -601,7 +649,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         }
 
         List<String> possibleTopics = [];
-        if (_selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
+        // Syllabus uploads extract their own topics in the pipeline (#935);
+        // passing the subject's existing topics would classify the whole
+        // document into a single existing topic instead.
+        if (!_isSyllabus && _selectedSubjectId != null && _selectedSubjectId!.isNotEmpty) {
           try {
             final topicRepo = TopicRepository();
             await topicRepo.init();
@@ -623,6 +674,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             .where((s) => s != ProcessingStatus.pending && s != ProcessingStatus.failed)
             .map((s) => s.name)
             .toList();
+        final runToken = PipelineCancelToken();
+        _runToken = runToken;
         final result = await pipeline.processFullPipeline(
           title: title,
           content: actualContent,
@@ -638,6 +691,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           generateLessons: _generateLessons,
           generateSlideDecks: _generateSlideDecks,
           generateFlashcards: _generateFlashcards,
+          syllabusMode: _isSyllabus,
           onProgress: (status, description) {
             if (mounted) {
               setState(() {
@@ -656,6 +710,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               });
             }
           },
+          cancelToken: runToken,
         );
         if (!mounted) return;
         if (result.isFailure) {
@@ -693,6 +748,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       setState(() {
         _uploadSucceeded = true;
         _isUploading = false;
+        _isCancelling = false;
+        _runToken = null;
         _processingStage = null;
         _processingStageDescription = '';
         _titleController.clear();
@@ -741,7 +798,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             ),
           );
         }
-        setState(() => _uploadSucceeded = false);
       }
     } catch (e) {
       _logger.w('Upload failed', e);
@@ -751,14 +807,36 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _error = _UploadError.uploadFailed;
         _errorDetail = _friendlyUploadError(e);
         _isUploading = false;
+        _isCancelling = false;
+        _runToken = null;
         _processingStage = null;
         _processingStageDescription = '';
       });
     }
   }
 
+  /// True for inputs whose extraction path is OCR/ASR rather than the
+  /// document/text path.
+  static bool _isMediaSourceType(SourceType type) =>
+      type == SourceType.image ||
+      type == SourceType.audio ||
+      type == SourceType.video;
+
+  /// Resolves the type used for extraction.
+  ///
+  /// Syllabus mode may only replace a document/text type: forcing it onto
+  /// media inputs routed images and audio/video into the document extractor,
+  /// bypassing OCR and ASR (#2605). Syllabus intent is carried separately
+  /// via `syllabusMode`, so media keeps its real type here.
+  SourceType _resolveUploadSourceType(SourceType inferredType) =>
+      _isSyllabus && !_isMediaSourceType(inferredType)
+          ? SourceType.syllabus
+          : inferredType;
+
   SourceType _inferSourceType(String name) {
-    if (isYouTubeUrl(name)) {
+    // Video links are not only YouTube: Vimeo/direct streams and other
+    // media URLs must reach the video extraction path too (#498).
+    if (isYouTubeUrl(name) || isVideoUrl(name)) {
       return SourceType.video;
     }
     final ext = name.split('.').last.normalized;
@@ -768,6 +846,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       case 'docx':
       case 'epub':
       case 'md':
+      case 'markdown':
+      case 'rtf':
+      case 'xlsx':
+      case 'pptx':
+      case 'odt':
+      case 'pages':
+      case 'numbers':
+      case 'key':
         return SourceType.document;
       case 'jpg':
       case 'jpeg':
@@ -791,6 +877,25 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final subjectDropdown = safeDropdown<String>(
+      items: [
+        DropdownMenuItem(value: '', child: Text(l10n.none)),
+        // While a failed load preserves a preselection that is not in the
+        // (not yet loaded) list, keep a placeholder item so the dropdown
+        // value stays valid instead of silently falling back to None.
+        if (_selectedSubjectId != null &&
+            _selectedSubjectId!.isNotEmpty &&
+            !_subjects.any((s) => s.id == _selectedSubjectId))
+          DropdownMenuItem(
+            value: _selectedSubjectId,
+            child: Text(_selectedSubjectId!),
+          ),
+        ..._subjects.map(
+          (s) => DropdownMenuItem(value: s.id, child: Text(s.name)),
+        ),
+      ],
+      current: _selectedSubjectId ?? '',
+    );
     // Watch the provider-backed bulk service (a ChangeNotifierProvider) so
     // the screen rebuilds when jobs transition, even when the service was
     // not constructor-injected. A constructor-injected service is covered
@@ -832,8 +937,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           ),
         ).then((confirmed) {
           if (confirmed == true && mounted) {
+            final runToken = _runToken;
             final pipeline = _getPipeline();
-            pipeline.cancel();
+            if (runToken != null) {
+              pipeline.cancelRun(runToken);
+            } else {
+              pipeline.cancel();
+            }
             setState(() {
               _userCancelled = true;
               _isUploading = false;
@@ -877,30 +987,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               FocusTraversalOrder(
                 order: const NumericFocusOrder(2),
                 child: DropdownButtonFormField<String>(
-                  initialValue: _selectedSubjectId ?? '',
+                  initialValue: subjectDropdown.value,
                   decoration: InputDecoration(
                     labelText: l10n.subjectOptional,
                     border: const OutlineInputBorder(),
                   ),
-                  items: [
-                    DropdownMenuItem(
-                        value: '', child: Text(l10n.none)),
-                    // While a failed load preserves a preselection that is
-                    // not in the (not yet loaded) list, keep a placeholder
-                    // item so the dropdown value stays valid instead of
-                    // silently falling back to None.
-                    if (_selectedSubjectId != null &&
-                        _selectedSubjectId!.isNotEmpty &&
-                        !_subjects.any((s) => s.id == _selectedSubjectId))
-                      DropdownMenuItem(
-                        value: _selectedSubjectId,
-                        child: Text(_selectedSubjectId!),
-                      ),
-                    ..._subjects.map((s) => DropdownMenuItem(
-                          value: s.id,
-                          child: Text(s.name),
-                        )),
-                  ],
+                  items: subjectDropdown.items,
                   onChanged: (val) {
                     setState(() {
                       _selectedSubjectId = val;
@@ -984,7 +1076,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${_selectedFiles.length} file(s) selected',
+                        l10n.selectedFilesCount(_selectedFiles.length),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 8),
@@ -1218,61 +1310,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               if (_isUploading && _processingStage != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 16),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          LinearProgressIndicator(
-                            value: _processingTotalStages > 0
-                                ? (_processingStageIndex + 1) / _processingTotalStages
-                                : null,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '${l10n.progressStageLabel(_processingStageIndex + 1, _processingTotalStages)} — $_processingStageDescription',
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            l10n.processingElapsed(_processingStopwatch.elapsed.inSeconds),
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              ResponsiveUtils.loaderInTouchTarget(size: 16),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  _processingStageDescription,
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                              ),
-                              TextButton.icon(
-                                icon: const Icon(Icons.close, size: 18),
-                                label: Text(l10n.cancel),
-                                  onPressed: () {
-                                    setState(() {
-                                      _userCancelled = true;
-                                      _isUploading = false;
-                                      _processingStage = null;
-                                      _processingStageDescription = '';
-                                    });
-                                    _getPipeline().cancel();
-                                  },
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+                  child: IngestionProgressCard(
+                    stageIndex: _processingStageIndex,
+                    totalStages: _processingTotalStages,
+                    stageDescription: _processingStageDescription,
+                    elapsedSeconds: _processingStopwatch.elapsed.inSeconds,
+                    isCancelling: _isCancelling,
+                    onCancel: _isCancelling ? null : _cancelProcessing,
                   ),
                 ),
               // Background ingestion jobs — always visible when a service
@@ -1409,6 +1453,20 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                           ? errorForeground
                           : theme.colorScheme.onSurfaceVariant,
                     ),
+              ),
+            ),
+          // The recorded failure reason, not just the generic "Failed"
+          // description (#2603). Mapped through the pipeline's localized
+          // error messages so raw codes (e.g. DUPLICATE:<id>:<title>)
+          // never reach the student.
+          if (isFailed && job.error.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                ContentPipeline.userFriendlyErrorMessage(job.error, l10n),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: errorForeground,
+                ),
               ),
             ),
           if (isFailed && !job.isCancelled)

@@ -1,32 +1,38 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
-import 'package:studyking/main.dart' show runAutoBackupCheck;
+import 'package:studyking/main.dart' show runAutoBackupCheck, resetAutoBackupInFlight;
 
 /// Backup service fake that records what a check asked it to export.
 class _FakeBackupService extends DataBackupService {
   int exportCalls = 0;
+  int collectCalls = 0;
   bool shouldFail = false;
   BackupDirectory? lastOutputDir;
   Map<String, List<Map<String, dynamic>>>? lastBoxData;
   List<String> skippedBoxes = const [];
 
   @override
-  Result<BackupSnapshot> collectAllBoxData() => Result.success(
-        BackupSnapshot(
-          boxData: {
-            HiveBoxNames.subjects: [
-              {'id': 'subject-1'},
-            ],
-            HiveBoxNames.settings: [
-              {'id': 'settings-record'},
-            ],
-          },
-          skippedBoxes: skippedBoxes,
-        ),
-      );
+  Result<BackupSnapshot> collectAllBoxData() {
+    collectCalls++;
+    return Result.success(
+      BackupSnapshot(
+        boxData: {
+          HiveBoxNames.subjects: [
+            {'id': 'subject-1'},
+          ],
+          HiveBoxNames.settings: [
+            {'id': 'settings-record'},
+          ],
+        },
+        skippedBoxes: skippedBoxes,
+      ),
+    );
+  }
 
   @override
   Future<Result<String>> exportAllData({
@@ -44,11 +50,35 @@ class _FakeBackupService extends DataBackupService {
   }
 }
 
+/// Backup service whose export stays in flight until the test releases it,
+/// so overlapping auto-backup triggers can be started deterministically.
+class _BlockingBackupService extends _FakeBackupService {
+  final Completer<void> exportStarted = Completer<void>();
+  final Completer<void> exportGate = Completer<void>();
+
+  @override
+  Future<Result<String>> exportAllData({
+    required Map<String, List<Map<String, dynamic>>> boxData,
+    String? filename,
+    BackupDirectory outputDir = BackupDirectory.temporary,
+    bool compress = true,
+    String? encryptionPassword,
+  }) async {
+    exportCalls++;
+    lastOutputDir = outputDir;
+    lastBoxData = boxData;
+    if (!exportStarted.isCompleted) exportStarted.complete();
+    await exportGate.future;
+    return Result.success('/tmp/auto_backup.skbak');
+  }
+}
+
 void main() {
   late Box settingsBox;
   late _FakeBackupService backupService;
 
   setUp(() async {
+    resetAutoBackupInFlight();
     settingsBox = await Hive.openBox(HiveBoxNames.settings);
     await settingsBox.clear();
     backupService = _FakeBackupService();
@@ -196,6 +226,126 @@ void main() {
 
       expect(backupService.exportCalls, 2);
       expect(settingsBox.get('lastAutoBackupDate'), isNotEmpty);
+    });
+  });
+
+  group('runAutoBackupCheck re-entrancy (#2085)', () {
+    test('overlapping triggers share one export', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      final blocking = _BlockingBackupService();
+
+      final first = runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: blocking,
+      );
+      await blocking.exportStarted.future;
+      // A resume/timer tick while the export is in flight must not start a
+      // second one over the same file.
+      final second = runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: blocking,
+      );
+
+      blocking.exportGate.complete();
+      await Future.wait([first, second]);
+
+      expect(blocking.exportCalls, 1);
+      expect(settingsBox.get('lastAutoBackupDate'), isNotEmpty);
+    });
+
+    test('a later check runs once the in-flight one completes', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      final blocking = _BlockingBackupService();
+      final first = runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: blocking,
+      );
+      await blocking.exportStarted.future;
+      blocking.exportGate.complete();
+      await first;
+
+      await settingsBox.put(
+        'lastAutoBackupDate',
+        DateTime.now().subtract(const Duration(days: 2)).toIso8601String(),
+      );
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+      );
+
+      expect(backupService.exportCalls, 1);
+    });
+  });
+
+  group('canonical due-predicate (#416, #433)', () {
+    test('is due on the next calendar day even when < interval elapsed',
+        () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      await settingsBox.put(
+        'lastAutoBackupDate',
+        DateTime(2026, 1, 1, 23, 30).toIso8601String(),
+      );
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+        // 40 minutes later: elapsed-time arithmetic says "not due", but the
+        // calendar day changed, so the daily backup is due.
+        now: DateTime(2026, 1, 2, 0, 10),
+      );
+
+      expect(backupService.exportCalls, 1);
+      expect(
+        settingsBox.get('lastAutoBackupDate'),
+        DateTime(2026, 1, 2, 0, 10).toIso8601String(),
+      );
+    });
+
+    test('does not export twice within the same calendar day', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      await settingsBox.put(
+        'lastAutoBackupDate',
+        DateTime(2026, 1, 2, 0, 5).toIso8601String(),
+      );
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+        now: DateTime(2026, 1, 2, 23, 55),
+      );
+
+      expect(backupService.exportCalls, 0);
+    });
+
+    test('web skips the backup and never advances the stored date', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+        isWeb: true,
+      );
+
+      expect(backupService.collectCalls, 0);
+      expect(backupService.exportCalls, 0);
+      expect(settingsBox.get('lastAutoBackupDate'), isNull);
+      expect(settingsBox.get('lastAutoBackupPath'), isNull);
+    });
+
+    test('web leaves an existing backup date untouched', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      final lastBackup = DateTime(2026, 1, 1, 8).toIso8601String();
+      await settingsBox.put('lastAutoBackupDate', lastBackup);
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+        now: DateTime(2026, 1, 5, 9),
+        isWeb: true,
+      );
+
+      expect(backupService.exportCalls, 0);
+      expect(settingsBox.get('lastAutoBackupDate'), lastBackup);
     });
   });
 }

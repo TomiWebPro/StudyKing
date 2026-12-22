@@ -1,34 +1,34 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
-import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
-import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/pdf_fonts.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
-import 'package:studyking/features/dashboard/data/adapters/badge_adapter.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart'
+    show studyProgressTrackerProvider;
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
-import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
-import 'package:studyking/features/practice/data/adapters/question_mastery_state_adapter.dart';
-import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
-import 'package:studyking/features/questions/data/adapters/question_evaluation_adapter.dart';
-import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show attemptRepositoryProvider, masteryGraphServiceProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
-import 'package:studyking/features/subjects/data/adapters/subject_adapter.dart';
-import 'package:studyking/features/subjects/data/adapters/topic_dependency_adapter.dart';
-import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart'
+    show questionRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart'
+    show sessionRepositoryProvider;
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/sessions/presentation/session_history_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/locale_switch_harness.dart';
@@ -56,8 +56,13 @@ class _FakeSharePlatform extends SharePlatform {
       try {
         sharedFileContents.add(File(file.path).readAsStringSync());
       } catch (e) {
-        // Non-file payloads (web XFile.fromData) have no local path.
-        debugPrint('Could not read shared file: $e');
+        // Non-file payloads (web XFile.fromData) have no local path:
+        // read the in-memory bytes through the XFile API instead.
+        try {
+          sharedFileContents.add(await file.readAsString());
+        } catch (e2) {
+          debugPrint('Could not read shared file: $e2');
+        }
       }
     }
     if (fail) throw Exception('share unavailable');
@@ -84,6 +89,10 @@ class _FakeSessionRepository extends SessionRepository {
   final bool throwOnLoad;
   bool failOnLoad;
 
+  /// When set, [save] waits for it before writing: lets a test pop the
+  /// route while the save is still in flight (#1206).
+  Completer<void>? saveGate;
+
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
     if (throwOnLoad) throw Exception('load failed');
@@ -95,6 +104,8 @@ class _FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<void>> save(String key, Session session) async {
+    final gate = saveGate;
+    if (gate != null) await gate.future;
     if (failOnSave) return Result.failure('save failed');
     sessions.removeWhere((s) => s.id == session.id);
     sessions.add(session);
@@ -116,7 +127,7 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String>? result;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Result<String> getStudentId() => result ?? Result.success('u1');
@@ -130,6 +141,10 @@ class _FakeAttemptRepository extends AttemptRepository {
   @override
   Future<Result<void>> init() async =>
       failInit ? Result.failure('init failed') : Result.success(null);
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
+      Result.success(const []);
 }
 
 class _FakeQuestionRepository extends QuestionRepository {
@@ -138,10 +153,69 @@ class _FakeQuestionRepository extends QuestionRepository {
   final bool throwOnInit;
 
   @override
-  Future<void> init() async {
+  Future<Result<void>> init() async {
     if (throwOnInit) throw Exception('question init failed');
+    return Result.success(null);
   }
 }
+
+/// In-memory mastery service: the export flow only reads aggregate mastery,
+/// so a fake keeps the widget test free of every Hive-backed repository.
+class _FakeMasteryGraphService extends MasteryGraphService {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async =>
+      Result.success(const []);
+}
+
+/// In-memory badge lookup: the export's badge summary is best-effort, so an
+/// empty fake result keeps the flow off the Hive-backed repository.
+class _FakeBadgeService extends BadgeService {
+  @override
+  Future<Result<List<BadgeModel>>> getBadges(String studentId) async =>
+      Result.success(const []);
+}
+
+/// In-memory subject store backing both the subject filter and the PDF
+/// export's subject-name lookup.
+class _FakeSubjectRepository extends SubjectRepository {
+  _FakeSubjectRepository(this._subjects);
+
+  final Map<String, Subject> _subjects;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Subject?>> get(String id) async =>
+      Result.success(_subjects[id]);
+
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.success(_subjects.values.toList());
+}
+
+Map<String, Subject> _seedSubjects() => {
+      for (final id in const ['math', 'science', 'physics'])
+        id: Subject(
+          id: id,
+          name: id,
+          topicIds: const [],
+          color: '#2196F3',
+          createdAt: DateTime(2024),
+        ),
+      // A production-shaped subject whose generated id differs from its
+      // display name (#1958).
+      'subject_1729': Subject(
+        id: 'subject_1729',
+        name: 'Mathematics',
+        topicIds: const [],
+        color: '#4CAF50',
+        createdAt: DateTime(2024),
+      ),
+    };
 
 Widget _buildTestApp(
   _FakeSessionRepository repository, {
@@ -151,6 +225,7 @@ Widget _buildTestApp(
   AttemptRepository? attemptRepository,
   QuestionRepository? questionRepository,
   MasteryGraphService? masteryGraphService,
+  SubjectRepository? subjectRepository,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -160,108 +235,18 @@ Widget _buildTestApp(
       sessionRepository: repository,
       fixedStudentId: studentId,
       studentIdService: studentIdService,
-      attemptRepository: attemptRepository,
-      questionRepository: questionRepository,
-      masteryGraphService: masteryGraphService,
+      attemptRepository: attemptRepository ?? _FakeAttemptRepository(),
+      questionRepository: questionRepository ?? _FakeQuestionRepository(),
+      masteryGraphService: masteryGraphService ?? _FakeMasteryGraphService(),
+      subjectRepository:
+          subjectRepository ?? _FakeSubjectRepository(_seedSubjects()),
+      badgeService: _FakeBadgeService(),
     ),
   );
 }
 
-Future<void> _seedSubjects() async {
-  if (!Hive.isAdapterRegistered(11)) {
-    Hive.registerAdapter(SubjectAdapter());
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.subjects)) {
-    await Hive.openBox<Subject>(HiveBoxNames.subjects);
-  }
-  final box = Hive.box<Subject>(HiveBoxNames.subjects);
-  for (final id in const ['math', 'science', 'physics']) {
-    if (box.get(id) == null) {
-      await box.put(
-        id,
-        Subject(
-          id: id,
-          name: id,
-          topicIds: const [],
-          color: '#2196F3',
-          createdAt: DateTime.now(),
-        ),
-      );
-    }
-  }
-  // A production-shaped subject whose generated id differs from its
-  // display name (#1958).
-  if (box.get('subject_1729') == null) {
-    await box.put(
-      'subject_1729',
-      Subject(
-        id: 'subject_1729',
-        name: 'Mathematics',
-        topicIds: const [],
-        color: '#4CAF50',
-        createdAt: DateTime.now(),
-      ),
-    );
-  }
-}
-
-/// The comprehensive export flow constructs real repositories that
-/// open Hive boxes. Under `testWidgets`, `Hive.openBox` for a
-/// not-yet-open box never completes, so every box the flow needs
-/// must be opened (with the correct type) before any `pumpWidget`.
-Future<void> _seedComprehensiveExportBoxes() async {
-  if (!Hive.isAdapterRegistered(2)) {
-    Hive.registerAdapter(QuestionAdapter());
-  }
-  if (!Hive.isAdapterRegistered(8)) {
-    Hive.registerAdapter(BadgeModelAdapter());
-  }
-  if (!Hive.isAdapterRegistered(14)) {
-    Hive.registerAdapter(QuestionEvaluationAdapter());
-  }
-  if (!Hive.isAdapterRegistered(16)) {
-    Hive.registerAdapter(MasteryStateAdapter());
-  }
-  if (!Hive.isAdapterRegistered(17)) {
-    Hive.registerAdapter(TopicDependencyAdapter());
-  }
-  if (!Hive.isAdapterRegistered(18)) {
-    Hive.registerAdapter(QuestionMasteryStateAdapter());
-  }
-  if (!Hive.isAdapterRegistered(24)) {
-    Hive.registerAdapter(StudentAttemptAdapter());
-  }
-
-  if (!Hive.isBoxOpen(HiveBoxNames.attempts)) {
-    await Hive.openBox<StudentAttempt>(HiveBoxNames.attempts);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.questions)) {
-    await Hive.openBox<Question>(HiveBoxNames.questions);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.masteryStates)) {
-    await Hive.openBox<MasteryState>(HiveBoxNames.masteryStates);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.questionMasteryStates)) {
-    await Hive.openBox<QuestionMasteryState>(HiveBoxNames.questionMasteryStates);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.topicDependencies)) {
-    await Hive.openBox<TopicDependency>(HiveBoxNames.topicDependencies);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.questionEvaluations)) {
-    await Hive.openBox<QuestionEvaluation>(HiveBoxNames.questionEvaluations);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.badges)) {
-    await Hive.openBox<BadgeModel>(HiveBoxNames.badges);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.studentId)) {
-    await Hive.openBox(HiveBoxNames.studentId);
-  }
-}
-
 void main() {
   setUpAll(() async {
-    await _seedSubjects();
-    await _seedComprehensiveExportBoxes();
     // Must happen before the first `SharePlus.instance` access so
     // the lazily-created singleton captures the fake.
     SharePlatform.instance = _fakeSharePlatform;
@@ -278,6 +263,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows loading indicator initially', (tester) async {
@@ -294,6 +280,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('displays correct summary for multiple sessions', (tester) async {
@@ -372,6 +359,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows date picker when filter by date is tapped', (tester) async {
@@ -428,6 +416,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows no sessions message when empty', (tester) async {
@@ -478,6 +467,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('displays session list with correct order', (tester) async {
@@ -601,6 +591,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('calculates minutes from milliseconds correctly', (tester) async {
@@ -629,6 +620,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('sub-minute sessions count toward total and average time', (tester) async {
@@ -691,6 +683,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('filters by subject and clears filters', (tester) async {
@@ -731,6 +724,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('dismiss delete supports cancel, delete, and undo', (tester) async {
@@ -868,6 +862,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows export button in app bar', (tester) async {
@@ -1004,6 +999,17 @@ void main() {
         ),
       ]);
 
+      // The export writes files through path_provider; returning null makes
+      // each write fail fast so the shared guard is released between menu
+      // items instead of holding the next export out.
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pathChannel, (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pathChannel, null);
+      });
+
       await tester.pumpWidget(_buildTestApp(repo));
       await tester.pumpAndSettle();
 
@@ -1024,6 +1030,53 @@ void main() {
       await tester.tap(find.text('JSON'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a second export while the first is in flight is a no-op',
+        (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'math',
+          startTime: now, questionsAnswered: 10, correctAnswers: 8,
+          actualDurationMs: 1800000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      // The CSV write is real dart:io async work, which stays pending under
+      // the widget-test zone - exactly the in-flight window under test.
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pathChannel, (call) async {
+        if (call.method == 'getTemporaryDirectory') {
+          return Directory.systemTemp.path;
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pathChannel, null);
+      });
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Export CSV'));
+      await tester.pump();
+
+      // The export is in flight, so the share entry point is disabled and a
+      // second tap cannot open the export sheet again.
+      final shareButton = tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.share),
+      );
+      expect(shareButton.onPressed, isNull);
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      expect(find.text('Export CSV'), findsNothing);
     });
 
     testWidgets('failed export shows error snackbar, not success', (tester) async {
@@ -1059,6 +1112,15 @@ void main() {
       // snackbar is shown and the success snackbar never is.
       expect(find.text('Session history exported to CSV'), findsNothing);
       expect(find.text('Export failed: Something went wrong'), findsAtLeastNWidgets(1));
+
+      // The shared guard releases in finally, so the entry point is usable
+      // again after a failed export.
+      expect(
+        tester.widget<IconButton>(
+          find.widgetWithIcon(IconButton, Icons.share),
+        ).onPressed,
+        isNotNull,
+      );
     });
   });
 
@@ -1068,6 +1130,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows sessions after successful load', (tester) async {
@@ -1116,6 +1179,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows error snackbar when delete fails', (tester) async {
@@ -1179,6 +1243,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     // Stale: no endTime, not completed, started before the
@@ -1248,6 +1313,77 @@ void main() {
       expect(dismissed.actualDurationMs, 600000);
     });
 
+    // #2562: dismissing a never-started planned lesson must close it as
+    // missed with zero credited study time, not fabricate a completed
+    // session of planned/elapsed length.
+    testWidgets('dismissing a never-started planned lesson records no study time (#2562)', (tester) async {
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'missed1', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime.now().subtract(const Duration(days: 1)),
+          endTime: null, completed: false,
+          status: SessionStatus.planned,
+          plannedDurationMinutes: 45,
+          actualDurationMs: 0,
+          type: SessionType.tutoring,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Not completed'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
+      await tester.pumpAndSettle();
+
+      final dismissed = repo.sessions.singleWhere((s) => s.id == 'missed1');
+      expect(dismissed.completed, isFalse);
+      expect(dismissed.status, SessionStatus.cancelled);
+      expect(dismissed.actualDurationMs, 0);
+      expect(dismissed.endTime, isNotNull);
+      // The row stays listed but is no longer stale, and the screen's
+      // total time (a fold of actualDurationMs) stays at zero.
+      expect(find.text('Not completed'), findsNothing);
+      expect(find.byKey(const Key('missed1')), findsOneWidget);
+      expect(find.text('0s'), findsWidgets);
+    });
+
+    // #2562: a stale session that actually started (inProgress) still
+    // closes as completed, credited min(elapsed, planned).
+    testWidgets('dismissing a stale in-progress session credits min(elapsed, planned) (#2562)', (tester) async {
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'abandoned1', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime.now().subtract(const Duration(hours: 3)),
+          endTime: null, completed: false,
+          status: SessionStatus.inProgress,
+          plannedDurationMinutes: 45,
+          actualDurationMs: 0,
+          type: SessionType.focus,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
+      await tester.pumpAndSettle();
+
+      final dismissed = repo.sessions.singleWhere((s) => s.id == 'abandoned1');
+      expect(dismissed.completed, isTrue);
+      expect(dismissed.status, SessionStatus.completed);
+      expect(dismissed.actualDurationMs, const Duration(minutes: 45).inMilliseconds);
+      expect(dismissed.endTime, isNotNull);
+    });
+
     testWidgets('running 90-minute timer session is neither stale nor dismissable (#1014)', (tester) async {
       final repo = _FakeSessionRepository(seed: [
         Session(
@@ -1301,6 +1437,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('subject filter does not open dialog when no sessions', (tester) async {
@@ -1346,6 +1483,43 @@ void main() {
       expect(find.byType(Dismissible), findsNWidgets(2));
     });
 
+    testWidgets('barrier dismissal leaves active subject filter unchanged (#1755)', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'math',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+        Session(
+          id: 's2', studentId: 'u1', subjectId: 'science',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('math'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dismissible), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'math'), findsOneWidget);
+
+      // Reopen and dismiss via the barrier: filter must survive.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'math'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, 'math'), findsOneWidget);
+      expect(find.byType(Dismissible), findsOneWidget);
+    });
+
     testWidgets('shows subject name in filter button after selection', (tester) async {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
@@ -1366,6 +1540,29 @@ void main() {
 
       expect(find.widgetWithText(OutlinedButton, 'physics'), findsOneWidget);
     });
+
+    testWidgets('filter chip shows Unknown fallback for a deleted subject', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'deleted-subject-xyz',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unknown'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(OutlinedButton, 'Unknown'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'deleted-subject-xyz'), findsNothing);
+      expect(find.byType(Dismissible), findsOneWidget);
+    });
   });
 
   group('SessionHistoryScreen - Date filter edge cases', () {
@@ -1374,6 +1571,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('date picker cancel does not apply filter', (tester) async {
@@ -1429,6 +1627,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('date and subject filters work together', (tester) async {
@@ -1469,6 +1668,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('comprehensive export items are tappable without crash', (tester) async {
@@ -1668,6 +1868,131 @@ void main() {
       expect(find.text('Comprehensive progress report exported'), findsAtLeastNWidgets(1));
       expect(find.text('Export failed: Something went wrong'), findsNothing);
     });
+
+    // #833 regression: the comprehensive export must produce the same stats
+    // as the shared tracker provider the Dashboard and mentor read. Comparing
+    // against the provider (not hardcoded numbers) means a dependency added
+    // to one copy but forgotten in the other fails this test (#833, #1743).
+    testWidgets('comprehensive export stats equal the shared tracker provider (#833)',
+        (tester) async {
+      final now = DateTime.now();
+      final sessionRepo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'math',
+          startTime: now, actualDurationMs: 1800000, // 30 minutes
+          type: SessionType.tutoring,
+        ),
+      ]);
+      final attemptRepo = _FakeAttemptRepository();
+      final questionRepo = _FakeQuestionRepository();
+      final masteryService = _FakeMasteryGraphService();
+
+      await tester.pumpWidget(_buildTestApp(
+        sessionRepo,
+        attemptRepository: attemptRepo,
+        questionRepository: questionRepo,
+        masteryGraphService: masteryService,
+      ));
+      await tester.pumpAndSettle();
+
+      _fakeSharePlatform.sharedFileContents.clear();
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full Progress JSON'));
+      await tester.pumpAndSettle();
+
+      final exported =
+          jsonDecode(_fakeSharePlatform.sharedFileContents.last) as Map<String, dynamic>;
+      final stats = exported['overallStats'] as Map<String, dynamic>;
+
+      // The shared tracker over the same repositories is the source of truth
+      // for what the export must report.
+      final container = ProviderContainer(overrides: [
+        attemptRepositoryProvider.overrideWithValue(attemptRepo),
+        sessionRepositoryProvider.overrideWithValue(sessionRepo),
+        questionRepositoryProvider.overrideWithValue(questionRepo),
+        masteryGraphServiceProvider.overrideWithValue(masteryService),
+      ]);
+      addTearDown(container.dispose);
+      final expected =
+          (await container.read(studyProgressTrackerProvider).getOverallStats('u1'))
+              .data!;
+
+      // Sanity-check the fixture itself: the seeded session must be visible.
+      expect(expected['sessionCount'], 1);
+      expect(expected['tutorSessionCount'], 1);
+      expect((expected['totalStudyTimeHours'] as num).toDouble(), 0.5);
+
+      expect(
+        stats,
+        equals(expected),
+        reason: 'comprehensive export must match the shared tracker provider',
+      );
+    });
+  });
+
+  group('SessionHistoryScreen - Export sheet layout (#1838)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      // Phone-sized logical surface: the size at which the six two-line
+      // export tiles used to overflow the default-height sheet and clip
+      // the bottom tiles out of reach.
+      view.physicalSize = const Size(375, 667);
+      view.devicePixelRatio = 1.0;
+    });
+
+    testWidgets('at phone height the sheet does not overflow and the last tile is tappable', (tester) async {
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+
+      // No RenderFlex overflow when the sheet opens.
+      expect(tester.takeException(), isNull);
+
+      // The last export tile must be reachable by scrolling and tappable;
+      // pre-#1838 it was laid out past the sheet edge and could not be hit.
+      final lastTile = find.text('Full Progress JSON');
+      expect(lastTile, findsOneWidget);
+      await tester.ensureVisible(lastTile);
+      await tester.pumpAndSettle();
+      await tester.tap(lastTile);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('at 2.0x text scale the sheet does not overflow', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      // The screen body (filter header + summary) has its own pre-existing
+      // RenderFlex overflow at 375x667 with 2.0x text - unrelated to the
+      // export sheet and present without the sheet open. Use the same
+      // phone width but a taller surface so this test isolates the sheet,
+      // which still needs to scroll at 2.0x (content > 0.85 * 1000).
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(375, 1000);
+      view.devicePixelRatio = 1.0;
+
+      final repo = _FakeSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+
+      final lastTile = find.text('Full Progress JSON');
+      expect(lastTile, findsOneWidget);
+      await tester.ensureVisible(lastTile);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('SessionHistoryScreen - Navigation', () {
@@ -1676,6 +2001,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('navigator observes no pops initially', (tester) async {
@@ -1716,6 +2042,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('renders FocusTraversalGroup for keyboard navigation', (tester) async {
@@ -1773,6 +2100,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets(
@@ -1855,6 +2183,57 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'dismissing a stale session after the route was removed does not setState after dispose (#1206)',
+      (tester) async {
+        final repo = _FakeSessionRepository(seed: [
+          Session(
+            id: 's1',
+            studentId: 'u1',
+            subjectId: 'math',
+            // Stale: started before the recent-session window.
+            startTime: DateTime.now().subtract(const Duration(hours: 2)),
+            actualDurationMs: 600000,
+            type: SessionType.manual,
+          ),
+        ]);
+        final saveGate = Completer<void>();
+        repo.saveGate = saveGate;
+
+        await tester.pumpWidget(_buildTestApp(repo));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
+        await tester.pumpAndSettle();
+
+        // The save is still in flight: remove the route so the State is
+        // disposed, then let the save complete.
+        final screenContext = tester.element(find.byType(SessionHistoryScreen));
+        final navigator = Navigator.of(screenContext);
+        final screenRoute = ModalRoute.of(screenContext)!;
+        // Keep the navigator history non-empty: removing the only route
+        // asserts in the framework.
+        unawaited(navigator.push(
+          MaterialPageRoute<void>(builder: (_) => const Scaffold(body: SizedBox())),
+        ));
+        await tester.pumpAndSettle();
+        navigator.removeRoute(screenRoute);
+        await tester.pump();
+        expect(find.byType(SessionHistoryScreen), findsNothing);
+
+        saveGate.complete();
+        await tester.pumpAndSettle();
+
+        // The save finished while disposed; the reload must be skipped
+        // instead of throwing "setState() called after dispose()".
+        expect(tester.takeException(), isNull);
+        final dismissed = repo.sessions.singleWhere((s) => s.id == 's1');
+        expect(dismissed.completed, isTrue);
+      },
+    );
   });
 
   group('SessionHistoryScreen - locale switch', () {
@@ -1863,6 +2242,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('error state text follows locale switch', (tester) async {
@@ -1893,6 +2273,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows per-session token usage in the session row', (tester) async {
@@ -2013,6 +2394,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('lists and exports only the current student\'s sessions', (tester) async {
@@ -2090,6 +2472,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('filter button shows the subject name, not the raw id', (tester) async {
@@ -2123,6 +2506,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     Session seedSession() => Session(

@@ -66,6 +66,43 @@ void main() {
       );
     });
 
+    group('resolveSupportedLocale (#1921)', () {
+      test('returns the locale for a supported language code', () {
+        expect(AppLocale.resolveSupportedLocale('es'), const Locale('es'));
+        expect(AppLocale.resolveSupportedLocale('en'), const Locale('en'));
+      });
+
+      test('normalizes case and whitespace', () {
+        expect(AppLocale.resolveSupportedLocale('  ES '), const Locale('es'));
+      });
+
+      test('resolves region variants to their base language', () {
+        expect(AppLocale.resolveSupportedLocale('es-MX'), const Locale('es'));
+        expect(AppLocale.resolveSupportedLocale('en_US'), const Locale('en'));
+      });
+
+      test('falls back to English for unsupported languages', () {
+        expect(AppLocale.resolveSupportedLocale('fr'), const Locale('en'));
+        expect(AppLocale.resolveSupportedLocale('zz-ZZ'), const Locale('en'));
+      });
+
+      test('falls back to English for empty or null codes', () {
+        expect(AppLocale.resolveSupportedLocale(''), const Locale('en'));
+        expect(AppLocale.resolveSupportedLocale(null), const Locale('en'));
+      });
+
+      test('every result is a generated AppLocalizations locale', () {
+        for (final raw in ['en', 'es', 'fr', 'es-MX', 'zz', '', 'xx-YY']) {
+          final resolved = AppLocale.resolveSupportedLocale(raw);
+          expect(
+            AppLocalizations.supportedLocales,
+            contains(resolved),
+            reason: '"$raw" must resolve to a lookupAppLocalizations-safe locale',
+          );
+        }
+      });
+    });
+
     test('AppLocale.values matches AppLocalizations.supportedLocales', () {
       final appLocaleCodes = AppLocale.values.map((l) => l.locale.languageCode).toSet();
       final generatedCodes = AppLocalizations.supportedLocales.map((l) => l.languageCode).toSet();

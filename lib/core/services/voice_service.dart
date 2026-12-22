@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -7,6 +8,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/speech_text.dart';
 
 /// Stable, non-localized error codes for [VoiceService] failures.
 ///
@@ -273,6 +275,11 @@ class VoiceService {
       return;
     }
 
+    // One choke point for every voice path (tutor replies, mentor chat and
+    // future callers): never read markdown, LaTeX, code or tables aloud.
+    final spokenText = speechPlainText(text);
+    if (spokenText.isEmpty) return;
+
     _isSpeaking = true;
     try {
       await _tts!.setLanguage(_localeForTts(localeName));
@@ -285,7 +292,7 @@ class VoiceService {
       _tts!.setErrorHandler((_) {
         _isSpeaking = false;
       });
-      await _tts!.speak(text);
+      await _tts!.speak(spokenText);
     } catch (e) {
       _logger.w('Failed to speak text', e);
       _isSpeaking = false;
