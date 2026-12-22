@@ -1,6 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
-import 'dart:convert';
+import 'dart:io' show File;
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:file_picker/file_picker.dart';
@@ -11,20 +11,16 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
-import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/core/data/models/subject_model.dart';
-import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
-import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -32,34 +28,15 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
-import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
-import 'package:studyking/features/lessons/data/models/lesson_model.dart';
-import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
-import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
-import 'package:studyking/features/dashboard/data/models/badge_model.dart';
-import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
-import 'package:studyking/features/planner/data/models/pending_action_model.dart';
-import 'package:studyking/features/planner/data/models/student_availability_model.dart';
-import 'package:studyking/features/planner/data/models/task_model.dart';
-import 'package:studyking/core/data/models/mastery_state_model.dart';
-import 'package:studyking/core/data/models/question_mastery_state_model.dart';
-import 'package:studyking/core/data/models/student_attempt_model.dart';
-import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
-import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
-import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
-import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
-import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, settingsRepositoryProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
@@ -78,14 +55,6 @@ import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/data/models/learning_preference_model.dart';
-import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
-import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
-import 'package:studyking/features/planner/data/models/plan_advisor_suggestion_model.dart';
-import 'package:studyking/features/planner/data/models/roadmap_model.dart';
-import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
-import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
-import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
@@ -460,6 +429,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   value: settings.weeklyDigestEnabled,
                   onChanged: (value) async {
                     await _persistSettings(SettingsUpdate(weeklyDigestEnabled: value), l10n);
+                  },
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.trending_down),
+                  title: Text(l10n.weakTopicAlerts),
+                  subtitle: Text(l10n.weakTopicAlertsDescription),
+                  value: settings.weakTopicsEnabled,
+                  onChanged: (value) async {
+                    await _persistSettings(
+                        SettingsUpdate(weakTopicsEnabled: value), l10n);
                   },
                 ),
                 _tile(
@@ -924,6 +903,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           children: options
               .map((days) => ListTile(
                     title: Text(l10n.mentorCheckinFrequencyDaysValue(days)),
+                    selected: days == current,
                     trailing: days == current
                         ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                         : null,
@@ -968,6 +948,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           children: options
               .map((m) => ListTile(
                     title: Text(m == 0 ? l10n.noLimit : l10n.minutesValue(m)),
+                    selected: m == current,
                     trailing: m == current
                         ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                         : null,
@@ -996,7 +977,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
   }
 
-  void _showAutoBackupDialog() {
+  Future<void> _showAutoBackupDialog() async {
     final l10n = AppLocalizations.of(context)!;
     final options = [
       {'label': l10n.backupIntervalNever, 'value': 0},
@@ -1011,7 +992,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // silently disable auto-backup (#1488).
       final current = AutoBackupSettings.intervalDays(box);
       final lastBackupDate = AutoBackupSettings.lastBackupDate(box);
-      final lastBackupPath = AutoBackupSettings.lastBackupPath(box);
+      final lastBackupPathRaw = AutoBackupSettings.lastBackupPath(box);
+      // Never trust the persisted absolute path (it can be restored from an
+      // edited/foreign backup): re-derive it from the file name inside the
+      // app documents directory and only offer sharing when that file
+      // actually exists (#1116).
+      String? lastBackupPath;
+      if (lastBackupPathRaw != null) {
+        final documentsDir = await getApplicationDocumentsDirectory();
+        if (!mounted) return;
+        final resolved = DataBackupService.resolveTrustedBackupPath(
+          lastBackupPathRaw,
+          documentsDir.path,
+        );
+        if (resolved != null && File(resolved).existsSync()) {
+          lastBackupPath = resolved;
+        }
+      }
+      if (!mounted) return;
 
       showModalBottomSheet(
         context: context,
@@ -1046,7 +1044,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onPressed: () async {
                     final messenger = ScaffoldMessenger.of(ctx);
                     final failureText = l10n.somethingWentWrong;
-                    final lastBackupFile = XFile(lastBackupPath);
+                    final backupPath = lastBackupPath;
+                    if (backupPath == null) return;
+                    final lastBackupFile = XFile(backupPath);
                     final dateLabel = lastBackupDate != null
                         ? DateFormat.yMd(l10n.localeName).format(lastBackupDate)
                         : lastBackupFile.name;
@@ -1089,6 +1089,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               final days = opt['value'] as int;
               return ListTile(
                 title: Text(opt['label'] as String),
+                selected: current == days,
                 trailing: current == days
                     ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                     : null,
@@ -1187,6 +1188,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((s) => ListTile(
                   title: Text(l10n.minutesValue(s ~/ 60)),
+                  selected: s == currentSeconds,
                   trailing: s == currentSeconds
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -1238,6 +1240,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((d) => ListTile(
                   title: Text('$d ${l10n.days}'),
+                  selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -1261,6 +1264,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((d) => ListTile(
                   title: Text('$d ${l10n.days}'),
+                  selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -1289,6 +1293,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((d) => ListTile(
                   title: Text(d == 0 ? l10n.noLimit : l10n.questionsCount(d)),
+                  selected: d == current,
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -1311,6 +1316,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         children: options
             .map((m) => ListTile(
                   title: Text(l10n.minutesValue(m)),
+                  selected: m == currentMinutes,
                   trailing: m == currentMinutes
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
@@ -1930,17 +1936,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
       if (restoreMethod == null || !mounted) return;
 
-      // Check for studentId mismatch (M2)
-      String? backupStudentId;
-      for (final records in filteredData.values) {
-        for (final record in records) {
-          if (record.containsKey('studentId') && record['studentId'] is String) {
-            backupStudentId = record['studentId'] as String;
-            break;
-          }
-        }
-        if (backupStudentId != null) break;
-      }
+      // Check for studentId mismatch (M2). Deriving from storage keys as
+      // well as `studentId` fields covers selective restores of only
+      // plan_context/agent_memory, whose records carry no studentId field
+      // but whose keys embed the previous id.
+      final backupStudentId =
+          DataBackupService.deriveBackupStudentId(filteredData);
       final currentStudentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
       final idMismatch = backupStudentId != null && backupStudentId != currentStudentId;
 
@@ -1962,7 +1963,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             content: Text(
               '${l10n.importPreview(1, 1)}\n\n'
               '${l10n.studentIdMismatchTitle}\n'
-              '${l10n.studentIdMismatchBody(currentStudentId, backupStudentId!)}\n\n'
+              '${l10n.studentIdMismatchBody(currentStudentId, backupStudentId)}\n\n'
               '${l10n.studentIdMismatchAction}',
             ),
             actions: [
@@ -1979,14 +1980,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
         if (reconcileStudentId != true || !mounted) return;
 
-        // Rewrite all studentId fields to current ID
-        for (final records in filteredData.values) {
-          for (final record in records) {
-            if (record.containsKey('studentId') && record['studentId'] is String) {
-              record['studentId'] = currentStudentId;
-            }
-          }
-        }
+        DataBackupService.reassignOwner(
+          filteredData,
+          ownerId: backupStudentId,
+          currentId: currentStudentId,
+        );
       }
 
       // A legacy settings record may still carry plaintext API keys: older
@@ -2022,7 +2020,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final restore = await backupService.applyRestore(
         filteredData,
         merge: restoreMethod == 'merge',
-        deserialize: _deserializeRecord,
+        deserialize: DataBackupService.decodeBackupRecord,
         studentIdRemap: studentIdRemap,
       );
       if (restore.isFailure) {
@@ -2181,98 +2179,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     return service.collectAllBoxData();
   }
 
-  dynamic _deserializeRecord(String boxName, Map<String, dynamic> json) {
-    switch (boxName) {
-      case HiveBoxNames.subjects:
-        return Subject.fromJson(json);
-      case HiveBoxNames.topics:
-        return Topic.fromJson(json);
-      case HiveBoxNames.questions:
-        return Question.fromJson(json);
-      case HiveBoxNames.sources:
-        return Source.fromJson(json);
-      case HiveBoxNames.lessons:
-        return Lesson.fromJson(json);
-      case HiveBoxNames.sessionsTyped:
-        return Session.fromJson(json);
-      case HiveBoxNames.masteryStates:
-        return MasteryState.fromJson(json);
-      case HiveBoxNames.questionMasteryStates:
-        return QuestionMasteryState.fromJson(json);
-      case HiveBoxNames.questionEvaluations:
-        return QuestionEvaluation.fromJson(json);
-      case HiveBoxNames.learningPlans:
-        return PersonalLearningPlan.fromJson(json);
-      case HiveBoxNames.planAdherence:
-        return PlanAdherenceModel.fromJson(json);
-      case HiveBoxNames.planAdherenceMetrics:
-        // ok: stored as raw Map<String, dynamic> — metric aggregates
-        return json;
-      case HiveBoxNames.masteryImprovementMetrics:
-        // Metrics export as maps but live in a typed box: rebuild the
-        // object so the restore `accepts` check passes.
-        return DataBackupService.decodeMasteryMetricRecord(json);
-      case HiveBoxNames.conversations:
-        return ConversationMessage.fromJson(json);
-      case HiveBoxNames.tutorSessions:
-        return TutorSession.fromJson(json);
-      case HiveBoxNames.topicDependencies:
-        return TopicDependency.fromJson(json);
-      case HiveBoxNames.lessonBlocks:
-        return LessonBlock.fromJson(json);
-      case HiveBoxNames.attempts:
-        return StudentAttempt.fromJson(json);
-      case HiveBoxNames.badges:
-        return BadgeModel.fromJson(json);
-      case HiveBoxNames.engagementNudges:
-        return EngagementNudgeModel.fromJson(json);
-      case HiveBoxNames.focusSessions:
-      case HiveBoxNames.sessions:
-        return jsonEncode(json);
-      case HiveBoxNames.pendingActions:
-        return PendingActionModel.fromJson(json);
-      case HiveBoxNames.tasks:
-        return TaskModel.fromJson(json);
-      case HiveBoxNames.settings:
-        // The settings box mixes a SettingsBox payload with unrelated raw
-        // values (prepBudgetCaps, quiet hours, ...): only the SettingsBox
-        // record may go through SettingsBox.fromJson.
-        return DataBackupService.decodeSettingsRecord(json);
-      case HiveBoxNames.profile:
-        return UserProfile.fromJson(json);
-      case HiveBoxNames.studentAvailability:
-        return StudentAvailabilityModel.fromJson(json);
-      case HiveBoxNames.llmTasks:
-        return LlmTask.fromJson(json).toJson();
-      case HiveBoxNames.llmUsageRecords:
-        return LlmUsageRecord.fromJson(json).toJson();
-      case HiveBoxNames.answers:
-        // Answers are stored as raw Map<String, dynamic>
-        return json;
-      case HiveBoxNames.progress:
-        // Progress stats stored as raw Map<String, dynamic>
-        return json;
-      case HiveBoxNames.flashcards:
-        return Flashcard.fromJson(json);
-      case HiveBoxNames.studyGuides:
-        return StudyGuide.fromJson(json);
-      case HiveBoxNames.conceptMaps:
-        return ConceptMap.fromJson(json);
-      case HiveBoxNames.learningPreferences:
-        return LearningPreference.fromMap(json);
-      case HiveBoxNames.lessonRecaps:
-        return LessonRecapModel.fromJson(json);
-      case HiveBoxNames.lessonFeedback:
-        return LessonFeedbackModel.fromJson(json);
-      case HiveBoxNames.roadmaps:
-        return RoadmapModel.fromJson(json);
-      case HiveBoxNames.planAdvisorSuggestions:
-        return PlanAdvisorSuggestionModel.fromJson(json);
-      default:
-        return json;
-    }
-  }
-
   void _showTokenUsageDetails() {
     final l10n = AppLocalizations.of(context)!;
     final meter = ref.read(llmUsageMeterProvider);
@@ -2294,7 +2200,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               Text(l10n.usageSummary(
                 formatCurrency(totalCost, l10n.localeName),
                 formatDecimal(totalTokens.toDouble(), l10n.localeName, minFractionDigits: 0),
-                formatDecimal(avgCost, l10n.localeName, minFractionDigits: 4),
+                formatDecimal(avgCost, l10n.localeName, minFractionDigits: 4, maxFractionDigits: 6),
               )),
               const SizedBox(height: 16),
               if (perFeature.isNotEmpty) ...[
@@ -2433,18 +2339,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
     if (!mounted) return;
 
-    if (result == _SignOutResult.signOutAndClear ||
-        result == _SignOutResult.signOutBackupAndClear) {
-      final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
-      if (!mounted) return;
-      if (cleared.isFailure) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
-        );
-        return;
-      }
-    }
-
+    // The steps that can be redone run first: study data is purged last, so a
+    // sign-out that stops part-way never costs the student their work.
     final keysCleared = await ref.read(secureApiKeyServiceProvider).clearAll();
     if (!mounted) return;
     if (keysCleared.isFailure) {
@@ -2469,14 +2365,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       return;
     }
     resetLlmConfig(ref);
+
+    if (result == _SignOutResult.signOutAndClear ||
+        result == _SignOutResult.signOutBackupAndClear) {
+      final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
+      if (!mounted) return;
+      if (cleared.isFailure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
+        );
+        return;
+      }
+    }
+
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   Future<void> _showOnboardingTour(BuildContext context) async {
-    await ref.read(onboardingServiceProvider).resetOnboarding();
-    if (!context.mounted) return;
-    await showDialog(
+    // Do not reset the persisted flags first: dismissing the tour
+    // (back/Escape is vetoed by the dialog's PopScope, but a failed
+    // write or a future cancel path must also be safe) would otherwise
+    // silently clear a completion the student already earned and
+    // re-show onboarding on the next launch (#424). The dialog's own
+    // Skip/Get Started actions re-record the flags when used.
+    await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const OnboardingDialog(),
@@ -2677,6 +2590,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
                       .map((m) => ListTile(
                             title: Text(m.name),
                             subtitle: Text(m.provider),
+                            selected: m.id == widget.currentModel,
                             trailing: m.id == widget.currentModel
                                 ? Icon(Icons.check_circle,
                                     color: Theme.of(context).colorScheme.primary)
@@ -3084,7 +2998,7 @@ class _QuietHoursSection extends ConsumerWidget {
                   icon: const Icon(Icons.schedule),
                   label: Text(l10n.setQuietHours),
                   onPressed: enabled
-                      ? () => _showStartHourPicker(context)
+                      ? () => _pickQuietHours(context)
                       : null,
                 ),
               ),
@@ -3099,42 +3013,27 @@ class _QuietHoursSection extends ConsumerWidget {
           value: h, child: Text('${h.toString().padLeft(2, '0')}:00')))
       .toList();
 
-  void _showStartHourPicker(BuildContext context) {
-    showModalBottomSheet<int?>(
-      context: context,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _hours
-            .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
-                  onTap: () => Navigator.pop(context, h),
-                ))
-            .toList(),
-      ),
-    ).then((start) {
-      if (start == null) return;
-      if (!context.mounted) return;
-      _showEndHourPicker(context, start);
-    });
+  Future<void> _pickQuietHours(BuildContext context) async {
+    final start = await _pickHour(context);
+    if (start == null || !context.mounted) return;
+    final end = await _pickHour(context);
+    if (end == null) return;
+    onQuietHoursChanged(start, end);
   }
 
-  void _showEndHourPicker(BuildContext context, int startHour) {
-    showModalBottomSheet<int?>(
-      context: context,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _hours
-            .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
-                  onTap: () => Navigator.pop(context, h),
-                ))
-            .toList(),
-      ),
-    ).then((end) {
-      if (end == null) return;
-      onQuietHoursChanged(startHour, end);
-    });
-  }
+  /// A scrolling list: 24 rows do not fit a bottom sheet on a phone (#3367).
+  Future<int?> _pickHour(BuildContext context) => showModalBottomSheet<int>(
+        context: context,
+        builder: (sheetContext) => ListView(
+          shrinkWrap: true,
+          children: _hours
+              .map((h) => ListTile(
+                    title: Text('${h.toString().padLeft(2, '0')}:00'),
+                    onTap: () => Navigator.pop(sheetContext, h),
+                  ))
+              .toList(),
+        ),
+      );
 }
 
 /// Per-subject preparation opt-in section (vision §4.2 "per-syllabus opt-in").
