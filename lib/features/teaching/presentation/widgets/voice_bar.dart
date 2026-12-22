@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -58,6 +59,7 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
       // (WCAG 2.2.1 timing adjustable). Reduce motion only disables the
       // waveform animation, never the review itself.
       if (_currentTranscription.isNotEmpty) {
+        _announceSettledTranscription();
         setState(() => _showReviewOverlay = true);
       }
     } else {
@@ -126,6 +128,20 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
     );
   }
 
+  /// Announces the settled transcript exactly once. Partials stay silent
+  /// while the student is still speaking: a live region on every partial
+  /// talks over their own voice and repeats the same text many times
+  /// (#3694). Empty text is not announced - there is nothing to read.
+  void _announceSettledTranscription() {
+    final text = _currentTranscription;
+    if (text.isEmpty) return;
+    unawaited(SemanticsService.sendAnnouncement(
+      View.of(context),
+      text,
+      Directionality.of(context),
+    ));
+  }
+
   void _cancelReview() {
     setState(() {
       _showReviewOverlay = false;
@@ -154,20 +170,21 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // Partials are plain readable text, not a live region: screen
+          // readers must not re-announce the transcript while the student is
+          // still speaking (#3694). The settled text is announced once by
+          // [_announceSettledTranscription].
           if (isListening && _currentTranscription.isNotEmpty)
             Flexible(
-              child: Semantics(
-                liveRegion: true,
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: Text(
-                    _currentTranscription,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontStyle: FontStyle.italic,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                    overflow: TextOverflow.ellipsis,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: Text(
+                  _currentTranscription,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontStyle: FontStyle.italic,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),

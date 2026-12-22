@@ -168,6 +168,9 @@ class SettingsController extends StateNotifier<SettingsBox> {
     final generation = _loadGeneration;
     final result = await _repository.getSettings();
     if (generation != _loadGeneration) return;
+    // The provider may have been invalidated while the load was in flight;
+    // assigning state on a disposed notifier throws (#624).
+    if (!mounted) return;
     if (result.isSuccess && result.data != null) {
       _hasLoadedOnce = true;
       state = result.data!;
@@ -179,7 +182,10 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+  Future<Result<void>> updateSettings(
+    SettingsUpdate update, {
+    LlmProvider? llmProvider,
+  }) async {
     final updateResult = await _repository.updateSettings(update);
     if (updateResult.isFailure) {
       _logger.w('Error updating settings: ${updateResult.error}');
@@ -194,7 +200,7 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
-      state = settingsResult.data!;
+      if (mounted) state = settingsResult.data!;
       return Result.success(null);
     } else {
       _logger.w('Error loading settings after update: ${settingsResult.error}');
@@ -210,7 +216,7 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {
-      state = settingsResult.data!;
+      if (mounted) state = settingsResult.data!;
       return Result.success(null);
     }
     _logger.w('Error loading settings after saving API key: ${settingsResult.error}');
@@ -234,7 +240,7 @@ class SettingsController extends StateNotifier<SettingsBox> {
       return;
     }
     final settingsResult = await _repository.getSettings();
-    if (settingsResult.isSuccess) {
+    if (settingsResult.isSuccess && mounted) {
       state = settingsResult.data!;
     }
   }
