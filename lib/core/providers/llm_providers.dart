@@ -217,6 +217,7 @@ final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
     apiKey: apiKey.reveal(),
     baseUrl: baseUrl,
     model: ApiConfig.whisperModel,
+    allowLocalHttp: provider == LlmProvider.custom,
   );
   // The engine is shared by the pipeline, the standalone extractor and the
   // document extractor; this provider is its single owner.

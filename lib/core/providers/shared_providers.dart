@@ -182,7 +182,10 @@ class SettingsController extends StateNotifier<SettingsBox> {
     }
   }
 
-  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+  Future<Result<void>> updateSettings(
+    SettingsUpdate update, {
+    LlmProvider? llmProvider,
+  }) async {
     final updateResult = await _repository.updateSettings(update);
     if (updateResult.isFailure) {
       _logger.w('Error updating settings: ${updateResult.error}');

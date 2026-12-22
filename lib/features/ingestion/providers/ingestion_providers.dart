@@ -152,9 +152,17 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
 /// progress tracking and retry on transient errors.
 final bulkIngestionServiceProvider =
     ChangeNotifierProvider<BulkIngestionService>((ref) {
+  // Capture the pipeline ONCE instead of watching it: contentPipelineProvider
+  // transitively watches volatile providers (localeProvider, modelRouterProvider),
+  // so watching it here rebuilt this provider - and disposed the old service
+  // mid-queue - on every language or model change (#1983). The service must be
+  // stable for the container lifetime because it owns the durable job list and
+  // the closures queued on the app-wide IdleExecutor.
+  final pipeline = ref.read(contentPipelineProvider);
+  final idleExecutor = ref.watch(idleExecutorProvider);
   final service = BulkIngestionService(
-    pipeline: ref.watch(contentPipelineProvider),
-    idleExecutor: ref.watch(idleExecutorProvider),
+    pipeline: pipeline,
+    idleExecutor: idleExecutor,
   );
   service.init();
   return service;

@@ -230,6 +230,40 @@ void main() {
       }
     });
 
+    test(
+        'decodes a UTF-8 response served without a declared charset (#2149)',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_utf8_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async => http.StreamedResponse(
+            Stream.value(
+              utf8.encode(jsonEncode({'text': 'transcripción'})),
+            ),
+            200,
+            headers: {'content-type': 'text/plain'},
+          ),
+        );
+
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+
+        final result = await engine.transcribeFile(filePath: file.path);
+
+        expect(result.text, 'transcripción');
+        expect(result.extractionMethod, 'whisper_api');
+        engine.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
     test('handles API error response', () async {
       final dir = Directory.systemTemp.createTempSync('whisper_error_test_');
       try {
@@ -425,7 +459,8 @@ void main() {
       }
     });
 
-    Future<Uri?> captureRequestUrl(String? baseUrl) async {
+    Future<Uri?> captureRequestUrl(String? baseUrl,
+        {bool allowLocalHttp = true}) async {
       final dir = Directory.systemTemp.createTempSync('whisper_url_test_');
       try {
         final file = File('${dir.path}/test.mp3');
@@ -447,6 +482,7 @@ void main() {
           apiKey: 'sk-test-key',
           baseUrl: baseUrl,
           httpClient: mockClient,
+          allowLocalHttp: allowLocalHttp,
         );
 
         await engine.transcribeFile(filePath: file.path);
@@ -495,6 +531,12 @@ void main() {
         url.toString(),
         'http://192.168.1.20:8080/v1/audio/transcriptions',
       );
+    });
+
+    test('keeps a cloud key off a plain-HTTP LAN endpoint (#3955)', () async {
+      final url = await captureRequestUrl('http://192.168.1.10:8000',
+          allowLocalHttp: false);
+      expect(url, isNull);
     });
 
     test('rejects a public plain-HTTP base URL', () async {
