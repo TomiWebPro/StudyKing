@@ -321,6 +321,19 @@ Uint8List _buildPdfWithFilteredContent({
   ]);
 }
 
+/// One-page PDF with a literal content stream and a `/F1` font resource.
+Uint8List _buildPdfWithContent(String content, {String? fontBody}) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    fontBody ??
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
 void main() {
   group('PdfExtractionResult', () {
     test('stores all properties', () {
@@ -1485,6 +1498,84 @@ void main() {
       });
     });
 
+
+    group('content scanner scope (#2222)', () {
+      test('only the array preceding TJ is its operand, font applies to all',
+          () async {
+        final pdf = _buildPdfWithContent(
+          '[2 2] 0 d BT /F1 12 Tf (Hi) Tj [(A) (B)] TJ',
+          fontBody:
+              '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+              '/Encoding << /Differences [65 /X] >> >>',
+        );
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        final collapsed = data!.text.replaceAll(RegExp(r'\s+'), '');
+        expect(collapsed, contains('HiXB'));
+      });
+
+      test('inline image payload contributes no text', () async {
+        final pdf = _buildPdfWithContent(
+          'BI /W 4 /H 4 /CS /G /BPC 8 ID (fake) Tj [xx EI\n'
+          'BT /F1 12 Tf (Visible) Tj ET',
+        );
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Visible'));
+        expect(data.text, isNot(contains('fake')));
+      });
+    });
+
+    group('form values and annotation appearances (#2223)', () {
+      test('extracts a filled field value from /AcroForm', () async {
+        final pdf = _wrapPdf([
+          '<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>',
+          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R] >>',
+          _streamBody('', 'BT (Template) Tj ET'.codeUnits),
+          '<< /Fields [6 0 R] >>',
+          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (answer1) '
+              '/V (TypedAnswer) /Rect [0 0 10 10] >>',
+        ]);
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Template'));
+        expect(data.text, contains('TypedAnswer'));
+      });
+
+      test('paints widget /AP /N without duplicating the field value',
+          () async {
+        final pdf = _wrapPdf([
+          '<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>',
+          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R] >>',
+          _streamBody('', 'BT (Template) Tj ET'.codeUnits),
+          '<< /Fields [6 0 R] >>',
+          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (answer1) '
+              '/V (PaintedAnswer) /Rect [0 0 10 10] /AP << /N 7 0 R >> >>',
+          _streamBody(
+            '/Type /XObject /Subtype /Form /BBox [0 0 100 20]',
+            'BT (PaintedAnswer) Tj ET'.codeUnits,
+          ),
+        ]);
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect('PaintedAnswer'.allMatches(data!.text).length, 1);
+      });
+    });
+
     group('extractFromFile', () {
       test('returns file_not_found for missing file', () async {
         final result = await extractor.extractFromFile('/nonexistent/file.pdf');
@@ -1508,6 +1599,55 @@ void main() {
         } finally {
           dir.deleteSync(recursive: true);
         }
+      });
+
+      test('rejects an oversized file before reading it (#1514)', () async {
+        final dir = Directory.systemTemp.createTempSync('pdf_too_large_');
+        try {
+          final file = File('${dir.path}/huge.pdf')..createSync();
+          // Sparse: logical size above the cap without writing 50 MB.
+          final raf = file.openSync(mode: FileMode.write);
+          raf.truncateSync(PdfExtractor.maxFileBytes + 1);
+          raf.closeSync();
+
+          final result = await extractor.extractFromFile(file.path);
+          expect(result.isFailure, isTrue);
+          expect(
+            result.fold((_) => '', (e) => e),
+            contains('file_too_large'),
+          );
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+
+      test('rejects oversized in-memory bytes (#1514)', () async {
+        final result = await extractor.extractFromBytes(
+          Uint8List(PdfExtractor.maxFileBytes + 1),
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.fold((_) => '', (e) => e), contains('file_too_large'));
+      });
+
+      test('skips a decoded image above the size ceiling (#1514)', () async {
+        // A tiny compressed stream that inflates past the decoded-image
+        // ceiling: the image is dropped, page text still extracts.
+        final bomb = const ZLibEncoder().encode(
+          Uint8List(PdfExtractor.maxDecodedImageBytes + 1),
+        );
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: bomb,
+            imageDictExtra: '/Filter /FlateDecode',
+            width: 2,
+            height: 2,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloImageText'));
+        expect(data.images, isEmpty);
       });
     });
   });
@@ -2170,17 +2310,6 @@ Uint8List _buildPdfWithIndirectDifferences() {
   ]);
 }
 
-/// One-page PDF whose content stream is [content] verbatim (#1106, #1107).
-Uint8List _buildPdfWithContent(String content) {
-  return _wrapPdf([
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
-        '/Resources << /Font << /F1 5 0 R >> >> >>',
-    _streamBody('', content.codeUnits),
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  ]);
-}
 
 /// One-page PDF declaring encryption via `/Encrypt 6 0 R` in its trailer,
 /// with ciphertext-like content bytes (#1087).

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -79,7 +80,9 @@ void main() {
     await Hive.close();
     try {
       await Directory(hivePath).delete(recursive: true);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
 
   late PlannerService service;
@@ -1396,7 +1399,11 @@ void main() {
 
   group('redistributeWorkload', () {
     test('completes without error', () async {
-      await service.planService.redistributeMissedWorkloadForStudent(service.studentId, 30);
+      final result = await service.planService
+          .redistributeMissedWorkloadForStudent(service.studentId, 30);
+      expect(result.isSuccess, isTrue);
+      // No plan exists, so the call must not have created one.
+      expect((await planRepo.loadPlan(service.studentId)).data, isNull);
     });
   });
 

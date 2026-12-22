@@ -4,6 +4,7 @@ import 'package:studyking/core/utils/plan_text.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/daily_plan_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/text_dimming.dart';
 
 void main() {
   Widget buildApp(Widget widget) {
@@ -19,12 +20,14 @@ void main() {
     int dayNumber = 1,
     String? focus,
     bool isRestDay = false,
+    bool isCompleted = false,
+    DateTime? date,
     List<PlannedTopic> topics = const [],
     int targetQuestions = 10,
     int targetMinutes = 30,
   }) {
     return DailyPlan(
-      date: DateTime.now(),
+      date: date ?? DateTime.now(),
       dayNumber: dayNumber,
       priorityTopics: topics,
       reviewQuestionIds: const [],
@@ -33,6 +36,7 @@ void main() {
       targetMinutes: targetMinutes,
       focus: focus,
       isRestDay: isRestDay,
+      isCompleted: isCompleted,
     );
   }
 
@@ -260,6 +264,24 @@ void main() {
 
       expect(find.byIcon(Icons.smart_toy_outlined), findsNothing);
       expect(find.byIcon(Icons.school), findsNothing);
+    });
+
+    testWidgets(
+        'completed past day keeps its text at AA contrast instead of dimming it',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        DailyPlanCard(
+          day: plan(
+            date: DateTime.now().subtract(const Duration(days: 1)),
+            isCompleted: true,
+            topics: [topic()],
+          ),
+          onStartTutoring: (_, __, ___) {},
+        ),
+      ));
+
+      expectNoDimmedText(tester);
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
     });
   });
 

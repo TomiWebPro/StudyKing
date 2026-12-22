@@ -13,8 +13,9 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// `dateOnly` would name the wrong local day (e.g. Jul 4 21:00 at UTC-5).
 /// Normalizing with `toLocal()` first keeps the proposal, the confirmation
 /// fingerprint, the `markRestDay` argument and the user-facing message all
-/// bound to the same local day.
-DateTime localCalendarDay(DateTime date) => date.toLocal().dateOnly;
+/// bound to the same local day. Delegates to the app-wide
+/// [DateTimeX.localCalendarDay] so every day boundary shares one definition.
+DateTime localCalendarDay(DateTime date) => date.localCalendarDay;
 
 /// Agent tool that marks a study day as a rest day so the plan protects the
 /// student from overwork.
