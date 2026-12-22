@@ -532,6 +532,33 @@ void main() {
       expect(captured, 'x^');
     });
 
+    // #2454: after submit the toolbar must not edit the graded math answer.
+    testWidgets('toolbar cannot edit a submitted math answer', (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: 'x^2',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final toolbar =
+          tester.widget<MathInputToolbar>(find.byType(MathInputToolbar));
+      expect(toolbar.enabled, isFalse);
+      final textField = tester.widget<TextField>(find.byType(TextField));
+      expect(textField.enabled, isFalse);
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pump();
+
+      expect(captured, isNull);
+      expect(textField.controller!.text, 'x^2');
+    });
+
     testWidgets('shows no options available for single choice without options', (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(
@@ -671,6 +698,47 @@ void main() {
       graph.onDrawingComplete(Uint8List(0));
 
       expect(captured, equals(''));
+    });
+
+    testWidgets('canvas question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.canvas),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final canvas = tester.widget<CanvasDrawingWidget>(
+        find.byType(CanvasDrawingWidget),
+      );
+      expect(canvas.initialDrawing, storedAnswer);
+      expect(canvas.isSubmitted, isTrue);
+    });
+
+    testWidgets('graph question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer = '[[{"x":10,"y":20}]]';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.graphDrawing),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final graph = tester.widget<GraphDrawingWidget>(
+        find.byType(GraphDrawingWidget),
+      );
+      expect(graph.initialDrawing, storedAnswer);
+      expect(graph.isSubmitted, isTrue);
     });
 
     testWidgets('renders step by step input', (tester) async {

@@ -152,6 +152,12 @@ class DataBackupService {
   /// typed; without this tag restore cannot tell them apart.
   static const backupRecordTypeKey = '_backupRecordType';
 
+  /// Settings-box keys holding auto-backup bookkeeping. They are left out of
+  /// automatic backups so restoring one cannot resurrect a stale backup
+  /// date/path.
+  static const lastAutoBackupDateKey = 'lastAutoBackupDate';
+  static const lastAutoBackupPathKey = 'lastAutoBackupPath';
+
   /// Tag value for records holding a [SettingsBox] payload.
   static const settingsBoxRecordType = 'SettingsBox';
 
@@ -299,6 +305,37 @@ class DataBackupService {
       record = value.toJson() as Map<String, dynamic>;
     }
     return {...record, '_backupKey': key};
+  }
+
+  /// Box data for an automatic backup.
+  ///
+  /// The settings box is included: since API keys moved to secure storage it
+  /// holds the user's preferences (theme, font size, reminder toggles, SR
+  /// config, prep budget, ...), and excluding it meant a disaster restore
+  /// silently reset all of them (#1568). Credential material
+  /// ([stripSensitiveSettings], #2077) and the auto-backup bookkeeping keys
+  /// are stripped.
+  Result<BackupSnapshot> collectAutoBackupBoxData() {
+    final result = collectAllBoxData();
+    if (result.isFailure) return result;
+    final snapshot = result.data!;
+    final boxData = snapshot.boxData;
+    stripSensitiveSettings(boxData);
+    final settingsRecords = boxData[HiveBoxNames.settings];
+    settingsRecords?.removeWhere((record) {
+      final key = record['_backupKey'];
+      return key == lastAutoBackupDateKey || key == lastAutoBackupPathKey;
+    });
+    if (settingsRecords != null && settingsRecords.isEmpty) {
+      boxData.remove(HiveBoxNames.settings);
+    }
+    return Result.success(
+      BackupSnapshot(
+        boxData: boxData,
+        skippedBoxes: snapshot.skippedBoxes,
+        unreadableRecords: snapshot.unreadableRecords,
+      ),
+    );
   }
 
   /// Resolves the writable box surface for [name].
@@ -616,7 +653,15 @@ class DataBackupService {
       _logger.w('Could not open study data boxes for clearing', e, stackTrace);
       return Result.failure('Could not clear study data: $e');
     }
-    final failure = await runAtomicBoxBatch(steps);
+    AtomicBoxBatchFailure? failure;
+    try {
+      failure = await runAtomicBoxBatch(steps);
+    } catch (e, stackTrace) {
+      // Snapshotting happens before the first clear; a failing snapshot must
+      // still surface as a Result, never as an uncaught exception (#920).
+      _logger.w('Could not snapshot study data boxes for clearing', e, stackTrace);
+      return Result.failure('Could not clear study data: $e');
+    }
     if (failure == null) return Result.success(null);
     _logger.w('Could not clear study data', failure.error);
     return Result.failure('Could not clear study data: ${failure.message}');
