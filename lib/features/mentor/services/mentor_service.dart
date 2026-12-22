@@ -294,13 +294,20 @@ class MentorService {
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    // #385/#549: every memory write goes through the helper so a failed
-    // persist is logged, never dropped; #2500: the scrubbed message is what
-    // gets persisted.
-    await _persistMemoryWrite(
-      _memory.addUserMessage(safeMessage),
-      'mentor user message',
-    );
+    // A retry of a turn that never got a reply is already stored (#3674).
+    final turns = _memory.getHistory().where((m) => m.role != MessageRole.system);
+    final unanswered = turns.isNotEmpty &&
+        turns.last.role == MessageRole.student &&
+        turns.last.content == safeMessage;
+    if (!unanswered) {
+      // #385/#549: every memory write goes through the helper so a failed
+      // persist is logged, never dropped; #2500: the scrubbed message is what
+      // gets persisted.
+      await _persistMemoryWrite(
+        _memory.addUserMessage(safeMessage),
+        'mentor user message',
+      );
+    }
 
     final memoryContext = await _buildLongTermMemoryContext();
 

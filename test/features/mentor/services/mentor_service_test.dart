@@ -764,6 +764,21 @@ void main() {
     });
 
     group('chat - agent streaming path', () {
+      test('a retried turn is stored once (#3674)', () async {
+        final agent = _FakeStreamingAgent([], streamError: Exception('offline'));
+        final service = createMentorService(agent: agent);
+
+        await expectLater(service.chat('Hello').toList(), throwsException);
+        await expectLater(service.chat('Hello').toList(), throwsException);
+
+        expect(
+          service.memory
+              .getHistory()
+              .where((m) => m.role == MessageRole.student),
+          hasLength(1),
+        );
+      });
+
       test('streams multiple chunks progressively when agent is set', () async {
         final agent = _FakeStreamingAgent(['Hello ', 'student ', 'how ', 'can ', 'I ', 'help']);
         final service = createMentorService(agent: agent);

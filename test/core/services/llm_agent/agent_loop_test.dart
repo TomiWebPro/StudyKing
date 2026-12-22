@@ -1518,6 +1518,44 @@ void main() {
       expect(chunks.join(), 'Let me check.\n');
     });
 
+    test('asks once for a corrected call when nothing was shown (#1829)',
+        () async {
+      final echo = _EchoTool();
+      final loop = AgentLoop(
+        llmService: _StreamingFakeLlmService([
+          'TOOL_CALL: echo\nARGUMENTS: not-json\nHere is my real answer.',
+          'Here is my real answer.',
+        ]),
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(echo),
+      );
+
+      final chunks = await loop
+          .runStream(userMessage: 'Run it', studentId: 's1', systemPrompt: 'p')
+          .toList();
+
+      expect(echo.executeCount, 0);
+      expect(chunks.join(), 'Here is my real answer.');
+    });
+
+    test('a call that stays undecodable ends with a reply, not silence (#1829)',
+        () async {
+      final loop = AgentLoop(
+        llmService: _StreamingFakeLlmService([
+          'TOOL_CALL: echo\nARGUMENTS: not-json',
+          'TOOL_CALL: echo\nARGUMENTS: not-json',
+        ]),
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(_EchoTool()),
+      );
+
+      final chunks = await loop
+          .runStream(userMessage: 'Run it', studentId: 's1', systemPrompt: 'p')
+          .toList();
+
+      expect(chunks.join(), "I didn't receive a response. Please try again.");
+    });
+
     test('invokes onToolCall callback for each executed tool', () async {
       final fakeLlm = _StreamingFakeLlmService([
         'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "physics"}',
