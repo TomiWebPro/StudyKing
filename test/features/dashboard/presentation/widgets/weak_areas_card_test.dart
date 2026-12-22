@@ -16,22 +16,45 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
-
+import '../../../../helpers/fakes.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
 
-class _FakeQuestionRepo extends QuestionRepository {
-  _FakeQuestionRepo(this._questions);
-
-  final List<Question> _questions;
-
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<List<Question>>> getAll() async =>
-      Result.success(List.from(_questions));
+Widget _buildTestApp(
+  Widget child, {
+  List<Override> overrides = const [],
+  TestNavigatorObserver? navigatorObserver,
+}) {
+  return ProviderScope(
+    overrides: overrides,
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
+      navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
+      routes: {
+        AppRoutes.practiceSession: (_) =>
+            const Scaffold(body: Text('practice-session')),
+      },
+      home: Scaffold(body: child),
+    ),
+  );
 }
 
+class _FakeReadinessScorer extends ReadinessScorer {
+  _FakeReadinessScorer() : super(masteryService: null, studentIdService: null);
+
+  @override
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async =>
+      Result.success(
+        questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+      );
+}
+
+/// Scorer whose first call blocks until [gate] completes, so a test can
+/// observe the in-flight window of the launchers.
 class _GatedScorer extends ReadinessScorer {
   _GatedScorer() : super(masteryService: null, studentIdService: null);
 
@@ -39,55 +62,41 @@ class _GatedScorer extends ReadinessScorer {
   final Completer<void> gate = Completer<void>();
 
   @override
-  Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
+  Future<Result<List<ScoredQuestion>>> scoreQuestions(
+    List<Question> questions,
+  ) async {
     calls++;
     await gate.future;
-    return questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList();
+    return Result.success(
+      questions.map((q) => ScoredQuestion(question: q, score: 0.5)).toList(),
+    );
   }
 }
 
-Question _question({required String id, required String topicId}) => Question(
-      id: id,
-      text: 'Question $id',
-      type: QuestionType.singleChoice,
-      subjectId: 's1',
-      topicId: topicId,
-      createdAt: DateTime(2024, 1, 1),
-      updatedAt: DateTime(2024, 1, 1),
-    );
+/// Repository whose reads always fail: a failed read must never render as an
+/// empty success.
+class _FailingQuestionRepo extends QuestionRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
 
-Widget _buildPracticeApp({
-  required Widget child,
-  required QuestionRepository questionRepo,
-  required ReadinessScorer scorer,
-  TestNavigatorObserver? navigatorObserver,
-}) {
-  return ProviderScope(
-    overrides: [
-      questionRepositoryProvider.overrideWithValue(questionRepo),
-      readinessScorerProvider.overrideWithValue(scorer),
-    ],
-    child: MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
-      navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
-      home: Scaffold(body: SingleChildScrollView(child: child)),
-      routes: {
-        AppRoutes.practiceSession: (_) =>
-            const Scaffold(body: Text('Practice Session')),
-      },
-    ),
-  );
+  @override
+  Future<Result<List<Question>>> getAll() async =>
+      Result.failure('question box unavailable');
 }
 
-Widget _buildTestApp(Widget child) {
-  return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    locale: const Locale('en'),
-    theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
-    home: Scaffold(body: child),
+Question _question({
+  required String id,
+  required String topicId,
+  required String subjectId,
+}) {
+  return Question(
+    id: id,
+    text: 'Question $id',
+    type: QuestionType.singleChoice,
+    subjectId: subjectId,
+    topicId: topicId,
+    createdAt: DateTime(2024, 1, 1),
+    updatedAt: DateTime(2024, 1, 1),
   );
 }
 
@@ -281,30 +290,161 @@ void main() {
     });
   });
 
-  group('WeakAreasCard - in-flight guard', () {
-    // #2555: a double tap used to stack two practice routes.
+  group('practice-all respects the selected syllabus (#534)', () {
+    List<Override> actionOverrides(FakeQuestionRepository repo) => [
+          questionRepositoryProvider.overrideWithValue(repo),
+          readinessScorerProvider.overrideWithValue(_FakeReadinessScorer()),
+        ];
+
+    List<Route<dynamic>> practiceRoutes(TestNavigatorObserver observer) =>
+        observer.pushedRoutes
+            .where((r) => r.settings.name == AppRoutes.practiceSession)
+            .toList();
+
+    testWidgets('rows and action use only the selected syllabus', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.9),
+            _state(topicId: 't2', accuracy: 0.3),
+          ],
+          resolveTopicName: _resolveName,
+          syllabusTopicIds: const {'t1'},
+        ),
+        overrides: actionOverrides(FakeQuestionRepository(seed: [
+          _question(id: 'q2', topicId: 't2', subjectId: 's2'),
+        ])),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Geometry'), findsNothing);
+      expect(find.byType(OutlinedButton), findsNothing);
+      expect(find.text('No weak areas found. Keep up the great work!'), findsOneWidget);
+    });
+
+    testWidgets('practice-all never pulls questions from unselected syllabi', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.3),
+            _state(topicId: 't2', accuracy: 0.3),
+          ],
+          resolveTopicName: _resolveName,
+          syllabusTopicIds: const {'t1'},
+        ),
+        overrides: actionOverrides(FakeQuestionRepository(seed: [
+          _question(id: 'q2', topicId: 't2', subjectId: 's2'),
+        ])),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice All Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('No questions available for your weak areas.'), findsOneWidget);
+      expect(practiceRoutes(observer), isEmpty);
+    });
+
+    testWidgets('multi-subject weak questions ask for a syllabus instead of navigating', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.3),
+            _state(topicId: 't2', accuracy: 0.3),
+          ],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: actionOverrides(FakeQuestionRepository(seed: [
+          _question(id: 'q1', topicId: 't1', subjectId: 's1'),
+          _question(id: 'q2', topicId: 't2', subjectId: 's2'),
+        ])),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice All Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.text('Select a syllabus to practice all your weak areas together.'),
+        findsOneWidget,
+      );
+      expect(practiceRoutes(observer), isEmpty);
+    });
+
+    testWidgets('single-subject weak questions start the session with that subject', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [
+            _state(topicId: 't1', accuracy: 0.3),
+            _state(topicId: 't2', accuracy: 0.3),
+          ],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: actionOverrides(FakeQuestionRepository(seed: [
+          _question(id: 'q1', topicId: 't1', subjectId: 's1'),
+          _question(id: 'q2', topicId: 't2', subjectId: 's1'),
+        ])),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice All Weak Areas'));
+      await tester.pumpAndSettle();
+
+      final routes = practiceRoutes(observer);
+      expect(routes, hasLength(1));
+      final args = routes.single.settings.arguments as PracticeSessionArgs;
+      expect(args.subjectId, 's1');
+      expect(args.orderedQuestionIds, containsAll(['q1', 'q2']));
+      expect(args.questionCount, 2);
+    });
+  });
+
+  group('WeakAreasCard - in-flight guard and failed reads (#2555)', () {
+    List<Override> guardOverrides({
+      required QuestionRepository repo,
+      required ReadinessScorer scorer,
+    }) =>
+        [
+          questionRepositoryProvider.overrideWithValue(repo),
+          readinessScorerProvider.overrideWithValue(scorer),
+        ];
+
+    List<Route<dynamic>> practiceRoutes(TestNavigatorObserver observer) =>
+        observer.pushedRoutes
+            .where((r) => r.settings.name == AppRoutes.practiceSession)
+            .toList();
+
     testWidgets('double tap launches exactly one practice session',
         (tester) async {
       final scorer = _GatedScorer();
       final observer = TestNavigatorObserver();
 
-      await tester.pumpWidget(_buildPracticeApp(
-        child: WeakAreasCard(
-          allMastery: [
-            _state(topicId: 't1', accuracy: 0.3),
-          ],
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [_state(topicId: 't1', accuracy: 0.3)],
           resolveTopicName: _resolveName,
         ),
-        questionRepo: _FakeQuestionRepo([
-          _question(id: 'q1', topicId: 't1'),
-        ]),
-        scorer: scorer,
+        overrides: guardOverrides(
+          repo: FakeQuestionRepository(
+            seed: [_question(id: 'q1', topicId: 't1', subjectId: 's1')],
+          ),
+          scorer: scorer,
+        ),
         navigatorObserver: observer,
       ));
       await tester.pumpAndSettle();
 
-      final rowPlayButton =
-          find.widgetWithIcon(IconButton, Icons.play_arrow);
+      final rowPlayButton = find.widgetWithIcon(IconButton, Icons.play_arrow);
       expect(rowPlayButton, findsOneWidget);
 
       await tester.tap(rowPlayButton);
@@ -324,11 +464,63 @@ void main() {
       scorer.gate.complete();
       await tester.pumpAndSettle();
 
-      final practicePushes = observer.pushedRoutes
-          .where((r) => r.settings.name == AppRoutes.practiceSession)
-          .length;
-      expect(practicePushes, 1);
+      expect(practiceRoutes(observer), hasLength(1));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('row launcher shows a retryable failure, not an empty bank',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [_state(topicId: 't1', accuracy: 0.3)],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: guardOverrides(
+          repo: _FailingQuestionRepo(),
+          scorer: _FakeReadinessScorer(),
+        ),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithIcon(IconButton, Icons.play_arrow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Could not load questions.'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
+      expect(find.widgetWithText(SnackBarAction, 'Retry'), findsOneWidget);
+      expect(practiceRoutes(observer), isEmpty);
+    });
+
+    testWidgets('practice-all shows a retryable failure, not "no weak areas"',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        WeakAreasCard(
+          allMastery: [_state(topicId: 't1', accuracy: 0.3)],
+          resolveTopicName: _resolveName,
+        ),
+        overrides: guardOverrides(
+          repo: _FailingQuestionRepo(),
+          scorer: _FakeReadinessScorer(),
+        ),
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Practice All Weak Areas'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Could not load questions.'), findsOneWidget);
+      expect(
+        find.text('No questions available for your weak areas.'),
+        findsNothing,
+      );
+      expect(find.widgetWithText(SnackBarAction, 'Retry'), findsOneWidget);
+      expect(practiceRoutes(observer), isEmpty);
     });
   });
 }

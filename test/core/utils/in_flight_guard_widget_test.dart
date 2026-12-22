@@ -17,7 +17,7 @@ class _GuardedButton extends StatefulWidget {
 
 class _GuardedButtonState extends State<_GuardedButton>
     with InFlightStateMixin<_GuardedButton> {
-  static const Object _actionKey = 'press';
+  static const String _actionKey = 'press';
 
   @override
   Widget build(BuildContext context) {

@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 
 class _MockHttpClient extends http.BaseClient {
   final Future<http.Response> Function(Uri url) _onGet;
@@ -24,6 +26,22 @@ class _MockHttpClient extends http.BaseClient {
       return _onSend(request);
     }
     throw UnimplementedError('send not used in tests');
+  }
+}
+
+/// Records whether [close] was called, so ownership tests can assert that a
+/// consumer never closes an injected client.
+class _TrackingHttpClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(Stream.value(const <int>[]), 200);
+  }
+
+  @override
+  void close() {
+    closed = true;
   }
 }
 
@@ -58,11 +76,26 @@ void main() {
       expect(engine.isAvailable, isTrue);
     });
 
+    test('dispose does not close an injected http client', () {
+      final client = _TrackingHttpClient();
+      final engine = WhisperApiAsrEngine(
+        apiKey: 'sk-test-key',
+        httpClient: client,
+      );
+
+      engine.dispose();
+
+      expect(client.closed, isFalse);
+    });
+
     test('returns whisper_no_api_key when no API key configured', () async {
       final engine = WhisperApiAsrEngine(apiKey: null);
       final result = await engine.transcribeFile(filePath: '/test/file.mp3');
       expect(result.text, '');
       expect(result.extractionMethod, 'whisper_no_api_key');
+      // A missing key is a failure, not a clean empty transcript (#1397).
+      expect(result.failure?.code, TranscriptionErrorCode.asrNotConfigured);
+      expect(result.isError, isTrue);
     });
 
     test('returns whisper_file_not_found for non-existent file', () async {
@@ -70,6 +103,9 @@ void main() {
       final result = await engine.transcribeFile(filePath: '/nonexistent/file.mp3');
       expect(result.text, '');
       expect(result.extractionMethod, 'whisper_file_not_found');
+      // A missing input file is a failure, not a clean empty transcript (#1397).
+      expect(result.failure?.code, TranscriptionErrorCode.audioFileNotFound);
+      expect(result.isError, isTrue);
     });
 
     test('parses verbose JSON response correctly', () async {
@@ -131,6 +167,40 @@ void main() {
       }
     });
 
+    test(
+        'decodes a UTF-8 response served without a declared charset (#2149)',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_utf8_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async => http.StreamedResponse(
+            Stream.value(
+              utf8.encode(jsonEncode({'text': 'transcripción'})),
+            ),
+            200,
+            headers: {'content-type': 'text/plain'},
+          ),
+        );
+
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+
+        final result = await engine.transcribeFile(filePath: file.path);
+
+        expect(result.text, 'transcripción');
+        expect(result.extractionMethod, 'whisper_api');
+        engine.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
     test('handles API error response', () async {
       final dir = Directory.systemTemp.createTempSync('whisper_error_test_');
       try {
@@ -157,7 +227,8 @@ void main() {
 
         expect(result.text, '');
         expect(result.extractionMethod, 'whisper_api_error');
-        expect(result.errorMessage, contains('Whisper API error: 400'));
+        expect(result.failure?.code, TranscriptionErrorCode.asrHttpError);
+        expect(result.failure?.params['statusCode'], 400);
         engine.dispose();
       } finally {
         dir.deleteSync(recursive: true);
@@ -201,6 +272,89 @@ void main() {
           isTrue,
           reason: 'expected a warning to be logged for the parse failure',
         );
+        engine.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('segments without avg_logprob do not report 1.0 confidence', () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_conf_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async {
+            return http.StreamedResponse(
+              Stream.value(utf8.encode(jsonEncode({
+                'text': 'one two',
+                'segments': [
+                  {
+                    'text': ' one',
+                    'start': 0.0,
+                    'end': 1.0,
+                    'avg_logprob': -0.5,
+                  },
+                  {'text': ' two', 'start': 1.0, 'end': 2.0},
+                ],
+              }))),
+              200,
+            );
+          },
+        );
+
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+        final result = await engine.transcribeFile(filePath: file.path);
+
+        expect(result.segments, hasLength(2));
+        expect(result.segments![0].confidence, closeTo(math.exp(-0.5), 1e-9));
+        // A missing avg_logprob is unknown confidence, never exp(0) == 1.0.
+        expect(result.segments![1].confidence, isNull);
+        // The average only covers segments that carried a confidence.
+        expect(result.confidence, closeTo(math.exp(-0.5), 1e-9));
+        engine.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('overall confidence is null when no segment carries avg_logprob',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_noconf_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async {
+            return http.StreamedResponse(
+              Stream.value(utf8.encode(jsonEncode({
+                'text': 'no confidence',
+                'segments': [
+                  {'text': ' no', 'start': 0.0, 'end': 1.0},
+                  {'text': ' confidence', 'start': 1.0, 'end': 2.0},
+                ],
+              }))),
+              200,
+            );
+          },
+        );
+
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+        final result = await engine.transcribeFile(filePath: file.path);
+
+        expect(result.segments, hasLength(2));
+        expect(result.segments!.every((s) => s.confidence == null), isTrue);
+        expect(result.confidence, isNull);
         engine.dispose();
       } finally {
         dir.deleteSync(recursive: true);

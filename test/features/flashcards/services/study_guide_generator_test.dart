@@ -29,6 +29,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     lastFeature = feature;
     if (forcedResult != null) return forcedResult!;
@@ -71,7 +72,7 @@ void main() {
       expect(result.isSuccess, isTrue);
       final guide = result.data!;
       expect(guide.content, contains('Cell division'));
-      expect(guide.title, 'Study Guide: Biology');
+      expect(guide.title, 'Biology');
       expect(repo.stored.containsKey(guide.id), isTrue);
       expect(llm.lastFeature, 'study_guide_generation');
     });

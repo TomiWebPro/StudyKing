@@ -12,10 +12,12 @@ class FakeMasteryStateRepo extends MasteryStateRepository {
   final Map<String, MasteryState> _masteryStates = {};
   bool failOnGet = false;
   bool failOnUpdate = false;
+  bool failOnInit = false;
   String? failureMessage;
 
   @override
-  Future<Result<void>> init() async => Result.success(null);
+  Future<Result<void>> init() async =>
+      failOnInit ? Result.failure('box not open') : Result.success(null);
 
   @override
   Future<Result<MasteryState>> getMasteryState(String studentId, String topicId, {String? subjectId}) async {
@@ -174,7 +176,6 @@ class FakeQuestionEvaluationRepo extends QuestionEvaluationRepository {
     required String questionId,
     String? markscheme,
     String? correctAnswer,
-    List<String>? options,
     String? explanation,
   }) async {
     return Result.success(null);
@@ -201,7 +202,18 @@ void main() {
 
     group('init', () {
       test('initializes successfully', () async {
-        await service.init();
+        final result = await service.init();
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('propagates a failed repository init instead of reporting success',
+          () async {
+        mockMasteryStateRepo.failOnInit = true;
+
+        final result = await service.init();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('box not open'));
       });
     });
 
@@ -343,7 +355,6 @@ void main() {
           questionId: 'q1',
           markscheme: 'Step 1: x = 5',
           correctAnswer: '5',
-          options: ['A', 'B', 'C', 'D'],
           explanation: 'Solve for x',
         );
         expect(result.isSuccess, isTrue);

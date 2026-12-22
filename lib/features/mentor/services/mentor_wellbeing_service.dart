@@ -23,17 +23,24 @@ class MentorWellbeingService {
   final String _localeName;
   final String _studentId;
 
+  /// Loads the active plan's rest days for the streak nudge (#3958).
+  /// Optional: null keeps the plain walk, and a failed read is logged
+  /// and falls back to no rest days - never to a zeroed streak.
+  final Future<Result<Set<DateTime>>> Function()? _restDaysLoader;
+
   MentorWellbeingService({
     required SessionRepository sessionRepository,
     required EngagementNudgeRepository nudgeRepo,
     required MasteryGraphService masteryService,
     required String localeName,
     required String studentId,
+    Future<Result<Set<DateTime>>> Function()? restDaysLoader,
   })  : _sessionRepository = sessionRepository,
         _nudgeRepo = nudgeRepo,
         _masteryService = masteryService,
         _localeName = localeName,
-        _studentId = studentId;
+        _studentId = studentId,
+        _restDaysLoader = restDaysLoader;
 
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
     return Result.capture(() => _checkWellbeingInner(), context: 'checkWellbeingAndGenerateNudges');
@@ -91,6 +98,16 @@ class MentorWellbeingService {
       });
 
     final todayNudgesResult = await _nudgeRepo.getTodayCount(_studentId);
+    if (todayNudgesResult.isFailure) {
+      // Fail closed (#1347): a failed count read is not an empty day.
+      // Treating it as zero would lift the daily cap and let a storage
+      // error create up to maxPerStudentPerDay nudges.
+      _logger.w(
+        'Failed to read today\'s nudge count; skipping nudge generation',
+        todayNudgesResult.error,
+      );
+      return messages;
+    }
     final todayNudges = todayNudgesResult.data ?? 0;
     final remaining =
         EngagementNudgeRepository.maxPerStudentPerDay - todayNudges;
@@ -164,6 +181,9 @@ class MentorWellbeingService {
         .toList();
     if (lateNight.isEmpty) return null;
     final msg = lookupAppLocalizations(Locale(_localeName)).nudgeLateNight(lateNight.length);
+    // Late-night study stays typed overwork (#1799): it is an
+    // excess-hours signal like the daily-cap check above, unlike
+    // inactivity, which is planAdjustment at every severity.
     return (
       nudge: EngagementNudgeModel(
         id: 'wellbeing_${_dayKey(DateTime.now())}_$_studentId',
@@ -195,7 +215,18 @@ class MentorWellbeingService {
   }
 
   Future<({EngagementNudgeModel nudge, String message})?> _streakOrInactivityCandidate() async {
-    final consecutiveDays = (await _getConsecutiveStudyDays()).data ?? 0;
+    final streakResult = await _getConsecutiveStudyDays();
+    final consecutiveDays = streakResult.data;
+    if (consecutiveDays == null) {
+      // Unknown streak: skip both the milestone nudge and the
+      // inactivity fallback rather than treating the failure as a
+      // 0-day streak (architect-marker: failure-as-empty).
+      _logger.w(
+        'Streak unavailable; skipping streak/inactivity nudge',
+        streakResult.error,
+      );
+      return null;
+    }
     if (_streakMilestones.contains(consecutiveDays)) {
       final msg = lookupAppLocalizations(Locale(_localeName)).nudgeStreakDays(consecutiveDays);
       return (
@@ -225,13 +256,17 @@ class MentorWellbeingService {
     String msg;
     String nudgeType;
     String severity;
+    // The whole inactivity family is planAdjustment (#1799): severity
+    // escalates with days inactive, but the type must not flip to
+    // overwork — that would let the overwork toggle silence
+    // re-engagement nudges and pollute overwork analytics.
     if (daysSince >= 30) {
       msg = l10nCtx.nudgeInactive30d(daysSince);
-      nudgeType = NudgeType.overwork.name;
+      nudgeType = NudgeType.planAdjustment.name;
       severity = NudgeSeverity.high.name;
     } else if (daysSince >= 14) {
       msg = l10nCtx.nudgeInactive14d(daysSince);
-      nudgeType = NudgeType.overwork.name;
+      nudgeType = NudgeType.planAdjustment.name;
       severity = NudgeSeverity.high.name;
     } else if (daysSince >= 7) {
       msg = l10nCtx.nudgeInactive7d(daysSince);
@@ -263,6 +298,19 @@ class MentorWellbeingService {
   }
 
   Future<Result<int>> _getConsecutiveStudyDays() async {
-    return _sessionRepository.getConsecutiveStudyDays();
+    var restDays = const <DateTime>{};
+    final loader = _restDaysLoader;
+    if (loader != null) {
+      final restResult = await loader();
+      if (restResult.isSuccess) {
+        restDays = restResult.data ?? const <DateTime>{};
+      } else {
+        _logger.w(
+          'Failed to load rest days for streak nudge; using none',
+          restResult.error,
+        );
+      }
+    }
+    return _sessionRepository.getConsecutiveStudyDays(restDays: restDays);
   }
 }
