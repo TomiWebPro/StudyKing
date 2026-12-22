@@ -4997,4 +4997,99 @@ void main() {
       },
     );
   });
+
+  // --- #4075: one undecodable OOXML part must not discard the document ---
+  group('DocumentExtractor OOXML part isolation (#4075)', () {
+    Future<ExtractionResult> extractArchive(
+      Archive archive,
+      String fileName,
+    ) async {
+      final dir = await Directory.systemTemp.createTemp('sk_ooxml_4075');
+      try {
+        final path = '${dir.path}/$fileName';
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final outcome = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(outcome.isSuccess, isTrue, reason: outcome.error);
+        return outcome.data!;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    ArchiveFile badPart(String name) => ArchiveFile(name, 2, [0xFF, 0xFE]);
+
+    ArchiveFile goodPart(String name, String xml) {
+      final bytes = utf8.encode(xml);
+      return ArchiveFile(name, bytes.length, bytes);
+    }
+
+    test('XLSX keeps readable sheets when one sheet is undecodable', () async {
+      final archive = Archive()
+        ..addFile(badPart('xl/worksheets/sheet1.xml'))
+        ..addFile(
+          goodPart(
+            'xl/worksheets/sheet2.xml',
+            '<worksheet><sheetData><row><c><v>KEPT-SHEET</v></c></row>'
+                '</sheetData></worksheet>',
+          ),
+        );
+
+      final result = await extractArchive(archive, 'book.xlsx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('KEPT-SHEET'));
+    });
+
+    test(
+      'XLSX reports a typed failure when every sheet is undecodable',
+      () async {
+        final archive = Archive()..addFile(badPart('xl/worksheets/sheet1.xml'));
+
+        final result = await extractArchive(archive, 'book.xlsx');
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, contains('XLSX'));
+      },
+    );
+
+    test('PPTX keeps readable slides when one slide is undecodable', () async {
+      final archive = Archive()
+        ..addFile(badPart('ppt/slides/slide1.xml'))
+        ..addFile(
+          goodPart(
+            'ppt/slides/slide2.xml',
+            '<p:sld xmlns:p="p" xmlns:a="a"><p:sp><a:t>KEPT-SLIDE</a:t>'
+                '</p:sp></p:sld>',
+          ),
+        );
+
+      final result = await extractArchive(archive, 'deck.pptx');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('KEPT-SLIDE'));
+    });
+
+    test(
+      'PPTX reports a typed failure when every slide is undecodable',
+      () async {
+        final archive = Archive()..addFile(badPart('ppt/slides/slide1.xml'));
+
+        final result = await extractArchive(archive, 'deck.pptx');
+
+        expect(result.isError, isTrue);
+        expect(result.text, isEmpty);
+        expect(result.errorMessage, contains('PPTX'));
+      },
+    );
+  });
 }
