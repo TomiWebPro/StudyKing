@@ -189,6 +189,12 @@ class EngagementScheduler {
   /// race class as [_lessonCheckInFlight]).
   Future<Result<void>>? _proactiveSendInFlight;
 
+  /// Single-flight for [runDailyCheckCatchUpIfDue]: the daily timer, init
+  /// and the app-resume hook can reach the catch-up concurrently before the
+  /// per-day marker is persisted, and the morning batch would run twice
+  /// (#3885). Overlapping callers share the in-flight run.
+  Future<Result<void>>? _dailyCheckInFlight;
+
   /// Drops every tracked key for [lessonId] (any previous start time).
   void _forgetNotifiedLesson(String lessonId) {
     _notifiedLessonKeys.removeWhere((key) => key.startsWith('$lessonId|'));
@@ -706,6 +712,20 @@ class EngagementScheduler {
   /// batch itself cannot run (e.g. the clock or persistence throws); the
   /// [init] caller ignores the result and keeps starting.
   Future<Result<void>> runDailyCheckCatchUpIfDue() async {
+    final inFlight = _dailyCheckInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _runDailyCheckCatchUpIfDueInner();
+    _dailyCheckInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_dailyCheckInFlight, future)) {
+        _dailyCheckInFlight = null;
+      }
+    }
+  }
+
+  Future<Result<void>> _runDailyCheckCatchUpIfDueInner() async {
     try {
       final now = _clock.now();
       if (!_isDailyCheckDue(now)) return Result.success(null);
@@ -1639,6 +1659,7 @@ class EngagementScheduler {
     _lessonCheckTimer = null;
     _lessonCheckInFlight = null;
     _proactiveSendInFlight = null;
+    _dailyCheckInFlight = null;
     _notifiedLessonKeys.clear();
     _proactiveTimer?.cancel();
   }

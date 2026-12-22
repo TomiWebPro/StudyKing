@@ -69,10 +69,10 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       return Text(AppLocalizations.of(context)!.noOptionsAvailable);
     }
 
-    final selected = <String>{};
-    if (currentAnswer != null && currentAnswer!.isNotEmpty) {
-      selected.addAll(MultiAnswerCodec.decode(currentAnswer!));
-    }
+    // Restore the stored key onto the current options: the key may be
+    // canonical (','/JSON) or legacy ('||') and its labels may differ in
+    // case/outer whitespace from the option text that renders.
+    final selected = MultiAnswerCodec.resolveSelection(currentAnswer, options);
 
     return ConstrainedBox(
       constraints: BoxConstraints(
