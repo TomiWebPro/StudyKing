@@ -222,6 +222,65 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('duplicate subject ids are deduplicated in the dropdown', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: () async => [
+            Subject(
+              id: 'dup',
+              name: 'Algebra',
+              topicIds: [],
+              createdAt: DateTime(2026),
+            ),
+            Subject(
+              id: 'dup',
+              name: 'Geometry',
+              topicIds: [],
+              createdAt: DateTime(2026),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final dropdown = tester.widget<DropdownButton<String>>(
+        find.byType(DropdownButton<String>),
+      );
+      expect(dropdown.items, hasLength(1));
+      expect(dropdown.value, 'dup');
+    });
+
+    testWidgets('the error banner can be dismissed (#3675)', (tester) async {
+      // An error set while the tab was unmounted is never consumed by the
+      // screen listener, so the banner itself must offer a dismiss action.
+      final service = _FakePlannerService();
+      final seeded = _SeededPlannerNotifier(
+        const PlannerState(error: 'Something went wrong'),
+        service,
+      );
+
+      await tester.pumpWidget(buildApp(
+        const StudyPlanTab(),
+        plannerService: service,
+        planner: seeded,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+
+      final dismissButton = find.widgetWithText(TextButton, 'Dismiss');
+      await tester.ensureVisible(dismissButton);
+      await tester.tap(dismissButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsNothing);
+      expect(seeded.currentState.error, isNull);
+    });
+
     testWidgets('a failed dismiss shows the error and refreshes the missed section',
         (tester) async {
       // #367: a failing save must not look like a successful dismissal and

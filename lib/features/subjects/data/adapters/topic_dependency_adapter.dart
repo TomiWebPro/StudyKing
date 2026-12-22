@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/services/mastery_thresholds.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 
 class TopicDependencyAdapter extends TypeAdapter<TopicDependency> {
@@ -19,7 +20,8 @@ class TopicDependencyAdapter extends TypeAdapter<TopicDependency> {
       dependencyWeights: (fields[4] as Map?)?.map((k, v) => MapEntry(k as String, v as double)) ?? {},
       estimatedQuestions: fields[5] as int? ?? 10,
       estimatedMinutes: fields[6] as int? ?? 30,
-      masteryThreshold: fields[7] as double? ?? 0.8,
+      masteryThreshold:
+          fields[7] as double? ?? MasteryThresholds.defaultThreshold,
       isRequired: fields[8] as bool? ?? true,
       parentTopicId: fields[9] as String?,
       sortOrder: fields[10] as int? ?? 0,

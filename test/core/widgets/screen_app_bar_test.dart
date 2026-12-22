@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../helpers/visual_goldens.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -266,6 +267,83 @@ void main() {
       expect(find.byTooltip(label), findsOneWidget);
     }
     expect(find.byTooltip('More options'), findsNothing);
+  });
+  testWidgets('a one-line title reserves a single title line at 2x', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = phone;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    late double oneLine;
+    late double twoLines;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme(),
+        home: Builder(
+          builder: (context) {
+            oneLine = ScreenAppBar.heightFor(context, titleLines: 1);
+            twoLines = ScreenAppBar.heightFor(context);
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+
+    // titleLarge is 22sp at height 1.3, so 2x gives ceil(57.2) or
+    // ceil(114.4) before the 120dp cap.
+    expect(oneLine, 58);
+    expect(twoLines, 115);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme(),
+        home: Scaffold(
+          appBar: ScreenAppBar(
+            toolbarHeight: oneLine,
+            titleLines: 1,
+            title: const Text('Study Planner'),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.getSize(find.byType(AppBar)).height, oneLine);
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.text('Study Planner'),
+    );
+    expect(paragraph.maxLines, 1);
+    expect(paragraph.didExceedMaxLines, isFalse);
+  });
+
+  testWidgets('the title-line hint does not change desktop geometry', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = desktop;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    late double hinted;
+    late double plain;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme(),
+        home: Builder(
+          builder: (context) {
+            hinted = ScreenAppBar.heightFor(context, titleLines: 1);
+            plain = ScreenAppBar.heightFor(context);
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+
+    expect(hinted, plain);
+    expect(hinted, 72);
   });
 }
 
