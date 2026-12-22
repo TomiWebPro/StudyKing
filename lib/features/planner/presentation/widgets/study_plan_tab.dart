@@ -329,9 +329,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           const MissedLessonsSection(),
           SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         ],
-        Text(
-          l10n.createStudyPlan,
-          style: Theme.of(context).textTheme.titleLarge,
+        // Already large: scaling it further than 1.5x only wraps it (#234).
+        MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.5,
+          child: Text(
+            l10n.createStudyPlan,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
         Align(

@@ -145,7 +145,7 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
       return Result.success(states);
     }
     return Result.success([
-      MasteryState.initial(studentId: studentId, topicId: 'topic1').copyWith(accuracy: 0.9),
+      MasteryState.initial(studentId: studentId, topicId: 'topic1').copyWith(accuracy: 0.9, totalAttempts: 5),
       MasteryState.initial(studentId: studentId, topicId: 'topic2').copyWith(accuracy: 0.7),
     ]);
   }
@@ -875,9 +875,15 @@ void main() {
         // an enum-index comparison decided instead).
         mockRepo.injectedMasteryStates = [
           MasteryState.initial(studentId: 'student1', topicId: 'topic1')
-              .copyWith(accuracy: 0.75, masteryLevel: MasteryLevel.developing),
+              .copyWith(
+                  accuracy: 0.75,
+                  totalAttempts: 5,
+                  masteryLevel: MasteryLevel.developing),
           MasteryState.initial(studentId: 'student1', topicId: 'topic2')
-              .copyWith(accuracy: 0.4, masteryLevel: MasteryLevel.developing),
+              .copyWith(
+                  accuracy: 0.4,
+                  totalAttempts: 5,
+                  masteryLevel: MasteryLevel.developing),
         ];
         mockRepo.injectedDependencies = [
           TopicDependency(topicId: 'topic1', downstreamTopics: ['topic2']),
@@ -913,6 +919,72 @@ void main() {
 
         expect(await scheduledTopicIds(0.7), contains('topic2'));
         expect(await scheduledTopicIds(0.8), isNot(contains('topic2')));
+      });
+
+      test('a single correct answer is not mastery evidence', () async {
+        mockRepo.injectedDependencies = [
+          TopicDependency(topicId: 'topic1', downstreamTopics: ['topic2']),
+          // Readiness is not the gate under test here.
+          TopicDependency(
+            topicId: 'topic2',
+            prerequisites: ['topic1'],
+            masteryThreshold: 0.0,
+          ),
+        ];
+
+        final oneDayService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(mockRepo),
+          repository: mockRepo,
+          planRepository: genPlanRepo,
+          topicRepository: mockTopicRepo,
+          config: PlanGenerationConfig(
+            planDurationDays: 1,
+            targetQuestionsPerDay: 30,
+            targetMinutesPerDay: 90,
+          ),
+          l10n: AppLocalizationsEn(),
+        );
+
+        Future<Set<String>> firstDayFor(MasteryState topic1) async {
+          mockRepo.injectedMasteryStates = [
+            topic1,
+            MasteryState.initial(studentId: 'student1', topicId: 'topic2')
+                .copyWith(accuracy: 0.4, totalAttempts: 5),
+          ];
+          final result = await oneDayService.generatePlan('student1');
+          expect(result.isSuccess, isTrue);
+          return result.data!.dailyPlans.first.priorityTopics
+              .map((t) => t.topicId)
+              .toSet();
+        }
+
+        // One lucky answer: 100% accuracy from a single attempt must not
+        // complete the topic nor satisfy its dependent's prerequisite
+        // within the same day.
+        expect(
+          await firstDayFor(
+            MasteryState.initial(studentId: 'student1', topicId: 'topic1')
+                .copyWith(accuracy: 1.0, totalAttempts: 1),
+          ),
+          isNot(contains('topic2')),
+        );
+        // A restored state can carry accuracy with zero attempts.
+        expect(
+          await firstDayFor(
+            MasteryState.initial(studentId: 'student1', topicId: 'topic1')
+                .copyWith(accuracy: 0.9),
+          ),
+          isNot(contains('topic2')),
+        );
+        // The same accuracy backed by real practice completes the
+        // prerequisite, so its dependent is scheduled the same day.
+        expect(
+          await firstDayFor(
+            MasteryState.initial(studentId: 'student1', topicId: 'topic1')
+                .copyWith(accuracy: 0.9, totalAttempts: 5),
+          ),
+          contains('topic2'),
+        );
       });
 
       test('returns failure when topicMastery isEmpty and no courseName or syllabusGoals', () async {
@@ -1612,6 +1684,78 @@ void main() {
             .toSet();
         expect(scheduledTopicIds, contains('math-t1'));
         expect(scheduledTopicIds, isNot(contains('phys-t1')));
+      });
+
+      test('syllabus and non-syllabus paths agree on completed topics', () async {
+        for (final id in const ['agree-t1', 'agree-t2']) {
+          mockTopicRepo.addTopic(Topic(
+            id: id,
+            subjectId: 'sub_agree',
+            title: 'Agreement $id',
+            description: '',
+            syllabusText: '',
+          ));
+        }
+        // Accuracy passes the threshold but the level is still developing:
+        // the old syllabus branch completed by enum index while the plain
+        // path completed by accuracy, so agree-t2's prerequisite was met in
+        // one path and missing in the other.
+        mockRepo.injectedMasteryStates = [
+          MasteryState.initial(studentId: 'student1', topicId: 'agree-t1')
+              .copyWith(
+                  accuracy: 0.85,
+                  totalAttempts: 5,
+                  masteryLevel: MasteryLevel.developing),
+          MasteryState.initial(studentId: 'student1', topicId: 'agree-t2')
+              .copyWith(accuracy: 0.4, totalAttempts: 5),
+        ];
+        mockRepo.injectedDependencies = [
+          TopicDependency(
+              topicId: 'agree-t1', downstreamTopics: ['agree-t2']),
+          TopicDependency(
+            topicId: 'agree-t2',
+            prerequisites: ['agree-t1'],
+            masteryThreshold: 0.0,
+          ),
+        ];
+
+        final oneDayService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(mockRepo),
+          repository: mockRepo,
+          planRepository: genPlanRepo,
+          topicRepository: mockTopicRepo,
+          config: PlanGenerationConfig(
+            planDurationDays: 1,
+            targetQuestionsPerDay: 30,
+            targetMinutesPerDay: 90,
+          ),
+          l10n: AppLocalizationsEn(),
+        );
+
+        Future<Set<String>> firstDayFrom(bool syllabus) async {
+          final result = syllabus
+              ? await oneDayService.generatePlanFromSyllabus(
+                  studentId: 'student1',
+                  syllabusGoals: const [
+                    SyllabusGoal(
+                      subjectId: 'sub_agree',
+                      subjectTitle: 'Agreement',
+                      targetDays: 7,
+                      targetHoursPerDay: 2,
+                    ),
+                  ],
+                )
+              : await oneDayService.generatePlan('student1');
+          expect(result.isSuccess, isTrue);
+          return result.data!.dailyPlans.first.priorityTopics
+              .map((t) => t.topicId)
+              .toSet();
+        }
+
+        final syllabusDay = await firstDayFrom(true);
+        final plainDay = await firstDayFrom(false);
+        expect(syllabusDay, equals(plainDay));
+        expect(syllabusDay, contains('agree-t2'));
       });
 
       test('returns failure, not a zero-workload success plan, when syllabus topic read fails (#1240)', () async {
@@ -3168,6 +3312,162 @@ void main() {
           expect(saved.summary.estimatedCoverage, 0.5);
           expect(saved.summary.focusAreas, ['focus-a']);
           expect(saved.summary.workloadDistribution, {'mon': 60});
+        });
+
+        test('places only the window capacity and logs the unplaced remainder',
+            () async {
+          // Issue #516: 120 missed minutes over three 30-minute days.
+          // Each day's cap is ceil(30 * 0.5) = 15, so the window
+          // capacity is 45: every day takes 15 and the other 75
+          // minutes stay unplaced, with a trace so a later retry can
+          // be reasoned about.
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          addTearDown(() => debugPrint = original);
+
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (var i = 1; i <= 3; i++)
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 30,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 90,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 120, plan,
+            strategy: 'days:3',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          // 45 placed = min(120 missed, 45 capacity), 15 per day.
+          expect(saved.dailyPlans.map((d) => d.targetMinutes), [45, 45, 45]);
+          expect(
+            saved.summary.totalMinutes,
+            saved.dailyPlans.fold<int>(0, (s, d) => s + d.targetMinutes),
+          );
+          expect(saved.summary.totalMinutes, 135);
+          expect(
+            logs.where((l) => l.contains(
+                'placed 45 of 120 missed minutes; 75 remain unplaced')),
+            isNotEmpty,
+          );
+        });
+
+        test('spreads the missed minutes exactly instead of ceil per day',
+            () async {
+          // Issue #516: 5 missed minutes over three 30-minute days must be
+          // 2+2+1 = 5, not ceil(5/3)=2 for every day (6, one minute
+          // invented out of nowhere).
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              for (var i = 1; i <= 3; i++)
+                DailyPlan(
+                  date: now.add(Duration(days: i)),
+                  dayNumber: i,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 15,
+                  targetMinutes: 30,
+                  focus: 'Study',
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 45, totalMinutes: 90,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 5, plan,
+            strategy: 'days:3',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          expect(saved.dailyPlans.map((d) => d.targetMinutes), [32, 32, 31]);
+          expect(
+            saved.summary.totalMinutes,
+            saved.dailyPlans.fold<int>(0, (s, d) => s + d.targetMinutes),
+          );
+        });
+
+        test('respects each day cap and spills the rest to spare capacity',
+            () async {
+          // Issue #516: the first day absorbs at most ceil(30*0.5)=15 extra
+          // minutes, so the 100 missed minutes fill it to its cap and spill
+          // onto the second day (cap ceil(300*0.5)=150).
+          final now = DateTime.now();
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now.add(const Duration(days: 1)),
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 30,
+                focus: 'Study',
+              ),
+              DailyPlan(
+                date: now.add(const Duration(days: 2)),
+                dayNumber: 2,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 150,
+                targetMinutes: 300,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 165, totalMinutes: 330,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 100, plan,
+            strategy: 'days:2',
+          );
+
+          expect(result.isSuccess, isTrue);
+          final saved = planRepo.storedPlan!;
+          expect(saved.dailyPlans.map((d) => d.targetMinutes), [45, 385]);
         });
 
         test("'all' spreads over remaining days only, not past plan days", () async {

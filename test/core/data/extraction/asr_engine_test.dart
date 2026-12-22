@@ -201,7 +201,8 @@ void main() {
       }
     });
 
-    test('handles API error response', () async {      final dir = Directory.systemTemp.createTempSync('whisper_error_test_');
+    test('handles API error response', () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_error_test_');
       try {
         final file = File('${dir.path}/test.mp3');
         await file.writeAsBytes([0xFF, 0xFB, 0x90]);
@@ -395,7 +396,8 @@ void main() {
       }
     });
 
-    Future<Uri?> captureRequestUrl(String? baseUrl) async {
+    Future<Uri?> captureRequestUrl(String? baseUrl,
+        {bool allowLocalHttp = true}) async {
       final dir = Directory.systemTemp.createTempSync('whisper_url_test_');
       try {
         final file = File('${dir.path}/test.mp3');
@@ -417,6 +419,7 @@ void main() {
           apiKey: 'sk-test-key',
           baseUrl: baseUrl,
           httpClient: mockClient,
+          allowLocalHttp: allowLocalHttp,
         );
 
         await engine.transcribeFile(filePath: file.path);
@@ -465,6 +468,12 @@ void main() {
         url.toString(),
         'http://192.168.1.20:8080/v1/audio/transcriptions',
       );
+    });
+
+    test('keeps a cloud key off a plain-HTTP LAN endpoint (#3955)', () async {
+      final url = await captureRequestUrl('http://192.168.1.10:8000',
+          allowLocalHttp: false);
+      expect(url, isNull);
     });
 
     test('rejects a public plain-HTTP base URL', () async {
