@@ -1978,10 +1978,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
         if (reconcileStudentId != true || !mounted) return;
 
-        // Rewrite all studentId fields to current ID
+        // Rewrite only the backup owner's studentId to the current ID.
+        // Records that already belong to another student keep their identity
+        // (and their distinct keys, see DataBackupService._reconciledRestoreKey):
+        // collapsing them all onto the current id made applyRestore abort on
+        // duplicate keys or silently re-attribute other profiles' rows (#4024).
+        final previousStudentId = backupStudentId;
         for (final records in filteredData.values) {
           for (final record in records) {
-            if (record.containsKey('studentId') && record['studentId'] is String) {
+            if (record['studentId'] == previousStudentId) {
               record['studentId'] = currentStudentId;
             }
           }
