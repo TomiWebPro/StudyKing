@@ -228,8 +228,7 @@ class ModelListingService {
   }) async {
     final request = http.Request('GET', Uri.parse(url));
     if (headers != null) request.headers.addAll(headers);
-    final response =
-        await _httpClient.send(request).timeout(Timeouts.apiCall);
+    final response = await _httpClient.send(request);
     // Bound the body (#3764): a hostile or broken provider must not be able
     // to buffer an unbounded response.
     final bodyResult = await readBoundedBody(

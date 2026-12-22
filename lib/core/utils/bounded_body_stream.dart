@@ -29,15 +29,27 @@ Stream<List<int>> boundedBodyStream(
   required Duration deadline,
 }) async* {
   final stopwatch = Stopwatch()..start();
-  await for (final chunk in source.timeout(chunkTimeout)) {
-    if (stopwatch.elapsed > deadline) {
-      throw TimeoutException(
-        'Response body did not finish within the '
-        '${deadline.inMilliseconds}ms wall-clock deadline',
-        deadline,
-      );
+  final iterator = StreamIterator(source);
+  var finished = false;
+  try {
+    while (await iterator.moveNext().timeout(chunkTimeout)) {
+      if (stopwatch.elapsed > deadline) {
+        throw TimeoutException(
+          'Response body did not finish within the '
+          '${deadline.inMilliseconds}ms wall-clock deadline',
+          deadline,
+        );
+      }
+      yield iterator.current;
     }
-    yield chunk;
+    finished = true;
+  } finally {
+    // Early exit only (deadline, consumer cancel): release the source. After
+    // a normal completion the subscription is already done, and cancelling
+    // it again is both pointless and, on some streams, never completes.
+    if (!finished) {
+      await iterator.cancel();
+    }
   }
 }
 
