@@ -51,6 +51,22 @@ class _DelayedChatLlmService extends FakeLlmService {
 
   final Duration chatDelay;
   int chatCalls = 0;
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
+  }) async* {
+    yield 'Reply';
+  }
 
   @override
   Future<Result<String>> chat({
@@ -148,6 +164,24 @@ class _PartialThenErrorLlmService extends FakeLlmService {
 /// end to end (#420).
 class _SummaryCapturingLlmService extends FakeLlmService {
   final List<String> chatModelIds = [];
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+    bool cacheable = true,
+  }) async* {
+    capturedMemory = memory;
+    yield 'Reply';
+  }
 
   @override
   Future<Result<String>> chat({
