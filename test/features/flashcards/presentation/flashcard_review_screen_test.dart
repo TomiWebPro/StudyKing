@@ -275,6 +275,55 @@ void main() {
       );
     });
 
+    testWidgets('refreshes the due count after grading a card', (tester) async {
+      final repo = _FakeFlashcardRepository();
+      await repo.create(
+        _card(id: 'fc1', front: 'First front', back: 'First back'),
+      );
+      await repo.create(
+        _card(id: 'fc2', front: 'Second front', back: 'Second back'),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [flashcardRepoProvider.overrideWithValue(repo)],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+            home: Column(
+              children: [
+                const Expanded(child: FlashcardReviewScreen()),
+                Consumer(
+                  builder: (context, ref, _) {
+                    final due = ref.watch(flashcardDueCountProvider);
+                    return Text('due-count:${due.valueOrNull ?? -1}');
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('due-count:2'), findsOneWidget);
+
+      await tester.tap(find.text('Show answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Good'));
+      await tester.pumpAndSettle();
+
+      expect(repo.saveCalls, 1);
+      expect(
+        find.text('due-count:1'),
+        findsOneWidget,
+        reason:
+            'grading must invalidate the cached due count so the '
+            'dashboard badge stops showing the pre-review value',
+      );
+    });
+
     testWidgets('shows a completion summary after the last card', (
       tester,
     ) async {
