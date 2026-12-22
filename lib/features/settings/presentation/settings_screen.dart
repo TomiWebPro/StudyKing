@@ -2356,6 +2356,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       return;
     }
+    resetAccountScopedState(
+      ref,
+      currentStudentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+    );
+
     if (result == _SignOutResult.signOutAndClear ||
         result == _SignOutResult.signOutBackupAndClear) {
       final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
@@ -2367,11 +2372,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         return;
       }
     }
-
-    resetAccountScopedState(
-      ref,
-      currentStudentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
-    );
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
