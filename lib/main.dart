@@ -864,9 +864,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   /// startup actions so it cannot run twice.
   bool _resettingLocalData = false;
 
-  /// True when the last reset failed (or timed out): the error screen
-  /// explains it in the user's language and keeps Retry available.
+  /// True when the last reset failed: the error screen explains it in the
+  /// user's language and keeps Retry available.
   bool _resetLocalDataFailed = false;
+
+  /// The underlying reset future while it outlives [kStartupTimeout]. A
+  /// Dart timeout abandons the future but cannot cancel it, so startup must
+  /// not retry (and reopen boxes) until it settles (#3975).
+  Future<void>? _pendingStorageReset;
 
   /// Set when a startup that followed a local-data reset succeeds: the
   /// shell then offers the existing backup import (#3403).
@@ -966,6 +971,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   }
 
   void _retryStartup() {
+    // A reset that outlived its timeout may still be closing and deleting
+    // boxes; reopening them now would let the late reset tear the fresh
+    // startup down (#3975).
+    if (_pendingStorageReset != null) return;
     _startupLaunched = false;
     setState(() {
       _startupFailed = false;
@@ -987,13 +996,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       _resettingLocalData = true;
       _resetLocalDataFailed = false;
     });
+    final Future<void> reset;
     try {
-      // Bounded like startup itself: the storage layer that just failed is
-      // exactly the one that could hang here, and the screen must not stay
-      // disabled forever (#3403).
-      await (widget.storageResetter ?? HiveInitializer.clearStorageKey)()
-          .timeout(kStartupTimeout);
+      reset = (widget.storageResetter ?? HiveInitializer.clearStorageKey)();
     } catch (e, stackTrace) {
+      // A synchronous throw from the resetter is a failure like any other:
+      // keep the error screen and re-enable both actions.
       _mainLogger.w('Failed to reset local storage', e, stackTrace);
       if (!mounted) return;
       setState(() {
@@ -1002,7 +1010,45 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       });
       return;
     }
+    var resetSucceeded = false;
+    try {
+      // Bounded like startup itself: the storage layer that just failed is
+      // exactly the one that could hang here, and the screen must not stay
+      // disabled forever (#3403). The bound only ends the *waiting*: a
+      // reset that overruns it is still awaited below before anything may
+      // reopen boxes (#3975).
+      await reset.timeout(kStartupTimeout);
+      resetSucceeded = true;
+    } on TimeoutException catch (e, stackTrace) {
+      _mainLogger.w('Local storage reset timed out', e, stackTrace);
+      // The timeout abandons the future but does not stop the reset: it
+      // keeps closing and deleting boxes. Wait for it to settle before any
+      // startup may reopen them (#3975); both actions stay disabled
+      // meanwhile because [_resettingLocalData] is still true.
+      _pendingStorageReset = reset;
+      try {
+        await reset;
+        resetSucceeded = true;
+      } catch (lateError, lateStackTrace) {
+        _mainLogger.w(
+          'Timed-out local storage reset failed',
+          lateError,
+          lateStackTrace,
+        );
+      } finally {
+        _pendingStorageReset = null;
+      }
+    } catch (e, stackTrace) {
+      _mainLogger.w('Failed to reset local storage', e, stackTrace);
+    }
     if (!mounted) return;
+    if (!resetSucceeded) {
+      setState(() {
+        _resettingLocalData = false;
+        _resetLocalDataFailed = true;
+      });
+      return;
+    }
     setState(() {
       _resettingLocalData = false;
       // Fresh, empty installation: offer the existing backup import once
@@ -1446,6 +1492,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           barrierDismissible: false,
           builder: (_) => const OnboardingDialog(),
         );
+        // Shown with the first launch only; onboarding is not repeated (#3992).
+        if (mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (_) => const LocalDataNotice(),
+          );
+        }
       }
 
       if (mounted) {
@@ -1898,22 +1951,34 @@ class StudyKingShell extends StatelessWidget {
         ),
         bottomNavigationBar: isWideScreen
             ? null
-            : MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.35,
-                child: NavigationBar(
-                  selectedIndex: selectedIndex,
-                  onDestinationSelected: onSelected,
-                  labelBehavior: MediaQuery.textScalerOf(context).scale(14) > 18
-                      ? NavigationDestinationLabelBehavior.onlyShowSelected
-                      : NavigationDestinationLabelBehavior.alwaysShow,
-                  destinations: _buildDestinations(l10n).map((d) {
-                    return NavigationDestination(
-                      icon: Icon(d.icon),
-                      selectedIcon: Icon(d.selectedIcon),
-                      tooltip: d.tooltip,
-                      label: d.label,
-                    );
-                  }).toList(),
+            // The same edge the rail has, on the side facing the page (#295).
+            : DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                      width: Theme.of(context).dividerTheme.thickness ?? 1,
+                    ),
+                  ),
+                ),
+                // Labels are capped, so they can all stay (#266).
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.35,
+                  child: NavigationBar(
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: onSelected,
+                    labelBehavior:
+                        NavigationDestinationLabelBehavior.alwaysShow,
+                    destinations: _buildDestinations(l10n).map((d) {
+                      return NavigationDestination(
+                        icon: Icon(d.icon),
+                        selectedIcon: Icon(d.selectedIcon),
+                        tooltip: d.tooltip,
+                        label: d.label,
+                      );
+                    }).toList(),
+                  ),
                 ),
               ),
       ),

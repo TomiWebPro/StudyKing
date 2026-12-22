@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -46,7 +47,9 @@ void main() {
     await Hive.close();
     try {
       await Directory(hivePath).delete(recursive: true);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Ignored test fixture error: $e');
+    }
   });
 
   late PlannerService service;
@@ -1387,7 +1390,10 @@ void main() {
     });
 
     test('completes when no missed lessons', () async {
-      await service.dismissAllMissed();
+      final result = await service.dismissAllMissed();
+      expect(result.isSuccess, isTrue);
+      // Nothing was scheduled, so nothing was cancelled or written.
+      expect((await sessionRepo.getAll()).data, isEmpty);
     });
 
     test('returns failure (not success) when the missed read fails', () async {

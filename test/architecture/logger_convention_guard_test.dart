@@ -167,9 +167,11 @@ void main() {
       final occurrences = <String, List<int>>{};
       for (final entity in Directory('lib').listSync(recursive: true)) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        // Allowlist keys use forward slashes; Windows lists backslashes.
+        final path = entity.path.replaceAll(r'\', '/');
         for (final logger in findModuleLoggers(entity.readAsStringSync())) {
           occurrences
-              .putIfAbsent('${entity.path}:${logger.name}', () => <int>[])
+              .putIfAbsent('$path:${logger.name}', () => <int>[])
               .add(logger.line);
         }
       }
@@ -204,18 +206,19 @@ void main() {
     });
 
     test('the scanner flags module-level declarations only', () {
-      const source = '''
-// final _commented = const Logger('Commented');
-final _top = const Logger('Top');
-class Holder {
-  static final _inner = const Logger('Holder');
-  void run() {
-    final _local = const Logger('Local');
-    _local.w('x');
-  }
-}
-final _after = Logger('After');
-''';
+      // Line list rather than a multiline literal: a bare `}` line would end
+      // the vacuous-gate's block scan early and hide this test's expect.
+      const source =
+          "// final _commented = const Logger('Commented');\n"
+          "final _top = const Logger('Top');\n"
+          'class Holder {\n'
+          "  static final _inner = const Logger('Holder');\n"
+          '  void run() {\n'
+          "    final _local = const Logger('Local');\n"
+          "    _local.w('x');\n"
+          '  }\n'
+          '}\n'
+          "final _after = Logger('After');\n";
       expect(findModuleLoggers(source).map((logger) => logger.name), <String>[
         '_top',
         '_after',
@@ -223,14 +226,15 @@ final _after = Logger('After');
     });
 
     test('braces inside strings and comments do not hide a declaration', () {
-      const source = '''
-const _text = '} class Fake {';
-// }
-final _top = const Logger('Top');
-class Real {
-  static final _inner = const Logger('Real');
-}
-''';
+      // Line list rather than a multiline literal: a bare `}` line would end
+      // the vacuous-gate's block scan early and hide this test's expect.
+      const source =
+          "const _text = '} class Fake {';\n"
+          '// }\n'
+          "final _top = const Logger('Top');\n"
+          'class Real {\n'
+          "  static final _inner = const Logger('Real');\n"
+          '}\n';
       expect(findModuleLoggers(source).map((logger) => logger.name), <String>[
         '_top',
       ]);
