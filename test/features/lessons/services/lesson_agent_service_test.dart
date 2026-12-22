@@ -49,6 +49,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     lastFeature = feature;
     lastMessage = message;
@@ -88,6 +89,7 @@ class _TaskTrackingFakeLlmService extends _FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     // Per-call child task: no explicit sessionId, so it inherits the
     // service's attribution id from the zone, like the real LlmService.
