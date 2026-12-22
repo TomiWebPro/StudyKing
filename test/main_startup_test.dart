@@ -248,6 +248,24 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('a corrupt stored key (keyMismatch) offers the reset action',
+        (tester) async {
+      // #3981: a mangled or wrong-length stored key is classified as
+      // keyMismatch, so the startup screen must offer the confirmed reset
+      // instead of a retry that can never succeed.
+      await pumpStartup(
+        tester,
+        initializer: () async => throw HiveKeyUnavailableException.keyMismatch(
+          ArgumentError('invalid data key length'),
+        ),
+      );
+
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Reset local data'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('unreadable and unwritable keys stay retry-only',
         (tester) async {
       for (final failure in <Object>[
