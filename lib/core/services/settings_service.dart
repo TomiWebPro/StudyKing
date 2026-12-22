@@ -99,6 +99,59 @@ class SettingsService {
     }
   }
 
+  /// Settings-box key holding the explicit syllabus focus
+  /// (`{subjectId, subjectTitle, days, expiresAt}`) so a focus the student
+  /// set "for the next 2 weeks" survives a restart (#4054).
+  static const String syllabusFocusKey = 'syllabus_focus';
+
+  /// The persisted explicit syllabus focus, or null when it is absent,
+  /// unreadable or the settings box is closed.
+  static Map<String, dynamic>? getSyllabusFocus() {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return null;
+    try {
+      final raw = Hive.box(HiveBoxNames.settings).get(syllabusFocusKey);
+      if (raw == null) return null;
+      if (raw is! Map) {
+        _logger.w(
+          'getSyllabusFocus: ignoring malformed value '
+          '(expected Map, got ${raw.runtimeType}): $raw',
+        );
+        return null;
+      }
+      return Map<String, dynamic>.from(raw);
+    } catch (e) {
+      _logger.w('getSyllabusFocus failed', e);
+      return null;
+    }
+  }
+
+  /// Persists the explicit syllabus focus. Returns false when the settings
+  /// box is unavailable or the write fails.
+  static Future<bool> setSyllabusFocus(Map<String, dynamic> focus) async {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return false;
+    try {
+      await Hive.box(HiveBoxNames.settings).put(syllabusFocusKey, focus);
+      return true;
+    } catch (e) {
+      _logger.w('setSyllabusFocus failed', e);
+      return false;
+    }
+  }
+
+  /// Clears the persisted explicit syllabus focus. A closed settings box is a
+  /// no-op success (there is nothing persisted to clear); returns false only
+  /// when an actual clear failed.
+  static Future<bool> clearSyllabusFocus() async {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return true;
+    try {
+      await Hive.box(HiveBoxNames.settings).delete(syllabusFocusKey);
+      return true;
+    } catch (e) {
+      _logger.w('clearSyllabusFocus failed', e);
+      return false;
+    }
+  }
+
   /// The student's configured Session Duration, read from the persisted
   /// settings record (`SettingsBox.sessionDurationMinutes`) so mentor
   /// scheduling and tutor sessions honour the same setting as the focus

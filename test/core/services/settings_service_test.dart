@@ -397,6 +397,44 @@ void main() {
       });
     });
 
+    group('syllabus focus (#4054)', () {
+      test('persists, reads back and clears the focus record', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete(SettingsService.syllabusFocusKey);
+        final record = <String, dynamic>{
+          'subjectId': 'math-hl',
+          'subjectTitle': 'Math AA HL',
+          'days': 14,
+          'expiresAt': DateTime(2026, 9, 15).toIso8601String(),
+        };
+
+        expect(SettingsService.getSyllabusFocus(), isNull);
+        expect(await SettingsService.setSyllabusFocus(record), isTrue);
+        expect(SettingsService.getSyllabusFocus(), record);
+        expect(await SettingsService.clearSyllabusFocus(), isTrue);
+        expect(SettingsService.getSyllabusFocus(), isNull);
+
+        await box.deleteFromDisk();
+      });
+
+      test('a malformed stored focus reads as null and logs', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put(SettingsService.syllabusFocusKey, 'not-a-map');
+
+        expect(SettingsService.getSyllabusFocus(), isNull);
+        expect(
+          _capturedLogs.any(
+            (l) => l.contains('[W]') && l.contains('getSyllabusFocus'),
+          ),
+          isTrue,
+        );
+
+        await box.deleteFromDisk();
+      });
+    });
+
     group('failure logging and graceful defaults', () {
       test('logs and defaults when stored values fail to cast', () async {
         _installLogCapture();

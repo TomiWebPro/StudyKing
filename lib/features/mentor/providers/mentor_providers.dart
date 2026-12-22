@@ -43,11 +43,19 @@ final mentorModelIdProvider = Provider<String>((ref) {
   return ref.watch(modelRouterProvider).resolve(LlmTaskType.mentor);
 });
 
+/// Persistence for the explicit syllabus focus (#4054): the Hive settings box
+/// in production, an in-memory fake in tests.
+final syllabusFocusStoreProvider = Provider<SyllabusFocusStore>((ref) {
+  return const SettingsSyllabusFocusStore();
+});
+
 /// Shared, mutable holder for the student's explicit syllabus focus, set
 /// mid-conversation by the [SwitchSyllabusFocusTool] and read by the
 /// [MentorContextBuilder] on every context rebuild (Vision Next-Term §3.1).
+/// The focus is persisted through [syllabusFocusStoreProvider] so it survives
+/// a restart (#4054).
 final syllabusFocusServiceProvider = Provider<SyllabusFocusService>((ref) {
-  return SyllabusFocusService();
+  return SyllabusFocusService(store: ref.watch(syllabusFocusStoreProvider));
 });
 
 final mentorServiceProvider = Provider.family<MentorService, String>((ref, studentId) {

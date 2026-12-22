@@ -11,6 +11,7 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
+import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show attemptRepositoryProvider;
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:flutter/material.dart';
@@ -316,5 +317,52 @@ void main() {
       final tracker = container.read(mentorProgressTrackerProvider);
       expect(tracker, isA<StudyProgressTracker>());
     });
+
+    // #4054: the focus a student sets "for the next 2 weeks" must survive an
+    // app restart - a fresh ProviderContainer over the same persisted store.
+    test('syllabus focus survives a ProviderContainer restart (#4054)',
+        () async {
+      final store = _FakeSyllabusFocusStore();
+      final first = ProviderContainer(overrides: [
+        syllabusFocusStoreProvider.overrideWithValue(store),
+      ]);
+      first
+          .read(syllabusFocusServiceProvider)
+          .setFocus('math-hl', subjectTitle: 'Math AA HL', days: 14);
+      await Future<void>.delayed(Duration.zero);
+      final expiresAt = first.read(syllabusFocusServiceProvider).expiresAt;
+      first.dispose();
+
+      final second = ProviderContainer(overrides: [
+        syllabusFocusStoreProvider.overrideWithValue(store),
+      ]);
+      addTearDown(second.dispose);
+      final service = second.read(syllabusFocusServiceProvider);
+      expect(service.subjectId, 'math-hl');
+      expect(service.subjectTitle, 'Math AA HL');
+      expect(service.days, 14);
+      expect(service.expiresAt, expiresAt);
+      expect(service.hasFocus, isTrue);
+    });
   });
+}
+
+/// Hand-written in-memory focus store (no mockito/mocktail) - AGENTS.md.
+class _FakeSyllabusFocusStore implements SyllabusFocusStore {
+  Map<String, dynamic>? saved;
+
+  @override
+  Map<String, dynamic>? read() => saved;
+
+  @override
+  Future<bool> write(Map<String, dynamic> value) async {
+    saved = value;
+    return true;
+  }
+
+  @override
+  Future<bool> clear() async {
+    saved = null;
+    return true;
+  }
 }
