@@ -36,6 +36,7 @@ import 'dart:async';
 
 class _IntegrationFakePlanRepository extends PlanRepository {
   final Map<String, PersonalLearningPlan> _storage = {};
+  bool failSaves = false;
 
   @override
   Future<Result<void>> init() async {
@@ -44,6 +45,7 @@ class _IntegrationFakePlanRepository extends PlanRepository {
 
   @override
   Future<Result<void>> savePlan(PersonalLearningPlan plan) async {
+    if (failSaves) return Result.failure('disk full');
     _storage[plan.studentId] = plan;
     return Result.success(null);
   }
@@ -310,24 +312,28 @@ void main() {
 
       final textFields = find.byType(TextField);
       expect(textFields, findsWidgets);
-      await tester.enterText(textFields.at(0), '30');
-      await tester.enterText(textFields.at(1), '2');
+      await tester.enterText(find.widgetWithText(TextField, 'Days'), '30');
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Hours/Day'), '2');
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
       await tester.pump();
       for (int i = 0; i < 10; i++) {
+        // Generation reads Hive boxes, which needs real time to finish.
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
         await tester.pump(const Duration(milliseconds: 400));
         if (find.text('Your Study Schedule').evaluate().isNotEmpty) break;
       }
 
       expect(find.byType(PlannerScreen), findsOneWidget);
       final plans = await planRepo.getAllPlans();
-      expect(plans.isSuccess, isTrue);
+      expect(plans.data, isNotEmpty);
     });
 
     testWidgets('planner: shows error when generation fails', (tester) async {
-      final planRepo = _IntegrationFakePlanRepository();
+      final planRepo = _IntegrationFakePlanRepository()..failSaves = true;
       await tester.pumpWidget(buildPlannerTestApp(
         planRepo: planRepo,
         topicRepo: _IntegrationFakeTopicRepository(),
@@ -336,20 +342,25 @@ void main() {
       await tester.pump(const Duration(milliseconds: 800));
 
       final textFields = find.byType(TextField);
-      await tester.enterText(textFields.at(0), '30');
-      await tester.enterText(textFields.at(1), '2');
+      await tester.enterText(find.widgetWithText(TextField, 'Days'), '30');
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Hours/Day'), '2');
       await tester.pump();
 
       await tester.tap(find.text('Generate Plan'));
       await tester.pump();
       for (int i = 0; i < 10; i++) {
+        // Generation reads Hive boxes, which needs real time to finish.
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
         await tester.pump(const Duration(milliseconds: 400));
-        if (find.text('Your Study Schedule').evaluate().isNotEmpty) break;
+        if (find.text('Failed to generate plan').evaluate().isNotEmpty) break;
       }
 
-      expect(find.byType(PlannerScreen), findsOneWidget);
+      expect(find.text('Failed to generate plan'), findsOneWidget);
+      expect(find.text('Your Study Schedule'), findsNothing);
       final plans = await planRepo.getAllPlans();
-      expect(plans.isSuccess, isTrue);
+      expect(plans.data, isEmpty);
     });
   });
 
