@@ -472,12 +472,15 @@ void main() {
       expect(enabledProp['default'], isTrue);
     });
 
+    // The #739 intent is tolerant coercion of `enabled`, not first-call
+    // persistence: the proposal normalizes the value, and the confirmation
+    // call (same raw args + token) persists exactly what was proposed.
     test('accepts stringified "false" for enabled without throwing (#739)',
         () async {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': 'false',
@@ -492,7 +495,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final off = await tool.execute({
+      final off = await executeConfirmed(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': 0,
@@ -500,7 +503,7 @@ void main() {
       expect(off['success'], isTrue);
       expect(receivedCalls.last['enabled'], isFalse);
 
-      final on = await tool.execute({
+      final on = await executeConfirmed(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': 1,
@@ -514,7 +517,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await tool.execute({
+      final result = await executeConfirmed(tool, {
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': 'yes-please',
