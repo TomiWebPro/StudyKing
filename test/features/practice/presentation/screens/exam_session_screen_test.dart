@@ -403,6 +403,7 @@ class _FlakyExamSessionService extends _CapturingExamSessionService {
     super.clock,
   });
 
+  Completer<void>? finishGate;
   bool shouldFail = true;
   int finishCalls = 0;
 
@@ -411,8 +412,9 @@ class _FlakyExamSessionService extends _CapturingExamSessionService {
     required ExamConfig config,
     required List<ExamQuestionResult> questionResults,
     bool autoSubmitted = false,
-  }) {
+  }) async {
     finishCalls++;
+    if (finishGate != null) await finishGate!.future;
     if (shouldFail) {
       capturedResults = List<ExamQuestionResult>.from(questionResults);
       capturedAutoSubmitted = autoSubmitted;
@@ -1213,6 +1215,48 @@ void main() {
       expect(skipped, hasLength(1));
       expect(skipped.single.question.id, 'q2');
     });
+
+    for (final answerAfterFailure in [false, true]) {
+      testWidgets('exit retry records each question once '
+          '(answer after failure: $answerAfterFailure) #3567', (tester) async {
+        final service = _FlakyExamSessionService(
+          sessionRepo: _FakeSessionRepository(),
+          studentIdService: _FakeStudentIdService(),
+          clock: _FakeClock(DateTime(2024, 6, 15, 12)),
+        );
+        await tester.pumpWidget(buildAppWithCapturingService(
+          service,
+          [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        ));
+        await tester.pumpAndSettle();
+        await _startExam(tester);
+
+        await _invokeExamPop(tester);
+        await tester.tap(find.text('Exit'));
+        await tester.pumpAndSettle();
+        expect(service.finishCalls, 1);
+        expect(service.capturedResults, hasLength(2));
+        if (answerAfterFailure) await _answerQuestion(tester, 'Answer q1');
+
+        service.shouldFail = false;
+        final gate = service.finishGate = Completer<void>();
+        await _invokeExamPop(tester);
+        await tester.tap(find.text('Exit'));
+        await tester.pumpAndSettle();
+        await _invokeExamPop(tester);
+        expect(find.text('Exit practice session?'), findsNothing);
+        gate.complete();
+        await tester.pumpAndSettle();
+
+        expect(service.finishCalls, 2);
+        expect(service.capturedAutoSubmitted, isFalse);
+        final results = service.capturedResults!;
+        expect(results.map((r) => r.question.id), ['q1', 'q2']);
+        expect(results.first.wasSkipped, !answerAfterFailure);
+        expect(results.last.wasSkipped, isTrue);
+        expect(find.text('Practice Complete!'), findsOneWidget);
+      });
+    }
 
     testWidgets('failed auto-submit keeps the exam active and drops the appended skipped results (#1352)',
         (tester) async {
