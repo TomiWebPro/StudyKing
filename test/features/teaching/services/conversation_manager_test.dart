@@ -62,6 +62,10 @@ class FakeLlmService extends LlmService {
   bool shouldThrowOnChat = false;
   bool shouldThrowStream = false;
 
+  /// When true, [chatStream] yields [streamChunks] and then throws,
+  /// simulating a mid-stream provider failure with partial content.
+  bool shouldThrowAfterChunks = false;
+
   /// Mock token counts passed to [onTokenUsage], simulating API-returned
   /// usage data so ConversationManager.totalTokensUsed can be validated
   /// against real counts rather than the chars/4 heuristic.
@@ -95,6 +99,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
     if (shouldThrowOnChat) return Result.failure('Simulated LLM chat error');
     // Simulate the real LlmService._recordCompletion path that invokes the
@@ -118,6 +123,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     lastSystemPrompt = systemPrompt;
     lastFeature = feature;
@@ -134,6 +140,7 @@ class FakeLlmService extends LlmService {
       for (final chunk in streamChunks!) {
         yield chunk;
       }
+      if (shouldThrowAfterChunks) throw Exception('Simulated mid-stream error');
       // Simulate onTokenUsage invoked from _recordCompletion after the
       // streaming response completes.
       onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
@@ -175,6 +182,7 @@ class ControllableStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async =>
       Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
 
@@ -190,6 +198,7 @@ class ControllableStreamLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) =>
       controller.stream;
 }
@@ -318,6 +327,7 @@ class _ToolCallFakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
@@ -410,6 +420,17 @@ void main() {
         localeName: 'en',
         intentResolver: intentResolver,
       );
+    });
+
+    test('call turns enter lesson history without grading', () async {
+      final result = await manager.recordCall([
+        (student: true, text: 'Can you repeat?'),
+        (student: false, text: 'Divide both sides.'),
+      ]);
+      expect(result.isSuccess, isTrue);
+      expect(manager.messages.map((m) => m.role), [MessageRole.student, MessageRole.tutor]);
+      expect(manager.messages.last.content, 'Divide both sides.');
+      expect(manager.exerciseCount, 0);
     });
 
     group('initial state', () {
@@ -757,9 +778,31 @@ void main() {
       test('throws when LLM stream fails during sendMessage', () async {
         llmService.shouldThrowStream = true;
 
+        // Nothing arrived to preserve, so the failure surfaces to the
+        // caller (TutorScreen shows its init-error/retry UI, #1011)
+        // instead of silently ending an empty turn.
         expect(
           () => manager.sendMessage('Hello').toList(),
           throwsA(isA<Exception>()),
+        );
+      });
+
+      test(
+          'preserves partial content but surfaces the failure when LLM '
+          'stream fails mid-reply', () async {
+        llmService.streamChunks = ['Partial reply'];
+        llmService.shouldThrowAfterChunks = true;
+
+        // Partial content is preserved in memory, but the failure still
+        // surfaces: a failed turn must never look like a successful
+        // completion (failure-as-empty).
+        await expectLater(
+          manager.sendMessage('Hello').toList(),
+          throwsA(isA<Exception>()),
+        );
+        expect(
+          manager.messages.map((m) => m.content).join(),
+          contains('Partial reply'),
         );
       });
 
@@ -1891,6 +1934,25 @@ void main() {
         expect(
           () => manager.processImage('fakeBase64Data').toList(),
           throwsA(isA<Exception>()),
+        );
+      });
+
+      test(
+          'preserves partial content but surfaces the failure when image '
+          'stream fails mid-reply', () async {
+        llmService.streamChunks = ['Partial image reply'];
+        llmService.shouldThrowAfterChunks = true;
+
+        // Partial content is preserved in memory, but the failure still
+        // surfaces: a failed turn must never look like a successful
+        // completion (failure-as-empty).
+        await expectLater(
+          manager.processImage('fakeBase64Data').toList(),
+          throwsA(isA<Exception>()),
+        );
+        expect(
+          manager.messages.map((m) => m.content).join(),
+          contains('Partial image reply'),
         );
       });
 
