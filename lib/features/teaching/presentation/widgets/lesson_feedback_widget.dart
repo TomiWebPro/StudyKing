@@ -164,23 +164,29 @@ class _LessonFeedbackWidgetState extends ConsumerState<LessonFeedbackWidget> {
             Wrap(
               children: List.generate(5, (index) {
                 final starValue = index + 1;
-                return IconButton(
-                  tooltip: l10n.feedbackStars(starValue),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 48,
+                return MergeSemantics(
+                  child: Semantics(
+                    selected: starValue <= _starRating,
+                    value: '$_starRating/5',
+                    child: IconButton(
+                      tooltip: l10n.feedbackStars(starValue),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      icon: StatusIcon(
+                        starValue <= _starRating
+                            ? Icons.star_rounded
+                            : Icons.star_outline_rounded,
+                        tone: starValue <= _starRating
+                            ? StatusTone.warning
+                            : StatusTone.neutral,
+                      ),
+                      onPressed: () => setState(() =>
+                          _starRating = _starRating == starValue ? 0 : starValue),
+                    ),
                   ),
-                  icon: StatusIcon(
-                    starValue <= _starRating
-                        ? Icons.star_rounded
-                        : Icons.star_outline_rounded,
-                    tone: starValue <= _starRating
-                        ? StatusTone.warning
-                        : StatusTone.neutral,
-                  ),
-                  onPressed: () => setState(() =>
-                      _starRating = _starRating == starValue ? 0 : starValue),
                 );
               }),
             ),
@@ -243,18 +249,24 @@ class _ThumbButton extends StatelessWidget {
         ? theme.colorScheme.primary
         : theme.colorScheme.onSurfaceVariant;
     return Expanded(
-      child: OutlinedButton.icon(
-        onPressed: onTap,
-        icon: Icon(icon, color: color),
-        label: Text(label, style: TextStyle(color: color)),
-        style: OutlinedButton.styleFrom(
-          backgroundColor: selected
-              ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
-              : null,
-          side: BorderSide(
-            color: selected
-                ? theme.colorScheme.primary
-                : theme.colorScheme.outline,
+      child: MergeSemantics(
+        child: Semantics(
+          // Colour and fill are not the only cue (#4012).
+          toggled: selected,
+          child: OutlinedButton.icon(
+            onPressed: onTap,
+            icon: Icon(icon, color: color),
+            label: Text(label, style: TextStyle(color: color)),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: selected
+                  ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
+                  : null,
+              side: BorderSide(
+                color: selected
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.outline,
+              ),
+            ),
           ),
         ),
       ),

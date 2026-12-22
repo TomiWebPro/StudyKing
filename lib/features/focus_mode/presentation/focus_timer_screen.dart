@@ -16,6 +16,7 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsProvid
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
@@ -73,7 +74,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   Map<String, dynamic>? _todayStats;
   int _weeklyMs = 0;
   List<Session> _recentSessions = [];
-  int _lastTickMs = 0;
 
   List<Subject> _subjects = [];
   Map<String, int> _dueCounts = {};
@@ -115,35 +115,27 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _service.hasActiveSession) {
-      unawaited(_reconcileBackgroundTime());
+    if (state == AppLifecycleState.resumed) {
+      if (_service.hasActiveSession) {
+        // Lifts only the lifecycle pause: a student's explicit pause is
+        // never cleared by returning to the foreground (#204).
+        _service.resumeFromLifecycle();
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      // One semantics for study time (canonical-suspended-study-time):
+      // leaving the foreground pauses the clock instead of letting
+      // suspended time accrue and reconciling it back on resume.
+      if (_service.hasActiveSession) {
+        _service.pauseForLifecycle();
+      }
     }
     if (state == AppLifecycleState.paused && _inBreak) {
       _breakTimer?.cancel();
     } else if (state == AppLifecycleState.resumed && _inBreak && _breakRemaining > 0) {
       _startBreakTimer();
     }
-  }
-
-  Future<void> _reconcileBackgroundTime() async {
-    if (!_service.hasActiveSession || _lastTickMs <= 0) return;
-    final expectedMs = DateTime.now().millisecondsSinceEpoch - _lastTickMs;
-    if (expectedMs <= 2000) return;
-    final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
-    final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
-    _service.reconcileElapsedMs(clampedMs);
-    if (_service.elapsedMs >= maxPlannedMs) {
-      // The completion persists the session: surface a failed save like
-      // every other call site instead of discarding the Result.
-      final result = await _service.completeSession();
-      if (result.isFailure && mounted) {
-        final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.failedToSaveSession(result.error ?? ''))),
-        );
-      }
-    }
-    _checkMidSessionCap();
   }
 
   Future<void> _initService() async {
@@ -222,9 +214,27 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _loadSubjects() async {
     try {
-      final subjectRepo = ref.read(subjectsRepositoryProvider).valueOrNull;
-      if (subjectRepo == null) return;
+      // Await the resolved repository instead of a one-shot
+      // `valueOrNull` read: on the first Focus visit the provider is
+      // still `AsyncLoading` while `SubjectRepository.init()` runs, and
+      // giving up then left the (keep-alive) hub stuck on the empty
+      // state for the whole session (#853). An initialization failure
+      // throws here and is surfaced via `_subjectsError` below so the
+      // retry card shows instead of "No subjects yet".
+      if (ref.read(subjectsRepositoryProvider).hasError) {
+        // Retrying an errored provider rethrows its cached error;
+        // invalidate so build (and repository init) runs again.
+        ref.invalidate(subjectsRepositoryProvider);
+      }
+      final subjectRepo = await ref.read(subjectsRepositoryProvider.future);
       final result = await subjectRepo.getAll();
+      if (result.isFailure) {
+        _logger.w('Failed to load subjects', result.error);
+        if (mounted) {
+          setState(() => _subjectsError = true);
+        }
+        return;
+      }
       final subjects = result.data ?? [];
       if (mounted) {
         setState(() {
@@ -281,8 +291,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _startBreakTimer();
     });
     unawaited(_loadStats());
-    _recordAdherence(session);
-    _checkBadges(session);
+    // Both log their own failures; neither holds up the screen.
+    unawaited(_recordAdherence(session));
+    unawaited(_checkBadges(session));
   }
 
   Future<void> _checkBadges(Session session) async {
@@ -444,7 +455,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   void _onTick(int elapsedMs) {
     if (mounted) {
-      _lastTickMs = DateTime.now().millisecondsSinceEpoch;
       setState(() {});
       if (elapsedMs - _lastMidSessionCapCheckMs >= msPerMinute) {
         _lastMidSessionCapCheckMs = elapsedMs;
@@ -487,18 +497,23 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final statsResult = await _service.getTodayStats(type: SessionType.focus);
       final weeklyResult =
           await _service.getWeeklyDurationMs(type: SessionType.focus);
-      final recentResult = await _service.getRecentSessions();
+      // Filter by type in the service, before its 10-row limit: filtering
+      // here after the limit hid older focus sessions behind newer
+      // non-focus ones (#3395).
+      final recentResult =
+          await _service.getRecentSessions(type: SessionType.focus);
       final stats = statsResult.data ?? <String, dynamic>{};
       final weekly = weeklyResult.data ?? 0;
-      final recent = (recentResult.data ?? [])
-          .where((s) => s.type == SessionType.focus)
-          .toList();
+      final recent = recentResult.data ?? [];
       if (mounted) {
         setState(() {
           _todayStats = stats;
           _weeklyMs = weekly;
           _recentSessions = recent;
-          _statsError = false;
+          // A failed read is an error, not zero minutes or an empty list.
+          _statsError = statsResult.isFailure ||
+              weeklyResult.isFailure ||
+              recentResult.isFailure;
         });
       }
     } catch (e) {
@@ -692,6 +707,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     _loadDueCounts();
   }
 
+  /// A hub launcher whose read failed: say so, rather than claiming there is
+  /// nothing to study.
+  void _showLaunchError(AppLocalizations l10n, String what, Object? error) {
+    _logger.w(what, error);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l10n.somethingWentWrong)),
+    );
+  }
+
   Future<void> _startWeakAreasPractice() async {
     if (_hubLaunching || _subjects.isEmpty) return;
     // Synchronous latch: both hub launchers await mastery/question reads
@@ -705,7 +730,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       studentId = await ref.requireStudentId();
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
-      if (weakResult.isFailure || weakResult.data == null || weakResult.data!.isEmpty) {
+      if (weakResult.isFailure) {
+        _showLaunchError(
+            l10n, 'Failed to start weak-areas practice', weakResult.error);
+        return;
+      }
+      if (weakResult.data == null || weakResult.data!.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.noWeakAreasFound)),
@@ -716,6 +746,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final weakTopicIds = weakResult.data!.map((s) => s.topicId).toSet();
       final questionRepo = ref.read(questionRepositoryProvider);
       final allResult = await questionRepo.getAll();
+      if (allResult.isFailure) {
+        _showLaunchError(
+            l10n, 'Failed to start weak-areas practice', allResult.error);
+        return;
+      }
       final allQuestions = allResult.data ?? [];
       final weakQuestions = allQuestions.where((q) => weakTopicIds.contains(q.topicId)).toList();
       if (weakQuestions.isEmpty) {
@@ -748,12 +783,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _loadDueCounts();
       }
     } catch (e) {
-      _logger.w('Failed to start weak-areas practice', e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.noWeakAreasFound)),
-        );
-      }
+      _showLaunchError(l10n, 'Failed to start weak-areas practice', e);
     } finally {
       _hubLaunching = false;
       if (mounted) setState(() {});
@@ -768,7 +798,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final srService = ref.read(spacedRepetitionServiceProvider);
     try {
       final result = await srService.getPracticeQuestions(subject.id);
-      if (result.isFailure || result.data == null || result.data!.isEmpty) {
+      if (result.isFailure) {
+        _showLaunchError(
+            l10n, 'Failed to start spaced repetition', result.error);
+        return;
+      }
+      if (result.data == null || result.data!.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.noReviewsScheduled)),
@@ -1475,9 +1510,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       if (currentWeakTopics.isSuccess && currentWeakTopics.data != null) {
         for (final topic in currentWeakTopics.data!) {
           final tid = topic.topicId;
-          final beforeValue = masteryBefore[tid] ?? 0.0;
-          final afterValue = topic.accuracy;
-          masteryChanges[tid] = afterValue - beforeValue;
+          // Without a captured value the whole accuracy would read as gain.
+          final beforeValue = masteryBefore[tid];
+          if (beforeValue != null) {
+            masteryChanges[tid] = topic.accuracy - beforeValue;
+          }
         }
       }
     } catch (e) {
@@ -1962,13 +1999,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         ),
       );
     }
-    return DropdownButtonFormField<String>(
-      initialValue: _selectedSubjectId.isEmpty ? null : _selectedSubjectId,
-      decoration: InputDecoration(
-        labelText: l10n.selectSubjectLabel,
-        border: const OutlineInputBorder(),
-        isDense: true,
-      ),
+    final dropdown = safeDropdown<String>(
       items: [
         DropdownMenuItem(
           value: '',
@@ -1979,6 +2010,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           child: Text(s.name),
         )),
       ],
+      current: _selectedSubjectId,
+      fallback: '',
+    );
+    return DropdownButtonFormField<String>(
+      initialValue: dropdown.value,
+      decoration: InputDecoration(
+        labelText: l10n.selectSubjectLabel,
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+      items: dropdown.items,
       onChanged: (v) => setState(() => _selectedSubjectId = v ?? ''),
     );
   }

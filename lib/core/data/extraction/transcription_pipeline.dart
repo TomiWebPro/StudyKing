@@ -3,10 +3,10 @@ import 'dart:io' show Directory, File, InternetAddress;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:studyking/core/constants/timeouts.dart';
-import 'package:studyking/core/errors/result.dart' show ResultErrorKind;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/bounded_body_stream.dart';
@@ -121,27 +121,31 @@ class TranscriptionPipeline {
         _hostResolver =
             hostResolver ?? ((host) => InternetAddress.lookup(host));
 
-  Future<TranscriptionResult> transcribe({
+  Future<Result<TranscriptionResult>> transcribe({
     required String rawContent,
     String? sourceUrl,
   }) async {
-    // An empty sourceUrl must not shadow a file:// rawContent (#1082).
-    final effectiveUrl =
-        (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
+    return Result.capture(() async {
+      // An empty sourceUrl must not shadow a file:// rawContent (#1082).
+      final effectiveUrl =
+          (sourceUrl != null && sourceUrl.isNotEmpty) ? sourceUrl : rawContent;
 
-    if (isYouTubeUrl(effectiveUrl)) {
-      return _transcribeYouTube(effectiveUrl);
-    }
+      if (isYouTubeUrl(effectiveUrl)) {
+        return _transcribeYouTube(effectiveUrl);
+      }
 
-    if (effectiveUrl.startsWith('file://')) {
-      return _transcribeFile(effectiveUrl.substring(7));
-    }
+      if (effectiveUrl.startsWith('file://')) {
+        return _transcribeFile(effectiveUrl.substring(7));
+      }
 
-    if (effectiveUrl.startsWith('http://') || effectiveUrl.startsWith('https://')) {
-      return _transcribeUrl(effectiveUrl);
-    }
+      if (effectiveUrl.startsWith('http://') ||
+          effectiveUrl.startsWith('https://')) {
+        return _transcribeUrl(effectiveUrl);
+      }
 
-    return _extractor.transcribeAudio(rawContent: rawContent, sourceUrl: sourceUrl);
+      return _extractor.transcribeAudio(
+          rawContent: rawContent, sourceUrl: sourceUrl);
+    }, context: 'TranscriptionPipeline.transcribe');
   }
 
   Future<TranscriptionResult> _transcribeYouTube(String url) async {
@@ -520,9 +524,24 @@ class TranscriptionPipeline {
       }
     }
 
-    return const TranscriptionResult(
+    // A text LLM can neither fetch nor hear a URL, so it is never used as a
+    // URL handler (#1633, #2324): without a successful ASR download there is
+    // no transcript to obtain here.
+    final hasAsr = _asrEngine != null && _asrEngine.isAvailable;
+    _logger.w(
+      'Pipeline: no transcript for URL (ASR ${hasAsr ? 'failed' : 'not configured'})',
+    );
+    // Carry a typed failure so the presentation boundary can explain the
+    // empty result instead of it reading as a silent success; the data layer
+    // never builds user-facing prose (see TranscriptionFailure).
+    return TranscriptionResult(
       text: '',
       extractionMethod: 'pipeline_no_handler',
+      failure: hasAsr
+          ? const TranscriptionFailure(TranscriptionErrorCode.downloadFailed)
+          : const TranscriptionFailure(
+              TranscriptionErrorCode.asrNotConfigured,
+            ),
     );
   }
 
