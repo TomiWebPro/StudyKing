@@ -1180,6 +1180,11 @@ void main() {
       return buildApp(
         ListView.builder(
           itemCount: 20,
+          // Keep-alives would preserve the card State across the scroll, so
+          // the tests below would pass even if the card ignored the
+          // parent-owned state. Disabling them forces the off-screen card
+          // to be disposed, which is the #951 scenario.
+          addAutomaticKeepAlives: false,
           itemBuilder: (context, i) {
             if (i == 0) {
               return LessonBlockCard(
