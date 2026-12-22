@@ -374,8 +374,25 @@ void main() {
       final result = await tool.execute({'subjectId': 'math'});
 
       expect(result['success'], isFalse);
-      expect(result['error'], 'no_student_id');
-      expect(result['message'], contains('No student'));
+      expect(result['error'], contains('student id'));
+      expect(mistakeService.lastCallSet, isFalse);
+    });
+
+    test('returns the id read error instead of reviewing as empty student',
+        () async {
+      studentIdService =
+          FakeStudentIdService('student-1', 'student box unavailable');
+      final tool = ReviewMistakesTool(
+        mistakeReviewService: mistakeService,
+        studentIdService: studentIdService,
+        focusService: focusService,
+      );
+
+      final result = await tool.execute({'subjectId': 'math'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student box unavailable'));
+      expect(mistakeService.lastCallSet, isFalse);
     });
 
     test('returns failure when subjectId is empty and no focus set', () async {

@@ -19,6 +19,31 @@ void main() {
       mastery = FakeMasteryGraphService();
     });
 
+    test('returns an error, not zero progress, when the student id read fails',
+        () async {
+      subjectRepo = FakeSubjectRepository([
+        Subject(id: 's1', name: 'Math', topicIds: ['t1']),
+      ]);
+      topicRepo = FakeTopicRepository();
+      dependencyRepo = FakeTopicDependencyRepository();
+      final tool = GetSyllabusStructureTool(
+        subjectRepo: subjectRepo,
+        topicRepo: topicRepo,
+        masteryService: mastery,
+        dependencyRepo: dependencyRepo,
+        studentIdService:
+            FakeStudentIdService('student-1', 'student box unavailable'),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student box unavailable'));
+      expect(result.containsKey('subjectCount'), isFalse);
+      expect(result.containsKey('subjects'), isFalse);
+      expect(mastery.allMasteryCallCount, 0);
+    });
+
     test('lists all subjects with topic counts and progress', () async {
       final subject = Subject(
         id: 's1',

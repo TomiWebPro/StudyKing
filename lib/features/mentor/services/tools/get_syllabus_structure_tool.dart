@@ -74,11 +74,18 @@ class GetSyllabusStructureTool extends AgentTool {
     final topicId = args['topicId'] as String?;
     final includePrerequisites = args['includePrerequisites'] as bool? ?? true;
     final includeProgress = args['includeProgress'] as bool? ?? true;
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    // A failed/empty student id is an error, never a query id: mastery would
+    // otherwise be read for a nonexistent student and reported as zero
+    // progress.
+    final (:studentId, :error) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (error != null) return error;
 
     if (subjectId == null) {
       return _listAllSubjects(
-        studentId: studentId,
+        studentId: studentId!,
         includeProgress: includeProgress,
       );
     }
@@ -87,7 +94,7 @@ class GetSyllabusStructureTool extends AgentTool {
       return _getTopicDetails(
         subjectId: subjectId,
         topicId: topicId,
-        studentId: studentId,
+        studentId: studentId!,
         includePrerequisites: includePrerequisites,
         includeProgress: includeProgress,
       );
@@ -95,7 +102,7 @@ class GetSyllabusStructureTool extends AgentTool {
 
     return _getSubjectTopicTree(
       subjectId: subjectId,
-      studentId: studentId,
+      studentId: studentId!,
       includePrerequisites: includePrerequisites,
       includeProgress: includeProgress,
     );
