@@ -403,6 +403,45 @@ void main() {
             reason: 'queue and single check disagree on ${entry.id}');
       }
     });
+
+    test('isDue boundary: exactly now and past are due, future is not',
+        () {
+      final now = DateTime(2026, 6, 1, 12);
+      expect(SpacedRepetitionService.isDue(now, now), isTrue,
+          reason: 'scheduled time reached');
+      expect(
+          SpacedRepetitionService.isDue(
+              now.subtract(const Duration(hours: 1)), now),
+          isTrue,
+          reason: 'one hour overdue');
+      expect(
+          SpacedRepetitionService.isDue(
+              now.add(const Duration(minutes: 1)), now),
+          isFalse,
+          reason: 'one minute in the future');
+      expect(SpacedRepetitionService.isDue(null, now), isTrue,
+          reason: 'never practiced');
+    });
+
+    test(
+        'a question 30 minutes overdue is counted by the badge and served by the session',
+        () async {
+      final now = DateTime.now();
+      questionRepo._storage['soon'] = _makeQuestion('soon',
+          nextReview: now.subtract(const Duration(minutes: 30)));
+      questionRepo._storage['future'] = _makeQuestion('future',
+          nextReview: now.add(const Duration(days: 1)));
+      questionRepo._storage['new'] = _makeQuestion('new');
+
+      final badge = await service.getSubjectDueCount('math');
+      final session = await service.getPracticeQuestions('math');
+      final counts = await service.getPracticeCountsBySubject(['math']);
+
+      expect(badge.data, 2,
+          reason: '30-minute-overdue + never practiced');
+      expect(session.data!.map((q) => q.id).toSet(), {'soon', 'new'});
+      expect(counts.data!['math'], 2);
+    });
   });
 
   group('SpacedRepetitionService.removeDueQuestions', () {
