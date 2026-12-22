@@ -1245,16 +1245,23 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> with Widg
             child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
           ),
           Expanded(
-            child: Slider(
-              // Defensive clamp: a difficulty count must never exceed the
-              // selected question count or the Slider(value > max) assert
-              // fires. The question-count selector clamps the state too.
-              value: value.clamp(0, _questionCount).toDouble(),
-              min: 0,
-              max: _questionCount.toDouble(),
-              divisions: _questionCount,
-              activeColor: color,
-              onChanged: (v) => onChanged(v.round()),
+            child: MergeSemantics(
+              child: Semantics(
+                label: label,
+                slider: true,
+                value: formatDecimal(value.clamp(0, _questionCount).toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                child: Slider(
+                  // Defensive clamp: a difficulty count must never exceed the
+                  // selected question count or the Slider(value > max) assert
+                  // fires. The question-count selector clamps the state too.
+                  value: value.clamp(0, _questionCount).toDouble(),
+                  min: 0,
+                  max: _questionCount.toDouble(),
+                  divisions: _questionCount,
+                  activeColor: color,
+                  onChanged: (v) => onChanged(v.round()),
+                ),
+              ),
             ),
           ),
           SizedBox(

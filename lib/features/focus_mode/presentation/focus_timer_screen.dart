@@ -1831,13 +1831,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             ),
             ),
             const SizedBox(height: 8),
-            Slider(
-              value: _selectedMinutes.toDouble(),
-              min: 1,
-              max: 180,
-              divisions: 179,
-              label: l10n.minutesValue(_selectedMinutes),
-              onChanged: (v) => setState(() => _selectedMinutes = v.round()),
+            MergeSemantics(
+              child: Semantics(
+                label: l10n.duration,
+                child: Slider(
+                  semanticFormatterCallback: (v) => l10n.minutesSemantics(v.round()),
+                  value: _selectedMinutes.toDouble(),
+                  min: 1,
+                  max: 180,
+                  divisions: 179,
+                  label: l10n.minutesValue(_selectedMinutes),
+                  onChanged: (v) => setState(() => _selectedMinutes = v.round()),
+                ),
+              ),
             ),
             const SizedBox(height: 24),
             SizedBox(

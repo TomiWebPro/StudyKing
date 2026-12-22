@@ -2089,6 +2089,16 @@ void main() {
       expect(find.byType(Slider), findsOneWidget);
     });
 
+    testWidgets('duration slider has an adjustable accessible name', (tester) async {
+      await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
+      final slider = find.byType(Slider);
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+      final data = tester.getSemantics(slider).getSemanticsData();
+      expect(data.label, contains(AppLocalizations.of(tester.element(slider))!.duration));
+      expect(data.hasAction(SemanticsAction.increase), isTrue);
+    });
+
     testWidgets('shows slider on mobile width and dragging changes duration',
         (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());

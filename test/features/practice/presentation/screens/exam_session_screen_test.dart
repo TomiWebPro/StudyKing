@@ -1,6 +1,7 @@
 import '../../../../helpers/model_grader.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
@@ -30,6 +31,7 @@ import 'package:studyking/features/practice/data/models/session_draft.dart';
 import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/clock.dart';
+import '../../../../helpers/slider_semantics.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
 import '../shared_test_helpers.dart' show FakeSessionDraftRepository;
 
@@ -1576,6 +1578,29 @@ void main() {
           expect(find.text('Easy'), findsOneWidget);
           expect(find.text('Medium'), findsOneWidget);
           expect(find.text('Hard'), findsOneWidget);
+        });
+
+        testWidgets('difficulty sliders expose accessible names (#3423)',
+            (tester) async {
+          final handle = tester.ensureSemantics();
+              await tester.pumpWidget(_buildTestApp(questions: [
+            _typedQuestion(id: 'q1'),
+            _typedQuestion(id: 'q2'),
+          ]));
+          await tester.pumpAndSettle();
+
+          final sliders = find.byType(Slider);
+          expect(sliders, findsNWidgets(3));
+          const labels = ['Easy', 'Medium', 'Hard'];
+          for (var i = 0; i < labels.length; i++) {
+            final slider = sliders.at(i);
+            await tester.ensureVisible(slider);
+            await tester.pump();
+            final semantics = sliderSemantics(tester, slider);
+            expect(semantics.label, contains(labels[i]));
+            expect(semantics.getSemanticsData().hasAction(SemanticsAction.increase), isTrue);
+          }
+          handle.dispose();
         });
       });
 
