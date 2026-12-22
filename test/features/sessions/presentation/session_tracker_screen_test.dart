@@ -17,6 +17,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show planOrchestratorProvider, settingsProvider, SettingsController;
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -373,6 +374,7 @@ Widget _buildTestApp(
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
       subjectRepositoryProvider.overrideWithValue(subjectRepository ?? _FakeSubjectRepository()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+      planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
       planOrchestratorProvider.overrideWith((ref) => _fakePlanOrchestrator()),
     ],
     child: MaterialApp(
@@ -466,6 +468,35 @@ void main() {
       expect(find.text('Failed to load subjects'), findsNothing);
       expect(find.text('Math'), findsOneWidget);
     });
+
+    testWidgets(
+      'duplicate subject ids do not trip the dropdown value assertion (#209)',
+      (tester) async {
+        final repo = _FakeSessionRepository();
+        final subjectRepo = _FakeSubjectRepository(
+          subjects: [
+            Subject(id: 'dup', name: 'Math'),
+            Subject(id: 'dup', name: 'Math duplicate'),
+          ],
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(repo, subjectRepository: subjectRepo),
+        );
+        await tester.pumpAndSettle();
+
+        // The screen auto-selects the first subject id. With two subjects
+        // sharing that id the raw items list had two entries matching the
+        // selected value, which trips DropdownButton's "exactly one item
+        // with this value" assertion; safeDropdown de-duplicates them.
+        expect(tester.takeException(), isNull);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, 'dup');
+        expect(dropdown.items, hasLength(1));
+      },
+    );
 
     testWidgets('loads sessions and shows recent entries', (tester) async {
       final now = DateTime.now();
@@ -1004,6 +1035,7 @@ void main() {
           settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
           subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
           studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+          planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
           planOrchestratorProvider.overrideWith((ref) => _fakePlanOrchestrator()),
           masteryImprovementTrackerProvider.overrideWithValue(tracker),
           masteryGraphServiceProvider.overrideWithValue(_FakeMasteryGraphService()),
@@ -1400,6 +1432,7 @@ void main() {
           // End, which reads the plan for adherence and the mastery
           // services for bookkeeping: stub them so the widget test never
           // opens the real Hive boxes.
+          planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
           planOrchestratorProvider.overrideWith((ref) => _fakePlanOrchestrator()),
           masteryGraphServiceProvider.overrideWithValue(_FakeMasteryGraphService()),
           masteryImprovementTrackerProvider
@@ -1526,6 +1559,8 @@ void main() {
           settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
           subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
           studentIdServiceProvider.overrideWithValue(studentIdService ?? _FakeStudentIdService()),
+          planRepositoryProvider.overrideWithValue(
+              planRepository ?? _FakePlanRepository()),
           if (planRepository != null || adherenceRepository != null)
             planOrchestratorProvider.overrideWith((ref) => _fakePlanOrchestrator(
                   planRepository: planRepository,

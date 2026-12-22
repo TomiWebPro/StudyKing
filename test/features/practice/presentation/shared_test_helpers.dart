@@ -50,7 +50,7 @@ class FakeQuestionRepository extends QuestionRepository {
   FakeQuestionRepository(this.result);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
@@ -174,7 +174,7 @@ class FakeSettingsRepository extends SettingsRepository {
 }
 
 class FakeSettingsController extends SettingsController {
-  FakeSettingsController() : super(FakeSettingsRepository());
+  FakeSettingsController({super.initialSettings}) : super(FakeSettingsRepository());
 }
 
 class FakeTopicRepository extends TopicRepository {
@@ -187,7 +187,7 @@ class FakeTopicRepository extends TopicRepository {
 
 class FakeSourceRepository extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success([]);
@@ -357,10 +357,11 @@ Widget sessionApp({
   Clock? clock,
   LlmAnswerEvaluator? llmEvaluator,
   SessionDraftRepository? draftRepo,
+  SettingsController? settingsController,
 }) {
   return ProviderScope(
     overrides: [
-      settingsProvider.overrideWith((ref) => FakeSettingsController()),
+      settingsProvider.overrideWith((ref) => settingsController ?? FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(
         questionRepository ?? FakeQuestionRepository(result),
       ),
