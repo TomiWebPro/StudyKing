@@ -2000,6 +2000,32 @@ void main() {
 
         expect(find.text('Español'), findsWidgets);
       });
+
+      // Guard chain for the language dropdown: the screen repairs an
+      // unsupported persisted code to 'en' at load, and safeDropdown only
+      // hands DropdownButton a value that exists among its items. Without
+      // the repair, 'xx' would trip DropdownButton's value assertion.
+      testWidgets('unsupported persisted language is repaired to English', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'lang-unsupported',
+            name: 'Unsupported Language User',
+            language: 'xx',
+          ),
+        );
+
+        await pumpProfileScreen(tester, repo: fakeRepo);
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('English'), findsWidgets);
+        final dropdown = tester.widget<DropdownButton<String>>(
+          find.byType(DropdownButton<String>),
+        );
+        expect(dropdown.value, 'en');
+        expect(dropdown.items!.map((item) => item.value), contains('en'));
+      });
     });
 
     group('ProfileScreen - Notifications Toggle', () {
