@@ -762,6 +762,11 @@ class DataBackupService {
       'engagement_marker_student',
     ])
       key: _isString,
+    // Written by SettingsService.setSyllabusFocus as
+    // {subjectId, subjectTitle, days, expiresAt (ISO string)} and read back
+    // field by field with per-field fallbacks (settings_service.dart
+    // getSyllabusFocus; SyllabusFocusService parses it, #4054).
+    SettingsService.syllabusFocusKey: _isMap,
     // Remaining PrepBudgetRepository keys.
     'prepBudgetEnabled': _isBool,
     'prepBudgetQuietStart': _isInt,

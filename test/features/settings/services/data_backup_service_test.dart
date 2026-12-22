@@ -1991,6 +1991,15 @@ void main() {
             }),
             isTrue,
           );
+          expect(
+            await SettingsService.setSyllabusFocus({
+              'subjectId': 'math',
+              'subjectTitle': 'Mathematics',
+              'days': 14,
+              'expiresAt': '2026-01-05T00:00:00.000Z',
+            }),
+            isTrue,
+          );
 
           expect(settings.keys, isNotEmpty);
           for (final key in settings.keys) {
@@ -2052,6 +2061,19 @@ void main() {
           expect(target.accepts('prepBudgetDisabledSubjects', 'math'), isFalse);
           expect(target.accepts('settings', {'themeMode': 2}), isTrue);
           expect(target.accepts('settings', 'themeMode'), isFalse);
+          expect(
+            target.accepts('syllabus_focus', {
+              'subjectId': 'math',
+              'days': 14,
+              'expiresAt': '2026-01-05T00:00:00.000Z',
+            }),
+            isTrue,
+          );
+          expect(
+            target.accepts('syllabus_focus', 'math'),
+            isFalse,
+            reason: 'the persisted focus is a Map record, not a scalar',
+          );
         });
 
         test('undeclared settings keys accept scalars and maps only', () async {
