@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -14,6 +15,7 @@ Future<List<InternetAddress>> _publicAudioHostResolver(String host) async =>
     [InternetAddress('93.184.216.34')];
 
 class _FakeLlmService extends LlmService {
+  int chatCalls = 0;
   final Future<Result<String>> Function()? _onChat;
 
   _FakeLlmService({Future<Result<String>> Function()? onChat})
@@ -24,6 +26,19 @@ class _FakeLlmService extends LlmService {
             apiKey: 'fake-key',
           ),
         );
+
+  String? mediaFormat;
+
+  @override
+  Future<Result<String>> transcribeMedia({
+    required String modelId,
+    required String format,
+    required List<int> bytes,
+  }) async {
+    mediaFormat = format;
+    if (_onChat != null) return _onChat();
+    return Result.success('transcribed text');
+  }
 
   @override
   Future<Result<String>> chat({
@@ -36,9 +51,11 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    bool cacheable = true,
   }) async {
+    chatCalls++;
     if (_onChat != null) return _onChat();
-    return Result.success('transcribed text');
+    return Result.success('{"transcript":"transcribed text"}');
   }
 
   @override
@@ -53,6 +70,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
     String? imageDataUrl,
+    bool cacheable = true,
   }) async* {
     yield 'stream response';
   }
@@ -167,6 +185,25 @@ void main() {
       expect(client.closed, isFalse);
     });
 
+    test('sends video to a native model before speech-only ASR', () async {
+      final dir = Directory.systemTemp.createTempSync('video_test_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/lecture.mp4');
+      await file.writeAsBytes([1, 2, 3]);
+      final llm = _FakeLlmService(onChat: () async => Result.success('visible equation'));
+      final extractor = TranscriptionExtractor(llmService: llm, modelId: 'video', localeName: 'en');
+      addTearDown(extractor.dispose);
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        llmService: llm,
+        asrEngine: _FakeAsrEngine(available: true, onTranscribeFile: (_) => throw StateError('unexpected ASR')),
+      );
+      addTearDown(pipeline.dispose);
+      final result = await _ok(pipeline.transcribe(rawContent: 'file://${file.path}'));
+      expect(result.text, 'visible equation');
+      expect(llm.mediaFormat, 'mp4');
+    });
+
     test('processes YouTube URL through extractor', () async {
       final mockClient = _MockHttpClient((_) async => http.Response('', 404));
       final extractor = TranscriptionExtractor(
@@ -176,9 +213,11 @@ void main() {
       );
       final pipeline = TranscriptionPipeline(extractor: extractor);
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://youtube.com/watch?v=abc123',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, '');
       expect(result.extractionMethod, 'youtube_no_transcript');
@@ -194,9 +233,9 @@ void main() {
       );
       final pipeline = TranscriptionPipeline(extractor: extractor);
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://www.YouTube.com/watch?v=abc123',
-      );
+      ));
 
       // The transcript path converges on youtube_no_transcript; the download
       // path would have returned pipeline_no_handler (no ASR/LLM configured).
@@ -213,9 +252,9 @@ void main() {
       );
       final pipeline = TranscriptionPipeline(extractor: extractor);
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://www.youtube-nocookie.com/watch?v=abc123',
-      );
+      ));
 
       expect(result.extractionMethod, 'youtube_no_transcript');
       pipeline.dispose();
@@ -247,9 +286,11 @@ void main() {
           asrEngine: asrEngine,
         );
 
-        final result = await pipeline.transcribe(
+        final outcome = await pipeline.transcribe(
           rawContent: 'file://${file.path}',
         );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
         expect(result.text, 'asr transcript');
         expect(result.extractionMethod, 'whisper_api');
@@ -259,7 +300,7 @@ void main() {
       }
     });
 
-    test('falls back to extractor when ASR fails for file', () async {
+    test('surfaces failure instead of LLM fallback when ASR is empty for file (#1102)', () async {
       final dir = Directory.systemTemp.createTempSync('pipeline_fallback_test_');
       try {
         final file = File('${dir.path}/test.mp3');
@@ -290,11 +331,19 @@ void main() {
           llmService: llm,
         );
 
-        final result = await pipeline.transcribe(
+        final outcome = await pipeline.transcribe(
           rawContent: 'file://${file.path}',
         );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
+        // File audio goes to the multimodal media API, never the text
+        // chat: a text model cannot hear it and its reply would be
+        // fabrication.
         expect(result.text, 'llm transcript');
+        expect(result.extractionMethod, 'transcribed_llm');
+        expect(llm.mediaFormat, 'mp3');
+        expect(llm.chatCalls, 0);
         pipeline.dispose();
       } finally {
         dir.deleteSync(recursive: true);
@@ -331,9 +380,11 @@ void main() {
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, 'downloaded asr transcript');
       expect(result.extractionMethod, 'whisper_api');
@@ -373,9 +424,9 @@ void main() {
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
-      );
+      ));
 
       // The downloaded file's ASR failure is returned verbatim, not masked
       // behind an LLM retranscription.
@@ -386,7 +437,7 @@ void main() {
       pipeline.dispose();
     });
 
-    test('falls back to LLM for URL when ASR download fails', () async {
+    test('failed download never asks a model to guess from a URL', () async {
       final llm = _FakeLlmService(
         onChat: () async => Result.success('url llm transcript'),
       );
@@ -406,16 +457,21 @@ void main() {
       );
 
       final pipeline = TranscriptionPipeline(
+        hostResolver: _publicAudioHostResolver,
         extractor: extractor,
         llmService: llm,
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
-      expect(result.text, 'url llm transcript');
+      expect(result.text, isEmpty);
+      expect(result.isError, isTrue);
+      expect(llm.mediaFormat, isNull);
       pipeline.dispose();
     });
 
@@ -438,9 +494,11 @@ void main() {
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, '');
       expect(result.extractionMethod, 'pipeline_no_handler');
@@ -449,7 +507,8 @@ void main() {
 
     test('handles raw content through extractor', () async {
       final llm = _FakeLlmService(
-        onChat: () async => Result.success('raw transcript'),
+        onChat: () async =>
+            Result.success(jsonEncode({'transcript': 'raw transcript'})),
       );
 
       final extractor = TranscriptionExtractor(
@@ -463,9 +522,11 @@ void main() {
         llmService: llm,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'this is some raw audio content that is longer than 20 characters',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, 'raw transcript');
       pipeline.dispose();
@@ -482,9 +543,11 @@ void main() {
 
       final pipeline = TranscriptionPipeline(extractor: extractor);
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, '');
       expect(result.extractionMethod, 'pipeline_no_handler');
@@ -511,9 +574,11 @@ void main() {
       );
 
       // LLM hallucination removed; YouTube without captions returns empty
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://youtube.com/watch?v=abc123',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, '');
       pipeline.dispose();
@@ -539,9 +604,11 @@ void main() {
       );
 
       // LLM hallucination removed; YouTube without captions returns empty
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://youtu.be/abc123',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, '');
       pipeline.dispose();
@@ -572,9 +639,11 @@ void main() {
         llmService: llm,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://youtube.com/watch?v=abc123',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       // Caption-less video: empty result, no hallucinated LLM transcript.
       expect(result.text, '');
@@ -625,10 +694,12 @@ void main() {
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'some raw content',
         sourceUrl: 'https://example.com/audio.mp3',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, 'source url transcript');
       pipeline.dispose();
@@ -664,9 +735,11 @@ void main() {
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, 'cleanup test');
       pipeline.dispose();
@@ -706,9 +779,11 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'file://${largeFile.path}',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, isNotEmpty);
       expect(result.extractionMethod, 'chunked_asr');
@@ -762,9 +837,11 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'file://${largeFile.path}',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.extractionMethod, 'chunked_asr');
       expect(result.segments, isNotNull);
@@ -813,9 +890,9 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'file://${largeFile.path}',
-      );
+      ));
 
       expect(result.extractionMethod, 'chunked_asr');
       expect(result.segments, hasLength(2));
@@ -872,9 +949,11 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'file://${largeFile.path}',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       // Partial transcript is kept but explicitly flagged as error, not a
       // clean chunked_asr success with a silent gap.
@@ -924,9 +1003,11 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'file://${largeFile.path}',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, '');
       expect(result.isError, isTrue);
@@ -987,9 +1068,9 @@ void main() {
         );
         addTearDown(pipeline.dispose);
 
-        final result = await pipeline.transcribe(
+        final result = await _ok(pipeline.transcribe(
           rawContent: 'file://${file.path}',
-        );
+        ));
 
         expect(result.text, '');
         expect(result.isError, isTrue);
@@ -1037,9 +1118,9 @@ void main() {
         );
         addTearDown(pipeline.dispose);
 
-        final result = await pipeline.transcribe(
+        final result = await _ok(pipeline.transcribe(
           rawContent: 'file://${largeFile.path}',
-        );
+        ));
 
         expect(result.extractionMethod, 'chunked_asr');
         expect(result.text, contains('chunk text 1'));
@@ -1081,9 +1162,9 @@ void main() {
         );
         addTearDown(pipeline.dispose);
 
-        final result = await pipeline.transcribe(
+        final result = await _ok(pipeline.transcribe(
           rawContent: 'file://${largeFile.path}',
-        );
+        ));
 
         expect(result.text, '');
         expect(result.extractionMethod, 'chunked_asr_empty');
@@ -1135,9 +1216,9 @@ void main() {
         );
         addTearDown(pipeline.dispose);
 
-        final result = await pipeline.transcribe(
+        final result = await _ok(pipeline.transcribe(
           rawContent: 'file://${largeFile.path}',
-        );
+        ));
 
         expect(result.extractionMethod, 'chunked_asr');
         expect(callCount, 3);
@@ -1182,9 +1263,11 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'file://${largeFile.path}',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       // The chunker rejects the format rather than byte-splitting it.
       expect(result.text, isEmpty);
@@ -1215,9 +1298,11 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'file://${largeFile.path}',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'asr_file_too_large');
@@ -1254,22 +1339,24 @@ void main() {
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/audio.wav',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, 'wav transcript');
       pipeline.dispose();
     });
 
-    test('falls back to extractor for non-audio URL without ASR', () async {
+    test('sends downloaded bytes to a media model without ASR', () async {
       final llm = _FakeLlmService(
         onChat: () async => Result.success('llm url transcript'),
       );
 
       final mockClient = _StreamableMockHttpClient(
         (request) async => http.StreamedResponse(
-          Stream.value([]),
+          Stream.value([1, 2, 3]),
           200,
           headers: {'content-type': 'audio/mpeg'},
         ),
@@ -1283,16 +1370,20 @@ void main() {
       );
 
       final pipeline = TranscriptionPipeline(
+        hostResolver: _publicAudioHostResolver,
         extractor: extractor,
         llmService: llm,
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, 'llm url transcript');
+      expect(llm.mediaFormat, 'mp3');
       pipeline.dispose();
     });
 
@@ -1332,9 +1423,11 @@ void main() {
         maxDownloadBytes: 1024 * 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/huge.mp3',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       // Rejected before any body byte is buffered; ASR never runs. The
       // oversized URL fails with an explicit size error instead of falling
@@ -1384,9 +1477,11 @@ void main() {
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/huge.mp3',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(asrCalls, 0);
       // Aborted at the download ceiling instead of buffering all 64MB, and
@@ -1396,6 +1491,62 @@ void main() {
       expect(result.text, '');
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'audio_url_too_large');
+      pipeline.dispose();
+    });
+
+    test('aborts a slow-drip audio download at the wall-clock deadline',
+        () async {
+      var asrCalls = 0;
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async {
+          asrCalls++;
+          return const TranscriptionResult(
+            text: 'should not happen',
+            extractionMethod: 'whisper_api',
+          );
+        },
+      );
+
+      // One byte every millisecond: each gap is far below the per-chunk
+      // timeout, so only the wall-clock deadline can stop the read.
+      final mockClient = _CappedStreamClient(
+        contentLength: null,
+        chunkSize: 1,
+        chunkCount: 10000,
+        contentType: 'audio/mpeg',
+        statusCode: 200,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: mockClient,
+        ),
+        asrEngine: asrEngine,
+        httpClient: mockClient,
+        downloadTimeout: const Duration(seconds: 1),
+        downloadDeadline: const Duration(milliseconds: 50),
+      );
+
+      final stopwatch = Stopwatch()..start();
+      final outcome = await pipeline.transcribe(
+        rawContent: 'https://example.com/slow-drip.mp3',
+      );
+      stopwatch.stop();
+
+      // The deadline path is a successful Result whose payload carries the
+      // explicit download-timeout failure (transcription_pipeline.dart).
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
+
+      expect(asrCalls, 0);
+      expect(result.isError, isTrue);
+      expect(result.failure?.code, TranscriptionErrorCode.downloadTimeout);
+      // Cut off long before the whole 10000-chunk body was consumed.
+      expect(mockClient.consumedBytes, lessThan(10000));
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
       pipeline.dispose();
     });
 
@@ -1429,9 +1580,11 @@ void main() {
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final outcome = await pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
       );
+      expect(outcome.isSuccess, isTrue);
+      final result = outcome.data!;
 
       expect(result.text, 'streamed transcript');
       expect(mockClient.consumedBytes, 4);
@@ -1481,9 +1634,9 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://example.com/lecture.mp3',
-      );
+      ));
 
       expect(result.extractionMethod, 'chunked_asr');
       expect(result.text, contains('url chunk'));
@@ -1539,9 +1692,9 @@ void main() {
         llmService: llm,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'file://${file.path}',
-      );
+      ));
 
       expect(result.text, 'llm transcript');
       expect(asrCalls, 1);
@@ -1594,9 +1747,9 @@ void main() {
         llmService: llm,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'file://${file.path}',
-      );
+      ));
 
       // The Whisper 429 surfaces verbatim; no second ASR call, no LLM masking.
       expect(result.text, '');
@@ -1641,9 +1794,9 @@ void main() {
         downloadTimeout: const Duration(milliseconds: 50),
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://example.com/stalled.mp3',
-      );
+      ));
 
       expect(result.text, '');
       expect(result.isError, isTrue);
@@ -1689,9 +1842,9 @@ void main() {
         downloadTimeout: const Duration(milliseconds: 50),
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://example.com/trickle.mp3',
-      );
+      ));
 
       expect(result.text, '');
       expect(result.isError, isTrue);
@@ -1725,9 +1878,9 @@ void main() {
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
-      );
+      ));
 
       expect(result.text, '');
       expect(result.isError, isTrue);
@@ -1764,9 +1917,9 @@ void main() {
         httpClient: mockClient,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
-      );
+      ));
 
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'audio_download_failed');
@@ -1799,9 +1952,9 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'file://${largeFile.path}',
-      );
+      ));
 
       expect(result.text, '');
       expect(result.isError, isTrue);
@@ -1837,9 +1990,9 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'file://${largeFile.path}',
-      );
+      ));
 
       expect(result.text, '');
       expect(result.isError, isTrue);
@@ -1883,9 +2036,9 @@ void main() {
         maxFileSizeBytes: 1024,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://example.com/lecture.mp3',
-      );
+      ));
 
       expect(result.extractionMethod, 'chunked_asr_empty');
       expect(result.extractionMethod, isNot('asr_file_too_large'));
@@ -1926,14 +2079,14 @@ void main() {
 
         // '' (upload screen, URL input off) behaves exactly like null:
         // both reach ASR via the file:// branch.
-        final emptyResult = await pipeline.transcribe(
+        final emptyResult = await _ok(pipeline.transcribe(
           rawContent: 'file://${file.path}',
           sourceUrl: '',
-        );
-        final nullResult = await pipeline.transcribe(
+        ));
+        final nullResult = await _ok(pipeline.transcribe(
           rawContent: 'file://${file.path}',
           sourceUrl: null,
-        );
+        ));
 
         expect(emptyResult.text, 'asr transcript');
         expect(nullResult.text, 'asr transcript');
@@ -1995,7 +2148,7 @@ void main() {
           httpClient: client,
         );
 
-        final result = await pipeline.transcribe(rawContent: url);
+        final result = await _ok(pipeline.transcribe(rawContent: url));
 
         expect(client.requestCount, 0, reason: 'no request sent for $url');
         expect(asrCalls, 0, reason: 'ASR not called for $url');
@@ -2038,9 +2191,9 @@ void main() {
           httpClient: client,
         );
 
-        final result = await pipeline.transcribe(
+        final result = await _ok(pipeline.transcribe(
           rawContent: 'https://evil.example.com/a.mp3',
-        );
+        ));
 
         expect(client.requestCount, 0);
         expect(asrCalls, 0);
@@ -2080,9 +2233,9 @@ void main() {
         httpClient: client,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
-      );
+      ));
 
       // Exactly the initial request; the redirect hop is never fetched.
       expect(client.requestCount, 1);
@@ -2132,9 +2285,9 @@ void main() {
         httpClient: client,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
-      );
+      ));
 
       expect(client.requestCount, 2);
       expect(client.followRedirectsSeen, [false, false]);
@@ -2174,9 +2327,9 @@ void main() {
         httpClient: client,
       );
 
-      final result = await pipeline.transcribe(
+      final result = await _ok(pipeline.transcribe(
         rawContent: 'https://example.com/audio.mp3',
-      );
+      ));
 
       expect(client.requestCount, 1);
       expect(asrCalls, 0);
@@ -2184,6 +2337,26 @@ void main() {
       pipeline.dispose();
     });
   });
+  group('TranscriptionPipeline - Result contract', () {
+    test('transcribe returns failure only on unexpected exception, sentinel stays success', () async {
+      final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+      final pipeline = TranscriptionPipeline(extractor: extractor);
+      // YouTube without transcript is an expected sentinel, not a failure.
+      final outcome = await pipeline.transcribe(
+        rawContent: 'https://youtube.com/watch?v=abc123',
+      );
+      expect(outcome.isSuccess, isTrue);
+      expect(outcome.data, isNotNull);
+      expect(outcome.data!.extractionMethod, 'youtube_no_transcript');
+      pipeline.dispose();
+    });
+  });
+
 }
 
 /// Hand-written fake [http.BaseClient] serving a scripted byte stream while
@@ -2239,4 +2412,19 @@ class _ScriptedHttpClient extends http.BaseClient {
     followRedirectsSeen.add(request.followRedirects);
     return _onSend(request);
   }
+}
+
+/// Unwraps a `transcribe` Result for tests that assert on the
+/// [TranscriptionResult] payload: the pipeline returns `Result` so failures
+/// must never be silently treated as an empty transcript.
+Future<TranscriptionResult> _ok(
+  Future<Result<TranscriptionResult>> call,
+) async {
+  final outcome = await call;
+  expect(
+    outcome.isSuccess,
+    isTrue,
+    reason: 'expected a successful transcription, got: ${outcome.error}',
+  );
+  return outcome.data!;
 }
