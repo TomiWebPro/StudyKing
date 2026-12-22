@@ -1682,6 +1682,81 @@ void main() {
         expect(notif.overworkHoursStudied, hasLength(1));
       });
 
+      test('a late-night wellbeing record does not suppress the real '
+          'overwork warning (#3968)', () async {
+        final notif = _FakeNotificationService();
+        final capRepo = _CapEnforcingNudgeRepository();
+        // Same nudge type, different cause: the wellbeing note shares
+        // `overwork` with the long-study warning by design.
+        capRepo.seed(EngagementNudgeModel(
+          id: 'wellbeing_seed_test-student',
+          studentId: 'test-student',
+          nudgeType: 'overwork',
+          message: 'late-night wellbeing note',
+          sentAt: DateTime.now(),
+        ));
+        final scheduler = EngagementScheduler(
+          tracker: _OverworkTracker(87.4),
+          masteryService: masteryService,
+          notificationService: notif,
+          nudgeRepository: capRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        await scheduler.runDailyChecksNow();
+        // The day-dedupe pre-check must key on the cause, like the
+        // repository does: a wellbeing record must not starve the warning
+        // the reserved overwork slot exists to guarantee.
+        expect(notif.overworkHoursStudied, hasLength(1));
+      });
+
+      test('a streak record does not suppress a plan adjustment nudge', () async {
+        final notif = _FakeNotificationService();
+        final capRepo = _CapEnforcingNudgeRepository();
+        // `streak_` shares the planAdjustment type with the real plan nudge.
+        capRepo.seed(EngagementNudgeModel(
+          id: 'streak_seed_test-student',
+          studentId: 'test-student',
+          nudgeType: 'planAdjustment',
+          message: 'keep your streak',
+          sentAt: DateTime.now(),
+        ));
+        for (var i = 0; i < 3; i++) {
+          adherenceRepo.addRecord(PlanAdherenceModel(
+            id: 'adh_pa_cause_$i',
+            studentId: 'test-student',
+            date: DateTime.now().subtract(Duration(days: i)),
+            adherenceScore: 0.3,
+          ));
+        }
+        final scheduler = EngagementScheduler(
+          tracker: _OverworkTracker(0),
+          masteryService: masteryService,
+          notificationService: notif,
+          nudgeRepository: capRepo,
+          adherenceRepository: adherenceRepo,
+          planOrchestrator: planOrchestrator,
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.planAdjustmentLowDays, hasLength(1));
+      });
+
       test('revision notification is skipped when the nudge cannot be persisted',
           () async {
         masteryService.topicsNeedingReview.add(MasteryState(
