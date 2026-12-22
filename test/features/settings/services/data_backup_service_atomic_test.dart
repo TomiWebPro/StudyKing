@@ -59,7 +59,8 @@ void main() {
       expect(sessions.toMap(), {'existing': 'keep session'});
     });
 
-    test('failure-path: invalid key leaves target box untouched', () async {
+    test('failure-path: invalid key is skipped and counted, not restored',
+        () async {
       final service = DataBackupService();
       final box = await Hive.openBox(HiveBoxNames.attempts);
       await box.put('keep', 'original');
@@ -68,10 +69,12 @@ void main() {
         HiveBoxNames.attempts: [
           {'noId': true}
         ],
-      }, merge: false, deserialize: (_, record) => record['noId']);
+      }, merge: true, deserialize: (_, record) => record['noId']);
 
-      // Missing key in non-merge mode must fail without wiping `keep`.
-      expect(result.isFailure, isTrue);
+      // Master #3901: a record without a restorable key is skipped and
+      // reported instead of aborting the restore; merge mode keeps rows.
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.skippedRecords, 1);
       expect(box.get('keep'), 'original');
     });
 
