@@ -1,5 +1,6 @@
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 /// Extra caller-supplied check over raw generated question data (#2746).
@@ -160,7 +161,7 @@ class QuestionValidator {
         if (options.length < 2) reasons.add('fewer than 2 options');
         if (correctAnswer.normalized.isEmpty) {
           reasons.add('empty correct answer');
-        } else if (!options.contains(correctAnswer)) {
+        } else if (!_matchesOptions(type, correctAnswer, options)) {
           reasons.add('correct answer not in options');
         }
         break;
@@ -180,5 +181,23 @@ class QuestionValidator {
         break;
     }
     return reasons;
+  }
+
+  /// Whether the stored key points at real options: a single choice is one
+  /// option text; a multi-choice key is the shared multi-answer encoding
+  /// (',', legacy '||') whose every label must resolve to an option.
+  bool _matchesOptions(
+    QuestionType type,
+    String correctAnswer,
+    List<String> options,
+  ) {
+    if (type != QuestionType.multiChoice) {
+      return options.contains(correctAnswer);
+    }
+    final labels = MultiAnswerCodec.answerSet(correctAnswer);
+    return labels.isNotEmpty &&
+        labels.every(
+          (label) => options.any((option) => option.normalized == label),
+        );
   }
 }
