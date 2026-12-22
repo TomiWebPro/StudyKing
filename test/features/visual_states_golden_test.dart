@@ -353,6 +353,16 @@ void main() {
 
           await show(_Screen.dashboard, _State.loading);
           expect(find.byType(ShimmerWidget), findsNWidgets(18));
+          // #260: the loading state announces once, not once per skeleton.
+          final loadingAnnouncements = tester
+              .widgetList<Semantics>(find.byType(Semantics))
+              .where(
+                (s) =>
+                    s.properties.liveRegion == true &&
+                    s.properties.label == l10n.loading,
+              )
+              .length;
+          expect(loadingAnnouncements, 1);
           await show(_Screen.mentor, _State.empty);
           expect(find.text(l10n.mentorSubtitle), findsOneWidget);
           expect(find.byType(ActionChip), findsNWidgets(3));
@@ -372,7 +382,9 @@ void main() {
     },
   );
 
-  testWidgets('empty tutor action stays centered and opens the composer', (tester) async {
+  testWidgets('empty tutor action stays centered and opens the composer', (
+    tester,
+  ) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     for (final locale in visualLocales) {
@@ -380,9 +392,15 @@ void main() {
       for (final size in [phone, desktop]) {
         tester.view.physicalSize = size;
         for (final scale in [1.0, 2.0]) {
-          await tester.pumpWidget(_surface(
-            _Screen.tutor, _State.empty, locale, ThemeMode.light, scale,
-          ));
+          await tester.pumpWidget(
+            _surface(
+              _Screen.tutor,
+              _State.empty,
+              locale,
+              ThemeMode.light,
+              scale,
+            ),
+          );
           await tester.pumpAndSettle();
           final action = find.text(l10n.tutorEmptyAction);
           expect(tester.getCenter(action).dx, closeTo(size.width / 2, 1));
