@@ -260,6 +260,65 @@ void main() {
       expect(tileFor('D').value, isTrue);
     });
 
+    testWidgets(
+        'joins two multi-choice selections with the canonical comma separator',
+        (tester) async {
+      // #1887: the widget must emit the shared codec's encoding, not the
+      // legacy '||' join, so grading decodes the same selection.
+      String? captured;
+      Widget card(String? currentAnswer) => PracticeSessionQuestionCard(
+            question: question(
+              type: QuestionType.multiChoice,
+              options: ['Alpha', 'Beta', 'Gamma'],
+              correctAnswer: 'Alpha,Beta',
+            ),
+            currentAnswer: currentAnswer,
+            isSubmitted: false,
+            isFeedbackVisible: false,
+            onAnswerSelected: (v) => captured = v,
+          );
+
+      await tester.pumpWidget(buildApp(card(null)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alpha'));
+      expect(captured, 'Alpha');
+
+      // Rebuild as the controlled parent would, with the new answer.
+      await tester.pumpWidget(buildApp(card(captured)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Beta'));
+      expect(captured, 'Alpha,Beta');
+    });
+
+    testWidgets('restores a legacy ||-joined draft and heals option case',
+        (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            type: QuestionType.multiChoice,
+            options: ['Alpha', 'Beta', 'Gamma'],
+            correctAnswer: 'Alpha,Beta',
+          ),
+          // Stored by an older widget: legacy separator + case drift.
+          currentAnswer: 'alpha||BETA',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [true, true, false]);
+
+      await tester.tap(find.text('Gamma'));
+      expect(captured, 'Alpha,Beta,Gamma');
+    });
+
     testWidgets('does not call onAnswerSelected when submitted for multi choice', (tester) async {
       String? captured;
       await tester.pumpWidget(buildApp(
@@ -495,6 +554,33 @@ void main() {
       expect(captured, 'x^');
     });
 
+    // #2454: after submit the toolbar must not edit the graded math answer.
+    testWidgets('toolbar cannot edit a submitted math answer', (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: 'x^2',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final toolbar =
+          tester.widget<MathInputToolbar>(find.byType(MathInputToolbar));
+      expect(toolbar.enabled, isFalse);
+      final textField = tester.widget<TextField>(find.byType(TextField));
+      expect(textField.enabled, isFalse);
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pump();
+
+      expect(captured, isNull);
+      expect(textField.controller!.text, 'x^2');
+    });
+
     testWidgets('shows no options available for single choice without options', (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(
@@ -634,6 +720,47 @@ void main() {
       graph.onDrawingComplete(Uint8List(0));
 
       expect(captured, equals(''));
+    });
+
+    testWidgets('canvas question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.canvas),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final canvas = tester.widget<CanvasDrawingWidget>(
+        find.byType(CanvasDrawingWidget),
+      );
+      expect(canvas.initialDrawing, storedAnswer);
+      expect(canvas.isSubmitted, isTrue);
+    });
+
+    testWidgets('graph question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer = '[[{"x":10,"y":20}]]';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.graphDrawing),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final graph = tester.widget<GraphDrawingWidget>(
+        find.byType(GraphDrawingWidget),
+      );
+      expect(graph.initialDrawing, storedAnswer);
+      expect(graph.isSubmitted, isTrue);
     });
 
     testWidgets('renders step by step input', (tester) async {

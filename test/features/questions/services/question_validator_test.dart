@@ -108,6 +108,24 @@ void main() {
         expect(reasons, contains('correct answer not in options'));
       });
 
+      test('multi-choice comma key resolving every option passes', () {
+        final reasons = validator.validateQuestion(_question(
+          type: QuestionType.multiChoice,
+          options: const ['Alpha', 'Beta', 'Gamma'],
+          correctAnswer: 'Alpha,Gamma',
+        ));
+        expect(reasons, isEmpty);
+      });
+
+      test('multi-choice key with a label outside options is flagged', () {
+        final reasons = validator.validateQuestion(_question(
+          type: QuestionType.multiChoice,
+          options: const ['Alpha', 'Beta'],
+          correctAnswer: 'Alpha,Delta',
+        ));
+        expect(reasons, contains('correct answer not in options'));
+      });
+
       test('duplicate normalized text is flagged against the seen set', () {
         final seen = <String>{'what is 2 + 2?'};
         final reasons = validator.validateQuestion(
