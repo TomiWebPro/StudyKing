@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/pending_action_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -251,6 +252,35 @@ void main() {
 
       expect(find.byTooltip('Accept'), findsOneWidget);
       expect(find.byTooltip('Dismiss'), findsOneWidget);
+    });
+
+    testWidgets('reschedule card shows localized time and duration',
+        (tester) async {
+      final time = DateTime(2026, 6, 1, 10, 0);
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a12',
+            studentId: 's1',
+            actionType: 'reschedule',
+            topicTitle: 'Algebra',
+            payload: {
+              'scheduledTime': time.toIso8601String(),
+              'durationMinutes': 45,
+            },
+          ),
+          onAccept: () {},
+          onDismiss: () {},
+        ),
+      ));
+
+      expect(find.text('Reschedule lesson'), findsOneWidget);
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(
+        find.textContaining(localizedDateTime(time, 'en')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('45 minutes'), findsOneWidget);
     });
 
     testWidgets('disables accept button while accepting', (tester) async {
