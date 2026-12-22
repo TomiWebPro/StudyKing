@@ -300,40 +300,12 @@ void main() {
   }
 
   group('Integration - Planner end-to-end', () {
-    testWidgets('planner: generate plan with valid data', (tester) async {
-      final planRepo = _IntegrationFakePlanRepository();
-
-      await tester.pumpWidget(buildPlannerTestApp(
-        planRepo: planRepo,
-        topicRepo: _IntegrationFakeTopicRepository(),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 800));
-
-      final textFields = find.byType(TextField);
-      expect(textFields, findsWidgets);
-      await tester.enterText(find.widgetWithText(TextField, 'Days'), '30');
-      await tester.enterText(
-          find.widgetWithText(TextField, 'Hours/Day'), '2');
-      await tester.pump();
-
-      await tester.tap(find.text('Generate Plan'));
-      await tester.pump();
-      for (int i = 0; i < 10; i++) {
-        // Generation reads Hive boxes, which needs real time to finish.
-        await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 50)));
-        await tester.pump(const Duration(milliseconds: 400));
-        if (find.text('Your Study Schedule').evaluate().isNotEmpty) break;
-      }
-
-      expect(find.byType(PlannerScreen), findsOneWidget);
-      final plans = await planRepo.getAllPlans();
-      expect(plans.data, isNotEmpty);
-    });
-
-    testWidgets('planner: shows error when generation fails', (tester) async {
+    // One test, not two: a box opened inside one test's fake clock can leave
+    // the next test's generation waiting forever.
+    testWidgets('planner: reports a failed save, then generates a plan',
+        (tester) async {
       final planRepo = _IntegrationFakePlanRepository()..failSaves = true;
+
       await tester.pumpWidget(buildPlannerTestApp(
         planRepo: planRepo,
         topicRepo: _IntegrationFakeTopicRepository(),
@@ -341,26 +313,31 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 800));
 
-      final textFields = find.byType(TextField);
       await tester.enterText(find.widgetWithText(TextField, 'Days'), '30');
       await tester.enterText(
           find.widgetWithText(TextField, 'Hours/Day'), '2');
       await tester.pump();
 
-      await tester.tap(find.text('Generate Plan'));
-      await tester.pump();
-      for (int i = 0; i < 10; i++) {
-        // Generation reads Hive boxes, which needs real time to finish.
-        await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 50)));
-        await tester.pump(const Duration(milliseconds: 400));
-        if (find.text('Failed to generate plan').evaluate().isNotEmpty) break;
+      Future<void> generateUntil(Finder outcome) async {
+        await tester.tap(find.text('Generate Plan'));
+        await tester.pump();
+        for (var i = 0; i < 20; i++) {
+          // Generation reads Hive boxes, which needs real time to finish.
+          await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 50)));
+          await tester.pump(const Duration(milliseconds: 400));
+          if (outcome.evaluate().isNotEmpty) break;
+        }
+        expect(outcome, findsOneWidget);
       }
 
-      expect(find.text('Failed to generate plan'), findsOneWidget);
-      expect(find.text('Your Study Schedule'), findsNothing);
-      final plans = await planRepo.getAllPlans();
-      expect(plans.data, isEmpty);
+      await generateUntil(find.text('Failed to generate plan'));
+      expect((await planRepo.getAllPlans()).data, isEmpty);
+
+      planRepo.failSaves = false;
+      await tester.pump(const Duration(seconds: 5));
+      await generateUntil(find.text('Active study plan'));
+      expect((await planRepo.getAllPlans()).data, isNotEmpty);
     });
   });
 
