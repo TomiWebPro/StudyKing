@@ -1695,6 +1695,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get apiKeyCannotBeEmpty => 'La clave API no puede estar vacía';
 
   @override
+  String get customProviderBaseUrlRequired =>
+      'Se requiere una URL base para un proveedor personalizado.';
+
+  @override
+  String get customBackupProviderBaseUrlRequired =>
+      'Se requiere una URL base para un proveedor de respaldo personalizado.';
+
+  @override
   String get apiKeysSavedSuccessfully => 'Claves API guardadas exitosamente';
 
   @override
@@ -1838,6 +1846,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get thisWeek => 'Esta semana';
+
+  @override
+  String get lowAdherenceDays => 'Días bajos';
+
+  @override
+  String get adherenceWeeklyTrend => 'Tendencia de 7 días';
 
   @override
   String get totalTopics => 'Temas totales';
@@ -7341,6 +7355,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'El presupuesto de preparación está desactivado; las tareas de preparación están pausadas';
 
   @override
+  String prepBudgetTotalShare(int percent) {
+    return 'Total asignado: $percent% del presupuesto de preparación';
+  }
+
+  @override
   String get prepQueuedSectionTitle => 'Preparación en cola';
 
   @override
@@ -7674,6 +7693,15 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restaurar copia';
+
+  @override
+  String get reorderTopic => 'Reordenar tema';
+
+  @override
+  String get moveTopicUp => 'Mover hacia arriba';
+
+  @override
+  String get moveTopicDown => 'Mover hacia abajo';
 
   @override
   String insertMathSymbol(String name) {
