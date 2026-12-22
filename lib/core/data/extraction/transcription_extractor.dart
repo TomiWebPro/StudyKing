@@ -446,9 +446,10 @@ class TranscriptionExtractor {
           continue;
         }
 
-        if (response.statusCode == 200 && bodyResult.data!.isNotEmpty) {
+        if (response.statusCode == 200) {
           final body = bodyResult.data!;
           final trimmed = body.trim();
+          if (body.isEmpty) continue;
 
           if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
             // The body is JSON: either a transcript payload or an error

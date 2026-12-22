@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../errors/result.dart';
+import 'http_body_decoding.dart';
 
 /// Default byte ceiling for a provider/third-party HTTP body (#3764).
 ///
@@ -60,8 +61,9 @@ Stream<List<int>> boundedBodyStream(
 /// materialised past [maxBytes]: a declared `content-length` over the ceiling
 /// is rejected up front, and every streamed chunk is counted as well, so an
 /// endpoint that lies about - or omits - its length is still cut off and its
-/// subscription cancelled. The charset is decoded exactly like
-/// `package:http` decodes a response body.
+/// subscription cancelled. Decoding follows [decodeHttpResponseBody]: a
+/// declared charset is honoured, otherwise the bytes are read as UTF-8
+/// instead of `package:http`'s latin1 fallback (#2149).
 ///
 /// Failures are typed: [ResultErrorKind.responseTooLarge] for a size breach,
 /// [ResultErrorKind.timeout] for either time bound, and
@@ -111,13 +113,12 @@ Future<Result<String>> readBoundedBody(
   }
 
   try {
-    return Result.success(
-      http.Response.bytes(
-        bytes.takeBytes(),
-        response.statusCode,
-        headers: response.headers,
-      ).body,
+    final decoded = http.Response.bytes(
+      bytes.takeBytes(),
+      response.statusCode,
+      headers: response.headers,
     );
+    return Result.success(decodeHttpResponseBody(decoded));
   } catch (e) {
     return Result.failure(
       'Response body could not be decoded: $e',
