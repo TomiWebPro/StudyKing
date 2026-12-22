@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/foundation.dart' show protected;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -13,6 +12,7 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 
 /// What [SubjectRepository.deleteSubject] does with a subject's dependents.
@@ -106,6 +106,14 @@ class SubjectDeletionReport {
 class SubjectRepository extends Repository<Subject> {
   static final Logger _logger = const Logger('SubjectRepository');
 
+  // Serializes the topicIds read-modify-write per subject so two concurrent
+  // link/unlink calls cannot interleave and lose an update (#1129). Static:
+  // production constructs several instances (subjectsRepositoryProvider vs
+  // ContentPipeline's default), and the queue only prevents lost updates if
+  // every writer shares it.
+  static final SerializedWriteQueue _topicMutationQueue =
+      SerializedWriteQueue();
+
   SubjectRepository() : super(boxName: HiveBoxNames.subjects);
 
   Future<Result<void>> init() async {
@@ -136,124 +144,102 @@ class SubjectRepository extends Repository<Subject> {
     }
   }
 
-  static final Map<String, Future<void>> _pendingLinks = {};
+  Future<Result<void>> addTopicToSubject(
+      String subjectId, String topicId) {
+    return _topicMutationQueue.run(subjectId, () async {
+      try {
+        final getResult = await get(subjectId);
+        // #2350: a failed read must never be reported as a successful link -
+        // callers branch on isFailure and would believe topicIds was updated.
+        if (getResult.isFailure) {
+          _logger.w(
+            'Failed to read subject $subjectId before linking topic $topicId',
+            getResult.error,
+          );
+          return Result.failure(getResult.error);
+        }
+        final subject = getResult.data;
+        if (subject == null) {
+          // #1519: an unknown subject is not a successful link - callers
+          // branch on isFailure and would otherwise believe topicIds changed.
+          _logger.w(
+            'Subject $subjectId not found while linking topic $topicId',
+            null,
+          );
+          return Result.failure('Subject_not_found: $subjectId');
+        }
 
-  /// Runs [write] after any earlier topic link change to the same subject, so
-  /// two read-modify-writes cannot drop each other's topic (#2612). [write]
-  /// must report errors in its Result, never throw.
-  static Future<Result<void>> _inTurn(
-    String subjectId,
-    Future<Result<void>> Function() write,
-  ) {
-    final earlier = _pendingLinks[subjectId];
-    final result = earlier == null ? write() : earlier.then((_) => write());
-    late final Future<void> tail;
-    tail = result.then((_) {
-      if (identical(_pendingLinks[subjectId], tail)) {
-        unawaited(_pendingLinks.remove(subjectId));
+        // #165: `Topic.subjectId` is the read-side truth (`getBySubject`
+        // filters on it), so the link stamps it before the list view. This
+        // also repairs a duplicate link whose topic row points elsewhere.
+        final topics = await openSubjectBox<Topic>(HiveBoxNames.topics);
+        final topic = topics.get(topicId);
+        final stamped = topic != null && topic.subjectId != subjectId;
+        if (stamped) {
+          await topics.put(topicId, topic.copyWith(subjectId: subjectId));
+        }
+
+        if (subject.topicIds.contains(topicId)) {
+          return Result.success(null);
+        }
+        final updated = subject.copyWith(
+          topicIds: [...subject.topicIds, topicId],
+        );
+        final saved = await super.put(subjectId, updated);
+        // Put the topic row back so the two boxes still agree (#3952).
+        if (saved.isFailure && stamped) await topics.put(topicId, topic);
+        return saved;
+      } catch (e, stackTrace) {
+        _logger.w('Failed to add topic to subject', e, stackTrace);
+        return Result.failure(e.toString());
       }
     });
-    _pendingLinks[subjectId] = tail;
-    return result;
   }
-
-  Future<Result<void>> addTopicToSubject(String subjectId, String topicId) =>
-      _inTurn(subjectId, () => _linkTopic(subjectId, topicId));
 
   Future<Result<void>> removeTopicFromSubject(
-          String subjectId, String topicId) =>
-      _inTurn(subjectId, () => _unlinkTopic(subjectId, topicId));
+      String subjectId, String topicId) {
+    return _topicMutationQueue.run(subjectId, () async {
+      try {
+        final getResult = await get(subjectId);
+        // #2350: propagate a failed read instead of pretending the unlink
+        // succeeded.
+        if (getResult.isFailure) {
+          _logger.w(
+            'Failed to read subject $subjectId before unlinking topic $topicId',
+            getResult.error,
+          );
+          return Result.failure(getResult.error);
+        }
+        final subject = getResult.data;
+        if (subject == null) {
+          // #1519: an unknown subject is not a successful unlink.
+          _logger.w(
+            'Subject $subjectId not found while unlinking topic $topicId',
+            null,
+          );
+          return Result.failure('Subject_not_found: $subjectId');
+        }
 
-  Future<Result<void>> _linkTopic(String subjectId, String topicId) async {
-    try {
-      final getResult = await get(subjectId);
-      // #2350: a failed read must never be reported as a successful link -
-      // callers branch on isFailure and would believe topicIds was updated.
-      if (getResult.isFailure) {
-        _logger.w(
-          'Failed to read subject $subjectId before linking topic $topicId',
-          getResult.error,
+        // #165: clear the owning subjectId first - the read-side truth must
+        // not keep listing a topic after it is unlinked from the subject.
+        final topics = await openSubjectBox<Topic>(HiveBoxNames.topics);
+        final topic = topics.get(topicId);
+        final cleared = topic != null && topic.subjectId == subjectId;
+        if (cleared) {
+          await topics.put(topicId, topic.copyWith(subjectId: ''));
+        }
+
+        final updated = subject.copyWith(
+          topicIds: subject.topicIds.where((id) => id != topicId).toList(),
         );
-        return Result.failure(getResult.error);
+        final saved = await super.put(subjectId, updated);
+        if (saved.isFailure && cleared) await topics.put(topicId, topic);
+        return saved;
+      } catch (e, stackTrace) {
+        _logger.w('Failed to remove topic from subject', e, stackTrace);
+        return Result.failure(e.toString());
       }
-      final subject = getResult.data;
-      if (subject == null) {
-        // #1519: an unknown subject is not a successful link - callers
-        // branch on isFailure and would otherwise believe topicIds changed.
-        _logger.w(
-          'Subject $subjectId not found while linking topic $topicId',
-          null,
-        );
-        return Result.failure('Subject_not_found: $subjectId');
-      }
-
-      // #165: `Topic.subjectId` is the read-side truth (`getBySubject`
-      // filters on it), so the link stamps it before the list view. This
-      // also repairs a duplicate link whose topic row points elsewhere.
-      final topics = await openSubjectBox<Topic>(HiveBoxNames.topics);
-      final topic = topics.get(topicId);
-      final stamped = topic != null && topic.subjectId != subjectId;
-      if (stamped) {
-        await topics.put(topicId, topic.copyWith(subjectId: subjectId));
-      }
-
-      if (subject.topicIds.contains(topicId)) {
-        return Result.success(null);
-      }
-      final updated = subject.copyWith(
-        topicIds: [...subject.topicIds, topicId],
-      );
-      final saved = await super.put(subjectId, updated);
-      // Put the topic row back so the two boxes still agree (#3952).
-      if (saved.isFailure && stamped) await topics.put(topicId, topic);
-      return saved;
-    } catch (e, stackTrace) {
-      _logger.w('Failed to add topic to subject', e, stackTrace);
-      return Result.failure(e.toString());
-    }
-  }
-
-  Future<Result<void>> _unlinkTopic(String subjectId, String topicId) async {
-    try {
-      final getResult = await get(subjectId);
-      // #2350: propagate a failed read instead of pretending the unlink
-      // succeeded.
-      if (getResult.isFailure) {
-        _logger.w(
-          'Failed to read subject $subjectId before unlinking topic $topicId',
-          getResult.error,
-        );
-        return Result.failure(getResult.error);
-      }
-      final subject = getResult.data;
-      if (subject == null) {
-        // #1519: an unknown subject is not a successful unlink.
-        _logger.w(
-          'Subject $subjectId not found while unlinking topic $topicId',
-          null,
-        );
-        return Result.failure('Subject_not_found: $subjectId');
-      }
-
-      // #165: clear the owning subjectId first - the read-side truth must
-      // not keep listing a topic after it is unlinked from the subject.
-      final topics = await openSubjectBox<Topic>(HiveBoxNames.topics);
-      final topic = topics.get(topicId);
-      final cleared = topic != null && topic.subjectId == subjectId;
-      if (cleared) {
-        await topics.put(topicId, topic.copyWith(subjectId: ''));
-      }
-
-      final updated = subject.copyWith(
-        topicIds: subject.topicIds.where((id) => id != topicId).toList(),
-      );
-      final saved = await super.put(subjectId, updated);
-      if (saved.isFailure && cleared) await topics.put(topicId, topic);
-      return saved;
-    } catch (e, stackTrace) {
-      _logger.w('Failed to remove topic from subject', e, stackTrace);
-      return Result.failure(e.toString());
-    }
+    });
   }
 
   Future<Result<Subject?>> getByCode(String code) async {

@@ -182,10 +182,37 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     // A 24h step lands on the previous evening across a DST
     // spring-forward and skips the transition day.
     try {
+      // Planned rest days are neutral in the streak walk (#3958). The
+      // plan is the only source that knows them; an unreadable id or
+      // plan keeps today's behaviour (no rest days) instead of zeroing
+      // the streak.
       final studentId = _currentStudentId();
       if (studentId == null) return;
-      final streakResult =
-          await _sessionRepository.getStudentStudyStreak(studentId);
+      var restDays = const <DateTime>{};
+      if (studentId.isNotEmpty) {
+        final planRepo = ref.read(planRepositoryProvider);
+        final initResult = await planRepo.init();
+        if (initResult.isFailure) {
+          _logger.w(
+            'Failed to init plan repository for streak rest days',
+            initResult.error,
+          );
+        } else {
+          final planResult = await planRepo.loadPlan(studentId);
+          if (planResult.isFailure) {
+            _logger.w(
+              'Failed to load plan for streak rest days',
+              planResult.error,
+            );
+          } else {
+            restDays = planResult.data?.restDays ?? const <DateTime>{};
+          }
+        }
+      }
+      final streakResult = await _sessionRepository.getStudentStudyStreak(
+        studentId,
+        restDays: restDays,
+      );
       if (!mounted) return;
       if (streakResult.isFailure) {
         _logger.w('Failed to load consecutive study days', streakResult.error);

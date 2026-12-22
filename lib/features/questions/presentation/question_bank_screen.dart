@@ -2606,6 +2606,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         children: [
           ListTile(
             title: Text(l10n.allSubjects),
+            selected: _subjectFilter.isEmpty,
             trailing: _subjectFilter.isEmpty ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
@@ -2615,6 +2616,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
           ..._subjects.map(
             (s) => ListTile(
               title: Text(s.name),
+              selected: _subjectFilter == s.id,
               trailing: _subjectFilter == s.id ? const Icon(Icons.check) : null,
               onTap: () {
                 Navigator.pop(ctx);
@@ -2635,6 +2637,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         children: [
           ListTile(
             title: Text(l10n.allTypes),
+            selected: _typeFilter.isEmpty,
             trailing: _typeFilter.isEmpty ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
@@ -2644,6 +2647,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
           ...QuestionType.values.map(
             (t) => ListTile(
               title: Text(questionTypeLabel(t, l10n)),
+              selected: _typeFilter == t.index.toString(),
               trailing: _typeFilter == t.index.toString()
                   ? const Icon(Icons.check)
                   : null,
@@ -2666,6 +2670,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         children: [
           ListTile(
             title: Text(l10n.allModels),
+            selected: _modelFilter == null,
             trailing: _modelFilter == null ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
@@ -2674,6 +2679,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
           ),
           ListTile(
             title: Text(l10n.manual),
+            selected: _modelFilter == true,
             trailing: _modelFilter == true ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
@@ -2682,6 +2688,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
           ),
           ListTile(
             title: Text(l10n.aiGenerated),
+            selected: _modelFilter == false,
             trailing: _modelFilter == false ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
@@ -2701,6 +2708,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
         children: [
           ListTile(
             title: Text(l10n.allSources),
+            selected: _sourceFilter.isEmpty,
             trailing: _sourceFilter.isEmpty ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
@@ -2710,6 +2718,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
           ..._allSources.map(
             (s) => ListTile(
               title: Text(s.title),
+              selected: _sourceFilter == s.id,
               trailing: _sourceFilter == s.id ? const Icon(Icons.check) : null,
               onTap: () {
                 Navigator.pop(ctx);

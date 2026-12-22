@@ -156,7 +156,6 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
       List<String> subjectIds) async {
     throw Exception('SR unavailable');
   }
-
 }
 
 class _FakeAttemptRepo extends AttemptRepository {

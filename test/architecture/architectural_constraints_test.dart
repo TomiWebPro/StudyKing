@@ -258,7 +258,6 @@ void main() {
         'lib/core/services/long_term_memory.dart',
         'lib/core/services/prerequisite_check_service.dart',
         'lib/core/routes/app_router.dart',
-        'lib/core/utils/sr_data_codec.dart',
         'lib/core/widgets/practice_performance_card.dart',
         'lib/core/data/repositories/attempt_repository.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
@@ -534,14 +533,14 @@ void main() {
 
       test('seeded bare saves are detected (positive control)', () {
         const seeded = '''
-Future<void> f() async {
-  await _planRepository.savePlan(plan);
-  final saveResult = await _planRepository.savePlan(plan);
-  final multi =
-      await roadmapRepo.saveRoadmap(roadmap);
-  await roadmapRepo.saveRoadmap(roadmap);
-}
-''';
+        Future<void> f() async {
+          await _planRepository.savePlan(plan);
+          final saveResult = await _planRepository.savePlan(plan);
+          final multi =
+              await roadmapRepo.saveRoadmap(roadmap);
+          await roadmapRepo.saveRoadmap(roadmap);
+        }
+        ''';
         final hits = uncheckedSaveCalls(seeded);
         expect(hits, hasLength(2));
         expect(hits[0], contains('savePlan'));

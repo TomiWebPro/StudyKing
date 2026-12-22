@@ -659,6 +659,19 @@
   "@noReviewsScheduled": {
     "description": "Subtitle when no questions are due for review"
   },
+  "noDueQuestionsForTopic": "No due questions for {topic}.",
+  "@noDueQuestionsForTopic": {
+    "description": "Empty state when topic-scoped spaced-repetition practice has no due questions in the topic; the pool is not widened unless the student chooses the whole-subject action",
+    "placeholders": {
+      "topic": {
+        "type": "String"
+      }
+    }
+  },
+  "practiceWholeSubject": "Practice whole subject",
+  "@practiceWholeSubject": {
+    "description": "Action offered when a topic-scoped practice session has no due questions, explicitly widening the session to the whole subject"
+  },
   "dueQuestionsCount": "{count,plural,=1{1 due} other{{count} due}}",
   "@dueQuestionsCount": {
     "description": "Badge showing number of due questions",
@@ -8616,6 +8629,10 @@
     "responseInterrupted": "Response interrupted. Please try again.",
     "@responseInterrupted": {
       "description": "Error message when response is interrupted"
+    },
+    "providerFailoverNotice": "The primary AI provider failed, so this reply came from a backup provider.",
+    "@providerFailoverNotice": {
+      "description": "Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)"
     },
     "whatIsApiKey": "What is an API key?",
     "@whatIsApiKey": {

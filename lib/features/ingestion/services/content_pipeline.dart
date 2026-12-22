@@ -16,6 +16,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/chunked_content_processor.dart';
@@ -1110,6 +1111,10 @@ class ContentPipeline {
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
       final sourceText = updated.extractedText.isNotEmpty ? updated.extractedText : content;
       final studyText = _studyText(sourceText, chunks, studyChunks);
+      // #3987: extracted figures are persisted on the source but never
+      // reached a generation prompt. Every generation stage gets the compact
+      // text index below; the base64 pixel bytes stay out of the prompts.
+      final figures = SourceFigure.parse(updated.figuresJson);
       if (generateLessons) {
         if (_lessonAgentService != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
@@ -1131,7 +1136,9 @@ class ContentPipeline {
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
             topicId: updated.topicId,
             topicTitle: title,
-            sourceContent: boundedLessonText,
+            // The index is appended after the bound so truncation can never
+            // drop the only trace of a figure from a long source (#3987).
+            sourceContent: _withFigureIndex(boundedLessonText, figures),
             localeName: _localeName,
           );
           if (lessonResult.isFailure || lessonResult.data == null) {
@@ -1202,7 +1209,7 @@ class ContentPipeline {
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
             topicId: updated.topicId,
             topicTitle: title,
-            sourceContent: studyText,
+            sourceContent: _withFigureIndex(studyText, figures),
             localeName: _localeName,
           );
           if (slideDeckResult.isSuccess) {
@@ -1257,7 +1264,7 @@ class ContentPipeline {
           onProgress?.call(ProcessingStatus.generatingFlashcards, _l10n.pipelineStageGeneratingFlashcards);
           updated = _updateStatus(updated, ProcessingStatus.generatingFlashcards);
           final flashcardResult = await _flashcardGenerator.generateFlashcards(
-            content: studyText,
+            content: _withFigureIndex(studyText, figures),
             sourceId: sourceId,
             topicId: updated.topicId,
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
@@ -1566,6 +1573,36 @@ class ContentPipeline {
     final text = retained.map((c) => c.text).join('\n\n');
     return text.trim().isEmpty ? original : text;
   }
+
+  /// Maximum number of figures listed in a generation prompt (#3987).
+  static const int _maxFiguresInPrompt = 20;
+
+  /// A compact, text-only index of the figures extracted from a source
+  /// (#3987). Only provenance is listed - page, caption and MIME type - never
+  /// the base64-encoded pixel bytes, which would blow the prompt bound. A
+  /// text-only model therefore still sees that a figure exists.
+  static String _figureIndex(List<SourceFigure> figures) {
+    final lines = <String>[];
+    for (final figure in figures.take(_maxFiguresInPrompt)) {
+      final page =
+          figure.pageNumber > 0 ? 'p.${figure.pageNumber}' : 'page unknown';
+      final mime =
+          figure.mimeType.isNotEmpty ? '${figure.mimeType} image' : 'image';
+      final caption = figure.caption.trim();
+      lines.add(
+        '[Figure $page] ${caption.isNotEmpty ? caption : 'untitled $mime'}',
+      );
+    }
+    final omitted = figures.length - _maxFiguresInPrompt;
+    if (omitted > 0) lines.add('[$omitted more figure(s) omitted]');
+    return '\n\nFigures extracted from this source (text index, no images):\n'
+        '${lines.join('\n')}';
+  }
+
+  /// Appends [_figureIndex] to [text] when the source carries figures; a
+  /// source without figures produces exactly the previous prompt (#3987).
+  static String _withFigureIndex(String text, List<SourceFigure> figures) =>
+      figures.isEmpty ? text : '$text${_figureIndex(figures)}';
 
   /// Serialises the effective chunk list for persistence (#827). Empty lists
   /// persist as `''`, matching the [SourceChunk] storage convention.

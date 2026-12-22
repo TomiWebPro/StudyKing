@@ -653,6 +653,8 @@
   "@noReviewsScheduled": {
     "description": "Subtitle when no questions are due for review"
   },
+  "noDueQuestionsForTopic": "No hay preguntas pendientes para {topic}.",
+  "practiceWholeSubject": "Practicar toda la asignatura",
   "dueQuestionsCount": "{count,plural,=1{1 pendiente} other{{count} pendientes}}",
   "@dueQuestionsCount": {
     "description": "Badge showing number of due questions",
@@ -8541,6 +8543,10 @@
     "responseInterrupted": "Respuesta interrumpida. Intente de nuevo.",
     "@responseInterrupted": {
       "description": "Error message when response is interrupted"
+    },
+    "providerFailoverNotice": "El proveedor principal de IA falló, por lo que esta respuesta proviene de un proveedor de respaldo.",
+    "@providerFailoverNotice": {
+      "description": "Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)"
     },
     "whatIsApiKey": "¿Qué es una clave API?",
     "@whatIsApiKey": {

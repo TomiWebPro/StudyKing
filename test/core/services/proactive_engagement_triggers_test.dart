@@ -227,6 +227,7 @@ ProactiveEngagementTriggers _buildTriggers({
   _FakeSessionRepository? sessions,
   _FakeSpacedRepetitionService? spaced,
   _FakePlannerService? planner,
+  RestDaysLoader? restDaysLoader,
   DateTime? now,
   Clock? clock,
 }) {
@@ -241,6 +242,7 @@ ProactiveEngagementTriggers _buildTriggers({
       return Result.success((dueResult.data ?? []).length);
     },
     scheduledLessonsLoader: () => plannerFake.getScheduledLessons(),
+    restDaysLoader: restDaysLoader,
     l10n: lookupAppLocalizations(const Locale('en')),
     clock: resolvedClock,
   );
@@ -264,6 +266,49 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data!.consecutiveDays, 4);
         expect(result.data!.studiedToday, isFalse);
+        expect(result.data!.atRisk, isTrue);
+      },
+    );
+
+    test(
+      'a planned rest day today preserves the streak and is not at risk '
+      '(#3958)',
+      () async {
+        final now = _defaultNow;
+        final sessions = _FakeSessionRepository()
+          ..allSessions = _streakEndingYesterday(4, now: now);
+        final triggers = _buildTriggers(
+          sessions: sessions,
+          now: now,
+          restDaysLoader: () async => Result.success({now.dateOnly}),
+        );
+
+        final result = await triggers.checkStreakAtRisk();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.consecutiveDays, 4);
+        expect(result.data!.studiedToday, isFalse);
+        expect(result.data!.atRisk, isFalse);
+      },
+    );
+
+    test(
+      'a failed rest-day read falls back to no rest days, never a zeroed '
+      'streak (#3958)',
+      () async {
+        final now = _defaultNow;
+        final sessions = _FakeSessionRepository()
+          ..allSessions = _streakEndingYesterday(4, now: now);
+        final triggers = _buildTriggers(
+          sessions: sessions,
+          now: now,
+          restDaysLoader: () async => Result.failure('plan boom'),
+        );
+
+        final result = await triggers.checkStreakAtRisk();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.consecutiveDays, 4);
         expect(result.data!.atRisk, isTrue);
       },
     );
