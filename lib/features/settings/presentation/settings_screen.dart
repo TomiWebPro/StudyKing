@@ -120,7 +120,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   @override
   void initState() {
     super.initState();
-    _refreshNotificationPermission();
+    unawaited(_refreshNotificationPermission());
     if (widget.openBackupImport) {
       // Route argument from the post-reset restore entry (#3403): the
       // picker needs a mounted context and an inherited navigator, so
