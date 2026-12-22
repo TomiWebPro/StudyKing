@@ -343,15 +343,25 @@ class BulkIngestionService extends ChangeNotifier {
   Future<Result<void>> retryPersistenceInit() => _openJobsBox();
 
   Future<Result<void>> _openJobsBox() async {
+    final Box<dynamic> box;
     try {
-      _box = await _boxOpener(HiveBoxNames.bulkIngestionJobs);
+      box = await _boxOpener(HiveBoxNames.bulkIngestionJobs);
     } catch (e) {
       _logger.w('Failed to open bulk ingestion jobs box', e);
-      _persistenceInitResult =
-          Result.failure('Failed to open bulk ingestion jobs box: $e');
+      final failure =
+          Result<void>.failure('Failed to open bulk ingestion jobs box: $e');
+      if (_disposed) return failure;
+      _persistenceInitResult = failure;
       notifyListeners();
-      return _persistenceInitResult!;
+      return failure;
     }
+    // The provider fires [init] unawaited, so the service can be disposed
+    // while the box is opening. Nothing may be registered on the shared
+    // executor or notified after that.
+    if (_disposed) {
+      return Result.failure('Disposed while opening the bulk ingestion jobs box');
+    }
+    _box = box;
     _loadJobsFromBox();
     // Persist the merged list so jobs enqueued while the box was still
     // opening (whose `_persistJobs` was a no-op while `_box` was null)
@@ -787,6 +797,14 @@ class BulkIngestionService extends ChangeNotifier {
         lower.contains('connection') ||
         lower.contains('econnrefused') ||
         lower.contains('etimedout');
+  }
+
+  /// A run started before [dispose] may finish after it; there is nobody left
+  /// to tell then.
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
   }
 
   @override
