@@ -473,20 +473,23 @@ void main() {
       // *additional* site in an allowlisted file fails this guard, as does
       // any site in a file not listed here. When an intentional site is
       // removed, lower the baseline (or delete the entry); never raise one
-      // for new code.
+      // for new code. Re-measured after merging master d4ba1d45: the entries
+      // at 2 (and readiness_scorer) are master's own growth in files this PR
+      // does not touch; the three #303 files stay pinned at 0.
       final nullableServiceBaseline = <String, int>{
         'lib/core/services/voice_service.dart': 0,
         'lib/features/planner/services/planner_service.dart': 0,
         'lib/features/teaching/presentation/tutor_screen.dart': 0,
         'lib/core/services/engagement_scheduler.dart': 1,
         'lib/core/services/llm_agent/agent_loop.dart': 1,
-        'lib/core/services/llm_agent/idle_executor.dart': 1,
+        'lib/core/services/llm_agent/idle_executor.dart': 2,
         'lib/features/ingestion/presentation/upload_screen.dart': 1,
-        'lib/features/llm_tasks/presentation/llm_task_manager_screen.dart': 1,
+        'lib/features/llm_tasks/presentation/llm_task_manager_screen.dart': 2,
         'lib/features/mentor/presentation/mentor_screen.dart': 2,
         'lib/features/mentor/services/mentor_context_builder.dart': 3,
         'lib/features/questions/presentation/widgets/canvas_drawing_widget.dart': 1,
         'lib/features/quickguide/presentation/quick_guide_screen.dart': 1,
+        'lib/features/practice/services/readiness_scorer.dart': 2,
         'lib/features/teaching/services/tutor_service.dart': 4,
       };
 

@@ -337,7 +337,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           // Failover arrives out of band from the LLM service (#1140):
           // show the localized banner instead of any notice text in the
           // tutor's reply bubble.
-          _manager!.onProviderFailover = () {
+          manager.onProviderFailover = () {
             if (mounted) setState(() => _providerFailoverOccurred = true);
           };
           _displayMessages = List.of(manager.messages);
@@ -1013,10 +1013,11 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   Future<Result<void>> _endLessonInternal() async {
-    if (_manager == null) return Result.success(null);
+    final manager = _manager;
+    if (manager == null) return Result.success(null);
     _cancelClosingGraceTimer();
     // A reply still streaming must not grade or speak after the save (#3474).
-    if (_isSending) _manager!.requestStop();
+    if (_isSending) manager.requestStop();
     // TutorService.endLesson already generates and stores the session
     // summary and lesson recap; generating another summary here would be a
     // duplicate LLM call whose text no caller displays. Its Result is
