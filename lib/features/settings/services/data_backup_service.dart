@@ -1224,7 +1224,9 @@ class DataBackupService {
       try {
         for (final entry in pending.boxes.entries) {
           final target = openRestoreTarget(entry.key);
-          if (entry.value.values.any((value) => !target.accepts(value))) {
+          if (entry.value.entries.any(
+            (record) => !target.accepts(record.key, record.value),
+          )) {
             applyError = 'the journal holds an invalid record for '
                 '${entry.key}';
             break;

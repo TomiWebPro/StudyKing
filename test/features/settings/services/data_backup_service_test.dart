@@ -201,7 +201,7 @@ class _JournalProbeTarget implements RestoreTarget {
   final void Function() onWrite;
 
   @override
-  bool accepts(Object? value) => inner.accepts(value);
+  bool accepts(Object? key, Object? value) => inner.accepts(key, value);
 
   @override
   bool containsKey(Object? key) => inner.containsKey(key);
@@ -3521,7 +3521,9 @@ void main() {
           'merge': true,
           'startedAt': '2026-01-01T00:00:00.000Z',
           'boxes': {
-            HiveBoxNames.settings: {'themeMode': 'dark'},
+            // themeMode is read `as int` by its consumers, so the settings
+            // contract only accepts an int here.
+            HiveBoxNames.settings: {'themeMode': 2},
           },
         });
 
