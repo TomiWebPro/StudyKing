@@ -78,6 +78,8 @@ import 'package:studyking/features/planner/data/repositories/pending_action_repo
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
+import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
@@ -409,6 +411,15 @@ Widget _buildTestApp({
         _FakeStudyProgressTracker(),
       ),
       mentorModelIdProvider.overrideWithValue('test-model'),
+      // Resolve due reviews immediately: the real provider awaits
+      // dashboardInitProvider, whose Hive box opens never complete under
+      // FakeAsync in this harness. NextUpCard now shows a spinner while
+      // loading (previously static "All caught up"), which would block
+      // pumpAndSettle in the settings navigation tests below.
+      dashboardDueReviewsProvider.overrideWith(
+        (ref, id) async =>
+            const DueReviewsData(totalDue: 0, subjectBreakdown: []),
+      ),
       settingsProvider.overrideWith(
         (ref) =>
             SettingsController(settingsRepository ?? _FakeSettingsRepository()),

@@ -15,6 +15,14 @@ class LoadingIndicator extends StatelessWidget {
   /// applies (12dp for hairline strokes, breakpoint size otherwise).
   final double? size;
 
+  /// Whether this spinner announces itself as a live-region "Loading" node.
+  ///
+  /// On by default. Set to false when the surrounding loading state already
+  /// announces once (e.g. a dashboard skeleton): the label stays readable by
+  /// screen reader exploration, but it is not queued as a second
+  /// announcement.
+  final bool announce;
+
   const LoadingIndicator({
     super.key,
     this.message,
@@ -22,6 +30,7 @@ class LoadingIndicator extends StatelessWidget {
     this.color,
     this.semanticsLabel,
     this.size,
+    this.announce = true,
   });
 
   @override
@@ -29,7 +38,7 @@ class LoadingIndicator extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final archive = R99Style.maybeOf(context);
     return Semantics(
-      liveRegion: true,
+      liveRegion: announce,
       excludeSemantics: true,
       label: semanticsLabel ?? message ?? l10n?.loading ?? 'Loading',
       child: Center(
