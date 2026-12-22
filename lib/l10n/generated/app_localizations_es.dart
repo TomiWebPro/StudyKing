@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -617,6 +618,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get noReviewsScheduled => 'No hay repasos programados.';
+
+  @override
+  String noDueQuestionsForTopic(String topic) {
+    return 'No hay preguntas pendientes para $topic.';
+  }
+
+  @override
+  String get practiceWholeSubject => 'Practicar toda la asignatura';
 
   @override
   String dueQuestionsCount(int count) {
@@ -1695,6 +1704,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get apiKeyCannotBeEmpty => 'La clave API no puede estar vacía';
 
   @override
+  String get customProviderBaseUrlRequired =>
+      'Se requiere una URL base para un proveedor personalizado.';
+
+  @override
+  String get customBackupProviderBaseUrlRequired =>
+      'Se requiere una URL base para un proveedor de respaldo personalizado.';
+
+  @override
   String get apiKeysSavedSuccessfully => 'Claves API guardadas exitosamente';
 
   @override
@@ -1838,6 +1855,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get thisWeek => 'Esta semana';
+
+  @override
+  String get lowAdherenceDays => 'Días bajos';
+
+  @override
+  String get adherenceWeeklyTrend => 'Tendencia de 7 días';
 
   @override
   String get totalTopics => 'Temas totales';
@@ -2210,6 +2233,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get errorOccurred => 'Ocurrió un error. Intente de nuevo.';
+
+  @override
+  String get remainingTopics => 'Pendientes';
 
   @override
   String get inProgress => 'En progreso';
@@ -3006,6 +3032,30 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get toggleSlideControls =>
+      'Mostrar u ocultar los controles de las diapositivas';
+
+  @override
+  String get noQuestionsMatchFilters =>
+      'Ninguna pregunta coincide con los filtros';
+
+  @override
+  String get voiceListeningFailed => 'No se pudo empezar a escuchar';
+
+  @override
+  String get weakTopicAlerts => 'Recordatorios de temas débiles';
+
+  @override
+  String get weakTopicAlertsDescription =>
+      'Avisos sobre los temas que menos dominas.';
+
+  @override
+  String get milestoneStatusOverdue => 'Atrasado';
+
+  @override
+  String get milestoneStatusUpcoming => 'Próximo';
+
+  @override
   String get enableNotifications => 'Habilitar notificaciones';
 
   @override
@@ -3667,8 +3717,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count temas que necesitan mejorar. Concéntrese en fortalecer estas áreas.',
-      one:
-          'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
+      one: 'Tiene 1 tema que necesita mejorar. Concéntrese en fortalecer esta área.',
     );
     return '$_temp0';
   }
@@ -4350,8 +4399,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Noté que tuvo $count sesiones de estudio nocturnas. ¡Recuerde que descansar es importante para aprender efectivamente!',
-      one:
-          'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
+      one: 'Noté que tuvo 1 sesión de estudio nocturna. ¡Recuerde que descansar es importante para aprender efectivamente!',
     );
     return '$_temp0';
   }
@@ -4363,8 +4411,7 @@ class AppLocalizationsEs extends AppLocalizations {
       locale: localeName,
       other:
           'Tiene $count preguntas próximas a su fecha de revisión. ¡Es hora de una sesión de repaso!',
-      one:
-          'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
+      one: 'Tiene 1 pregunta próxima a su fecha de revisión. ¡Es hora de una sesión de repaso!',
     );
     return '$_temp0';
   }
@@ -6697,6 +6744,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get responseInterrupted => 'Respuesta interrumpida. Intente de nuevo.';
 
   @override
+  String get providerFailoverNotice =>
+      'El proveedor principal de IA falló, por lo que esta respuesta proviene de un proveedor de respaldo.';
+
+  @override
   String get whatIsApiKey => '¿Qué es una clave API?';
 
   @override
@@ -7256,7 +7307,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pipelineErrorSyllabusTopicExtractionSkipped =>
-      'No se seleccionó ninguna asignatura, así que no se pudieron extraer temas de este programa; sus preguntas no tienen atribución de tema y no actualizarán el dominio por tema.';
+      'No se extrajeron temas del programa porque no hay una asignatura seleccionada; es posible que las preguntas no estén vinculadas.';
+
+  @override
+  String get pipelineErrorTopicSuggestionFailed =>
+      'No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.';
 
   @override
   String pipelineErrorQuestionGenerationWithoutTopic(int count) {

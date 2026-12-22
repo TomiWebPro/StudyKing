@@ -118,6 +118,9 @@ class AgentLoop {
           history: messages.sublist(1, messages.length - 1),
           feature: feature,
           sessionId: sessionId,
+          // This reply may be parsed into a tool call and executed (#2749):
+          // the transport cache must neither serve nor store it.
+          cacheable: false,
         );
 
         if (result.isFailure) {
@@ -172,21 +175,7 @@ class AgentLoop {
             _logger.w(
               'TOOL_CALL arguments were not valid JSON; asking the model to retry',
             );
-            final toolName = parseResult.pendingToolName ?? 'the requested tool';
-            messages.add({
-              'role': 'assistant',
-              'content': jsonEncode({
-                'tool_call': toolName,
-                'status': 'arguments_parse_error',
-              }),
-            });
-            messages.add({
-              'role': 'user',
-              'content': 'Tool result for $toolName: ERROR: the supplied '
-                  'arguments were not valid JSON, so the tool was not '
-                  'executed. Reply with the same tool call using corrected '
-                  'JSON in ARGUMENTS.',
-            });
+            _addCallParseError(messages, parseResult.pendingToolName);
             continue;
           }
           finalContent = response;
@@ -228,7 +217,8 @@ class AgentLoop {
             );
             finalContent = _prepDeferredMessage;
             toolCalls.last.result = _prepDeferredMessage;
-            break;
+            // The reply's other calls still run (#3985).
+            continue;
           }
 
           dynamic toolResult;
@@ -366,6 +356,7 @@ class AgentLoop {
     var emptyReplyRetried = false;
     var emptyReplyPendingRetry = false;
     var emptyReplyExhausted = false;
+    var markerRetried = false;
     var endedWithIncompleteMarker = false;
 
     // Set once the agent-turn task has been completed or failed on the
@@ -411,6 +402,8 @@ class AgentLoop {
           history: messages.sublist(1, messages.length - 1),
           feature: feature,
           sessionId: sessionId,
+          // Same #2749 boundary as run(): the stream may produce a tool call.
+          cacheable: false,
         )) {
           buffer.write(chunk);
           final current = buffer.toString();
@@ -418,8 +411,12 @@ class AgentLoop {
           // A TOOL_CALL inside an unclosed fence is ambiguous (#2212): hold
           // its text until the fence closes (illustration) or the stream ends
           // (fail closed below). Recomputing per chunk releases the text if
-          // the model does close the fence later.
-          fenceHeldFrom = _toolCallInUnclosedFenceStart(current);
+          // the model does close the fence later. Only a backtick or the
+          // marker's colon can change the answer, so other chunks skip the
+          // full-buffer scan (#1828).
+          if (chunk.contains('`') || chunk.contains(':')) {
+            fenceHeldFrom = _toolCallInUnclosedFenceStart(current);
+          }
 
           final hadMarker = markerSeen;
           final safeText = parser.add(chunk);
@@ -503,18 +500,31 @@ class AgentLoop {
           }
           emptyReplyPendingRetry = false;
           if (parser.sawMarker) {
-            // The turn ended inside an incomplete TOOL_CALL marker. The
-            // parser already withheld it, so there is no user-visible text -
-            // but this is a tool-call attempt, not an empty reply: end the
-            // turn quietly instead of retrying or yielding a fallback.
-            _logger.w('Stream ended with an incomplete TOOL_CALL; marker withheld');
-            endedWithIncompleteMarker = true;
+            if (parser.rejectedArguments && finalContent.trim().isEmpty) {
+              // Bad ARGUMENTS and nothing at all reached the student: let the
+              // model correct the call once, as [run] does (#1829). A second
+              // failure ends in the fallback below, not in an empty reply.
+              _logger.w('Stream ended with an undecodable TOOL_CALL');
+              if (!markerRetried && iteration < _maxIterations) {
+                markerRetried = true;
+                _addCallParseError(messages, parser.pendingToolName);
+                continue;
+              }
+            } else {
+              // The turn ended inside an incomplete TOOL_CALL marker. The
+              // parser already withheld it: end the turn quietly instead of
+              // retrying or yielding a fallback.
+              _logger.w(
+                  'Stream ended with an incomplete TOOL_CALL; marker withheld');
+              endedWithIncompleteMarker = true;
+            }
           }
           break;
         }
 
         emptyReplyPendingRetry = false;
         var turnComplete = false;
+        var deferred = false;
         for (final parsed in parsedCalls) {
           final tool = _toolRegistry.get(parsed.toolName);
           if (tool == null) {
@@ -552,10 +562,13 @@ class AgentLoop {
               toolArgs,
               parsed.toolName,
             );
-            finalContent += confirmation;
-            yield confirmation;
-            turnComplete = true;
-            break;
+            if (!deferred) {
+              finalContent += confirmation;
+              yield confirmation;
+            }
+            deferred = true;
+            // The reply's other calls still run (#3985).
+            continue;
           }
 
           dynamic toolResult;
@@ -588,7 +601,7 @@ class AgentLoop {
           })});
           messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
         }
-        if (turnComplete) break;
+        if (turnComplete || deferred) break;
       }
 
       if (!endedWithIncompleteMarker &&
@@ -719,6 +732,7 @@ class AgentLoop {
   static final RegExp _toolCallBareLinePattern = RegExp(
     r'^[ \t]{0,3}TOOL_CALL:',
     multiLine: true,
+    caseSensitive: false,
   );
 
   /// Start offset of the currently open triple-backtick fence in [text], or
@@ -823,6 +837,28 @@ class AgentLoop {
       sawMarker: parser.sawMarker,
       pendingToolName: parser.pendingToolName,
     );
+  }
+
+  /// Tells the model its TOOL_CALL never decoded so it can retry (#396).
+  void _addCallParseError(
+    List<Map<String, String>> messages,
+    String? pendingToolName,
+  ) {
+    final toolName = pendingToolName ?? 'the requested tool';
+    messages.add({
+      'role': 'assistant',
+      'content': jsonEncode({
+        'tool_call': toolName,
+        'status': 'arguments_parse_error',
+      }),
+    });
+    messages.add({
+      'role': 'user',
+      'content': 'Tool result for $toolName: ERROR: the supplied '
+          'arguments were not valid JSON, so the tool was not '
+          'executed. Reply with the same tool call using corrected '
+          'JSON in ARGUMENTS.',
+    });
   }
 
   /// Decodes [parsed.toolArguments] as a JSON object.

@@ -653,6 +653,8 @@
   "@noReviewsScheduled": {
     "description": "Subtitle when no questions are due for review"
   },
+  "noDueQuestionsForTopic": "No hay preguntas pendientes para {topic}.",
+  "practiceWholeSubject": "Practicar toda la asignatura",
   "dueQuestionsCount": "{count,plural,=1{1 pendiente} other{{count} pendientes}}",
   "@dueQuestionsCount": {
     "description": "Badge showing number of due questions",
@@ -2037,6 +2039,14 @@
   "@apiKeyCannotBeEmpty": {
     "description": "Error message when API key is empty"
   },
+  "customProviderBaseUrlRequired": "Se requiere una URL base para un proveedor personalizado.",
+  "@customProviderBaseUrlRequired": {
+    "description": "Error when saving a custom provider without a base URL"
+  },
+  "customBackupProviderBaseUrlRequired": "Se requiere una URL base para un proveedor de respaldo personalizado.",
+  "@customBackupProviderBaseUrlRequired": {
+    "description": "Error when saving a custom backup provider without a base URL"
+  },
   "apiKeysSavedSuccessfully": "Claves API guardadas exitosamente",
   "@apiKeysSavedSuccessfully": {
     "description": "Success message when API keys are saved"
@@ -2230,6 +2240,22 @@
   "thisWeek": "Esta semana",
   "@thisWeek": {
     "description": "Label for this week stat"
+  },
+  "lowAdherenceDays": "Días bajos",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "Tendencia de 7 días",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
+  },
+  "lowAdherenceDays": "Días bajos",
+  "@lowAdherenceDays": {
+    "description": "Label for days with adherence below the low threshold on the plan adherence card"
+  },
+  "adherenceWeeklyTrend": "Tendencia de 7 días",
+  "@adherenceWeeklyTrend": {
+    "description": "Heading for the last-7-days adherence trend on the plan adherence card"
   },
   "totalTopics": "Temas totales",
   "@totalTopics": {
@@ -2724,6 +2750,10 @@
   "errorOccurred": "Ocurrió un error. Intente de nuevo.",
   "@errorOccurred": {
     "description": "Generic error message"
+  },
+  "remainingTopics": "Pendientes",
+  "@remainingTopics": {
+    "description": "Label for syllabus topics that are neither mastered nor weak"
   },
   "inProgress": "En progreso",
   "@inProgress": {
@@ -3739,6 +3769,13 @@
     }
   },
   "milestoneOfWithDeadline": "{title} - Vence {deadline}",
+  "toggleSlideControls": "Mostrar u ocultar los controles de las diapositivas",
+  "noQuestionsMatchFilters": "Ninguna pregunta coincide con los filtros",
+  "weakTopicAlerts": "Recordatorios de temas débiles",
+  "weakTopicAlertsDescription": "Avisos sobre los temas que menos dominas.",
+  "voiceListeningFailed": "No se pudo empezar a escuchar",
+  "milestoneStatusOverdue": "Atrasado",
+  "milestoneStatusUpcoming": "Próximo",
   "@milestoneOfWithDeadline": {
     "description": "Milestone with deadline",
     "placeholders": {
@@ -8507,6 +8544,10 @@
     "@responseInterrupted": {
       "description": "Error message when response is interrupted"
     },
+    "providerFailoverNotice": "El proveedor principal de IA falló, por lo que esta respuesta proviene de un proveedor de respaldo.",
+    "@providerFailoverNotice": {
+      "description": "Banner shown when a tutor reply fails over to the backup AI provider (shown out of band, never part of the tutor's message)"
+    },
     "whatIsApiKey": "¿Qué es una clave API?",
     "@whatIsApiKey": {
       "description": "Expandable section title in onboarding asking what an API key is"
@@ -9189,9 +9230,13 @@
   "@pipelineErrorSyllabusTopicExtractionFailed": {
     "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
   },
-  "pipelineErrorSyllabusTopicExtractionSkipped": "No se seleccionó ninguna asignatura, así que no se pudieron extraer temas de este programa; sus preguntas no tienen atribución de tema y no actualizarán el dominio por tema.",
+  "pipelineErrorSyllabusTopicExtractionSkipped": "No se extrajeron temas del programa porque no hay una asignatura seleccionada; es posible que las preguntas no estén vinculadas.",
   "@pipelineErrorSyllabusTopicExtractionSkipped": {
-    "description": "Content pipeline error: syllabus topic extraction was skipped because no subject was selected"
+    "description": "Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run"
+  },
+  "pipelineErrorTopicSuggestionFailed": "No existen temas para esta asignatura y no se pudo proponer ninguno a partir del contenido; es posible que las preguntas no estén vinculadas.",
+  "@pipelineErrorTopicSuggestionFailed": {
+    "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
   },
   "pipelineErrorQuestionGenerationWithoutTopic": "{count, plural, =1{1 pregunta generada se guardó sin tema} other{{count} preguntas generadas se guardaron sin tema}}; no actualizarán el dominio por tema.",
   "@pipelineErrorQuestionGenerationWithoutTopic": {

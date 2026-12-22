@@ -16,6 +16,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/chunked_content_processor.dart';
@@ -40,11 +41,15 @@ typedef ProcessingProgressCallback = void Function(ProcessingStatus status, Stri
 class _QuestionValidationOutcome {
   final int validatedCount;
   final int needsReviewCount;
+
+  /// Questions that passed or failed but whose status could not be saved.
+  final int unsavedCount;
   final List<String> warnings;
 
   const _QuestionValidationOutcome({
     required this.validatedCount,
     required this.needsReviewCount,
+    this.unsavedCount = 0,
     required this.warnings,
   });
 
@@ -666,8 +671,10 @@ class ContentPipeline {
           chunks: updated.chunks,
           // #1898: a failed reprocess must not wipe figures from the
           // stored source; they are only replaced when a run regenerates
-          // them (fresh sources have '' here anyway).
-          figuresJson: updated.figuresJson,
+          // them, as a figures-only file does (#3712, #3926).
+          figuresJson: extractionResult.figures.isNotEmpty
+              ? extractionResult.figuresToJson()
+              : updated.figuresJson,
           extractionMeta: jsonEncode(extractionResult.toMetaJson()),
           errorMessage: extractionResult.errorMessage ?? 'Extraction failed',
         );
@@ -755,15 +762,76 @@ class ContentPipeline {
 
       _chunkedProcessor.reset();
       var studyChunks = chunks;
+      // #3946: topics proposed from the content when the subject has none;
+      // #3982: tracks a requested syllabus extraction that could not run.
+      var effectiveTopics = possibleTopics;
+      var suggestedTopics = const <String>[];
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
+      final wantsSyllabusExtraction =
+          type == SourceType.syllabus || syllabusMode;
+      // #3982: a syllabus-marked upload without a subject can never reach the
+      // syllabus extraction branch (it requires a subject), so record the
+      // skip on the source instead of finishing silently.
+      if (wantsSyllabusExtraction && subjectId.isEmpty) {
+        _logger.w(
+          'Syllabus topic extraction requested for source ${updated.id} '
+          'without a subject; recording skip',
+        );
+        final recorded = await _recordStageProblem(
+          updated,
+          'syllabusTopicExtractionSkipped',
+          true,
+          _l10n.pipelineErrorSyllabusTopicExtractionSkipped,
+        );
+        if (recorded.isFailure) return Result.failure(recorded.error);
+        updated = recorded.data!;
+      }
       // Syllabus extraction takes precedence over classification (#935):
       // UploadScreen may pass the subject's existing topic titles, which
       // would otherwise make the syllabus branch unreachable.
       final isSyllabusExtraction =
-          subjectId.isNotEmpty &&
-          (type == SourceType.syllabus || syllabusMode);
-      if (possibleTopics.isNotEmpty && !isSyllabusExtraction) {
+          subjectId.isNotEmpty && wantsSyllabusExtraction;
+      // #3946: with a subject but no stored topics, classification never ran
+      // and every generated question persisted unlinked. Propose topics from
+      // the first study chunks and classify against them instead.
+      if (!isSyllabusExtraction &&
+          effectiveTopics.isEmpty &&
+          subjectId.isNotEmpty) {
+        onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
+        final suggestionContent = chunks
+            .take(3)
+            .map((c) => c.text)
+            .join('\n\n');
+        final suggestion = await _suggestTopicsFromContent(
+          suggestionContent,
+          classificationModelId,
+        );
+        if (runToken.isCancelled) return await _cancelledRunResult(updated);
+        final proposed = suggestion.data ?? const <String>[];
+        if (suggestion.isFailure || proposed.isEmpty) {
+          _logger.w(
+            'Topic suggestion for source ${updated.id} produced no usable '
+            'topics: ${suggestion.error ?? 'empty topic list'}',
+          );
+          final recorded = await _recordStageProblem(
+            updated,
+            'topicSuggestionFailed',
+            suggestion.error ?? true,
+            _l10n.pipelineErrorTopicSuggestionFailed,
+          );
+          if (recorded.isFailure) return Result.failure(recorded.error);
+          updated = recorded.data!;
+        } else {
+          suggestedTopics = proposed;
+          effectiveTopics = proposed;
+          _logger.d(
+            'Topic suggestion for source ${updated.id}: '
+            '${proposed.join(', ')}',
+          );
+        }
+      }
+      if (effectiveTopics.isNotEmpty && !isSyllabusExtraction) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
 
@@ -774,17 +842,33 @@ class ContentPipeline {
         // (#3304).
         final classificationResult = await _chunkedProcessor.classifyChunks(
           chunks: chunks,
-          possibleTopics: possibleTopics,
+          possibleTopics: effectiveTopics,
           modelId: classificationModelId,
           subjectId: subjectId,
         );
         if (runToken.isCancelled) return await _cancelledRunResult(updated);
         studyChunks = classificationResult.studyChunks ?? chunks;
-        final matchedTopicId = await _resolveClassifiedTopic(
+        var matchedTopicId = await _resolveClassifiedTopic(
           classificationResult.topicId,
-          possibleTopics,
+          effectiveTopics,
           subjectId,
         );
+        // #3946: the classifier may decline to pick a proposed topic; the
+        // first proposal is still the model's own answer for this content,
+        // so link it instead of finishing unlinked.
+        if (matchedTopicId.isEmpty && suggestedTopics.isNotEmpty) {
+          matchedTopicId = await _findOrCreateTopicId(
+            suggestedTopics.first,
+            subjectId,
+            'Auto-created from content topic suggestion',
+          );
+          if (matchedTopicId.isNotEmpty) {
+            _logger.d(
+              'Classifier chose no topic; linked first suggested topic '
+              '"${suggestedTopics.first}"',
+            );
+          }
+        }
         if (matchedTopicId.isNotEmpty) {
           updated = updated.copyWith(
             topicId: matchedTopicId,
@@ -835,34 +919,13 @@ class ContentPipeline {
           }
           _logger.d('Stage 2 alternative: ${extractedTopicIds.length} topics extracted from syllabus');
         }
-      } else if ((type == SourceType.syllabus || syllabusMode) &&
-          updated.topicId.isEmpty) {
-        // #3782: a syllabus without a subject cannot extract topics - topic
-        // creation is scoped to a subject (_findOrCreateTopicId) - so the
-        // skip is recorded on the source instead of silently continuing.
-        // A reprocess that already carries a stored topic needs no marker:
-        // its questions keep that attribution.
-        _logger.w(
-          'Syllabus topic extraction skipped: no subject selected for '
-          'source ${updated.id}',
-        );
-        final recorded = await _recordStageProblem(
-          updated,
-          'syllabusTopicExtractionSkipped',
-          true,
-          _l10n.pipelineErrorSyllabusTopicExtractionSkipped,
-        );
-        if (recorded.isFailure) {
-          return Result.failure(recorded.error);
-        }
-        updated = recorded.data!;
       }
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
       onProgress?.call(ProcessingStatus.summarizing, _l10n.pipelineStageSummarizing);
       updated = _updateStatus(updated, ProcessingStatus.summarizing);
 
-      if (_jev != null && possibleTopics.isEmpty && chunks.length > 1) {
+      if (_jev != null && effectiveTopics.isEmpty && chunks.length > 1) {
         final screened = await _chunkedProcessor.classifyChunks(
           chunks: chunks,
           possibleTopics: const [],
@@ -1097,12 +1160,29 @@ class ContentPipeline {
           }
           updated = recorded.data!;
         }
+        if (validation.unsavedCount > 0) {
+          final recorded = await _recordStageProblem(
+            updated,
+            'questionValidationUnsavedCount',
+            validation.unsavedCount,
+            '${validation.unsavedCount} generated question(s) could not have '
+                'their validation status saved.',
+          );
+          if (recorded.isFailure) {
+            return Result.failure(recorded.error);
+          }
+          updated = recorded.data!;
+        }
         updated = _updateStatus(updated, ProcessingStatus.completed);
       }
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
       final sourceText = updated.extractedText.isNotEmpty ? updated.extractedText : content;
       final studyText = _studyText(sourceText, chunks, studyChunks);
+      // #3987: extracted figures are persisted on the source but never
+      // reached a generation prompt. Every generation stage gets the compact
+      // text index below; the base64 pixel bytes stay out of the prompts.
+      final figures = SourceFigure.parse(updated.figuresJson);
       if (generateLessons) {
         if (_lessonAgentService != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
@@ -1124,7 +1204,9 @@ class ContentPipeline {
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
             topicId: updated.topicId,
             topicTitle: title,
-            sourceContent: boundedLessonText,
+            // The index is appended after the bound so truncation can never
+            // drop the only trace of a figure from a long source (#3987).
+            sourceContent: _withFigureIndex(boundedLessonText, figures),
             localeName: _localeName,
           );
           if (lessonResult.isFailure || lessonResult.data == null) {
@@ -1195,7 +1277,7 @@ class ContentPipeline {
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
             topicId: updated.topicId,
             topicTitle: title,
-            sourceContent: studyText,
+            sourceContent: _withFigureIndex(studyText, figures),
             localeName: _localeName,
           );
           if (slideDeckResult.isSuccess) {
@@ -1250,7 +1332,7 @@ class ContentPipeline {
           onProgress?.call(ProcessingStatus.generatingFlashcards, _l10n.pipelineStageGeneratingFlashcards);
           updated = _updateStatus(updated, ProcessingStatus.generatingFlashcards);
           final flashcardResult = await _flashcardGenerator.generateFlashcards(
-            content: studyText,
+            content: _withFigureIndex(studyText, figures),
             sourceId: sourceId,
             topicId: updated.topicId,
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
@@ -1468,6 +1550,7 @@ class ContentPipeline {
 
     var validatedCount = 0;
     var needsReviewCount = 0;
+    var unsavedCount = 0;
     final seenNormalizedTexts = <String>{};
 
     for (final questionId in questionIds) {
@@ -1493,12 +1576,15 @@ class ContentPipeline {
       }
       final targetStatus = _questionValidator.statusForReasons(reasons);
 
+      var saved = true;
       if (question.validationStatus != targetStatus) {
         final updateResult = await _questionRepository.setValidationStatus(
           questionId,
           targetStatus,
         );
         if (updateResult.isFailure) {
+          saved = false;
+          unsavedCount++;
           _logger.w(
             'Failed to transition question $questionId to '
             '${targetStatus.name}',
@@ -1511,7 +1597,7 @@ class ContentPipeline {
       }
 
       if (reasons.isEmpty) {
-        validatedCount++;
+        if (saved) validatedCount++;
       } else {
         needsReviewCount++;
         warnings.add(
@@ -1523,6 +1609,7 @@ class ContentPipeline {
     return _QuestionValidationOutcome(
       validatedCount: validatedCount,
       needsReviewCount: needsReviewCount,
+      unsavedCount: unsavedCount,
       warnings: warnings,
     );
   }
@@ -1554,6 +1641,36 @@ class ContentPipeline {
     final text = retained.map((c) => c.text).join('\n\n');
     return text.trim().isEmpty ? original : text;
   }
+
+  /// Maximum number of figures listed in a generation prompt (#3987).
+  static const int _maxFiguresInPrompt = 20;
+
+  /// A compact, text-only index of the figures extracted from a source
+  /// (#3987). Only provenance is listed - page, caption and MIME type - never
+  /// the base64-encoded pixel bytes, which would blow the prompt bound. A
+  /// text-only model therefore still sees that a figure exists.
+  static String _figureIndex(List<SourceFigure> figures) {
+    final lines = <String>[];
+    for (final figure in figures.take(_maxFiguresInPrompt)) {
+      final page =
+          figure.pageNumber > 0 ? 'p.${figure.pageNumber}' : 'page unknown';
+      final mime =
+          figure.mimeType.isNotEmpty ? '${figure.mimeType} image' : 'image';
+      final caption = figure.caption.trim();
+      lines.add(
+        '[Figure $page] ${caption.isNotEmpty ? caption : 'untitled $mime'}',
+      );
+    }
+    final omitted = figures.length - _maxFiguresInPrompt;
+    if (omitted > 0) lines.add('[$omitted more figure(s) omitted]');
+    return '\n\nFigures extracted from this source (text index, no images):\n'
+        '${lines.join('\n')}';
+  }
+
+  /// Appends [_figureIndex] to [text] when the source carries figures; a
+  /// source without figures produces exactly the previous prompt (#3987).
+  static String _withFigureIndex(String text, List<SourceFigure> figures) =>
+      figures.isEmpty ? text : '$text${_figureIndex(figures)}';
 
   /// Serialises the effective chunk list for persistence (#827). Empty lists
   /// persist as `''`, matching the [SourceChunk] storage convention.
@@ -1886,22 +2003,24 @@ class ContentPipeline {
         }
       }
     } catch (e) {
-      _logger.w('Chunked question generation failed, falling back to single-call', e);
+      _logger.w('Chunked question generation failed, falling back to per-chunk calls', e);
       // Merge instead of replace (#936): ids already persisted stay linked
-      // to the source, and the fallback dedupes against their texts so it
-      // cannot recreate them.
-      final fallbackIds = await _generateQuestions(
-        chunks.map((c) => c.text).join('\n\n'),
-        subjectId,
-        topicId,
-        sourceId,
-        studentId,
-        generationModelId,
-        validator: validator,
-        allowedTypes: allowedTypes,
-        existingNormalizedTexts: seenTexts,
-      );
-      return <String>{...questionIds, ...fallbackIds}.toList();
+      // to the source, and [seenTexts] stops the fallback recreating them.
+      // One call per chunk, so no prompt outgrows the model's context.
+      for (final chunk in chunks) {
+        questionIds.addAll(await _generateQuestions(
+          chunk.text,
+          subjectId,
+          topicId,
+          sourceId,
+          studentId,
+          generationModelId,
+          validator: validator,
+          allowedTypes: allowedTypes,
+          seenNormalizedTexts: seenTexts,
+        ));
+      }
+      return questionIds;
     }
     return questionIds;
   }
@@ -1915,6 +2034,80 @@ class ContentPipeline {
   /// records the stage problem and creates zero topics instead of persisting
   /// guessed names. An empty list is returned only when the model actually
   /// replied `[]`.
+  /// Parses a model reply into topic names, shared by syllabus extraction
+  /// and content-based topic suggestion (#3946).
+  ///
+  /// Only a JSON array of strings is accepted: prose, markdown bullets and a
+  /// trailing comma are rejected instead of being guessed at.
+  Result<List<String>> _parseTopicList(String response) {
+    final cleaned = response
+        .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
+        .trim();
+
+    final List<String> topicNames;
+    try {
+      final decoded = jsonDecode(cleaned);
+      if (decoded is! List) {
+        _logger.w(
+          'LLM topic list is ${decoded.runtimeType}, expected a JSON array',
+        );
+        return Result.failure('Topic list was not a JSON array');
+      }
+      if (decoded.any((entry) => entry is! String)) {
+        _logger.w('LLM topic list contains non-string entries');
+        return Result.failure('Topic list contained non-string entries');
+      }
+      topicNames = decoded
+          .cast<String>()
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (decoded.isNotEmpty && topicNames.isEmpty) {
+        _logger.w('LLM topic list contains only blank names');
+        return Result.failure('Topic list contained only blank names');
+      }
+    } catch (e) {
+      _logger.w('Failed to decode LLM topic list JSON', e);
+      return Result.failure('Topic list was not valid JSON: $e');
+    }
+    return Result.success(topicNames);
+  }
+
+  /// Proposes topic names for a subject that has none yet (#3946).
+  ///
+  /// Reuses the validated JSON-array contract of syllabus extraction; the
+  /// caller persists the names and classifies against them.
+  Future<Result<List<String>>> _suggestTopicsFromContent(
+    String content,
+    String classificationModelId,
+  ) async {
+    try {
+      final prompt = 'Propose 1 to 5 short topic names that organize the following '
+          'study material. Reply with a JSON array of strings only, '
+          'e.g. ["Algebra", "Geometry"]. No prose, no markdown, no numbering '
+          'and no trailing commas.'
+          '\n\nContent:\n$content';
+
+      final result = await _llmService.chat(
+        message: prompt,
+        modelId: classificationModelId,
+        systemPrompt: 'You are a curriculum organizer. Reply with only a JSON '
+            'array of topic-name strings; any other output shape is rejected.',
+        feature: _feature,
+        taskType: _feature,
+      );
+      if (result.isFailure) {
+        _logger.w('Topic suggestion LLM call failed', result.error);
+        return Result.failure(result.error ?? 'Topic suggestion failed');
+      }
+      return _parseTopicList(result.data!.trim());
+    } catch (e) {
+      _logger.w('Topic suggestion failed', e);
+      return Result.failure('Topic suggestion failed: $e');
+    }
+  }
+
   Future<Result<List<String>>> _extractTopicsFromSyllabus(
     String content,
     String subjectId,
@@ -1940,37 +2133,9 @@ class ContentPipeline {
       }
 
       final response = result.data!.trim();
-      final cleaned = response
-          .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
-          .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
-          .trim();
-
-      final List<String> topicNames;
-      try {
-        final decoded = jsonDecode(cleaned);
-        if (decoded is! List) {
-          _logger.w(
-            'LLM topic list is ${decoded.runtimeType}, expected a JSON array',
-          );
-          return Result.failure('Topic list was not a JSON array');
-        }
-        if (decoded.any((entry) => entry is! String)) {
-          _logger.w('LLM topic list contains non-string entries');
-          return Result.failure('Topic list contained non-string entries');
-        }
-        topicNames = decoded
-            .cast<String>()
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty)
-            .toList();
-        if (decoded.isNotEmpty && topicNames.isEmpty) {
-          _logger.w('LLM topic list contains only blank names');
-          return Result.failure('Topic list contained only blank names');
-        }
-      } catch (e) {
-        _logger.w('Failed to decode LLM topic list JSON', e);
-        return Result.failure('Topic list was not valid JSON: $e');
-      }
+      final parsed = _parseTopicList(response);
+      if (parsed.isFailure) return parsed;
+      final topicNames = parsed.data!;
 
       if (topicNames.isEmpty) return Result.success(const []);
 
@@ -2137,12 +2302,12 @@ class ContentPipeline {
     String generationModelId, {
     QuestionDataValidator? validator,
     List<String> allowedTypes = _defaultAllowedTypes,
-    Set<String>? existingNormalizedTexts,
+    Set<String>? seenNormalizedTexts,
   }) async {
     final questionIds = <String>[];
-    // Dedupe against texts the chunked pass already persisted (#936), so a
-    // fallback can never recreate a saved question.
-    final seenTexts = <String>{...?existingNormalizedTexts};
+    // Shared with the caller and added to, so neither the chunked pass nor an
+    // earlier fallback call can have its questions saved twice (#936).
+    final seenTexts = seenNormalizedTexts ?? <String>{};
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
       final prompt = l10n.generateQuestionUserPrompt(content);
