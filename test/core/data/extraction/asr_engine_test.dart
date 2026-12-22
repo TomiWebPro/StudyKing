@@ -170,8 +170,41 @@ void main() {
       }
     });
 
-    test('handles API error response', () async {
-      final dir = Directory.systemTemp.createTempSync('whisper_error_test_');
+    test(
+        'decodes a UTF-8 response served without a declared charset (#2149)',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_utf8_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async => http.StreamedResponse(
+            Stream.value(
+              utf8.encode(jsonEncode({'text': 'transcripción'})),
+            ),
+            200,
+            headers: {'content-type': 'text/plain'},
+          ),
+        );
+
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+
+        final result = await engine.transcribeFile(filePath: file.path);
+
+        expect(result.text, 'transcripción');
+        expect(result.extractionMethod, 'whisper_api');
+        engine.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('handles API error response', () async {      final dir = Directory.systemTemp.createTempSync('whisper_error_test_');
       try {
         final file = File('${dir.path}/test.mp3');
         await file.writeAsBytes([0xFF, 0xFB, 0x90]);
