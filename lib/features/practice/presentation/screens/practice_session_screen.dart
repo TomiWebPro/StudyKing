@@ -567,6 +567,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         return;
       }
       final questionMap = {for (final q in result.data!) q.id: q};
+      // An ordered list is the launcher's choice and can span subjects, or
+      // have none at all (#3956): fetch what this subject's read missed.
+      for (final id in widget.args.orderedQuestionIds!) {
+        if (questionMap.containsKey(id)) continue;
+        final other = (await _questionRepo.get(id)).data;
+        if (other != null) questionMap[id] = other;
+      }
+      if (!mounted) return;
       final ordered = widget.args.orderedQuestionIds!
           .map((id) => questionMap[id])
           .whereType<Question>()
@@ -837,6 +845,27 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       return;
     }
     setState(() => _isCorrect = isCorrect);
+    final historyAnswer = answerForHistory(question, userAnswer);
+    // Checkpoint before the mastery commit (#3860): if the process dies in
+    // between, resuming loses at most this attempt instead of serving the
+    // question again and counting it twice.
+    if (isCorrect) _correctAnswers++;
+    _answerRecords.add(PracticeAnswerRecord(
+      questionId: question.id,
+      questionType: question.type,
+      isCorrect: isCorrect,
+      timeSpent: Duration(milliseconds: timeSpentMs),
+      userAnswer: historyAnswer,
+    ));
+    if (!isCorrect) _mistakeQuestionIds.add(question.id);
+    _submittedByQuestionId[question.id] = _SubmittedAnswer(
+      answer: historyAnswer,
+      isCorrect: isCorrect,
+      confidence: _currentConfidence,
+    );
+    _draftAnswerByQuestionId.remove(question.id);
+    await _persistDraft();
+
     final recordResult = await _masteryRecorder.recordAttempt(
       studentId: _studentIdService.getStudentId().data ?? '',
       questionId: question.id,
@@ -845,8 +874,17 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       isCorrect: isCorrect,
       timeSpentMs: timeSpentMs,
       confidence: _currentConfidence,
-      userAnswer: answerForHistory(question, userAnswer),
+      userAnswer: historyAnswer,
     );
+    if (recordResult.isFailure) {
+      // Nothing was committed, so take the checkpoint back.
+      if (isCorrect) _correctAnswers--;
+      _answerRecords.removeWhere((r) => r.questionId == question.id);
+      _mistakeQuestionIds.remove(question.id);
+      _submittedByQuestionId.remove(question.id);
+      _draftAnswerByQuestionId[question.id] = userAnswer;
+      await _persistDraft();
+    }
 
     // The mastery write performs several sequential repository
     // writes, so the screen may be disposed (parent pop, routed
@@ -869,24 +907,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       return;
     }
 
-    if (isCorrect) _correctAnswers++;
-    _answerRecords.add(PracticeAnswerRecord(
-      questionId: question.id,
-      questionType: question.type,
-      isCorrect: isCorrect,
-      timeSpent: Duration(milliseconds: timeSpentMs),
-      userAnswer: answerForHistory(question, userAnswer),
-    ));
-    if (!isCorrect) {
-      _mistakeQuestionIds.add(question.id);
-      unawaited(_maybeQueueRetryVariant(question));
-    }
-    _submittedByQuestionId[question.id] = _SubmittedAnswer(
-      answer: answerForHistory(question, userAnswer),
-      isCorrect: isCorrect,
-      confidence: _currentConfidence,
-    );
-    _draftAnswerByQuestionId.remove(question.id);
+    if (!isCorrect) unawaited(_maybeQueueRetryVariant(question));
 
     _difficultyAdapter.recordResult(isCorrect);
     _difficultyAdapter.suggestNextDifficulty();
@@ -895,8 +916,6 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
       _isSubmitted = true;
       _isFeedbackVisible = true;
     });
-    // Snapshot progress so a process death from here on can resume (#3482).
-    unawaited(_persistDraft());
   }
 
   void _reorderRemainingByDifficulty() {
@@ -1261,7 +1280,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     final planOrchestrator = ref.read(planOrchestratorProvider);
     await planOrchestrator.recordActivity(
       studentId: _studentIdService.getStudentId().data ?? '',
-      actualQuestions: _questions.length,
+      actualQuestions: _answerRecords.length,
       actualMinutes: elapsedMinutes.clamp(1, 480),
     );
   }
@@ -1329,7 +1348,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     // with the result instead of switching to the inline results screen and
     // making the student press back again.
     Navigator.pop(context, PracticeSessionResult(
-      questionsAnswered: _questions.length,
+      questionsAnswered: _answerRecords.length,
       correctAnswers: _correctAnswers,
       topicBreakdown: _computeTopicBreakdown(),
     ));
@@ -1421,7 +1440,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
     }
     if (listenResult.isFailure && mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(listenResult.error ?? 'Failed to start listening')),
+        SnackBar(content: Text(listenResult.error ?? AppLocalizations.of(context)!.voiceListeningFailed)),
       );
       return;
     }
@@ -1523,7 +1542,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> w
         onPopInvokedWithResult: (didPop, _) {
           if (didPop || !mounted) return;
           Navigator.pop(context, PracticeSessionResult(
-            questionsAnswered: _questions.length,
+            questionsAnswered: _answerRecords.length,
             correctAnswers: _correctAnswers,
             topicBreakdown: _computeTopicBreakdown(),
           ));
