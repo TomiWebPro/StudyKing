@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -14,7 +16,11 @@ import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/services/vision_interpretation_service.dart';
 
 final voiceServiceProvider = Provider<VoiceService>((ref) {
-  return VoiceService();
+  final service = VoiceService();
+  // The service owns broadcast StreamControllers (and possibly a speaking
+  // TTS engine); close them whenever this container is torn down (#2019).
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final studentIdServiceProvider = Provider<StudentIdService>((ref) {
@@ -23,7 +29,11 @@ final studentIdServiceProvider = Provider<StudentIdService>((ref) {
 
 final handwritingRecognitionServiceProvider =
     Provider<HandwritingRecognitionService>((ref) {
-  return HandwritingRecognitionService();
+  final service = HandwritingRecognitionService();
+  // The service owns broadcast StreamControllers; close them whenever this
+  // container is torn down (#2019).
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final visionInterpretationServiceProvider =
@@ -55,15 +65,54 @@ final studentIdProvider = FutureProvider<String>((ref) async {
   return service.getStudentId().data ?? '';
 });
 
-/// Synchronous view of the student id. Returns `''` until
-/// [studentIdProvider]'s future resolves (e.g. on the very first read
-/// after a fresh launch), so async callbacks must not trust a single
-/// synchronous read: read this first and, when empty, await
-/// `ref.read(studentIdProvider.future)` (#765). Synchronous `watch`
-/// consumers rebuild automatically once the future resolves.
+/// Synchronous view of the student id.
+///
+/// Startup opens the student-id box before the first frame (`main.dart`
+/// awaits `studentIdService.init()`), so when the box is already open the
+/// persisted id is read synchronously instead of returning `''` while
+/// [studentIdProvider]'s future is pending (#410). An empty id here would
+/// make cold-start flows record adherence, badge checks, mastery snapshots
+/// and tutor sessions under the wrong student.
+///
+/// Only falls back to `''` when the box is not open yet; async callbacks
+/// must still not trust a single synchronous read in that case and should
+/// await `ref.read(studentIdProvider.future)` when empty (#765).
+/// Synchronous `watch` consumers rebuild automatically once the future
+/// resolves.
 final studentIdValueProvider = Provider<String>((ref) {
-  return ref.watch(studentIdProvider).valueOrNull ?? '';
+  final async = ref.watch(studentIdProvider);
+  final value = async.valueOrNull;
+  if (value != null) return value;
+  if (!Hive.isBoxOpen(HiveBoxNames.studentId)) return '';
+  return ref.watch(studentIdServiceProvider).getStudentId().data ?? '';
 });
+
+/// The `read` member shared by [Ref] and [WidgetRef] (they have no common
+/// supertype), so one resolver implementation serves providers and widgets.
+typedef _ProviderRead = T Function<T>(ProviderListenable<T> provider);
+
+/// Resolves the student id for an async action that must be attributed to
+/// the real student, never a stale empty value.
+///
+/// [studentIdValueProvider] is `''` until the async load resolves (e.g. on
+/// the very first read after a fresh launch), so this reads the synchronous
+/// value first and awaits [studentIdProvider]'s future only while it is
+/// empty (#765). The returned future can still complete with `''` when the
+/// id cannot be resolved (e.g. a Hive failure): callers that must not write
+/// under an empty id keep their explicit empty check.
+Future<String> _resolveStudentId(_ProviderRead read) async {
+  final studentId = read(studentIdValueProvider);
+  if (studentId.isNotEmpty) return studentId;
+  return read(studentIdProvider.future);
+}
+
+extension StudentIdResolver on WidgetRef {
+  Future<String> requireStudentId() => _resolveStudentId(read);
+}
+
+extension StudentIdResolverRef on Ref {
+  Future<String> requireStudentId() => _resolveStudentId(read);
+}
 
 /// The analytics service is created lazily without touching Hive: every
 /// consumer (tutor start/end, mentor context, dashboard insights) awaits

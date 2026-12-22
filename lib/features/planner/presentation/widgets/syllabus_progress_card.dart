@@ -4,6 +4,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -12,11 +13,16 @@ import 'package:studyking/features/practice/data/repositories/mastery_graph_repo
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-class SyllabusProgressCard extends StatelessWidget {
+class SyllabusProgressCard extends StatefulWidget {
   final String studentId;
   final SyllabusGoal goal;
   final List<MasteryState>? masteryStatesOverride;
   final int? totalTopicsOverride;
+
+  /// Injectable repositories for the default (non-overridden) load path;
+  /// tests substitute in-memory fakes so no Hive box is opened.
+  final TopicRepository? topicRepository;
+  final MasteryGraphRepository? masteryGraphRepository;
 
   const SyllabusProgressCard({
     super.key,
@@ -24,23 +30,72 @@ class SyllabusProgressCard extends StatelessWidget {
     required this.goal,
     this.masteryStatesOverride,
     this.totalTopicsOverride,
+    this.topicRepository,
+    this.masteryGraphRepository,
   });
 
   @override
+  State<SyllabusProgressCard> createState() => _SyllabusProgressCardState();
+}
+
+class _SyllabusProgressCardState extends State<SyllabusProgressCard> {
+  static final Logger _logger = const Logger('SyllabusProgressCard');
+
+  Future<_ProgressData>? _progress;
+
+  bool get _hasOverrides =>
+      widget.masteryStatesOverride != null &&
+      widget.totalTopicsOverride != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_hasOverrides) _startProgressLoad();
+  }
+
+  @override
+  void didUpdateWidget(covariant SyllabusProgressCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_hasOverrides) return;
+    if (_progress == null ||
+        oldWidget.goal.subjectId != widget.goal.subjectId ||
+        oldWidget.studentId != widget.studentId ||
+        oldWidget.topicRepository != widget.topicRepository ||
+        oldWidget.masteryGraphRepository != widget.masteryGraphRepository) {
+      _startProgressLoad();
+    }
+  }
+
+  void _startProgressLoad() {
+    final load = _loadProgress();
+    // The FutureBuilder below renders the error; mark it handled so an
+    // error completing before the next frame is not reported as uncaught.
+    load.ignore();
+    _progress = load;
+  }
+
+  void _retry() {
+    setState(_startProgressLoad);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (masteryStatesOverride != null && totalTopicsOverride != null) {
+    if (_hasOverrides) {
       return _buildContent(
         context,
-        masteryStatesOverride!,
-        totalTopicsOverride!,
+        widget.masteryStatesOverride!,
+        widget.totalTopicsOverride!,
       );
     }
     return FutureBuilder<_ProgressData>(
-      future: _loadProgress(),
+      future: _progress,
       builder: (context, snapshot) {
         final l10n = AppLocalizations.of(context)!;
         if (snapshot.connectionState == ConnectionState.waiting) {
           return _buildLoading(context, l10n);
+        }
+        if (snapshot.hasError) {
+          return _buildError(context, l10n);
         }
         final data = snapshot.data;
         if (data == null) {
@@ -52,15 +107,33 @@ class SyllabusProgressCard extends StatelessWidget {
   }
 
   Future<_ProgressData> _loadProgress() async {
-    final topicRepo = TopicRepository();
+    final topicRepo = widget.topicRepository ?? TopicRepository();
     await topicRepo.init();
-    final topicsResult = await topicRepo.getBySubject(goal.subjectId);
+    final topicsResult = await topicRepo.getBySubject(widget.goal.subjectId);
+    if (topicsResult.isFailure) {
+      // A failed read must surface as an error state with retry, never as
+      // a fabricated 0% progress card.
+      _logger.w(
+        'Failed to load topics for syllabus progress: '
+        '${topicsResult.error ?? 'unknown error'}',
+      );
+      throw StateError(topicsResult.error ?? 'Failed to load topics');
+    }
     final allTopics = topicsResult.data ?? [];
     final totalTopics = allTopics.length;
 
-    final masteryRepo = MasteryGraphRepository();
+    final masteryRepo =
+        widget.masteryGraphRepository ?? MasteryGraphRepository();
     await masteryRepo.init();
-    final masteryResult = await masteryRepo.getAllMasteryStates(studentId);
+    final masteryResult =
+        await masteryRepo.getAllMasteryStates(widget.studentId);
+    if (masteryResult.isFailure) {
+      _logger.w(
+        'Failed to load mastery for syllabus progress: '
+        '${masteryResult.error ?? 'unknown error'}',
+      );
+      throw StateError(masteryResult.error ?? 'Failed to load mastery');
+    }
     // Scope the mastery states to this subject's topics (mirrors the pattern
     // in dashboard_data_providers.dart): getAllMasteryStates returns states
     // for ALL subjects, while totalTopics counts only this subject's topics.
@@ -107,6 +180,44 @@ class SyllabusProgressCard extends StatelessWidget {
     );
   }
 
+  Widget _buildError(BuildContext context, AppLocalizations l10n) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: ResponsiveUtils.cardPadding(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  color: theme.colorScheme.error,
+                  size: AppIconSize.inline,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.somethingWentWrong,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton.icon(
+                onPressed: _retry,
+                icon: const Icon(Icons.refresh),
+                label: Text(l10n.retry),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildContent(
     BuildContext context,
     List<MasteryState> masteryStates,
@@ -122,6 +233,9 @@ class SyllabusProgressCard extends StatelessWidget {
         .length;
 
     final progress = totalTopics > 0 ? masteredCount / totalTopics : 0.0;
+    // One semantic color for one value: the shared progress ramp never paints
+    // ordinary progress as an error, and the bar and the percent label agree.
+    final progressColor = AppTheme.progressColor(progress, context);
 
     return Card(
       child: Padding(
@@ -139,8 +253,8 @@ class SyllabusProgressCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    goal.subjectTitle.isNotEmpty
-                        ? '${goal.subjectTitle} ${l10n.syllabusLabel}'
+                    widget.goal.subjectTitle.isNotEmpty
+                        ? '${widget.goal.subjectTitle} ${l10n.syllabusLabel}'
                         : l10n.syllabusLabel,
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
                       fontWeight: AppWeight.emphasis,
@@ -169,7 +283,7 @@ class SyllabusProgressCard extends StatelessWidget {
                   ),
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: AppWeight.emphasis,
-                    color: Theme.of(context).colorScheme.primary,
+                    color: progressColor,
                   ),
                 ),
               ],
@@ -184,15 +298,13 @@ class SyllabusProgressCard extends StatelessWidget {
                 backgroundColor: Theme.of(
                   context,
                 ).colorScheme.surfaceContainerHighest,
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  _getProgressColor(context, progress),
-                ),
+                valueColor: AlwaysStoppedAnimation<Color>(progressColor),
               ),
             ),
             if (masteredCount == 0 && totalTopics > 0) ...[
               const SizedBox(height: 12),
               Text(
-                l10n.subjectNotPracticedYet(goal.subjectTitle),
+                l10n.subjectNotPracticedYet(widget.goal.subjectTitle),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -208,7 +320,7 @@ class SyllabusProgressCard extends StatelessWidget {
                     onPressed: () => Navigator.pushNamed(
                       context,
                       AppRoutes.upload,
-                      arguments: goal.subjectId,
+                      arguments: widget.goal.subjectId,
                     ),
                   ),
                   ActionChip(
@@ -218,7 +330,7 @@ class SyllabusProgressCard extends StatelessWidget {
                       context,
                       AppRoutes.practiceSession,
                       arguments: PracticeSessionArgs(
-                        subjectId: goal.subjectId,
+                        subjectId: widget.goal.subjectId,
                       ),
                     ),
                   ),
@@ -236,10 +348,10 @@ class SyllabusProgressCard extends StatelessWidget {
                             AppRoutes.tutor,
                             arguments: TutorArgs(
                               topicId: _firstTopicId(masteryStates)!,
-                              topicTitle: goal.subjectTitle.isNotEmpty
-                                  ? goal.subjectTitle
+                              topicTitle: widget.goal.subjectTitle.isNotEmpty
+                                  ? widget.goal.subjectTitle
                                   : _firstTopicId(masteryStates)!,
-                              subjectId: goal.subjectId,
+                              subjectId: widget.goal.subjectId,
                             ),
                           ),
                   ),
@@ -257,12 +369,6 @@ class SyllabusProgressCard extends StatelessWidget {
       if (state.topicId.isNotEmpty) return state.topicId;
     }
     return null;
-  }
-
-  Color _getProgressColor(BuildContext context, double value) {
-    if (value >= 0.8) return Theme.of(context).colorScheme.primary;
-    if (value >= 0.5) return Theme.of(context).colorScheme.tertiary;
-    return Theme.of(context).colorScheme.error;
   }
 }
 

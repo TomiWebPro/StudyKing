@@ -15,11 +15,13 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show visionInterpretationServiceProvider;
 import 'package:studyking/core/services/vision_interpretation_service.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/math_input_toolbar.dart';
 import 'package:studyking/features/questions/presentation/widgets/single_answer_widget.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/locale_switch_harness.dart';
@@ -60,12 +62,17 @@ class FakeVisionInterpretationService extends VisionInterpretationService {
   Future<Result<String>> interpretImage(Uint8List image) => _interpretation;
 }
 
+class _FakeSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
+}
+
 void main() {
   Widget buildApp(Widget widget, {List<Override> overrides = const []}) {
     return ProviderScope(
       overrides: [
         settingsProvider.overrideWith(
-          (ref) => SettingsController(SettingsRepository()),
+          (ref) => SettingsController(_FakeSettingsRepository()),
         ),
         ...overrides,
       ],
@@ -179,6 +186,58 @@ void main() {
       expect(captured, 'Option B');
     });
 
+    testWidgets(
+        'multi choice selection round-trips an answer containing a separator',
+        (tester) async {
+      String? captured;
+      Widget build() => buildApp(
+            PracticeSessionQuestionCard(
+              question: question(
+                type: QuestionType.multiChoice,
+                options: ['A, B', 'C'],
+                correctAnswer: MultiAnswerCodec.encode(['A, B', 'C']),
+              ),
+              currentAnswer: captured,
+              isSubmitted: false,
+              isFeedbackVisible: false,
+              onAnswerSelected: (v) => captured = v,
+            ),
+          );
+      await tester.pumpWidget(build());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('A, B'));
+      await tester.pump();
+      await tester.pumpWidget(build());
+      await tester.tap(find.text('C'));
+      expect(MultiAnswerCodec.decode(captured!), ['A, B', 'C']);
+    });
+
+    testWidgets('restores multi choice selections from a structured answer',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            type: QuestionType.multiChoice,
+            options: ['A, B', 'C', 'D'],
+            correctAnswer: MultiAnswerCodec.encode(['A, B']),
+          ),
+          currentAnswer: MultiAnswerCodec.encode(['A, B', 'D']),
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      CheckboxListTile tileFor(String option) =>
+          tester.widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, option));
+      expect(tileFor('A, B').value, isTrue);
+      expect(tileFor('C').value, isFalse);
+      expect(tileFor('D').value, isTrue);
+    });
+
     testWidgets('does not call onAnswerSelected when submitted for multi choice', (tester) async {
       String? captured;
       await tester.pumpWidget(buildApp(
@@ -245,6 +304,36 @@ void main() {
       ));
 
       expect(find.byType(TextField), findsOneWidget);
+    });
+
+    testWidgets('typed answer field is disabled after submit', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.typedAnswer),
+          currentAnswer: 'my answer',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.enabled, isFalse);
+    });
+
+    testWidgets('essay field is disabled after submit', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.essay),
+          currentAnswer: 'my essay',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.enabled, isFalse);
     });
 
     testWidgets('renders file upload button for fileUpload type', (tester) async {
@@ -384,6 +473,33 @@ void main() {
       expect(captured, 'x^');
     });
 
+    // #2454: after submit the toolbar must not edit the graded math answer.
+    testWidgets('toolbar cannot edit a submitted math answer', (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: 'x^2',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final toolbar =
+          tester.widget<MathInputToolbar>(find.byType(MathInputToolbar));
+      expect(toolbar.enabled, isFalse);
+      final textField = tester.widget<TextField>(find.byType(TextField));
+      expect(textField.enabled, isFalse);
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pump();
+
+      expect(captured, isNull);
+      expect(textField.controller!.text, 'x^2');
+    });
+
     testWidgets('shows no options available for single choice without options', (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(
@@ -432,7 +548,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Diagram'), findsOneWidget);
+      expect(find.text('Canvas'), findsOneWidget);
       expect(find.text('What is 2+2?'), findsAtLeastNWidgets(1));
     });
 
@@ -501,7 +617,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Graph'), findsOneWidget);
+      expect(find.text('Graph Drawing'), findsOneWidget);
       expect(find.text('What is 2+2?'), findsAtLeastNWidgets(1));
       expect(find.byType(GraphDrawingWidget), findsOneWidget);
     });
@@ -523,6 +639,47 @@ void main() {
       graph.onDrawingComplete(Uint8List(0));
 
       expect(captured, equals(''));
+    });
+
+    testWidgets('canvas question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.canvas),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final canvas = tester.widget<CanvasDrawingWidget>(
+        find.byType(CanvasDrawingWidget),
+      );
+      expect(canvas.initialDrawing, storedAnswer);
+      expect(canvas.isSubmitted, isTrue);
+    });
+
+    testWidgets('graph question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer = '[[{"x":10,"y":20}]]';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.graphDrawing),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final graph = tester.widget<GraphDrawingWidget>(
+        find.byType(GraphDrawingWidget),
+      );
+      expect(graph.initialDrawing, storedAnswer);
+      expect(graph.isSubmitted, isTrue);
     });
 
     testWidgets('renders step by step input', (tester) async {
@@ -839,7 +996,7 @@ void main() {
           child: ProviderScope(
             overrides: [
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
               visionInterpretationServiceProvider.overrideWithValue(
                 FakeVisionInterpretationService(interpretation.future),

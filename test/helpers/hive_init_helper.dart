@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -21,7 +22,6 @@ import 'package:studyking/features/teaching/data/repositories/lesson_feedback_re
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/practice/data/repositories/question_evaluation_repository.dart';
-import 'package:studyking/features/planner/data/repositories/advisor_suggestions_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
@@ -37,8 +37,9 @@ import 'package:studyking/features/practice/data/repositories/topic_dependency_r
 Future<void> initializeHiveForIntegrationTests() async {
   try {
     Hive.init(Directory.systemTemp.createTempSync('studyking_int_').path);
-  } catch (_) {
+  } catch (e, stack) {
     // Hive may already be initialized by the global test bootstrap.
+    printOnFailure('Hive already initialized, keeping its path: $e\n$stack');
   }
   HiveInitializer.registerAdapters();
 
@@ -54,7 +55,6 @@ Future<void> initializeHiveForIntegrationTests() async {
     SessionRepository(),
     PlanAdherenceRepository(),
     RoadmapRepository(),
-    AdvisorSuggestionsRepository(),
     PendingActionRepository(),
     StudentAvailabilityRepository(),
     PlanContextRepository(),
@@ -77,9 +77,10 @@ Future<void> initializeHiveForIntegrationTests() async {
       // Each repository exposes an `init()` that opens its typed box.
       // ignore: avoid_dynamic_calls
       await (repo as dynamic).init();
-    } catch (_) {
-      // Some repositories may not require initialization in a given test;
-      // ignore individual failures so the shared box set is still opened.
+    } catch (e, stack) {
+      // A half-initialized box set produces misleading results, so surface
+      // the failure instead of letting the test continue against closed boxes.
+      fail('Hive init failed for ${repo.runtimeType}: $e\n$stack');
     }
   }
 }

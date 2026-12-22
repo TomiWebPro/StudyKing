@@ -7,28 +7,40 @@ import 'package:crypto/crypto.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_runtime_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
-class LlmResponseCache {
+class LlmResponseCache with InitGate {
   static final Logger _logger = const Logger('LlmResponseCache');
   Box<Map>? _box;
 
-  /// Opens the backing box and purges expired entries.
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'LlmResponseCache';
+
+  @override
+  String get initFailureMessage =>
+      'Could not open the response cache box; caching disabled for this '
+      'instance (#2282)';
+
+  /// Opens the backing box and purges expired entries. Idempotent: only
+  /// the first call opens the box; later calls return the same future.
   ///
   /// [box] is a test seam: production always opens the shared Hive box.
   ///
   /// The purge is best-effort and never disables the cache: once the box is
   /// open, a failure while reading or deleting expired entries is logged and
   /// the cache keeps serving the session (#1947).
-  Future<void> init({@visibleForTesting Box<Map>? box}) async {
+  Future<void> init({@visibleForTesting Box<Map>? box}) =>
+      initOnce(() => _doInit(box));
+
+  Future<void> _doInit(Box<Map>? box) async {
     if(kIsWeb) return;
-    try {
-      _box = box ?? await HiveInitializer.box<Map>(HiveBoxNames.llmResponseCache);
-    } catch (e, stackTrace) {
-      _logger.w('Could not open response cache', e, stackTrace);
-      return;
-    }
+    _box = box ?? await HiveInitializer.box<Map>(HiveBoxNames.llmResponseCache);
     try {
       final now = DateTime.now().millisecondsSinceEpoch;
       final expired = _box!.toMap().entries.where((entry) {
@@ -39,6 +51,23 @@ class LlmResponseCache {
     } catch (e, stackTrace) {
       _logger.w('Could not purge expired response cache entries', e, stackTrace);
     }
+  }
+
+  /// Runs [action] against the box once init has completed, if the
+  /// box actually opened. Used to defer writes made while init was
+  /// in flight (#2282) instead of dropping them.
+  void _whenReady(FutureOr<void> Function(Box<Map> box) action) {
+    // Never-initialized instances stay no-op; only a started init defers.
+    if (!initStarted) return;
+    unawaited(ready.then((_) {
+      final box = _box;
+      if (box != null && box.isOpen) {
+        return _write(() async {
+          await action(box);
+        });
+      }
+      return Future<void>.value();
+    }));
   }
 
   Future<void> _write(Future<void> Function() action) async {
@@ -57,6 +86,9 @@ class LlmResponseCache {
   }
 
   String? get(String modelId, String systemPrompt, String message) {
+    // Synchronous lookup cannot await init (#2282): a miss while init
+    // is in flight is safe because callers recompute on a miss,
+    // unlike writes, which are deferred via [_whenReady].
     if (_box == null || !_box!.isOpen) return null;
     final key = buildKey(modelId, systemPrompt, message);
     final entry = _box!.get(key);
@@ -64,9 +96,22 @@ class LlmResponseCache {
 
     final expiresAt = entry['expiresAt'];
     final response = entry['response'];
+    // An empty response is never a usable answer (#580): treat it as a miss
+    // (and evict it) so one empty 200 reply cannot be replayed for the TTL.
     if (expiresAt is! int ||
         expiresAt <= DateTime.now().millisecondsSinceEpoch ||
-        response is! String) {
+        response is! String ||
+        response.isEmpty) {
+      unawaited(_write(() => _box!.delete(key)));
+      return null;
+    }
+    if (!isSafeToCacheLlmResponse(response)) {
+      // Legacy entry written before secret-bearing responses were refused
+      // at write time: never replay it, and purge it from the box.
+      _logger.w(
+        'Discarded cached LLM response containing a tool-call marker '
+        'or secret material',
+      );
       unawaited(_write(() => _box!.delete(key)));
       return null;
     }
@@ -80,35 +125,75 @@ class LlmResponseCache {
     String response, {
     Duration ttl = const Duration(minutes: 10),
   }) {
-    if (_box == null || !_box!.isOpen) return;
+    // Never store an empty answer (#580): it would be replayed as the
+    // canonical reply for the whole TTL.
+    if (response.isEmpty) return;
+    if (!isSafeToCacheLlmResponse(response)) {
+      // Never persist agent tool-call turns or secret-shaped values (e.g. a
+      // switch_provider API key) in the general-purpose Hive cache, where
+      // they would sit outside secure storage until expiry. The response is
+      // still returned to the caller; it is simply not cached/replayed.
+      _logger.w(
+        'Refused to cache LLM response containing a tool-call marker '
+        'or secret material',
+      );
+      return;
+    }
     final key = buildKey(modelId, systemPrompt, message);
     final expiresAt = DateTime.now().add(ttl).millisecondsSinceEpoch;
-    unawaited(_write(() => _box!.put(key, {
+    final entry = <String, dynamic>{
       'response': response,
       'expiresAt': expiresAt,
       'createdAt': DateTime.now().millisecondsSinceEpoch,
       'modelId': modelId,
-    })));
+    };
+    final box = _box;
+    if (box != null && box.isOpen) {
+      unawaited(_write(() => box.put(key, entry)));
+      return;
+    }
+    // Init in flight (provider just handed us out, #2282): defer the
+    // write until the box is ready. Never-initialized instances stay
+    // no-op, as before; a failed init already logged its failure.
+    if (box == null) {
+      _whenReady((readyBox) => readyBox.put(key, entry));
+    }
   }
 
   void invalidate(String modelId) {
-    if (_box == null || !_box!.isOpen) return;
+    final box = _box;
+    if (box != null && box.isOpen) {
+      _invalidateIn(box, modelId);
+      return;
+    }
+    if (box == null) {
+      _whenReady((readyBox) => _invalidateIn(readyBox, modelId));
+    }
+  }
+
+  void _invalidateIn(Box<Map> box, String modelId) {
     final keysToDelete = <dynamic>[];
-    for (final key in _box!.keys) {
-      final entry = _box!.get(key);
+    for (final key in box.keys) {
+      final entry = box.get(key);
       if (entry != null && entry['modelId'] == modelId) {
         keysToDelete.add(key);
       }
     }
-    unawaited(_write(() => _box!.deleteAll(keysToDelete)));
+    unawaited(_write(() => box.deleteAll(keysToDelete)));
     _logger.w(
       'Invalidated ${keysToDelete.length} cache entries for model $modelId',
     );
   }
 
   void clear() {
-    if (_box == null || !_box!.isOpen) return;
-    unawaited(_write(() => _box!.deleteAll(_box!.keys.toList())));
+    final box = _box;
+    if (box != null && box.isOpen) {
+      unawaited(_write(() => box.deleteAll(box.keys.toList())));
+      return;
+    }
+    if (box == null) {
+      _whenReady((readyBox) => readyBox.deleteAll(readyBox.keys.toList()));
+    }
   }
 
   int get size => _box == null || !_box!.isOpen ? 0 : _box!.length;
@@ -145,6 +230,9 @@ class LlmResponseCache {
     'teaching_image_analysis': CacheConfig.tutorCacheTtl,
     'teaching_explanation': CacheConfig.tutorCacheTtl,
     'tutor_quick_guide': CacheConfig.tutorCacheTtl,
+    // Structured intent decision for a tutor turn (#2792); context-dependent
+    // like the tutor replies it drives.
+    'conversation_intent': CacheConfig.tutorCacheTtl,
     // Answer evaluation is stable per question and answer.
     'evaluation': CacheConfig.evaluationCacheTtl,
     'teaching_evaluation': CacheConfig.evaluationCacheTtl,
