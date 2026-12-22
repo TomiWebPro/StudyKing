@@ -216,6 +216,78 @@ void main() {
     );
 
     testWidgets(
+      'surfaces an error with retry when the shared progress read fails',
+      (tester) async {
+        var calls = 0;
+        final plan = PersonalLearningPlan(
+          studentId: 'student',
+          generatedAt: DateTime(2026),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 1,
+            totalMinutes: 10,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 1,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(
+                subjectId: 'math',
+                subjectTitle: 'Math',
+                targetDays: 1,
+              ).toJson(),
+            ],
+          },
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              plannerServiceProvider.overrideWithValue(
+                _FakePlannerService(plan),
+              ),
+              syllabusProgressForCardsProvider('student').overrideWith((
+                _,
+              ) async {
+                calls++;
+                throw StateError('mastery read failed');
+              }),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              locale: const Locale('en'),
+              home: const Scaffold(
+                body: SubjectProgressTabs(fixedStudentId: 'student'),
+              ),
+            ),
+          ),
+        );
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(SubjectProgressTabs)),
+          listen: false,
+        );
+        await scope.read(plannerProvider.notifier).loadExistingPlan();
+        await tester.pumpAndSettle();
+
+        final l10n = AppLocalizations.of(
+          tester.element(find.byType(SubjectProgressTabs)),
+        )!;
+        expect(find.text(l10n.somethingWentWrong), findsOneWidget);
+        expect(find.text(l10n.retry), findsOneWidget);
+        // No fabricated 0% progress card while the shared read is failing.
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+
+        final before = calls;
+        await tester.tap(find.text(l10n.retry));
+        await tester.pumpAndSettle();
+        expect(calls, greaterThan(before));
+      },
+    );
+
+    testWidgets(
       'subject goal card inset and stack gap follow the responsive token',
       (tester) async {
         tester.view.physicalSize = const Size(375, 800);

@@ -6,11 +6,12 @@ import 'logger.dart';
 
 /// Redaction helpers that keep API keys out of LLM-visible and persisted text.
 ///
-/// Agent tool calls for `switch_provider` carry the new provider's raw API key
-/// in their arguments. The key must reach the secure credential store via the
-/// tool callback, but it must never be echoed back to the model in a
-/// tool-result message nor written to conversation memory: both would disclose
-/// the new provider's key to the previous provider and persist it outside
+/// The `switch_provider` tool no longer accepts a key through chat (#2500):
+/// keys come only from secure stored settings. This redaction remains as
+/// defense in depth — any key material that nevertheless appears in tool
+/// arguments/results or pasted chat text must never be echoed back to the
+/// model in a tool-result message nor written to conversation memory: both
+/// would disclose it to the previous provider and persist it outside
 /// secure storage.
 ///
 /// Redaction is structured rather than a single value regex (#1182): decoded
@@ -58,6 +59,35 @@ String redactPath(String path) {
   return segments.isEmpty ? path : segments.last;
 }
 
+/// Whether [input] carries secret material, decided by exactly the same
+/// pattern list [redactSecretMaterial] scrubs: "is this a secret?" and
+/// "scrub this secret" can never disagree.
+bool isSecretMaterial(String input) => _SecretRedactor.isSecret(input);
+
+/// Scrubs every secret shape in [input] (structured `apiKey` entries and
+/// key-shaped tokens such as PEM blocks, bearer/labelled values and known
+/// provider prefixes) using the one shared pattern list.
+String redactSecretMaterial(String input) =>
+    _SecretRedactor.redactSecret(input);
+
+/// True when [input] carries key material that must never be persisted:
+/// exactly what the shared pattern list would scrub. Values already
+/// replaced by [redactedApiKeyValue] and presence flags such as
+/// `"apiKeySet":true` are not secret material.
+bool containsUnredactedSecretMaterial(String input) =>
+    isSecretMaterial(input) && redactSecretMaterial(input) != input;
+
+/// True when an LLM [response] may be written to the on-disk response
+/// cache. Agent tool-call turns are never cacheable: a `TOOL_CALL:` turn
+/// (e.g. `switch_provider`) can carry a raw API key in its arguments, and
+/// the agent loop only redacts recorded copies *after* the service has
+/// already cached the raw response. Responses containing unredacted secret
+/// material are likewise refused, even without a tool-call marker.
+bool isSafeToCacheLlmResponse(String response) {
+  if (response.contains('TOOL_CALL:')) return false;
+  return !containsUnredactedSecretMaterial(response);
+}
+
 class _SecretRedactor {
   static final Logger _logger = const Logger('SecretRedaction');
 
@@ -85,24 +115,74 @@ class _SecretRedactor {
     caseSensitive: false,
   );
 
+  /// The ONE list of secret patterns, in scrub order.
+  ///
+  /// Both [isSecret] and [redactSecret] run exactly this list, so detection
+  /// and scrubbing cannot drift apart (a pattern added for one is
+  /// automatically seen by the other). Add new credential shapes here only.
+  /// The PEM block is first so no token pattern can match inside its
+  /// base64 body before the whole block is scrubbed.
+  static final List<_SecretPattern> secretPatterns = [
+    _SecretPattern(
+      RegExp(
+        r'-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----',
+      ),
+      (_) => redactedApiKeyValue,
+    ),
+    _SecretPattern(
+      _doubleQuotedPair,
+      (match) => '"${match[1]}":"$redactedApiKeyValue"',
+    ),
+    _SecretPattern(
+      _singleQuotedPair,
+      (match) => "'${match[1]}':'$redactedApiKeyValue'",
+    ),
+    _SecretPattern(
+      _queryParameter,
+      (match) => '${match[1]}$redactedApiKeyValue',
+    ),
+    _SecretPattern(
+      RegExp(
+        r'\b(authorization\s*:\s*bearer|bearer|api[_\- ]?key\s*[:=])\s*[^\s&,;]+',
+        caseSensitive: false,
+      ),
+      (m) => '${m[1]} $redactedApiKeyValue',
+    ),
+    _SecretPattern(
+      RegExp(
+        r'\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AKIA[0-9A-Z]{12,}|xox[baprs]-[A-Za-z0-9-]{10,})',
+      ),
+      (_) => redactedApiKeyValue,
+    ),
+  ];
+
   static String redactText(String input) {
     if (input.isEmpty) return input;
     var redacted = _redactJsonText(input);
-    redacted = redacted
-        .replaceAllMapped(
-          _doubleQuotedPair,
-          (match) => '"${match[1]}":"$redactedApiKeyValue"',
-        )
-        .replaceAllMapped(
-          _singleQuotedPair,
-          (match) => "'${match[1]}':'$redactedApiKeyValue'",
-        )
-        .replaceAllMapped(
-          _queryParameter,
-          (match) => '${match[1]}$redactedApiKeyValue',
-        );
+    for (final p in secretPatterns) {
+      redacted = redacted.replaceAllMapped(p.pattern, p.replacement);
+    }
     return redacted;
   }
+
+  /// Whether [input] contains secret material according to the shared list.
+  static bool isSecret(String input) {
+    if (input.isEmpty) return false;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(input);
+    } on FormatException {
+      decoded = null;
+    }
+    if (decoded != null) {
+      final (_, changed) = _redactJsonValue(decoded);
+      if (changed) return true;
+    }
+    return secretPatterns.any((p) => p.pattern.hasMatch(input));
+  }
+
+  /// Scrubs [input] with the same pattern list [isSecret] inspects.
+  static String redactSecret(String input) => redactText(input);
 
   /// Returns [input] with decoded-JSON API keys redacted, or [input] itself
   /// when it is not JSON or contains nothing to redact.
@@ -169,4 +249,23 @@ class _SecretRedactor {
       }
     }
   }
+}
+
+/// Scrubs key-shaped tokens from free-form [input] (e.g. a student chat
+/// message) so a pasted API key never enters an LLM prompt or conversation
+/// memory (#2500). Covers PEM private-key blocks, JSON `apiKey` fragments,
+/// labelled values (`apiKey: ...`, `Authorization: Bearer ...`), and
+/// well-known provider key prefixes (`sk-...`, `AIza...`, ...).
+///
+/// This is secret redaction only: it removes credential-shaped text and
+/// never interprets what the user means.
+String redactKeyShapedText(String input) => redactSecretMaterial(input);
+
+/// One entry of the shared secret-pattern list: what to match and how to
+/// scrub it. Detection only needs [pattern]; scrubbing uses [replacement].
+class _SecretPattern {
+  const _SecretPattern(this.pattern, this.replacement);
+
+  final RegExp pattern;
+  final String Function(Match) replacement;
 }
