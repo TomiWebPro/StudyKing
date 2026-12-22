@@ -47,6 +47,7 @@ import 'package:studyking/features/practice/presentation/widgets/subject_selecti
 import 'package:studyking/features/practice/presentation/widgets/topic_selection_sheet.dart';
 import 'package:studyking/features/practice/presentation/widgets/weak_areas_sheet.dart';
 import 'package:studyking/features/practice/data/models/practice_models.dart';
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -68,6 +69,7 @@ int computePracticeStreak({
   required DateTime now,
   required List<Session> sessions,
   required List<MasteryState> allMastery,
+  Set<DateTime> restDays = const {},
 }) {
   final qualifyingDays = qualifyingStudyDays(sessions);
   for (final mastery in allMastery) {
@@ -75,7 +77,7 @@ int computePracticeStreak({
       qualifyingDays.add(mastery.lastAttempt.dateOnly);
     }
   }
-  return currentStreakLength(qualifyingDays, now);
+  return currentStreakLength(qualifyingDays, now, restDays: restDays);
 }
 
 class PracticeScreen extends ConsumerStatefulWidget {
@@ -310,11 +312,34 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         throw StateError(sessionsResult.error ?? 'Missing sessions');
       }
       final sessions = sessionsResult.data!;
+      // Planned rest days are neutral in the streak walk (#3958): the
+      // plan is the only source that knows them. A failed read keeps
+      // today's behaviour (no rest days) instead of zeroing the streak.
+      var restDays = const <DateTime>{};
+      final planRepo = ref.read(planRepositoryProvider);
+      final initResult = await planRepo.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to init plan repository for practice streak',
+          initResult.error,
+        );
+      } else {
+        final planResult = await planRepo.loadPlan(studentId);
+        if (planResult.isFailure) {
+          _logger.w(
+            'Failed to load plan for practice streak',
+            planResult.error,
+          );
+        } else {
+          restDays = planResult.data?.restDays ?? const <DateTime>{};
+        }
+      }
       final now = DateTime.now();
       final streak = computePracticeStreak(
         now: now,
         sessions: sessions,
         allMastery: allMastery,
+        restDays: restDays,
       );
 
       final recentSessions =
