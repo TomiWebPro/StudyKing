@@ -26,7 +26,9 @@ class FocusSessionRepositoryInitException implements Exception {
 final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
   final repository = ref.watch(sessionRepositoryProvider);
   final notificationService = ref.watch(notificationServiceProvider);
-  return StudyTimerService(repository: repository, notificationService: notificationService);
+  final service = StudyTimerService(repository: repository, notificationService: notificationService);
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {

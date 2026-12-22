@@ -407,7 +407,8 @@ class _FakeStudyTimerService extends StudyTimerService {
   Future<Result<int>> getTodayDurationMs() async => Result.success(0);
 
   @override
-  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async => Result.success(0);
+  Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async =>
+      Result.success(0);
 
   @override
   Future<Result<List<Session>>> getRecentSessions({int limit = 10, SessionType? type}) async => Result.success([]);
@@ -688,8 +689,9 @@ class _FailingCancelTimerService extends _FakeStudyTimerService {
 
 class _FailingStatsTimerService extends _FakeStudyTimerService {
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async =>
-      Result.failure('stats unavailable');
+  Future<Result<Map<String, dynamic>>> getTodayStats({
+    required SessionType? type,
+  }) async => Result.failure('box closed');
 }
 
 class _GrowingSubjectRepository extends SubjectRepository {
@@ -1106,6 +1108,17 @@ void main() {
             .where((r) => r.settings.name == AppRoutes.practiceSession),
         hasLength(1),
       );
+    });
+
+    testWidgets('a failed stats read shows the error card, not zeros (#4007)',
+        (tester) async {
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        timerService: _FailingStatsTimerService(),
+      ));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
     });
 
     testWidgets('double tap on Spaced Repetition pushes exactly one practice route',
