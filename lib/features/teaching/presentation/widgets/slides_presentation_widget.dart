@@ -14,11 +14,17 @@ class SlidesPresentationWidget extends StatefulWidget {
   final int initialIndex;
   final VoidCallback? onClose;
 
+  /// Reports a quiz/exercise answer submitted from a slide, so the lesson can
+  /// record it instead of discarding it (#3775). Same contract as
+  /// [LessonBlockCard.onAnswered].
+  final LessonAnswerCallback? onAnswered;
+
   const SlidesPresentationWidget({
     super.key,
     required this.blocks,
     this.initialIndex = 0,
     this.onClose,
+    this.onAnswered,
   });
 
   @override
@@ -31,6 +37,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
 
   late final PageController _pageController;
   int _currentIndex = 0;
+  int? _focusedThumbnailIndex;
   bool _isFullScreen = false;
   bool _showThumbnailGrid = false;
   bool _showControls = true;
@@ -167,6 +174,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
                       block: widget.blocks[index],
                       allBlocks: widget.blocks,
                       blockIndex: index,
+                      onAnswered: widget.onAnswered,
                     ),
                   ),
                 ),
@@ -263,7 +271,7 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
         itemBuilder: (context, index) {
           final block = widget.blocks[index];
           final isSelected = index == _currentIndex;
-          return _buildThumbnailItem(block, index, isSelected);
+          return _buildFocusableThumbnail(block, index, isSelected, l10n);
         },
       ),
     );
@@ -277,17 +285,51 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
     return 2;
   }
 
+  /// Wraps a thumbnail in button semantics and keyboard activation so the
+  /// slide grid is usable without a pointer: Tab reaches each thumbnail,
+  /// Enter/Space activates it, and assistive tech announces it as a button.
+  Widget _buildFocusableThumbnail(
+    LessonBlock block,
+    int index,
+    bool isSelected,
+    AppLocalizations l10n,
+  ) {
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: l10n.slideThumbnailLabel(index + 1),
+      onTap: () => _navigateToSlide(index),
+      excludeSemantics: true,
+      child: FocusableActionDetector(
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _navigateToSlide(index);
+              return null;
+            },
+          ),
+        },
+        onShowFocusHighlight: (hasFocus) {
+          if (!mounted) return;
+          setState(() => _focusedThumbnailIndex = hasFocus ? index : null);
+        },
+        child: _buildThumbnailItem(block, index, isSelected),
+      ),
+    );
+  }
+
   Widget _buildThumbnailItem(LessonBlock block, int index, bool isSelected) {
+    final isFocused = index == _focusedThumbnailIndex;
     return GestureDetector(
       onTap: () => _navigateToSlide(index),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         decoration: BoxDecoration(
           border: Border.all(
-            color: isSelected
+            color: isSelected || isFocused
                 ? Theme.of(context).colorScheme.primary
                 : Theme.of(context).dividerColor,
-            width: isSelected ? 3 : 1,
+            width: isSelected ? 3 : (isFocused ? 2 : 1),
           ),
           borderRadius: BorderRadius.circular(AppRadius.sm),
           color: Theme.of(context).colorScheme.surfaceContainerLow,

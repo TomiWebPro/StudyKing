@@ -15,6 +15,7 @@ import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show visionInterpretationServiceProvider;
 import 'package:studyking/core/services/vision_interpretation_service.dart';
+import 'package:studyking/core/utils/multi_answer_codec.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
@@ -183,6 +184,58 @@ void main() {
 
       await tester.tap(find.text('Option B'));
       expect(captured, 'Option B');
+    });
+
+    testWidgets(
+        'multi choice selection round-trips an answer containing a separator',
+        (tester) async {
+      String? captured;
+      Widget build() => buildApp(
+            PracticeSessionQuestionCard(
+              question: question(
+                type: QuestionType.multiChoice,
+                options: ['A, B', 'C'],
+                correctAnswer: MultiAnswerCodec.encode(['A, B', 'C']),
+              ),
+              currentAnswer: captured,
+              isSubmitted: false,
+              isFeedbackVisible: false,
+              onAnswerSelected: (v) => captured = v,
+            ),
+          );
+      await tester.pumpWidget(build());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('A, B'));
+      await tester.pump();
+      await tester.pumpWidget(build());
+      await tester.tap(find.text('C'));
+      expect(MultiAnswerCodec.decode(captured!), ['A, B', 'C']);
+    });
+
+    testWidgets('restores multi choice selections from a structured answer',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(
+            type: QuestionType.multiChoice,
+            options: ['A, B', 'C', 'D'],
+            correctAnswer: MultiAnswerCodec.encode(['A, B']),
+          ),
+          currentAnswer: MultiAnswerCodec.encode(['A, B', 'D']),
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      CheckboxListTile tileFor(String option) =>
+          tester.widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, option));
+      expect(tileFor('A, B').value, isTrue);
+      expect(tileFor('C').value, isFalse);
+      expect(tileFor('D').value, isTrue);
     });
 
     testWidgets('does not call onAnswerSelected when submitted for multi choice', (tester) async {
@@ -559,6 +612,47 @@ void main() {
       graph.onDrawingComplete(Uint8List(0));
 
       expect(captured, equals(''));
+    });
+
+    testWidgets('canvas question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.canvas),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final canvas = tester.widget<CanvasDrawingWidget>(
+        find.byType(CanvasDrawingWidget),
+      );
+      expect(canvas.initialDrawing, storedAnswer);
+      expect(canvas.isSubmitted, isTrue);
+    });
+
+    testWidgets('graph question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer = '[[{"x":10,"y":20}]]';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.graphDrawing),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final graph = tester.widget<GraphDrawingWidget>(
+        find.byType(GraphDrawingWidget),
+      );
+      expect(graph.initialDrawing, storedAnswer);
+      expect(graph.isSubmitted, isTrue);
     });
 
     testWidgets('renders step by step input', (tester) async {
