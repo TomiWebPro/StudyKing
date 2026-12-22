@@ -478,7 +478,7 @@ class LlmAnswerEvaluator {
     final parts = fileData.split('||');
     final payload = parts.last;
     final displayName = parts.length > 1 ? parts.first : '';
-    final resolvedType = _resolveMediaType(mediaType, fileData);
+    final resolvedType = _resolveMediaType(mediaType, payload, fileData);
 
     // Text documents are graded as text against the rubric.
     if (resolvedType == 'text/plain' || resolvedType == 'text/markdown') {
@@ -517,7 +517,7 @@ class LlmAnswerEvaluator {
       questionText: questionText,
     );
     final llmResult = await _llmClient.evaluate(
-      prompt: _buildPrompt('uploaded file', markscheme, questionText: questionText),
+      prompt: prompt,
       media: GradingMedia(
         base64: payload,
         mimeType: resolvedType,
@@ -661,12 +661,13 @@ class LlmAnswerEvaluator {
   }
 
   /// MIME type for an upload: the type reported by the picker wins; when it
-  /// is absent the attached file name is mapped by extension. The payload is
-  /// never searched for magic substrings (#1676).
-  String _resolveMediaType(String? mediaType, String fileData) {
+  /// is absent an image is identified by its magic bytes and the attached
+  /// file name maps the rest. The payload text is never searched for
+  /// substrings (#1676).
+  String _resolveMediaType(String? mediaType, String payload, String fileData) {
     final provided = mediaType?.normalized ?? '';
     if (provided.isNotEmpty) return provided;
-    return _mediaTypeFromFileName(fileData);
+    return imageMimeType(payload) ?? _mediaTypeFromFileName(fileData);
   }
 
   String _mediaTypeFromFileName(String fileData) {

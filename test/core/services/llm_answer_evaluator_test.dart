@@ -31,8 +31,8 @@ class _StubLlmClient extends MultimodalLlmClient {
     displayName = media.displayName;
     callCount++;
     lastPrompt = prompt;
-    lastMediaBase64 = mediaBase64;
-    lastMediaType = mediaType;
+    lastMediaBase64 = media.base64;
+    lastMediaType = media.mimeType;
     return nextResult ??
         Result.success(const LlmEvaluation(isCorrect: true, score: 1.0, feedback: 'ok', confidence: 1.0));
   }
