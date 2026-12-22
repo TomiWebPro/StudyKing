@@ -99,7 +99,12 @@ class GetAdherenceTrendsTool extends AgentTool {
     final days = (AgentTool.intArg(args, 'days') ?? 14)
         .clamp(minDays, maxDays)
         .toInt();
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    final (studentId: id, :error) = AgentTool.readStudentId(
+      _studentIdService.getStudentId(),
+      tool: name,
+    );
+    if (error != null) return error;
+    final studentId = id!;
 
     final repo = _orchestrator.adherenceRepository;
     await repo.init();
