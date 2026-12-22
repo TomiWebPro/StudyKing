@@ -1384,6 +1384,28 @@ void main() {
       expect(notif.mentored, 1);
     });
 
+    test('starting again does not postpone the next check (#3758)', () async {
+      final nudges = _FakeSchedulerNudgeRepo();
+      final scheduler = buildScheduler(
+        sessions: _FakeSessionRepository()
+          ..allSessions = _streakEndingYesterday(2),
+        spaced: _FakeSpacedRepetitionService(),
+        planner: _FakePlannerService(),
+        nudges: nudges,
+        notif: _FakeSchedulerNotificationService(),
+      );
+      const interval = Duration(milliseconds: 400);
+      await scheduler.startProactiveTriggerChecks(interval: interval);
+      try {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await scheduler.startProactiveTriggerChecks(interval: interval);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(nudges.stored, isNotEmpty);
+      } finally {
+        await scheduler.stopProactiveTriggerChecks();
+      }
+    });
+
     test('periodic timer fires a send without opening chat', () async {
       final sessions = _FakeSessionRepository()
         ..allSessions = _streakEndingYesterday(2);
