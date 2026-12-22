@@ -499,7 +499,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       taskId = taskManager.createTask(
         feature: 'connection_test',
         modelId: model,
-        description: 'Settings connection test (${_providerLabel(provider)})',
+        description: 'Settings connection test (${_providerLabel(provider, l10n)})',
       );
       taskManager.startTask(taskId);
       const probePrompt = 'Reply with exactly: OK';
