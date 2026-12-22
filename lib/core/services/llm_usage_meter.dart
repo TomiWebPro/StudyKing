@@ -134,6 +134,11 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
   // Trailing save future: serializes box writes so overlapping
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
+  // True while a scheduled save has not started yet. Every save writes the
+  // full current state, so mutations arriving before it starts share that
+  // write instead of queueing one full-box rewrite each (a burst of 1000
+  // recordUsage calls used to queue 1000 rewrites of a 1000-record box).
+  bool _savePending = false;
 
   @override
   Logger get initLogger => _logger;
@@ -218,7 +223,12 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
   /// record made immediately after the provider hands this instance
   /// out is persisted instead of being silently skipped.
   void _persist() {
+    if (_savePending) return;
+    _savePending = true;
     _saveChain = _saveChain.then((_) async {
+      // This link now owns the pending write; a mutation from here on
+      // schedules a follow-up link with the newest state.
+      _savePending = false;
       // A save scheduled while init is in flight waits for it first
       // (#2282), so records made right after hand-out are persisted.
       await ready;
