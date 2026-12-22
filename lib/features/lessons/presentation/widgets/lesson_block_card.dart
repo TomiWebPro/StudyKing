@@ -381,7 +381,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                 TextField(
                   controller: _quizController,
                   decoration: InputDecoration(
-                    hintText: l10n.yourAnswer,
+                    labelText: l10n.yourAnswer,
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -603,7 +603,7 @@ class _LessonBlockCardState extends State<LessonBlockCard>
                 controller: _exerciseController,
                 maxLines: 4,
                 decoration: InputDecoration(
-                  hintText: l10n.yourAnswer,
+                  labelText: l10n.yourAnswer,
                   border: const OutlineInputBorder(),
                   alignLabelWithHint: true,
                 ),

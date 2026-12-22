@@ -796,6 +796,18 @@ void main() {
   });
 
   group('LessonBlockCard - Exercise', () {
+    testWidgets('the answer field keeps its name once filled (#3950)',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(type: LessonBlockType.exercise)),
+      ));
+      await tester.enterText(find.byType(TextField), 'my answer');
+      await tester.pump();
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.decoration!.labelText, 'Your Answer');
+    });
+
     testWidgets('submit button is disabled when answer is empty', (tester) async {
       await tester.pumpWidget(buildApp(
         LessonBlockCard(block: block(type: LessonBlockType.exercise)),
