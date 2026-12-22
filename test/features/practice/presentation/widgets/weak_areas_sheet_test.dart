@@ -84,6 +84,26 @@ void main() {
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
     });
 
+    testWidgets('lists the subject a mastery record belongs to (#3802)', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _buildTestApp(
+          WeakAreasSheet(
+            subjects: [_subject(id: 'Mathematics', topicIds: const [])],
+            onSubjectSelected: (_) {},
+          ),
+          FakeMasteryGraphService(weakTopics: [
+            _weakTopic('switched-syllabus').copyWith(subjectId: 'Mathematics'),
+          ]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mathematics'), findsOneWidget);
+      expect(find.text('1 weak topic'), findsOneWidget);
+    });
+
     testWidgets('shows only subjects with weak topics and a count', (
       tester,
     ) async {
