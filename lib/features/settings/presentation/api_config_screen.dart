@@ -4,6 +4,7 @@ import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
@@ -871,7 +872,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: AppRadius.circularXs,
                   ),
                   child: Text(
                     l10n.recommended,
@@ -908,7 +909,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
                 color: theme.colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Text(
                 l10n.recommended,
@@ -1004,7 +1005,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(
@@ -1235,7 +1236,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(

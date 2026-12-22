@@ -1,5 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -905,7 +906,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: (isStale ? theme.colorScheme.error : color).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Icon(isStale ? Icons.error_outline : icon,
                     color: isStale ? theme.colorScheme.error : color),
@@ -926,7 +927,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen>
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
                         color: theme.colorScheme.errorContainer,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: AppRadius.circularSm,
                       ),
                       child: Text(l10n.staleSessionLabel,
                           style: theme.textTheme.labelSmall?.copyWith(

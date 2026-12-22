@@ -9686,5 +9686,16 @@
   "mathSymbolRightArrow": "flecha a la derecha",
   "mathSymbolGreaterOrEqual": "mayor o igual que",
   "mathSymbolLessOrEqual": "menor o igual que",
-  "mathSymbolNotEqual": "distinto de"
+  "mathSymbolNotEqual": "distinto de",
+  "experimentalMode": "Modo experimental",
+  "experimentalModeDescription": "Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.",
+  "interfaceStyle": "Estilo de interfaz",
+  "interfaceStyleStandard": "Estándar",
+  "interfaceStyleStandardDescription": "El aspecto habitual de StudyKing",
+  "interfaceStyle1999": "1999",
+  "interfaceStyle1999Description": "Lluvia, grano de película y una torre del reloj",
+  "interfaceStyleHighContrastNote": "El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.",
+  "interfaceStyleReplay": "Repetir la apertura",
+  "archiveRewindCaption": "La lluvia vuelve a subir",
+  "archiveCoverTitle": "Antes de que cese la lluvia"
 }

@@ -740,6 +740,7 @@ class DataBackupService {
       'firstFocusVisit',
       'dailyReminderEnabled',
       'weeklyDigestEnabled',
+      'experimentalModeEnabled',
     ])
       key: _isBool,
     for (final key in <String>[
@@ -749,6 +750,7 @@ class DataBackupService {
       'apiBaseUrl',
       'selectedModel',
       'ocrMode',
+      'uiStyle',
       'lastLlmError',
       SettingsService.mentorLastCheckinKey,
       // ISO timestamps persisted by EngagementScheduler.

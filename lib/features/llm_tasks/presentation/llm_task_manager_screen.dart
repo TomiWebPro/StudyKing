@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -376,7 +377,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
           if (totalTokens > 0) ...[
             const SizedBox(height: 12),
             ClipRRect(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: AppRadius.circularXs,
               child: LinearProgressIndicator(
                 value: completedTasks > 0
                     ? completedTasks / tasks.length
@@ -439,7 +440,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               decoration: BoxDecoration(
                 color: (prepDominant ? cs.primaryContainer : cs.errorContainer)
                     .withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: AppRadius.circularMd,
               ),
               child: Text(
                 prepDominant ? l10n.prepDominant : l10n.liveDominant,
@@ -499,7 +500,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
           ),
         const SizedBox(height: 8),
         ClipRRect(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: AppRadius.circularXs,
           child: LinearProgressIndicator(
             value: allocationTotal > 0 ? prepTokens / allocationTotal : 0,
             minHeight: 6,
@@ -611,7 +612,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: cs.tertiary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Text(
                     l10n.llmStatusQueued,
@@ -792,7 +793,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
           ),
           const SizedBox(height: 4),
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: AppRadius.circularXs,
             child: LinearProgressIndicator(
               value: spentRatio,
               minHeight: 6,
@@ -895,7 +896,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: statusColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Text(
                     _llmTaskStatusLabel(task.status, l10n),
@@ -942,7 +943,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: cs.primaryContainer.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                   border: Border.all(color: cs.primary.withValues(alpha: 0.2)),
                 ),
                 child: Row(
@@ -974,7 +975,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.errorContainer.withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: AppRadius.circularSm,
                   ),
                   child: Row(
                     children: [

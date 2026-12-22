@@ -154,7 +154,7 @@ class _EmptyDashboardChecklistState
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: theme.colorScheme.primary,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
       ),
       child: Text(
         l10n.nextStep,
@@ -204,7 +204,7 @@ class _EmptyDashboardChecklistState
                   button: true,
                   child: InkWell(
                     onTap: item.completed ? null : item.onTap,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    borderRadius: AppRadius.circularMd,
                     child: Container(
                       decoration: isFirstIncomplete
                           ? BoxDecoration(
@@ -213,9 +213,7 @@ class _EmptyDashboardChecklistState
                                   alpha: 0.4,
                                 ),
                               ),
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.md,
-                              ),
+                              borderRadius: AppRadius.circularMd,
                             )
                           : null,
                       padding: EdgeInsets.all(isFirstIncomplete ? 3 : 4),
@@ -232,9 +230,7 @@ class _EmptyDashboardChecklistState
                                       alpha: 0.15,
                                     )
                                   : theme.colorScheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.md,
-                              ),
+                              borderRadius: AppRadius.circularMd,
                             ),
                             child: Icon(
                               item.completed ? Icons.check_circle : item.icon,
@@ -268,9 +264,7 @@ class _EmptyDashboardChecklistState
                                                 .colorScheme
                                                 .surfaceContainerHighest,
                                             borderRadius:
-                                                BorderRadius.circular(
-                                                  AppRadius.sm,
-                                                ),
+                                                AppRadius.circularSm,
                                           ),
                                           child: Text(
                                             '${item.stepNumber}',
@@ -391,7 +385,7 @@ class _EmptyDashboardChecklistState
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
       ),
       child: Row(
         children: [

@@ -1342,7 +1342,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       child: Semantics(
         button: true,
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: AppRadius.circularMd,
           onTap: () => _showPracticeOptions(subject),
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -1377,7 +1377,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: cs.primaryContainer,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: AppRadius.circularMd,
                     ),
                     child: Text(
                       '$due',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -22,7 +23,7 @@ Widget _buildNameOptions(
     alignment: Alignment.topLeft,
     child: Material(
       elevation: 4.0,
-      borderRadius: BorderRadius.circular(12.0),
+      borderRadius: AppRadius.circularMd,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 250.0),
         child: ListView.builder(
@@ -97,7 +98,7 @@ class SubjectColorSelector extends StatelessWidget {
                 selected: isSelected,
                 child: InkWell(
               onTap: () => onColorSelected(colorString),
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
               child: Container(
                 constraints: const BoxConstraints(minHeight: 48),
                 padding:
@@ -108,7 +109,7 @@ class SubjectColorSelector extends StatelessWidget {
                     color: isSelected ? color : Theme.of(context).colorScheme.outlineVariant,
                     width: isSelected ? 2 : 1,
                   ),
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(AppRadius.resolve(20)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -239,7 +240,7 @@ class SubjectFormFields extends StatelessWidget {
                 alignment: Alignment.topLeft,
                 child: Material(
                   elevation: 4.0,
-                  borderRadius: BorderRadius.circular(12.0),
+                  borderRadius: AppRadius.circularMd,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 250.0),
                     child: ListView.builder(

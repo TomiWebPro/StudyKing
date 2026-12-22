@@ -275,7 +275,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                 );
               }
             : null,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
         child: Container(
           margin: const EdgeInsets.all(2),
           decoration: BoxDecoration(
@@ -288,7 +288,7 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
                 : hasTopics
                 ? theme.colorScheme.primary.withValues(alpha: 0.08)
                 : null,
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: AppRadius.circularSm,
             border: isToday
                 ? Border.all(color: theme.colorScheme.primary, width: 2)
                 : null,

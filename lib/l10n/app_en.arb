@@ -9860,5 +9860,16 @@
   "mathSymbolRightArrow": "right arrow",
   "mathSymbolGreaterOrEqual": "greater than or equal",
   "mathSymbolLessOrEqual": "less than or equal",
-  "mathSymbolNotEqual": "not equal"
+  "mathSymbolNotEqual": "not equal",
+  "experimentalMode": "Experimental Mode",
+  "experimentalModeDescription": "Try interface ideas that are still in progress. Your study data is not affected.",
+  "interfaceStyle": "Interface Style",
+  "interfaceStyleStandard": "Standard",
+  "interfaceStyleStandardDescription": "The regular StudyKing look",
+  "interfaceStyle1999": "1999",
+  "interfaceStyle1999Description": "Rain, film grain and a clock tower",
+  "interfaceStyleHighContrastNote": "High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.",
+  "interfaceStyleReplay": "Replay the opening",
+  "archiveRewindCaption": "The rain is going back up",
+  "archiveCoverTitle": "Before the rain stops"
 }

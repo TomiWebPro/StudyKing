@@ -103,7 +103,7 @@ class LessonProgressBar extends StatelessWidget {
               maxFractionDigits: 0,
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppRadius.xs),
+              borderRadius: AppRadius.circularXs,
               child: LinearProgressIndicator(
                 value: progress,
                 minHeight: AppTheme.regularProgressHeight,

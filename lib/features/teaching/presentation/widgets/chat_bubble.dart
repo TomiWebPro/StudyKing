@@ -124,7 +124,7 @@ class ChatBubble extends StatelessWidget {
                     color: isStudent
                         ? colors.surfaceContainerHighest
                         : colors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: body,
                 ),
@@ -287,7 +287,7 @@ class ChatBubble extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.xs),
+            borderRadius: AppRadius.circularXs,
             child: LinearProgressIndicator(
               value: score,
               minHeight: AppTheme.regularProgressHeight,

@@ -1070,7 +1070,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                         .colorScheme
                         .primaryContainer
                         .withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: AppRadius.circularSm,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1224,7 +1224,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: Theme.of(context).colorScheme.errorContainer,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
                       children: [
@@ -1251,7 +1251,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                           .colorScheme
                           .primaryContainer
                           .withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
                       children: [
@@ -1407,7 +1407,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 import '../../../helpers/navigator_observer_helper.dart';
@@ -29,6 +30,23 @@ void main() {
       expect(find.text('Study Analytics'), findsOneWidget);
       await scrollToWidget(tester, find.text('About'));
       expect(find.text('About'), findsOneWidget);
+    });
+
+    testWidgets('experimental mode offers the 1999 interface and stores it', (
+      tester,
+    ) async {
+      await pumpWithSettings(tester);
+      expect(find.text('Interface Style'), findsOneWidget);
+      expect(find.text('1999'), findsNothing);
+
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Experimental Mode'));
+      await tester.pumpAndSettle();
+      expect(fakeRepo.settings.experimentalModeEnabled, isTrue);
+      expect(fakeRepo.settings.effectiveUiStyle, AppUiStyle.standard);
+
+      await tester.tap(find.text('1999'));
+      await tester.pumpAndSettle();
+      expect(fakeRepo.settings.effectiveUiStyle, AppUiStyle.archive1999);
     });
 
     testWidgets('shows user management tile', (tester) async {

@@ -63,7 +63,7 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
                   ? accentColor.withValues(alpha: 0.7 + (count / maxCount * 0.3))
                   : theme.disabledColor.withValues(alpha: 0.2)),
           border: isGap ? Border.all(color: theme.colorScheme.outlineVariant, width: 1.5) : null,
-          borderRadius: BorderRadius.circular(widget.borderRadius),
+          borderRadius: BorderRadius.circular(AppRadius.resolve(widget.borderRadius)),
         ),
         child: isGap
               ? Center(child: Text('\u2014', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outlineVariant)))
@@ -89,7 +89,7 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
                     ? accentColor.withValues(alpha: 0.7 + (count / maxCount * 0.3))
                     : theme.disabledColor.withValues(alpha: 0.2)),
             border: isGap ? Border.all(color: theme.colorScheme.outlineVariant, width: 1.5) : null,
-            borderRadius: BorderRadius.circular(widget.borderRadius),
+            borderRadius: BorderRadius.circular(AppRadius.resolve(widget.borderRadius)),
           ),
           child: isGap
             ? Center(child: Text('\u2014', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outlineVariant)))
@@ -128,7 +128,7 @@ class _AnimatedBarChartState extends State<AnimatedBarChart> {
       padding: ResponsiveUtils.cardPadding(context),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: const BorderRadius.all(Radius.circular(8)),
+        borderRadius: AppRadius.circularSm,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Column(

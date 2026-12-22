@@ -799,7 +799,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Icon(icon, color: color, size: 20),
               ),

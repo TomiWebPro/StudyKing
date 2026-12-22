@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/utils/answer_comparator.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -49,12 +50,12 @@ class SingleAnswerWidget extends StatelessWidget {
               hint: isSubmitted ? null : l10n.selectAsAnswer,
               child: InkWell(
                 onTap: !isSubmitted ? () => onAnswerSelected(option) : null,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
                 child: Container(
                   padding: ResponsiveUtils.cardPadding(context),
                   decoration: BoxDecoration(
                     color: _getOptionColor(context, option),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: AppRadius.circularSm,
                     border: Border.all(
                       color: selectedAnswer == option
                           ? Theme.of(context).colorScheme.primary
@@ -122,7 +123,7 @@ class SingleAnswerWidget extends StatelessWidget {
         color: isSelectionCorrect
           ? Theme.of(context).colorScheme.tertiary.withValues(alpha: 0.15)
           : Theme.of(context).colorScheme.errorContainer,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: AppRadius.circularSm,
       ),
       child: Row(
         children: [

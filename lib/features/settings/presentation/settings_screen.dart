@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_marks.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -29,6 +31,7 @@ import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
+import 'package:studyking/features/settings/presentation/widgets/experimental_ui_section.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
@@ -267,6 +270,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   () => _showThemeDialog(settings.themeModeEnum)),
               _tile(l10n.fontSize, _getFontSizeLabel(settings.fontSize), Icons.text_fields,
                   () => _showFontSizeDialog(settings.fontSize)),
+            ]),
+            _section(l10n.interfaceStyle, [
+              ExperimentalUiSection(
+                enabled: settings.experimentalModeEnabled,
+                selected: settings.uiStyleEnum,
+                highContrast: MediaQuery.highContrastOf(context),
+                onEnabledChanged: (value) => _persistSettings(
+                  SettingsUpdate(experimentalModeEnabled: value),
+                  l10n,
+                ),
+                onStyleSelected: (style) => _persistSettings(
+                  SettingsUpdate(uiStyle: style),
+                  l10n,
+                ),
+              ),
             ]),
             _section(l10n.accessibility, [
               SwitchListTile(
@@ -628,10 +646,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               top: ResponsiveUtils.verticalSpacing(context) * 1.5,
               bottom: ResponsiveUtils.verticalSpacing(context),
             ),
-            child: Text(title,
+            child: switch (R99Style.maybeOf(context)) {
+              final style? => R99Heading(style: style, title: title),
+              null => Text(title,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   fontWeight: AppWeight.emphasis,
                 )),
+            },
           ),
           ...children,
           const Divider(height: 1),
@@ -1369,7 +1390,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1591,7 +1612,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
                             color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: AppRadius.circularSm,
                           ),
                           child: Row(
                             children: [
@@ -2257,7 +2278,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: Theme.of(ctx).colorScheme.tertiaryContainer.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

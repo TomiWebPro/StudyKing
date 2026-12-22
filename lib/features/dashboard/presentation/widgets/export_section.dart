@@ -169,7 +169,7 @@ class ExportSection extends ConsumerWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Theme.of(ctx).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
+                borderRadius: AppRadius.circularSm,
               ),
               child: Text(
                 details,
@@ -429,7 +429,7 @@ class ExportSection extends ConsumerWidget {
                           .colorScheme
                           .errorContainer
                           .withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      borderRadius: AppRadius.circularSm,
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,

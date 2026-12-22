@@ -1697,7 +1697,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                       )
                     else ...[
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(AppRadius.xs),
+                        borderRadius: AppRadius.circularXs,
                         child: LinearProgressIndicator(
                           value: (report.accuracy / 100).clamp(0.0, 1.0),
                           minHeight: AppTheme.regularProgressHeight,

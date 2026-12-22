@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter/semantics.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -134,7 +135,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                                   ? theme.colorScheme.primary
                                   : theme.colorScheme.onSurfaceVariant
                                         .withValues(alpha: 0.3),
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: AppRadius.circularXs,
                             ),
                           )
                         : AnimatedContainer(
@@ -147,7 +148,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                                   ? theme.colorScheme.primary
                                   : theme.colorScheme.onSurfaceVariant
                                         .withValues(alpha: 0.3),
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: AppRadius.circularXs,
                             ),
                           ),
                   );
@@ -352,7 +353,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                 InkWell(
                   onTap: () =>
                       setState(() => _apiKeyExpanded = !_apiKeyExpanded),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: AppRadius.circularSm,
                   child: Padding(
                     padding: const EdgeInsets.all(8),
                     child: Row(

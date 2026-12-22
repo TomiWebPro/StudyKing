@@ -7805,4 +7805,41 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get mathSymbolNotEqual => 'distinto de';
+
+  @override
+  String get experimentalMode => 'Modo experimental';
+
+  @override
+  String get experimentalModeDescription =>
+      'Pruebe ideas de interfaz que aún están en desarrollo. Sus datos de estudio no se ven afectados.';
+
+  @override
+  String get interfaceStyle => 'Estilo de interfaz';
+
+  @override
+  String get interfaceStyleStandard => 'Estándar';
+
+  @override
+  String get interfaceStyleStandardDescription =>
+      'El aspecto habitual de StudyKing';
+
+  @override
+  String get interfaceStyle1999 => '1999';
+
+  @override
+  String get interfaceStyle1999Description =>
+      'Lluvia, grano de película y una torre del reloj';
+
+  @override
+  String get interfaceStyleHighContrastNote =>
+      'El modo de alto contraste está activado, por lo que se muestra la interfaz estándar. Desactívelo para ver el estilo 1999.';
+
+  @override
+  String get interfaceStyleReplay => 'Repetir la apertura';
+
+  @override
+  String get archiveRewindCaption => 'La lluvia vuelve a subir';
+
+  @override
+  String get archiveCoverTitle => 'Antes de que cese la lluvia';
 }

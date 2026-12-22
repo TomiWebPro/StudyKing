@@ -541,7 +541,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             padding: ResponsiveUtils.cardPadding(context),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.errorContainer,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
+              borderRadius: AppRadius.circularSm,
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,

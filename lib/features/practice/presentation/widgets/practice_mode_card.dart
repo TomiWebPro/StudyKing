@@ -64,7 +64,7 @@ class PracticeModeCard extends StatelessWidget {
     return Card(
       child: InkWell(
         onTap: isAvailable ? onTap : onTapDisabled,
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: AppRadius.circularMd,
         child: Semantics(
           excludeSemantics: true,
           button: true,
@@ -77,7 +77,7 @@ class PracticeModeCard extends StatelessWidget {
                 width: double.infinity,
                 padding: ResponsiveUtils.cardPadding(context),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  borderRadius: AppRadius.circularMd,
                   color: isAvailable
                       ? AppTheme.surfaceTint(
                           Theme.of(context).colorScheme,

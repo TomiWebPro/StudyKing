@@ -1,5 +1,12 @@
 # Changelog
 
+- 2026-12-22: Experimental mode and the 1999 interface:
+  - **Settings > Interface Style:** an Experimental Mode switch with a choice between the standard interface and a new `1999` style (off by default; stored in settings and in backups)
+  - **1999 style:** night and paper themes, rain and film-grain backdrop, a dashboard cover with a clock tower that shows the real time, and a rewind from the current year to 1999 when it is turned on (tap to skip)
+  - **Accessibility:** high contrast takes precedence, reduce motion stills the rain and skips the rewind, and text contrast is covered by tests
+  - **Shared radii:** screens read `AppRadius` getters instead of building their own `BorderRadius`, so a style can square every corner at once
+  - See `docs/core/experimental_1999_ui.md` for the design rules and credits
+
 - 2026-08-30: Daily release `daily-20260830` (first tagged daily release; no prior tags, so this covers all 287 commits since the initial commit):
   - **Quality gates green:** `flutter analyze` — no issues found; `flutter test` — 11,905 tests, all passing (0 failed)
   - **Issue pipeline:** 223 issues closed, 0 open (tracked locally under `issues/`, never in git)

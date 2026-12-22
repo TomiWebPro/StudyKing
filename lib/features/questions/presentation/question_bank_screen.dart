@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
 import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/source_filter_chip.dart';
@@ -2483,7 +2484,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: AppRadius.circularXs,
       ),
       child: Text(
         label,
@@ -2509,7 +2510,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen>
               prefixIcon: const Icon(Icons.search, size: 20),
               isDense: true,
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: AppRadius.circularSm,
               ),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,

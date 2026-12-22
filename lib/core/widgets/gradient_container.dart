@@ -29,7 +29,7 @@ class GradientContainer extends StatelessWidget {
             accent.withValues(alpha: isDark ? 0.06 : 0.08),
           ],
         ),
-        borderRadius: BorderRadius.circular(borderRadius),
+        borderRadius: BorderRadius.circular(AppRadius.resolve(borderRadius)),
         border: Border.all(color: accent.withValues(alpha: 0.3)),
       ),
       child: child,

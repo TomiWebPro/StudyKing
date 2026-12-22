@@ -118,7 +118,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
       padding: ResponsiveUtils.cardPadding(context),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: AppRadius.circularMd,
         boxShadow: [
           BoxShadow(
             color: Theme.of(context).shadowColor.withValues(alpha: 0.05),
@@ -143,7 +143,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                   color: Theme.of(
                     context,
                   ).colorScheme.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  borderRadius: AppRadius.circularSm,
                 ),
                 child: Text(
                   question.type.localizedLabel(l10n),
@@ -164,7 +164,7 @@ class PracticeSessionQuestionCard extends ConsumerWidget {
                   ),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.tertiaryContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    borderRadius: AppRadius.circularSm,
                   ),
                   child: Text(
                     l10n.aiGeneratedUnverified,
@@ -349,7 +349,7 @@ class _FreeTextAnswerState extends State<_FreeTextAnswer> {
               ? l10n.yourAnswerCharacters(charCount)
               : l10n.yourAnswer,
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: AppRadius.circularSm,
           ),
           filled: true,
         ),
@@ -449,7 +449,7 @@ class _MathExpressionAnswerState extends State<_MathExpressionAnswer> {
             decoration: InputDecoration(
               labelText: l10n.yourAnswer,
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.sm),
+                borderRadius: AppRadius.circularSm,
               ),
               filled: true,
             ),

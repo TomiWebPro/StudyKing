@@ -1574,7 +1574,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       return Card(
         child: Padding(
           padding: ResponsiveUtils.cardPadding(context),
-          child: const LinearProgressIndicator(
+          child: LinearProgressIndicator(
             minHeight: AppTheme.regularProgressHeight,
             borderRadius: AppTheme.progressRadius,
           ),
@@ -1951,7 +1951,7 @@ class _ExtraModeCard extends StatelessWidget {
           button: true,
           label: '$title, $description',
           child: InkWell(
-            borderRadius: BorderRadius.circular(AppRadius.md),
+            borderRadius: AppRadius.circularMd,
             onTap: onTap,
             child: Padding(
               padding: ResponsiveUtils.cardPadding(context),

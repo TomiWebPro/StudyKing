@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/theme/r99_style.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/providers/app_providers.dart' show ShellTab, shellTabProvider;
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -10,6 +12,7 @@ import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/archive_cover.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/badges_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart'
     show DashboardCard;
@@ -83,6 +86,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       );
     }
   }
+
+  void _openTab(ShellTab tab) =>
+      ref.read(shellTabProvider.notifier).state = tab;
 
   @override
   Widget build(BuildContext context) {
@@ -212,6 +218,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               .toSet();
 
     final vs = ResponsiveUtils.verticalSpacing(context);
+    final archive = R99Style.maybeOf(context);
 
     return Scaffold(
       appBar: DashboardHeader(
@@ -235,6 +242,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               if (daysSinceLastActivity >= 1) ...[
                 SizedBox(height: vs),
                 AbsenceBanner(daysSinceLastActivity: daysSinceLastActivity),
+              ],
+              if (archive != null) ...[
+                SizedBox(height: vs),
+                ArchiveCover(
+                  style: archive,
+                  stats: overallStatsData,
+                  dueReviews: dueReviewsData?.totalDue ?? 0,
+                  onPractice: () => _openTab(ShellTab.practice),
+                  onFocus: () => _openTab(ShellTab.focus),
+                ),
               ],
               SizedBox(height: vs),
               NextUpCard(studentId: studentId),

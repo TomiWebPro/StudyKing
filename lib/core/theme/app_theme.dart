@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/app_radius.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/theme/r99_theme.dart';
 import 'llm_task_status.dart';
 
 /// Carries the user's "large touch targets" accessibility preference on
@@ -172,7 +174,10 @@ class AppTheme {
   static TextStyle? kpiStyle(BuildContext context, {Color? color}) {
     final theme = Theme.of(context);
     return theme.textTheme.titleLarge?.copyWith(
-      color: color ?? theme.colorScheme.primary,
+      color:
+          color ??
+          R99Style.maybeOf(context)?.text ??
+          theme.colorScheme.primary,
       fontWeight: AppWeight.emphasis,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
@@ -180,7 +185,7 @@ class AppTheme {
 
   static const double thinProgressHeight = 4;
   static const double regularProgressHeight = 6;
-  static const progressRadius = BorderRadius.all(Radius.circular(AppRadius.xs));
+  static BorderRadius get progressRadius => AppRadius.circularXs;
 
   /// Sheets, form fields and progress bands sit one tone above cards.
   static Color nestedSurface(ColorScheme colors) =>
@@ -308,7 +313,7 @@ class AppTheme {
       checkboxTheme: CheckboxThemeData(
         materialTapTargetSize: MaterialTapTargetSize.padded,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.xs),
+          borderRadius: AppRadius.circularXs,
         ),
         fillColor: WidgetStateProperty<Color?>.fromMap(
           <WidgetStatesConstraint, Color?>{
@@ -352,7 +357,7 @@ class AppTheme {
           vertical: largeTouchTargets ? 18 : 4,
         ),
       ),
-      progressIndicatorTheme: const ProgressIndicatorThemeData(
+      progressIndicatorTheme: ProgressIndicatorThemeData(
         linearMinHeight: regularProgressHeight,
         borderRadius: progressRadius,
       ),
@@ -394,7 +399,7 @@ class AppTheme {
               ? const Size(_largeTargetMin, _largeTargetMin)
               : const Size(_defaultTargetMin, _defaultTargetMin),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: AppRadius.circularSm,
           ),
         ),
       ),
@@ -412,7 +417,7 @@ class AppTheme {
               ? const Size(_largeTargetMin, _largeTargetMin)
               : const Size(_defaultTargetMin, _defaultTargetMin),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: AppRadius.circularSm,
           ),
         ),
       ),
@@ -427,7 +432,7 @@ class AppTheme {
               ? const Size(_largeTargetMin, _largeTargetMin)
               : const Size(_defaultTargetMin, _defaultTargetMin),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: AppRadius.circularSm,
           ),
         ),
       ),
@@ -476,9 +481,7 @@ class AppTheme {
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         elevation: 4,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(AppRadius.lg)),
-        ),
+        shape: AppRadius.roundedLg,
         backgroundColor: colorScheme.primaryContainer,
         foregroundColor: colorScheme.onPrimaryContainer,
       ),
@@ -489,12 +492,12 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
         ),
       ),
       dialogTheme: DialogThemeData(
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.lg),
+          borderRadius: AppRadius.circularLg,
         ),
       ),
       textSelectionTheme: TextSelectionThemeData(
@@ -504,26 +507,26 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.outline),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(
             color: colorScheme.onSurface.withValues(alpha: 0.12),
           ),
@@ -619,6 +622,21 @@ class AppTheme {
     );
   }
 
+  /// The experimental 1999 interface: night in dark mode, printed paper in
+  /// light mode.
+  static ThemeData archive1999Theme({
+    required Brightness brightness,
+    double fontSize = 16,
+    bool largeTouchTargets = false,
+  }) => R99Theme.apply(
+    _baseTheme(
+      colorScheme: R99Theme.scheme(brightness),
+      fontSize: fontSize,
+      largeTouchTargets: largeTouchTargets,
+    ),
+    R99Style.forBrightness(brightness),
+  );
+
   static ThemeData highContrastLightTheme({
     double fontSize = 16,
     bool largeTouchTargets = false,
@@ -659,7 +677,7 @@ class AppTheme {
         elevation: 2,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderRadius: AppRadius.circularMd,
           side: BorderSide(color: colorScheme.outline, width: 1),
         ),
         color: colorScheme.surfaceContainerHighest,
@@ -672,27 +690,27 @@ class AppTheme {
         hintStyle: baseInputTheme.hintStyle,
         errorStyle: baseInputTheme.errorStyle,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(
             color: colorScheme.onSurface.withValues(alpha: 0.12),
             width: 2,
@@ -702,13 +720,21 @@ class AppTheme {
     );
   }
 
-  static const bottomSheetShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg)),
+  static RoundedRectangleBorder get bottomSheetShape => RoundedRectangleBorder(
+    borderRadius: BorderRadius.vertical(
+      top: Radius.circular(AppRadius.resolve(AppRadius.lg)),
+    ),
   );
 
   /// Low (<60%), developing (60–79%) and strong (80%+) attainment.
   /// Urgency and priority run in the opposite direction to attainment.
   static Color progressColor(double value, BuildContext context) {
+    final archive = R99Style.maybeOf(context);
+    if (archive != null) {
+      // Rust marks places and actions there, so attainment has its own ramp.
+      if (value >= 0.8) return archive.positive;
+      return value >= 0.6 ? archive.middling : archive.pending;
+    }
     final cs = Theme.of(context).colorScheme;
     if (value >= 0.8) return cs.primary;
     if (value >= 0.6) return cs.tertiary;
@@ -756,7 +782,7 @@ class AppTheme {
           ? const Size(_largeTargetMin, _largeTargetMin)
           : const Size(_defaultTargetMin, _defaultTargetMin),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: AppRadius.circularSm,
       ),
     );
   }
@@ -765,7 +791,7 @@ class AppTheme {
     final cs = Theme.of(context).colorScheme;
     return switch (status) {
       LlmTaskStatus.running => cs.secondary,
-      LlmTaskStatus.done => cs.primary,
+      LlmTaskStatus.done => R99Style.maybeOf(context)?.positive ?? cs.primary,
       LlmTaskStatus.failed => cs.error,
       LlmTaskStatus.cancelled => cs.tertiary,
       LlmTaskStatus.queued => cs.onSurfaceVariant,
@@ -807,7 +833,7 @@ class AppTheme {
         elevation: 2,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderRadius: AppRadius.circularMd,
           side: BorderSide(color: colorScheme.outline, width: 1),
         ),
         color: colorScheme.surfaceContainerHighest,
@@ -820,27 +846,27 @@ class AppTheme {
         hintStyle: baseInputTheme.hintStyle,
         errorStyle: baseInputTheme.errorStyle,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.outline, width: 2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: AppRadius.circularSm,
           borderSide: BorderSide(
             color: colorScheme.onSurface.withValues(alpha: 0.12),
             width: 2,

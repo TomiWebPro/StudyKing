@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -172,11 +173,11 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
               arguments: subject,
             );
           },
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: AppRadius.circularMd,
           child: Container(
             padding: ResponsiveUtils.cardPadding(context),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: AppRadius.circularMd,
               border: Border.all(color: Colors.transparent),
             ),
             child: Row(
@@ -186,7 +187,7 @@ class _SubjectListScreenState extends ConsumerState<SubjectListScreen> {
                   height: 50,
                   decoration: BoxDecoration(
                     color: ColorUtils.stringToColor(subject.color),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: AppRadius.circularMd,
                   ),
                   child: Icon(
                     subject.icon,

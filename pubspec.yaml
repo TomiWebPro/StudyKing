@@ -102,3 +102,12 @@ flutter:
 
   assets:
     - assets/fonts/
+
+  fonts:
+    # Display and text face of the experimental 1999 interface.
+    - family: BodoniModa
+      fonts:
+        - asset: assets/fonts/BodoniModa-400.ttf
+          weight: 400
+        - asset: assets/fonts/BodoniModa-600.ttf
+          weight: 600

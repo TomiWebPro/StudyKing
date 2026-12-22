@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:studyking/core/theme/app_ui_style.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -341,6 +342,9 @@ class SettingsRepository {
             box.get('planAdjustmentNotificationsEnabled', defaultValue: true),
         weeklyDigestEnabled: box.get('weeklyDigestEnabled', defaultValue: true),
         weakTopicsEnabled: box.get('weakTopicsEnabled', defaultValue: true),
+        experimentalModeEnabled:
+            box.get('experimentalModeEnabled', defaultValue: false),
+        uiStyle: AppUiStyle.fromStorage(box.get('uiStyle')).storageKey,
         breakDurationSeconds: box.get('breakDurationSeconds', defaultValue: SettingsBox.defaultBreakDurationSeconds),
         dailyReminderHour: box.get('dailyReminderHour', defaultValue: SettingsBox.defaultDailyReminderHour),
         dailyReminderMinute: box.get('dailyReminderMinute', defaultValue: 0),
@@ -402,6 +406,8 @@ class SettingsRepository {
           dailyReminderEnabled: update.dailyReminderEnabled,
           ocrMode: update.ocrMode,
           weakTopicsEnabled: update.weakTopicsEnabled,
+          experimentalModeEnabled: update.experimentalModeEnabled,
+          uiStyle: update.uiStyle?.storageKey,
         );
 
         // Write the settings record first and the API keys afterwards (#1489):

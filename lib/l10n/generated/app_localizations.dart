@@ -12505,6 +12505,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'not equal'**
   String get mathSymbolNotEqual;
+
+  /// No description provided for @experimentalMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Experimental Mode'**
+  String get experimentalMode;
+
+  /// No description provided for @experimentalModeDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Try interface ideas that are still in progress. Your study data is not affected.'**
+  String get experimentalModeDescription;
+
+  /// No description provided for @interfaceStyle.
+  ///
+  /// In en, this message translates to:
+  /// **'Interface Style'**
+  String get interfaceStyle;
+
+  /// No description provided for @interfaceStyleStandard.
+  ///
+  /// In en, this message translates to:
+  /// **'Standard'**
+  String get interfaceStyleStandard;
+
+  /// No description provided for @interfaceStyleStandardDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'The regular StudyKing look'**
+  String get interfaceStyleStandardDescription;
+
+  /// No description provided for @interfaceStyle1999.
+  ///
+  /// In en, this message translates to:
+  /// **'1999'**
+  String get interfaceStyle1999;
+
+  /// No description provided for @interfaceStyle1999Description.
+  ///
+  /// In en, this message translates to:
+  /// **'Rain, film grain and a clock tower'**
+  String get interfaceStyle1999Description;
+
+  /// No description provided for @interfaceStyleHighContrastNote.
+  ///
+  /// In en, this message translates to:
+  /// **'High Contrast Mode is on, so the standard interface is shown. Turn it off to see the 1999 style.'**
+  String get interfaceStyleHighContrastNote;
+
+  /// No description provided for @interfaceStyleReplay.
+  ///
+  /// In en, this message translates to:
+  /// **'Replay the opening'**
+  String get interfaceStyleReplay;
+
+  /// No description provided for @archiveRewindCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'The rain is going back up'**
+  String get archiveRewindCaption;
+
+  /// No description provided for @archiveCoverTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Before the rain stops'**
+  String get archiveCoverTitle;
 }
 
 class _AppLocalizationsDelegate

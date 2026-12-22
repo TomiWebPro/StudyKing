@@ -14,6 +14,10 @@ import 'core/utils/logger.dart';
 import 'core/errors/result.dart';
 import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/app_ui_style.dart';
+import 'core/theme/r99_style.dart';
+import 'core/widgets/r99/r99_marks.dart';
+import 'core/widgets/r99/r99_stage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
 import 'core/services/llm/llm_chat_service.dart'
@@ -1264,6 +1268,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     );
 
     final useHighContrast = systemHighContrast || settings.highContrastEnabled;
+    // High contrast wins: an accessibility setting must not lose to a
+    // decorative one.
+    final use1999 =
+        !useHighContrast &&
+        settings.effectiveUiStyle == AppUiStyle.archive1999;
+    // Radii are read outside ThemeData too, so the switch is set before the
+    // tree below rebuilds with the new theme.
+    AppRadius.squareCorners = use1999;
 
     return MaterialApp(
       locale: locale,
@@ -1294,7 +1306,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             disableAnimations:
                 settings.reduceMotion ||
                 MediaQuery.disableAnimationsOf(context),
-            child: child!,
+            child: R99Stage(child: child!),
           ),
         );
       },
@@ -1306,12 +1318,24 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               fontSize: effectiveFontSize,
               largeTouchTargets: settings.largeTouchTargets,
             )
+          : use1999
+          ? AppTheme.archive1999Theme(
+              brightness: Brightness.light,
+              fontSize: effectiveFontSize,
+              largeTouchTargets: settings.largeTouchTargets,
+            )
           : AppTheme.lightTheme(
               fontSize: effectiveFontSize,
               largeTouchTargets: settings.largeTouchTargets,
             ),
       darkTheme: useHighContrast
           ? AppTheme.highContrastDarkTheme(
+              fontSize: effectiveFontSize,
+              largeTouchTargets: settings.largeTouchTargets,
+            )
+          : use1999
+          ? AppTheme.archive1999Theme(
+              brightness: Brightness.dark,
               fontSize: effectiveFontSize,
               largeTouchTargets: settings.largeTouchTargets,
             )
@@ -1876,6 +1900,7 @@ class StudyKingShell extends StatelessWidget {
         lookupAppLocalizations(const Locale('en'));
     final isWideScreen = ResponsiveUtils.breakpointOf(context).isTablet;
     final thickness = Theme.of(context).dividerTheme.thickness ?? 1;
+    final archive = R99Style.maybeOf(context);
     return Semantics(
       explicitChildNodes: true,
       child: Scaffold(
@@ -1900,6 +1925,25 @@ class StudyKingShell extends StatelessWidget {
                             selectedIndex: selectedIndex,
                             onDestinationSelected: onSelected,
                             scrollable: true,
+                            leading: archive == null
+                                ? null
+                                : Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                    child: R99Emblem(style: archive),
+                                  ),
+                            trailing: archive == null
+                                ? null
+                                : Padding(
+                                    padding: const EdgeInsets.only(top: 28),
+                                    child: R99Spine(
+                                      text:
+                                          '${l10n.appTitle} · '
+                                          '${romanYear(DateTime.now().year)}',
+                                      color: archive.textMuted,
+                                    ),
+                                  ),
                             labelType: NavigationRailLabelType.all,
                             destinations: _buildDestinations(l10n).map((d) {
                               return NavigationRailDestination(

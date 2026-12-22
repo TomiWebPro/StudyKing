@@ -1,0 +1,71 @@
+import 'package:flutter/material.dart';
+import 'package:studyking/core/theme/r99_style.dart';
+import 'package:studyking/core/widgets/r99/r99_backdrop.dart';
+import 'package:studyking/core/widgets/r99/r99_rewind.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
+
+/// Holds the whole app and puts the 1999 backdrop behind it when the active
+/// theme carries [R99Style].
+///
+/// The app keeps its place in the tree either way, so changing the interface
+/// style never loses the open page or its state.
+class R99Stage extends StatefulWidget {
+  const R99Stage({super.key, required this.child, this.clock = DateTime.now});
+
+  final Widget child;
+  final DateTime Function() clock;
+
+  static R99StageState? maybeOf(BuildContext context) =>
+      context.findAncestorStateOfType<R99StageState>();
+
+  @override
+  State<R99Stage> createState() => R99StageState();
+}
+
+class R99StageState extends State<R99Stage> {
+  static const _appKey = ValueKey('r99-stage-app');
+
+  VoidCallback? _onCovered;
+  DateTime? _rewindFrom;
+
+  bool get isRewinding => _rewindFrom != null;
+
+  /// Plays the rewind and calls [onCovered] while the screen is hidden, so
+  /// the interface can change unseen. Without animations, or while a rewind
+  /// is already running, the change just happens.
+  void rewind({VoidCallback? onCovered}) {
+    if (isRewinding || MediaQuery.disableAnimationsOf(context)) {
+      onCovered?.call();
+      return;
+    }
+    setState(() {
+      _onCovered = onCovered;
+      _rewindFrom = widget.clock();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = R99Style.maybeOf(context);
+    final from = _rewindFrom;
+    final l10n = AppLocalizations.of(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (style != null) R99Backdrop(style: style),
+        KeyedSubtree(key: _appKey, child: widget.child),
+        if (from != null)
+          R99Rewind(
+            now: from,
+            caption: l10n?.archiveRewindCaption ?? 'The rain is going back up',
+            skipLabel: l10n?.skip ?? 'Skip',
+            onCovered: () => _onCovered?.call(),
+            onDone: () => setState(() {
+              _rewindFrom = null;
+              _onCovered = null;
+            }),
+          ),
+      ],
+    );
+  }
+}
