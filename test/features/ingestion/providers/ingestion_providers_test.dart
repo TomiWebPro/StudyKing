@@ -204,6 +204,8 @@ class _FakeSlideDeckGenerator extends SlideDeckGenerator {
 class _RecordingTranscriptionPipeline extends TranscriptionPipeline {
   int disposeCalls = 0;
 
+  bool get disposed => disposeCalls > 0;
+
   _RecordingTranscriptionPipeline()
       : super(
           extractor: TranscriptionExtractor(
@@ -385,7 +387,7 @@ void main() {
         expect(extractor.modelId, equals(customModelId));
       });
 
-      test('behavioral: invalidating the provider disposes the previous extractor (#2537)', () {
+      test('behavioral: invalidating the provider does not dispose the shared pipeline (#2537)', () {
         final fakePipeline = _RecordingTranscriptionPipeline();
         final container = ProviderContainer(
           overrides: [
@@ -403,14 +405,19 @@ void main() {
         addTearDown(container.dispose);
 
         container.read(documentExtractorProvider);
-        expect(fakePipeline.disposeCalls, 0);
+        expect(fakePipeline.disposed, isFalse);
 
         container.invalidate(documentExtractorProvider);
         container.read(documentExtractorProvider);
 
-        expect(fakePipeline.disposeCalls, 1,
-            reason: 'the replaced DocumentExtractor must dispose the '
-                'pipeline/resources it owned');
+        expect(fakePipeline.disposeCalls, 0,
+            reason: 'transcriptionPipelineProvider owns the pipeline and '
+                'keeps serving it after the extractor rebuilds');
+        expect(fakePipeline.disposed, isFalse,
+            reason: 'the replacement extractor must receive a usable '
+                'pipeline, not one disposed by its predecessor');
+        expect(container.read(transcriptionPipelineProvider),
+            same(fakePipeline));
       });
     });
 
