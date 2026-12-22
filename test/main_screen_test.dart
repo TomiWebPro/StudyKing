@@ -23,7 +23,7 @@ import 'package:studyking/features/planner/providers/planner_providers.dart'
     show plannerServiceProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/core/providers/service_providers.dart'
-    show studentIdServiceProvider, studentIdValueProvider;
+    show studentIdProvider, studentIdServiceProvider, studentIdValueProvider;
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -251,12 +251,16 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
 /// (#2647), and a controllable absence length for the catch-up check
 /// (#2649).
 class _StubStudentIdService extends StudentIdService {
-  _StubStudentIdService({this.daysSinceLastActivity = -1});
+  _StubStudentIdService({
+    this.studentId = 'service-student',
+    this.daysSinceLastActivity = -1,
+  });
 
+  final String studentId;
   final int daysSinceLastActivity;
 
   @override
-  Result<String> getStudentId() => Result.success('service-student');
+  Result<String> getStudentId() => Result.success(studentId);
 
   @override
   int getDaysSinceLastActivity() => daysSinceLastActivity;
@@ -279,10 +283,12 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
     startTime: DateTime(2026, 12, 15, 10),
   );
   int saveSessionCalls = 0;
+  String? lastRequestedStudentId;
 
   @override
   Future<Result<List<TutorSession>>> getActiveSessions(
       String studentId) async {
+    lastRequestedStudentId = studentId;
     return Result.success([session]);
   }
 
@@ -290,6 +296,16 @@ class _OrphanedSessionTutorSessionRepository extends TutorSessionRepository {
   Future<Result<void>> saveSession(TutorSession session) async {
     saveSessionCalls++;
     return saveResult;
+  }
+}
+
+/// Tutor-session stub with no in-progress sessions, for flows that must not
+/// open the orphaned-session dialog (#3403).
+class _NoTutorSessionsRepository extends TutorSessionRepository {
+  @override
+  Future<Result<List<TutorSession>>> getActiveSessions(
+      String studentId) async {
+    return Result.success(const <TutorSession>[]);
   }
 }
 
@@ -354,13 +370,20 @@ Widget _buildTestApp({
   SettingsRepository? settingsRepository,
   StudentIdService? studentIdService,
   PlannerService? plannerService,
+  String? fixedStudentId = 'test-student',
 }) {
   return ProviderScope(
     overrides: [
       if (databaseService != null)
         databaseProvider.overrideWithValue(databaseService),
-      if (studentIdService != null)
+      if (studentIdService != null) ...[
         studentIdServiceProvider.overrideWithValue(studentIdService),
+        // Resolve the id without the Hive-backed init: real box IO does not
+        // complete under the widget-test fake async zone.
+        studentIdProvider.overrideWith(
+          (ref) async => studentIdService.getStudentId().data ?? '',
+        ),
+      ],
       if (plannerService != null)
         plannerServiceProvider.overrideWithValue(plannerService),
       if (onboardingService != null)
@@ -388,7 +411,7 @@ Widget _buildTestApp({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       routes: {AppRoutes.settings: (_) => const SettingsScreen()},
-      home: const MainScreen(fixedStudentId: 'test-student'),
+      home: MainScreen(fixedStudentId: fixedStudentId),
     ),
   );
 }
@@ -1168,6 +1191,26 @@ void main() {
           ProviderScope(
             overrides: [
               studentIdValueProvider.overrideWithValue('test-student'),
+              // Resolve the id without the Hive-backed init: real box IO
+              // does not complete under the widget-test fake async zone
+              // (#3403).
+              studentIdProvider.overrideWith((ref) async => 'test-student'),
+              // The fixed-id startup seam reads the tutor-session
+              // repository; real Hive IO never completes in a widget test's
+              // fake-async zone (#3403), so keep the read on an in-memory
+              // stub.
+              databaseProvider.overrideWithValue(
+                DatabaseService(
+                  topicRepository: TopicRepository(),
+                  questionRepository: QuestionRepository(),
+                  attemptRepository: AttemptRepository(),
+                  lessonRepository: LessonRepository(),
+                  sessionRepository: SessionRepository(),
+                  subjectRepository: SubjectRepository(),
+                  conversationRepository: ConversationRepository(),
+                  tutorSessionRepository: _NoTutorSessionsRepository(),
+                ),
+              ),
               mentorServiceProvider('test-student').overrideWithValue(mentor),
               subjectsRepositoryProvider.overrideWith(
                 () => _FakeSubjectsRepositoryNotifier(_FakeSubjectRepository()),
@@ -1486,11 +1529,15 @@ void main() {
           planResult: Result.success(_testPlan()),
         );
         final studentIdService = _StubStudentIdService(
+          studentId: 'test-student',
           daysSinceLastActivity: 10,
         );
 
         await tester.pumpWidget(
           _buildTestApp(
+            // The absence gate needs the real service path; the fixed-id
+            // seam deliberately skips it (#1566).
+            fixedStudentId: null,
             studentIdService: studentIdService,
             plannerService: plannerService,
             onboardingService: OnboardingService(
@@ -1519,6 +1566,38 @@ void main() {
         expect(planService.lastStudentId, 'test-student');
         expect(planService.lastExtraDays, 10);
         expect(find.text(l10n.failedToExtendPlan), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'fixedStudentId skips the Hive-backed absence check (#1566)',
+      (tester) async {
+        final planService = _FakePersonalLearningPlanService(
+          Result<void>.success(null),
+        );
+        final plannerService = _FakePlannerService(
+          planService: planService,
+          planResult: Result.success(_testPlan()),
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            studentIdService: _StubStudentIdService(daysSinceLastActivity: 10),
+            plannerService: plannerService,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(find.text(l10n.absenceDetectedTitle), findsNothing);
+        expect(planService.extendPlanCalls, 0);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1555,6 +1634,9 @@ void main() {
 
         final l10n = lookupAppLocalizations(const Locale('en'));
         expect(find.text(l10n.orphanedSessionFound), findsOneWidget);
+        // The fixed-id seam reaches the repository instead of a UUID minted
+        // by the shared service (#1566).
+        expect(tutorRepo.lastRequestedStudentId, 'test-student');
 
         await tester.tap(
           find.widgetWithText(FilledButton, l10n.discardAndExit),
