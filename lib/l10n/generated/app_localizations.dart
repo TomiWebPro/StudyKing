@@ -11726,6 +11726,18 @@ abstract class AppLocalizations {
   /// **'Topic extraction from the syllabus failed; no topics were created.'**
   String get pipelineErrorSyllabusTopicExtractionFailed;
 
+  /// Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run
+  ///
+  /// In en, this message translates to:
+  /// **'Syllabus topics were not extracted because no subject is selected; questions may be unlinked.'**
+  String get pipelineErrorSyllabusTopicExtractionSkipped;
+
+  /// Content pipeline warning: the topic suggestion call failed or returned no usable topic names
+  ///
+  /// In en, this message translates to:
+  /// **'No topics exist for this subject and none could be proposed from the content; questions may be unlinked.'**
+  String get pipelineErrorTopicSuggestionFailed;
+
   /// Button label while a cancelled upload waits for its run to end
   ///
   /// In en, this message translates to:

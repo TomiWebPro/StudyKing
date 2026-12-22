@@ -537,8 +537,9 @@ void main() {
       // The handler writes to a real Hive box: wait in the real zone for
       // the IO to finish and the snackbar to appear.
       await tester.runAsync(() async {
-        final done = find.text('Backup completed automatically');
-        for (var i = 0; i < 50 && done.evaluate().isEmpty; i++) {
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (DateTime.now().isBefore(deadline) &&
+            find.text('Backup completed automatically').evaluate().isEmpty) {
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
       });

@@ -9316,6 +9316,14 @@
   "@pipelineErrorSyllabusTopicExtractionFailed": {
     "description": "Content pipeline error: the syllabus topic list could not be parsed and no topics were created"
   },
+  "pipelineErrorSyllabusTopicExtractionSkipped": "Syllabus topics were not extracted because no subject is selected; questions may be unlinked.",
+  "@pipelineErrorSyllabusTopicExtractionSkipped": {
+    "description": "Content pipeline warning: a syllabus-marked upload ran without a selected subject, so topic extraction could not run"
+  },
+  "pipelineErrorTopicSuggestionFailed": "No topics exist for this subject and none could be proposed from the content; questions may be unlinked.",
+  "@pipelineErrorTopicSuggestionFailed": {
+    "description": "Content pipeline warning: the topic suggestion call failed or returned no usable topic names"
+  },
   "cancelling": "Cancelling...",
   "@cancelling": {
     "description": "Button label while a cancelled upload waits for its run to end"
