@@ -1,3 +1,4 @@
+import '../../../helpers/model_grader.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,6 +25,8 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
+import 'package:studyking/features/practice/data/models/session_draft.dart';
+import 'package:studyking/features/practice/data/repositories/session_draft_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController, planOrchestratorProvider;
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -47,7 +50,7 @@ class FakeQuestionRepository extends QuestionRepository {
   FakeQuestionRepository(this.result);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Question>>> getBySubject(String subjectId) async => result;
@@ -77,6 +80,62 @@ class FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async => Result.success(sessions.where((s) => s.studentId == studentId).toList());
+
+  @override
+  Future<Result<Session?>> get(String key) async {
+    for (final session in sessions) {
+      if (session.id == key) return Result.success(session);
+    }
+    return Result.success(null);
+  }
+}
+
+/// In-memory draft store: same key semantics as the Hive-backed repository
+/// (one row per draft id, overwritten on save) without touching disk.
+class FakeSessionDraftRepository extends SessionDraftRepository {
+  final List<SessionDraft> drafts = [];
+  int saveCount = 0;
+  bool failSaves = false;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> save(SessionDraft draft) async {
+    if (failSaves) return Result.failure('draft save failed');
+    saveCount++;
+    drafts.removeWhere((d) => d.id == draft.id);
+    drafts.add(draft);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<SessionDraft?>> get(String id) async {
+    for (final draft in drafts) {
+      if (draft.id == id) return Result.success(draft);
+    }
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<SessionDraft>>> getForStudent(
+    String studentId, {
+    SessionDraftKind? kind,
+    String? subjectId,
+  }) async {
+    return Result.success(drafts
+        .where((d) =>
+            d.studentId == studentId &&
+            (kind == null || d.kind == kind) &&
+            (subjectId == null || d.subjectId == subjectId))
+        .toList());
+  }
+
+  @override
+  Future<Result<void>> delete(String id) async {
+    drafts.removeWhere((d) => d.id == id);
+    return Result.success(null);
+  }
 }
 
 class FakeSpacedRepetitionService extends SpacedRepetitionService {
@@ -115,7 +174,7 @@ class FakeSettingsRepository extends SettingsRepository {
 }
 
 class FakeSettingsController extends SettingsController {
-  FakeSettingsController() : super(FakeSettingsRepository());
+  FakeSettingsController({super.initialSettings}) : super(FakeSettingsRepository());
 }
 
 class FakeTopicRepository extends TopicRepository {
@@ -128,7 +187,7 @@ class FakeTopicRepository extends TopicRepository {
 
 class FakeSourceRepository extends SourceRepository {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success([]);
@@ -297,10 +356,12 @@ Widget sessionApp({
   PlanAdherenceOrchestrator? planOrchestrator,
   Clock? clock,
   LlmAnswerEvaluator? llmEvaluator,
+  SessionDraftRepository? draftRepo,
+  SettingsController? settingsController,
 }) {
   return ProviderScope(
     overrides: [
-      settingsProvider.overrideWith((ref) => FakeSettingsController()),
+      settingsProvider.overrideWith((ref) => settingsController ?? FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(
         questionRepository ?? FakeQuestionRepository(result),
       ),
@@ -308,8 +369,7 @@ Widget sessionApp({
       topicRepositoryProvider.overrideWithValue(FakeTopicRepository()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       masteryRecorderProvider.overrideWithValue(masteryRecorder ?? FakeMasteryRecorder()),
-      if (llmEvaluator != null)
-        llmAnswerEvaluatorProvider.overrideWithValue(llmEvaluator),
+      llmAnswerEvaluatorProvider.overrideWithValue(llmEvaluator ?? WidgetTestGrader()),
       mistakeReviewServiceProvider.overrideWithValue(mistakeReviewService ?? FakeMistakeReviewService()),
       questionVariantServiceProvider.overrideWithValue(
         variantService ?? FakeQuestionVariantService(),
@@ -319,6 +379,8 @@ Widget sessionApp({
         planOrchestratorProvider.overrideWithValue(planOrchestrator),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
+      sessionDraftRepositoryProvider
+          .overrideWithValue(draftRepo ?? FakeSessionDraftRepository()),
       if (clock != null) practiceClockProvider.overrideWithValue(clock),
       if (srService != null)
         spacedRepetitionServiceProvider.overrideWithValue(srService)

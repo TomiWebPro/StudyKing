@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -19,6 +20,7 @@ import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -45,46 +47,37 @@ import 'package:studyking/features/practice/presentation/widgets/subject_selecti
 import 'package:studyking/features/practice/presentation/widgets/topic_selection_sheet.dart';
 import 'package:studyking/features/practice/presentation/widgets/weak_areas_sheet.dart';
 import 'package:studyking/features/practice/data/models/practice_models.dart';
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 
 /// Consecutive days with practice activity ending on [now]'s
-/// calendar day (today counts as day 0, so a streak of 1
-/// means "only today").
+/// calendar day under the canonical study-streak anchor
+/// (today-or-yesterday grace, see [currentStreakDays]).
 ///
-/// Activity is a completed [Session] or a [MasteryState]
-/// attempt on the same calendar day. Candidate days are built
-/// with calendar arithmetic: `today.subtract(Duration(days: i))`
-/// is an absolute 24h×i span that lands on 23:00 (spring-forward)
-/// or 01:00 (fall-back) of the *previous* calendar day when the
-/// span contains a DST transition, so the transition day is never
-/// tested and every older day is tested one day early. Constructing
-/// the date directly (the local DateTime constructor normalizes day
-/// overflow) keeps every candidate on the intended calendar day in
-/// every timezone. Same class as the fixed
-/// `SessionRepository.getConsecutiveStudyDays` and
-/// `adherenceSummaryProvider` walks.
+/// A day counts as activity when it holds a qualifying study
+/// [Session] ([sessionQualifiesForStudyStreak]) or a [MasteryState]
+/// with a real attempt ([MasteryState.totalAttempts] > 0). A
+/// never-attempted mastery row must not count: `MasteryState.initial`
+/// used to stamp `lastAttempt: now`, so merely viewing or planning a
+/// topic counted today as practiced and the streak broke the next
+/// day (#2450). Day stepping, the anchor and the qualification rules
+/// live in `study_streak.dart` - do not copy them back here.
 int computePracticeStreak({
   required DateTime now,
   required List<Session> sessions,
   required List<MasteryState> allMastery,
+  Set<DateTime> restDays = const {},
 }) {
-  final today = now.dateOnly;
-  int streak = 0;
-  for (var i = 0; i < 365; i++) {
-    final day = DateTime(today.year, today.month, today.day - i);
-    final hasActivity =
-        sessions.any((s) => s.startTime.isSameDay(day) && s.completed) ||
-        (allMastery.any((ms) => ms.lastAttempt.isSameDay(day)));
-    if (hasActivity) {
-      streak++;
-    } else {
-      break;
+  final qualifyingDays = qualifyingStudyDays(sessions);
+  for (final mastery in allMastery) {
+    if (mastery.totalAttempts > 0) {
+      qualifyingDays.add(mastery.lastAttempt.dateOnly);
     }
   }
-  return streak;
+  return currentStreakLength(qualifyingDays, now, restDays: restDays);
 }
 
 class PracticeScreen extends ConsumerStatefulWidget {
@@ -319,11 +312,34 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         throw StateError(sessionsResult.error ?? 'Missing sessions');
       }
       final sessions = sessionsResult.data!;
+      // Planned rest days are neutral in the streak walk (#3958): the
+      // plan is the only source that knows them. A failed read keeps
+      // today's behaviour (no rest days) instead of zeroing the streak.
+      var restDays = const <DateTime>{};
+      final planRepo = ref.read(planRepositoryProvider);
+      final initResult = await planRepo.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to init plan repository for practice streak',
+          initResult.error,
+        );
+      } else {
+        final planResult = await planRepo.loadPlan(studentId);
+        if (planResult.isFailure) {
+          _logger.w(
+            'Failed to load plan for practice streak',
+            planResult.error,
+          );
+        } else {
+          restDays = planResult.data?.restDays ?? const <DateTime>{};
+        }
+      }
       final now = DateTime.now();
       final streak = computePracticeStreak(
         now: now,
         sessions: sessions,
         allMastery: allMastery,
+        restDays: restDays,
       );
 
       final recentSessions =
@@ -628,6 +644,17 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final attemptRepo = ref.read(attemptRepositoryProvider);
       final attemptResult = await attemptRepo.getByStudent(studentId);
+      if (attemptResult.isFailure) {
+        _logger.w(
+          'Failed to load attempts for weak-areas practice',
+          attemptResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
       final allAttempts = attemptResult.data ?? [];
       final subjectAttempts = allAttempts
           .where((a) => a.subjectId == subject.id)
@@ -646,9 +673,18 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
 
       final insufficientData = allAttempts.length < minAttempts * 3;
       final weakTopicsResult = await masteryService.getWeakTopics(studentId);
-      if (weakTopicsResult.isFailure ||
-          weakTopicsResult.data == null ||
-          weakTopicsResult.data!.isEmpty) {
+      if (weakTopicsResult.isFailure) {
+        _logger.w(
+          'Failed to load weak topics for weak-areas practice',
+          weakTopicsResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      if (weakTopicsResult.data == null || weakTopicsResult.data!.isEmpty) {
         if (!mounted) return;
         if (insufficientData) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -824,9 +860,18 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         if (!canProceed) return;
       }
       final atRiskResult = await masteryService.getAtRiskQuestions(studentId);
-      if (atRiskResult.isFailure ||
-          atRiskResult.data == null ||
-          atRiskResult.data!.isEmpty) {
+      if (atRiskResult.isFailure) {
+        _logger.w(
+          'Failed to load at-risk questions for at-risk practice',
+          atRiskResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
+      if (atRiskResult.data == null || atRiskResult.data!.isEmpty) {
         if (!mounted) return;
         ScaffoldMessenger.of(
           context,
@@ -1397,10 +1442,61 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     ]);
   }
 
-  Widget _metrics(List<MetricCard> tiles) => ResponsiveUtils.cardRows(
-    tiles,
-    columns: ResponsiveUtils.breakpointOf(context).isLg ? 3 : 2,
-    gap: ResponsiveUtils.verticalSpacing(context),
+  /// Lays the KPI cards out in rows and gives every value in the section one
+  /// shared scale, so a long value no longer shrinks alone while its siblings
+  /// keep the full size (#229).
+  Widget _metrics(List<MetricCard> tiles) {
+    if (tiles.isEmpty) return const SizedBox.shrink();
+    final columns = ResponsiveUtils.breakpointOf(context).isLg ? 3 : 2;
+    final gap = ResponsiveUtils.verticalSpacing(context);
+    final valueStyle = AppTheme.kpiStyle(context);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final perRow = math.min(columns, tiles.length);
+        final cardWidth =
+            (constraints.maxWidth - gap * (perRow - 1)) / perRow;
+        var innerWidth = cardWidth;
+        for (final tile in tiles) {
+          final padding = tile.padding ?? ResponsiveUtils.cardPadding(context);
+          innerWidth = math.min(innerWidth, cardWidth - padding.horizontal);
+        }
+        var widestValue = 0.0;
+        for (final tile in tiles) {
+          final painter = TextPainter(
+            text: TextSpan(text: tile.value, style: valueStyle),
+            textDirection: textDirection,
+            textScaler: textScaler,
+            maxLines: 1,
+          )..layout();
+          widestValue = math.max(widestValue, painter.width);
+        }
+        final scale =
+            widestValue > innerWidth && innerWidth > 0 && widestValue > 0
+            ? innerWidth / widestValue
+            : 1.0;
+        return ResponsiveUtils.cardRows(
+          [for (final tile in tiles) _withValueScale(tile, scale)],
+          columns: columns,
+          gap: gap,
+        );
+      },
+    );
+  }
+
+  MetricCard _withValueScale(MetricCard tile, double scale) => MetricCard(
+    key: tile.key,
+    icon: tile.icon,
+    value: tile.value,
+    unit: tile.unit,
+    label: tile.label,
+    accent: tile.accent,
+    valueColor: tile.valueColor,
+    minLabelHeight: tile.minLabelHeight,
+    padding: tile.padding,
+    valueScale: scale,
+    startAligned: tile.startAligned,
   );
 
   Widget _buildActivitySection() {
@@ -1604,11 +1700,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Widget _buildMasteryChip(BuildContext context, String label, Color color) {
+    final theme = Theme.of(context);
     return StatusBadge(
       label: label,
       emphasis: true,
-      foreground: Theme.of(context).colorScheme.onSurface,
-      background: color.withValues(alpha: 0.09),
+      foreground: theme.colorScheme.onSurface,
+      indicatorColor: color,
     );
   }
 

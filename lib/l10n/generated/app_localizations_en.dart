@@ -9,6 +9,55 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get lessonByCall => 'Lesson by call';
+
+  @override
+  String get callConsent =>
+      'Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.';
+
+  @override
+  String get liveMute => 'Mute';
+
+  @override
+  String get liveUnmute => 'Unmute';
+
+  @override
+  String get liveMuted => 'Muted · Call time is still billed.';
+
+  @override
+  String get liveVoice => 'Live voice';
+
+  @override
+  String get liveUnavailable =>
+      'Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.';
+
+  @override
+  String get liveConsent =>
+      'Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.';
+
+  @override
+  String get liveConnecting => 'Connecting microphone…';
+
+  @override
+  String get liveActive => 'Microphone on · Speak whenever you’re ready.';
+
+  @override
+  String get liveFailed =>
+      'Live voice stopped. Check microphone permissions, connection and API limits.';
+
+  @override
+  String get liveDenied => 'Check your API key and model access.';
+
+  @override
+  String get liveEnd => 'End call';
+
+  @override
+  String get liveEnded => 'Call ended';
+
+  @override
+  String get liveBusy => 'Stop recording before starting live voice.';
+
+  @override
   String get lessonsLoadFailed => 'Could not load lessons.';
 
   @override
@@ -432,6 +481,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'No questions available for your weak areas.';
 
   @override
+  String get selectSyllabusToPracticeWeakAreas =>
+      'Select a syllabus to practice all your weak areas together.';
+
+  @override
   String get noQuestionsAvailable => 'No Questions Available';
 
   @override
@@ -451,12 +504,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get yourAnswer => 'Your Answer';
 
   @override
+  String get binaryAnswerPlaceholder => 'Drawing or image answer';
+
+  @override
   String yourAnswerCharacters(int count) {
     return 'Your Answer ($count characters)';
   }
 
   @override
   String get submitAnswer => 'Submit Answer';
+
+  @override
+  String get gradingAnswer => 'Grading your answer…';
 
   @override
   String get correctFeedback => 'Correct!';
@@ -616,6 +675,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get colorGrey => 'Grey';
+
+  @override
+  String get colorDefaultInk => 'Default ink';
 
   @override
   String get strokeWidthThin => 'Thin stroke';
@@ -1007,6 +1069,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get importNothingRestored =>
       'Nothing was restored: every selected record was skipped.';
+
+  @override
+  String importRestoredWithMigrationError(String error) {
+    return 'Data restored, but legacy sessions could not be migrated: $error. A restart may be needed.';
+  }
 
   @override
   String clearStudyDataFailed(String error) {
@@ -1634,6 +1701,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apiKeyCannotBeEmpty => 'API key cannot be empty';
 
   @override
+  String get customProviderBaseUrlRequired =>
+      'Base URL is required for a custom provider.';
+
+  @override
+  String get customBackupProviderBaseUrlRequired =>
+      'Base URL is required for a custom backup provider.';
+
+  @override
   String get apiKeysSavedSuccessfully => 'API keys saved successfully';
 
   @override
@@ -1778,10 +1853,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get thisWeek => 'This Week';
 
   @override
+  String get lowAdherenceDays => 'Low Days';
+
+  @override
+  String get adherenceWeeklyTrend => '7-Day Trend';
+
+  @override
   String get totalTopics => 'Total Topics';
 
   @override
   String get mastered => 'Mastered';
+
+  @override
+  String masteredOfTotal(String mastered, String total) {
+    return 'Mastered $mastered / $total';
+  }
 
   @override
   String get topics => 'Topics';
@@ -1892,6 +1978,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String uploadFailed(String error) {
     return 'Upload failed: $error';
+  }
+
+  @override
+  String selectedFilesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files selected',
+      one: '1 file selected',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -2348,18 +2445,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get semanticsMessageInput => 'Message input for Quick Guide';
-
-  @override
-  String get fallbackExplainResponse =>
-      'Sure! I can help explain concepts. What topic would you like me to explain?';
-
-  @override
-  String get fallbackQuizResponse =>
-      'I can help with questions! Ask away and I\'ll do my best.';
-
-  @override
-  String get fallbackMathResponse =>
-      'I\'d be happy to help with math! What specific problem or topic would you like to work on?';
 
   @override
   String get fallbackGeneralResponse =>
@@ -3150,6 +3235,25 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get resume => 'Resume';
+
+  @override
+  String get resumeSessionTitle => 'Resume session?';
+
+  @override
+  String resumeSessionBody(int answered, int total) {
+    return 'You have an unfinished session with $answered of $total questions answered. Resume where you left off?';
+  }
+
+  @override
+  String get examDraftExpiredTitle => 'Exam draft expired';
+
+  @override
+  String examDraftExpiredBody(int answered, int total, int minutes) {
+    return 'This unfinished exam is older than its $minutes-minute time limit, so it cannot be resumed. $answered of $total questions were answered. View the result, or discard the draft?';
+  }
+
+  @override
+  String get viewResults => 'View results';
 
   @override
   String get pause => 'Pause';
@@ -4810,6 +4914,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String backupPartialWarning(String boxes) {
     return 'These data sections could not be opened and will be missing from this backup: $boxes. Export anyway?';
+  }
+
+  @override
+  String backupUnreadableRecordsWarning(String records) {
+    return 'These records could not be read and will be missing from this backup: $records. Export anyway?';
   }
 
   @override
@@ -6553,6 +6662,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get responseInterrupted => 'Response interrupted. Please try again.';
 
   @override
+  String get providerFailoverNotice =>
+      'The primary AI provider failed, so this reply came from a backup provider.';
+
+  @override
   String get whatIsApiKey => 'What is an API key?';
 
   @override
@@ -7003,7 +7116,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get fullScreenTooltip => 'Full screen';
 
   @override
+  String get slideAnswerCorrect => 'Correct answer from the slide deck';
+
+  @override
+  String get slideAnswerIncorrect => 'Incorrect answer from the slide deck';
+
+  @override
+  String get slideAnswerUngraded => 'The slide answer could not be graded';
+
+  @override
   String get slideGridTooltip => 'Slide grid';
+
+  @override
+  String slideThumbnailLabel(int number) {
+    return 'Slide $number';
+  }
 
   @override
   String get subjectAlreadyInPlan => 'Subject already in plan';
@@ -7063,6 +7190,14 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pipelineErrorUnreadableFile =>
       'Could not read this file. Make sure it\'s a valid PDF or document.';
+
+  @override
+  String get pipelineErrorEncryptedFile =>
+      'This document is password-protected or encrypted, so its content cannot be read.';
+
+  @override
+  String get pipelineErrorNoTextFound =>
+      'No readable text was found in this file. It may be a scanned or image-only document.';
 
   @override
   String get pipelineErrorDuplicate =>
@@ -7164,6 +7299,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get prepBudgetDisabled =>
       'Preparation budget is off — prep tasks are paused';
+
+  @override
+  String prepBudgetTotalShare(int percent) {
+    return 'Total allocated: $percent% of the preparation budget';
+  }
 
   @override
   String get prepQueuedSectionTitle => 'Queued preparation';
@@ -7345,6 +7485,23 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get providerLabelCustom => 'Custom';
+
+  @override
+  String get localProviderNoKeyHint => 'Not required for local Ollama';
+
+  @override
+  String get apiKeyHintCustom => 'your-api-key';
+
+  @override
+  String get openAiKeyDescription =>
+      'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
+
+  @override
+  String get customEndpointKeyDescription =>
+      'Sent as a Bearer token to your custom endpoint.';
+
+  @override
   String get refreshModels => 'Refresh available models';
 
   @override
@@ -7391,6 +7548,12 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get questionTextRequired => 'Question text is required';
+
+  @override
+  String get optionCannotBeEmpty => 'Option cannot be empty';
 
   @override
   String get transcriptionUnavailable =>
@@ -7472,4 +7635,69 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get restoreBackup => 'Restore backup';
+
+  @override
+  String get reorderTopic => 'Reorder topic';
+
+  @override
+  String get moveTopicUp => 'Move up';
+
+  @override
+  String get moveTopicDown => 'Move down';
+
+  @override
+  String insertMathSymbol(String name) {
+    return 'Insert $name';
+  }
+
+  @override
+  String get mathSymbolPower => 'power';
+
+  @override
+  String get mathSymbolSubscript => 'subscript';
+
+  @override
+  String get mathSymbolSquareRoot => 'square root';
+
+  @override
+  String get mathSymbolPi => 'pi';
+
+  @override
+  String get mathSymbolTheta => 'theta';
+
+  @override
+  String get mathSymbolAlpha => 'alpha';
+
+  @override
+  String get mathSymbolBeta => 'beta';
+
+  @override
+  String get mathSymbolInfinity => 'infinity';
+
+  @override
+  String get mathSymbolSum => 'sum';
+
+  @override
+  String get mathSymbolIntegral => 'integral';
+
+  @override
+  String get mathSymbolFraction => 'fraction';
+
+  @override
+  String get mathSymbolPlusMinus => 'plus-minus';
+
+  @override
+  String get mathSymbolTimes => 'times';
+
+  @override
+  String get mathSymbolRightArrow => 'right arrow';
+
+  @override
+  String get mathSymbolGreaterOrEqual => 'greater than or equal';
+
+  @override
+  String get mathSymbolLessOrEqual => 'less than or equal';
+
+  @override
+  String get mathSymbolNotEqual => 'not equal';
 }

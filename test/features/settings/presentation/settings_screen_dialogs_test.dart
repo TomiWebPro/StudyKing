@@ -9,6 +9,7 @@ import 'settings_screen_test_helpers.dart';
 
 void main() {
   setUp(() {
+    fakeRepo.auxiliaryValues.clear();
     fakeRepo.settings = SettingsBox(
       themeMode: 0,
       fontSize: 16.0,
@@ -161,6 +162,22 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Cancel'), findsNothing);
+    });
+
+    testWidgets('sign out settings-write failure shows error, no success', (tester) async {
+      fakeRepo.setFailUpdateSettings(true);
+      addTearDown(() => fakeRepo.setFailUpdateSettings(false));
+      await pumpWithSettings(tester, apiKey: 'test-key');
+
+      await scrollToWidget(tester, find.text('Sign Out'));
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Sign out – Done'), findsNothing);
     });
 
     testWidgets('tapping timeout shows timeout dialog with slider', (tester) async {

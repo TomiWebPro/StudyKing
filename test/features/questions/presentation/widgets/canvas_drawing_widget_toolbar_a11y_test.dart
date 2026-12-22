@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -23,19 +24,30 @@ Widget buildWidget() {
 
 void main() {
   group('CanvasDrawingWidget toolbar accessibility', () {
-    List<String> allControlLabels() => <String>[
-      _l10n.strokeWidthThin,
-      _l10n.strokeWidthMedium,
-      _l10n.strokeWidthThick,
-      _l10n.colorBlack,
-      _l10n.colorRed,
-      _l10n.colorBlue,
-      _l10n.colorGreen,
-      _l10n.colorOrange,
-      _l10n.colorPurple,
-      _l10n.colorBrown,
-      _l10n.colorGrey,
+    // Mirrors the widget's private preset list so the test can predict which
+    // swatches survive the contrast filter for the active theme.
+    const presetColors = <Color>[
+      Colors.red,
+      Colors.blue,
+      Colors.green,
+      Colors.orange,
+      Colors.purple,
+      Colors.brown,
+      Colors.grey,
     ];
+
+    /// Color and stroke controls: buttons that carry a label and a selected
+    /// state (tool buttons have no selected state).
+    Finder toolbarControls() => find.descendant(
+      of: find.byType(CanvasDrawingWidget),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.button == true &&
+            widget.properties.selected != null &&
+            widget.properties.label != null,
+      ),
+    );
 
     testWidgets(
       'every color and stroke control is named, reports its state and is >= 48dp',
@@ -43,12 +55,22 @@ void main() {
         final handle = tester.ensureSemantics();
         await tester.pumpWidget(buildWidget());
 
-        for (final label in allControlLabels()) {
-          final finder = find.bySemanticsLabel(label);
-          expect(
-            finder,
-            findsOneWidget,
-            reason: 'control "$label" must expose a name',
+        final scheme = Theme.of(
+          tester.element(find.byType(CanvasDrawingWidget)),
+        ).colorScheme;
+        final expectedSwatches =
+            1 +
+            ColorUtils.contrastingPalette(presetColors, scheme.surface).length;
+
+        final controls = toolbarControls().evaluate().toList();
+        expect(controls.length, 3 + expectedSwatches);
+
+        final labels = <String>[];
+        for (final element in controls) {
+          final label = (element.widget as Semantics).properties.label!;
+          labels.add(label);
+          final finder = find.byElementPredicate(
+            (candidate) => candidate == element,
           );
           final size = tester.getSize(finder);
           expect(
@@ -71,15 +93,20 @@ void main() {
             reason: '"$label" must be a button with a selected state',
           );
         }
-
-        // Initial state: black color; the default stroke width (3.0) matches
-        // none of the three presets.
         expect(
-          tester.getSemantics(find.bySemanticsLabel(_l10n.colorBlack)),
+          labels.toSet().length,
+          labels.length,
+          reason: 'every control must expose a distinct label',
+        );
+
+        // Initial state: the default ink is selected; the default stroke width
+        // (3.0) matches none of the three presets.
+        expect(
+          tester.getSemantics(find.bySemanticsLabel(_l10n.colorDefaultInk)),
           isSemantics(isSelected: true),
         );
         expect(
-          tester.getSemantics(find.bySemanticsLabel(_l10n.colorGrey)),
+          tester.getSemantics(find.bySemanticsLabel(_l10n.colorRed)),
           isSemantics(isSelected: false),
         );
         expect(
@@ -87,17 +114,17 @@ void main() {
           isSemantics(isSelected: false),
         );
 
-        tester.semantics.tap(find.semantics.byLabel(_l10n.colorGrey));
+        tester.semantics.tap(find.semantics.byLabel(_l10n.colorRed));
         await tester.pump();
         tester.semantics.tap(find.semantics.byLabel(_l10n.strokeWidthMedium));
         await tester.pump();
 
         expect(
-          tester.getSemantics(find.bySemanticsLabel(_l10n.colorGrey)),
+          tester.getSemantics(find.bySemanticsLabel(_l10n.colorRed)),
           isSemantics(isSelected: true),
         );
         expect(
-          tester.getSemantics(find.bySemanticsLabel(_l10n.colorBlack)),
+          tester.getSemantics(find.bySemanticsLabel(_l10n.colorDefaultInk)),
           isSemantics(isSelected: false),
         );
         expect(
@@ -118,8 +145,8 @@ void main() {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(buildWidget());
 
-      // Focus order with tools hidden: three stroke buttons, then the eight
-      // color swatches. Three tabs land on the thick stroke button.
+      // Focus order with tools hidden: three stroke buttons, then the swatches
+      // (the default ink first). Three tabs land on the thick stroke button.
       for (var i = 0; i < 3; i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pump();
@@ -143,7 +170,7 @@ void main() {
         isSemantics(isSelected: true),
       );
       expect(
-        tester.getSemantics(find.bySemanticsLabel(_l10n.colorBlack)),
+        tester.getSemantics(find.bySemanticsLabel(_l10n.colorDefaultInk)),
         isSemantics(isSelected: false),
       );
       handle.dispose();

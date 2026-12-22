@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -17,17 +18,36 @@ Widget buildWidget() {
 
 void main() {
   group('GraphDrawingWidget toolbar accessibility', () {
-    List<String> allControlLabels() => <String>[
-      _l10n.colorBlack,
-      _l10n.colorRed,
-      _l10n.colorBlue,
-      _l10n.colorGreen,
-      _l10n.colorOrange,
-      _l10n.colorPurple,
-      _l10n.strokeWidthThin,
-      _l10n.strokeWidthMedium,
-      _l10n.strokeWidthThick,
+    // Mirrors the widget's private preset list so the test can predict which
+    // swatches survive the contrast filter for the active theme.
+    const presetColors = <Color>[
+      Colors.red,
+      Colors.blue,
+      Colors.green,
+      Colors.orange,
+      Colors.purple,
     ];
+
+    /// Color and stroke controls: buttons that carry a label and a selected
+    /// state (tool buttons have no selected state).
+    Finder toolbarControls() => find.descendant(
+      of: find.byType(GraphDrawingWidget),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.button == true &&
+            widget.properties.selected != null &&
+            widget.properties.label != null,
+      ),
+    );
+
+    int swatchCount(WidgetTester tester) {
+      final scheme = Theme.of(
+        tester.element(find.byType(GraphDrawingWidget)),
+      ).colorScheme;
+      return 1 +
+          ColorUtils.contrastingPalette(presetColors, scheme.surface).length;
+    }
 
     testWidgets(
       'every color and stroke control is named, reports its state and is >= 48dp',
@@ -35,12 +55,15 @@ void main() {
         final handle = tester.ensureSemantics();
         await tester.pumpWidget(buildWidget());
 
-        for (final label in allControlLabels()) {
-          final finder = find.bySemanticsLabel(label);
-          expect(
-            finder,
-            findsOneWidget,
-            reason: 'control "$label" must expose a name',
+        final controls = toolbarControls().evaluate().toList();
+        expect(controls.length, 3 + swatchCount(tester));
+
+        final labels = <String>[];
+        for (final element in controls) {
+          final label = (element.widget as Semantics).properties.label!;
+          labels.add(label);
+          final finder = find.byElementPredicate(
+            (candidate) => candidate == element,
           );
           final size = tester.getSize(finder);
           expect(
@@ -63,10 +86,15 @@ void main() {
             reason: '"$label" must be a button with a selected state',
           );
         }
-
-        // Initial state: black color and thin stroke are the defaults.
         expect(
-          tester.getSemantics(find.bySemanticsLabel(_l10n.colorBlack)),
+          labels.toSet().length,
+          labels.length,
+          reason: 'every control must expose a distinct label',
+        );
+
+        // Initial state: the default ink and the thin stroke are selected.
+        expect(
+          tester.getSemantics(find.bySemanticsLabel(_l10n.colorDefaultInk)),
           isSemantics(isSelected: true),
         );
         expect(
@@ -92,7 +120,7 @@ void main() {
           isSemantics(isSelected: true),
         );
         expect(
-          tester.getSemantics(find.bySemanticsLabel(_l10n.colorBlack)),
+          tester.getSemantics(find.bySemanticsLabel(_l10n.colorDefaultInk)),
           isSemantics(isSelected: false),
         );
         expect(
@@ -113,8 +141,8 @@ void main() {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(buildWidget());
 
-      // Focus order: four tool buttons, then the six color swatches, then the
-      // three stroke width buttons. Six tabs land on the red swatch.
+      // Focus order: four tool buttons, then the swatches (the default ink
+      // first), then the three stroke width buttons. Six tabs land on red.
       for (var i = 0; i < 6; i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pump();
@@ -126,12 +154,14 @@ void main() {
         isSemantics(isSelected: true),
       );
       expect(
-        tester.getSemantics(find.bySemanticsLabel(_l10n.colorBlack)),
+        tester.getSemantics(find.bySemanticsLabel(_l10n.colorDefaultInk)),
         isSemantics(isSelected: false),
       );
 
-      // From red, seven more tabs land on the thick stroke button.
-      for (var i = 0; i < 7; i++) {
+      // From red: the remaining swatches (after red), then thin, medium and
+      // thick.
+      final tabsToThick = (swatchCount(tester) - 2) + 3;
+      for (var i = 0; i < tabsToThick; i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pump();
       }
