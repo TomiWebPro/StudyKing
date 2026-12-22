@@ -6,10 +6,10 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
-import 'package:studyking/core/utils/llm_json.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/questions/services/question_variant_decoder.dart';
 import 'package:studyking/features/questions/services/question_variant_prompts.dart';
 
 /// Generates and links concept-preserving, value-varying variants of a question.
@@ -29,6 +29,14 @@ class QuestionVariantService {
   final String _modelId;
   final String _localeName;
   final Random _random;
+  final QuestionVariantDecoder _decoder = const QuestionVariantDecoder();
+
+  /// Authoritative in-flight guard for variant generation, keyed by source
+  /// question id. A screen-held guard is defense-in-depth only: the mentor
+  /// prep-queue tool (and any future caller) reaches this service directly, so
+  /// overlapping generations for one source are deduplicated here (#2770,
+  /// #2892).
+  final InFlightGuard _generationGuard = InFlightGuard();
 
   QuestionVariantService({
     required QuestionRepository questionRepo,
@@ -36,11 +44,11 @@ class QuestionVariantService {
     required String modelId,
     String localeName = 'en',
     Random? random,
-  })  : _questionRepo = questionRepo,
-        _llmService = llmService,
-        _modelId = modelId,
-        _localeName = localeName,
-        _random = random ?? Random();
+  }) : _questionRepo = questionRepo,
+       _llmService = llmService,
+       _modelId = modelId,
+       _localeName = localeName,
+       _random = random ?? Random();
 
   /// Generates [count] concept-preserving variants of [source] via the LLM.
   ///
@@ -54,10 +62,26 @@ class QuestionVariantService {
     Question source, {
     int count = 3,
     String? taskType,
-  }) async {
-      if (count <= 0) {
-      return Result.failure('Variant count must be positive');
+  }) {
+    if (count <= 0) {
+      return Future.value(
+        Result<List<Question>>.failure('Variant count must be positive'),
+      );
     }
+    // Concurrent callers for one source share the same future instead of
+    // starting a second LLM generation and splitting the variant family.
+    return _generationGuard.run(
+      source.id,
+      () => _generateVariantsOnce(source, count: count, taskType: taskType),
+    );
+  }
+
+  /// The actual generation work, serialised per source by [generateVariants].
+  Future<Result<List<Question>>> _generateVariantsOnce(
+    Question source, {
+    required int count,
+    String? taskType,
+  }) async {
     try {
       if (_modelId.isEmpty) {
         return Result.failure(
@@ -82,32 +106,53 @@ class QuestionVariantService {
       );
 
       if (llmResult.isFailure) {
-        _logger.w('LLM variant generation failed for ${source.id}');
+        _logger.w(
+          'LLM variant generation failed for ${source.id}',
+          llmResult.error,
+        );
         return Result.failure(llmResult.error ?? 'LLM variant generation failed');
       }
-
-      final parsed = _parseVariantList(llmResult.data!);
-      if (parsed.isEmpty) {
-        _logger.w('LLM returned no usable variants for ${source.id}');
-        return Result.failure('LLM returned no usable variants');
+      // Defensive: Result.success always carries a non-null payload today.
+      final llmData = llmResult.data;
+      if (llmData == null) {
+        _logger.w(
+          'LLM variant generation returned null payload for ${source.id}',
+        );
+        return Result.failure('LLM variant generation failed');
       }
+
+      final containerResult = _decoder.decodeContainer(llmData);
+      if (containerResult.isFailure) {
+        _logger.w(
+          'LLM returned no usable variants for ${source.id}: ${containerResult.error}',
+        );
+        return Result.failure(
+          containerResult.error ?? 'LLM returned no usable variants',
+        );
+      }
+      final parsed = containerResult.data!;
 
       final generated = <Question>[];
       final siblingIds = [...source.variantIds];
 
       for (final raw in parsed) {
+        final draftResult = _decoder.decodeVariant(raw, type: source.type);
+        if (draftResult.isFailure) {
+          _logger.w('Skipping variant for ${source.id}: ${draftResult.error}');
+          continue;
+        }
         final variant = _buildVariant(
           source,
-          raw,
+          draftResult.data!,
           groupId: groupId,
           siblingIds: siblingIds,
         );
-        if (variant == null) {
-          continue;
-        }
         final saveResult = await _questionRepo.create(variant);
         if (saveResult.isFailure) {
-          _logger.w('Failed to persist variant ${variant.id}', saveResult.error);
+          _logger.w(
+            'Failed to persist variant ${variant.id}',
+            saveResult.error,
+          );
           continue;
         }
         generated.add(variant);
@@ -147,28 +192,84 @@ class QuestionVariantService {
         generated[i] = relinked;
       }
 
-      // Ensure the base question is also tagged with the family group id and
-      // links back to every generated variant.
-      if (source.variantGroupId != groupId ||
-          !_sameIds(source.variantIds, siblingIds)) {
-        final updatedSource = source.copyWith(
-          variantGroupId: groupId,
-          variantIds: siblingIds,
-        );
-        final sourceSave = await _questionRepo.save(source.id, updatedSource);
-        if (sourceSave.isFailure) {
-          _logger.w('Failed to update source variantIds for ${source.id}',
-              sourceSave.error);
+      // Link the new variants through the repository's atomic union instead
+      // of saving a stale snapshot: concurrent generations each add their own
+      // ids inside one serialized critical section per source (#2892). The
+      // repository re-reads the source, unions the ids and keeps an existing
+      // group id, so the effective family id is read back from its result.
+      final linkResult = await _questionRepo.addVariantLinks(
+        source.id,
+        variantIds: generated.map((v) => v.id).toList(),
+        groupId: groupId,
+      );
+      if (linkResult.isFailure) {
+        final error = linkResult.error ?? '';
+        if (error.contains('Question_not_found')) {
+          // The repository reports a missing key as a not-found failure; the
+          // source was deleted while the LLM ran. Never resurrect it (#3441).
+          _logger.w(
+            'Source ${source.id} was deleted during variant generation; '
+            'skipping source link-back',
+          );
           return Result.failure(
-            sourceSave.error ?? 'Failed to link variants to source question',
+            'Source question was deleted during variant generation',
           );
         }
+        _logger.w(
+          'Failed to update source variantIds for ${source.id}',
+          linkResult.error,
+        );
+        // The variants are persisted but nothing links to them: delete them
+        // so a failed source link cannot leave unreachable orphan rows that
+        // every retry would accumulate.
+        await _rollbackVariants(generated, source.id);
+        return Result.failure(
+          linkResult.error ?? 'Failed to link variants to source question',
+        );
+      }
+      final mergedGroupId = linkResult.data?.variantGroupId ?? groupId;
+
+      // A concurrent writer may have already given the family a group id
+      // (#2892). The variants above were built with the pre-LLM [groupId], so
+      // adopt the merged id on every generated variant too: a split family
+      // silently loses mastery aggregation, family dedupe and retry
+      // selection (#3417).
+      for (var i = 0; i < generated.length; i++) {
+        final variant = generated[i];
+        if (variant.variantGroupId == mergedGroupId) continue;
+        final regrouped = variant.copyWith(variantGroupId: mergedGroupId);
+        final regroupSave = await _questionRepo.save(variant.id, regrouped);
+        if (regroupSave.isFailure) {
+          _logger.w(
+            'Failed to regroup variant ${variant.id} into $mergedGroupId',
+            regroupSave.error,
+          );
+          return Result.failure(
+            regroupSave.error ?? 'Failed to regroup generated variants',
+          );
+        }
+        generated[i] = regrouped;
       }
 
       return Result.success(generated);
     } catch (e) {
       _logger.w('Unexpected error generating variants for ${source.id}', e);
       return Result.failure('QuestionVariantService.generateVariants: $e');
+    }
+  }
+
+  /// Deletes variants persisted before the source link save failed so they
+  /// cannot become unreachable orphan rows. Best effort: a failed delete is
+  /// logged with the variant id so the orphan can still be recovered.
+  Future<void> _rollbackVariants(List<Question> variants, String sourceId) async {
+    for (final variant in variants) {
+      final deleteResult = await _questionRepo.delete(variant.id);
+      if (deleteResult.isFailure) {
+        _logger.w(
+          'Failed to roll back orphan variant ${variant.id} for $sourceId',
+          deleteResult.error,
+        );
+      }
     }
   }
 
@@ -209,7 +310,10 @@ class QuestionVariantService {
 
       return Result.success(variant);
     } catch (e) {
-      _logger.w('Unexpected error selecting retry variant for ${question.id}', e);
+      _logger.w(
+        'Unexpected error selecting retry variant for ${question.id}',
+        e,
+      );
       return Result.failure('QuestionVariantService.selectVariantForRetry: $e');
     }
   }
@@ -225,134 +329,38 @@ class QuestionVariantService {
       }
       return await _questionRepo.getVariantFamily(question.id);
     } catch (e) {
-      _logger.w('Unexpected error loading variant family for ${question.id}', e);
+      _logger.w(
+        'Unexpected error loading variant family for ${question.id}',
+        e,
+      );
       return Result.failure('QuestionVariantService.getVariantFamily: $e');
     }
   }
 
-  /// Decodes the variant list from an untrusted LLM reply through the shared
-  /// [LlmJson] decoder, so prose/fences around the payload and one malformed
-  /// element never discard the rest of a valid batch.
-  List<Map<String, dynamic>> _parseVariantList(String response) {
-    final itemsResult = LlmJson.decodeItems(
-      response,
-      itemsKey: 'variants',
-      context: 'QuestionVariantService',
-    );
-    if (itemsResult.isFailure) return const [];
-
-    final mapped = LlmJson.mapItems<Map<String, dynamic>>(
-      itemsResult.data!,
-      context: 'QuestionVariantService',
-      parse: (item) =>
-          item is Map ? Map<String, dynamic>.from(item) : null,
-    );
-    return mapped.data ?? const [];
-  }
-
-  /// Builds a variant from untrusted LLM JSON, or returns `null` when the
-  /// payload is ungradable or malformed.
+  /// Builds a persistable variant from an already validated draft.
   ///
-  /// Invalid variants are skipped with a warning log and never persisted:
-  /// practice and exam grading refuse empty markschemes, so persisting one
-  /// would create a question that can never be answered correctly.
-  /// All field reads use safe conversions so a mistyped value skips one
-  /// variant instead of throwing mid-loop after earlier variants were saved.
-  Question? _buildVariant(
+  /// The draft comes from [QuestionVariantDecoder], which rejects ungradable
+  /// payloads (empty answer, missing options, answer not matching an option)
+  /// before this builder runs - so invalid variants are skipped with a warning
+  /// in the caller and never persisted: practice and exam grading refuse
+  /// empty markschemes, so persisting one would create a question that can
+  /// never be answered correctly.
+  Question _buildVariant(
     Question source,
-    Map<String, dynamic> raw, {
+    QuestionVariantDraft draft, {
     required String groupId,
     required List<String> siblingIds,
   }) {
-    final correctAnswer = _stringField(raw, 'correctAnswer').trim();
-    if (correctAnswer.isEmpty) {
-      _logger.w('Skipping variant with empty correctAnswer for ${source.id}');
-      return null;
-    }
-
-    final rawOptions = raw['options'];
-    final List<String> options;
-    if (rawOptions == null) {
-      options = const [];
-    } else if (rawOptions is List) {
-      options = <String>[
-        for (final e in rawOptions)
-          if (e is String)
-            e
-          else if (e is num)
-            e.toString(),
-      ];
-    } else {
-      _logger.w('Skipping variant with malformed options for ${source.id}');
-      return null;
-    }
-
-    if (_requiresOptions(source.type) && options.isEmpty) {
-      _logger.w(
-          'Skipping ${source.type.name} variant without options for ${source.id}');
-      return null;
-    }
-
-    // Choice variants are unanswerable when no option matches the
-    // (untrusted, LLM-supplied) correctAnswer. Require exactly one
-    // normalized match per correct answer and remap to the canonical
-    // option text, so a case/whitespace-different answer still persists
-    // (pointing at the real option) while a paraphrase that matches no
-    // option is skipped. Multi-choice answers may carry several choices
-    // separated by ',' (the grading format) or '||' (the practice-card
-    // format); each piece must match exactly one option.
-    var effectiveCorrectAnswer = correctAnswer;
-    if (_requiresOptions(source.type)) {
-      final pieces = source.type == QuestionType.multiChoice
-          ? correctAnswer
-              .split(RegExp(r'\|\||,'))
-              .map((piece) => piece.trim())
-              .where((piece) => piece.isNotEmpty)
-              .toList()
-          : [correctAnswer];
-      final canonical = <String>[];
-      var matchesExactlyOneEach = pieces.isNotEmpty;
-      for (final piece in pieces) {
-        final matches =
-            options.where((option) => option.normalized == piece.normalized).toList();
-        if (matches.length != 1) {
-          matchesExactlyOneEach = false;
-          break;
-        }
-        canonical.add(matches.single);
-      }
-      if (!matchesExactlyOneEach) {
-        _logger.w(
-            'Skipping ${source.type.name} variant whose correctAnswer matches no option exactly once for ${source.id}');
-        return null;
-      }
-      effectiveCorrectAnswer = canonical.join(',');
-    }
-
-    final acceptableAnswers = _stringListField(raw, 'acceptableAnswers');
-    final steps = _stepListField(raw, 'steps');
-    // A stepByStep question without steps is ungradable: validateStepByStep
-    // evaluates `steps.every(...)`, which is vacuously true for an empty list,
-    // so such a variant would accept ANY answer as correct and poison mastery
-    // with bogus correct attempts (#2093).
-    if (source.type == QuestionType.stepByStep && steps.isEmpty) {
-      _logger.w(
-        'Skipping stepByStep variant without steps for ${source.id}',
-      );
-      return null;
-    }
-
     final now = DateTime.now();
     final id = IdGenerator.generate('qv');
-    final text = _stringField(raw, 'text', fallback: source.text);
-    final explanation = _stringField(raw, 'explanation');
+    final explanation = draft.explanation;
 
     final variantIds = <String>[source.id, ...siblingIds]
       ..removeWhere((v) => v == id);
 
     return Question(
       id: id,
-      text: text,
+      text: draft.text,
       type: source.type,
       difficulty: source.difficulty,
       subjectId: source.subjectId,
@@ -360,14 +368,14 @@ class QuestionVariantService {
       variantIds: variantIds,
       variantGroupId: groupId,
       sourceIds: source.sourceIds,
-      options: options,
+      options: draft.options,
       allowedAnswerTypes: source.allowedAnswerTypes,
       markscheme: Markscheme(
         questionId: id,
-        correctAnswer: effectiveCorrectAnswer,
-        acceptableAnswers: acceptableAnswers,
+        correctAnswer: draft.correctAnswer,
+        acceptableAnswers: draft.acceptableAnswers,
         explanation: explanation.isNotEmpty ? explanation : null,
-        steps: steps,
+        steps: draft.steps,
       ),
       topic: source.topic,
       tags: source.tags,
@@ -381,55 +389,6 @@ class QuestionVariantService {
       validationStatus: ValidationStatus.pending,
     );
   }
-
-  /// Reads a string field from untrusted LLM JSON without throwing on
-  /// mistyped values. Non-string scalars are stringified; maps, lists and
-  /// null fall back to [fallback].
-  String _stringField(Map<String, dynamic> raw, String key,
-      {String fallback = ''}) {
-    final value = raw[key];
-    if (value is String) return value;
-    if (value == null || value is Map || value is List) return fallback;
-    return value.toString();
-  }
-
-  /// Reads a list of non-empty strings from untrusted LLM JSON, discarding
-  /// non-string entries instead of throwing.
-  List<String> _stringListField(Map<String, dynamic> raw, String key) {
-    final value = raw[key];
-    if (value is! List) return const [];
-    return value
-        .whereType<String>()
-        .map((entry) => entry.trim())
-        .where((entry) => entry.isNotEmpty)
-        .toList();
-  }
-
-  /// Reads a list of markscheme steps from untrusted LLM JSON, skipping
-  /// malformed entries instead of throwing mid-parse.
-  List<MarkSchemeStep> _stepListField(Map<String, dynamic> raw, String key) {
-    final value = raw[key];
-    if (value is! List) return const [];
-    final steps = <MarkSchemeStep>[];
-    for (final entry in value) {
-      if (entry is! Map) continue;
-      try {
-        final step = MarkSchemeStep.fromJson(
-          Map<String, dynamic>.from(entry),
-        );
-        if (step.requiredAnswer.trim().isNotEmpty) {
-          steps.add(step);
-        }
-      } catch (e) {
-        _logger.w('Skipping malformed markscheme step: $entry', e);
-      }
-    }
-    return steps;
-  }
-
-  /// Choice questions cannot be graded without options.
-  bool _requiresOptions(QuestionType type) =>
-      type == QuestionType.singleChoice || type == QuestionType.multiChoice;
 
   /// Content comparison for variant id lists. `List ==` checks identity, so
   /// it always reports a change and forces a redundant source save.

@@ -8,7 +8,6 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -107,6 +106,7 @@ class MentorContextBuilder {
   String _currentSyllabusContext = '';
 
   MentorContextBuilder({
+    this.expandSearch,
     required StudyProgressTracker progressTracker,
     required MasteryGraphService masteryService,
     required PlannerService plannerService,
@@ -177,10 +177,7 @@ class MentorContextBuilder {
         statsResult.error,
       );
     }
-    final stats = statsResult.data ?? const <String, dynamic>{};
-    final accuracy = _numStat(stats, 'accuracy');
-    final totalStudyTimeHours = _numStat(stats, 'totalStudyTimeHours');
-    final weakTopics = (await _loadWeakTopics()).data ?? [];
+    final weakTopicsResult = await _loadWeakTopics();
     final planResult = await _loadPlan();
     if (planResult.isFailure) {
       _logger.w('Failed to load plan for mentor context', planResult.error);
@@ -213,15 +210,36 @@ class MentorContextBuilder {
 
     final buffer = StringBuffer();
     buffer.writeln(l10n.mentorContextHeader);
-    buffer.writeln('$bullet${l10n.mentorContextTotalAttempts(_intStat(stats, 'totalAttempts') ?? 0)}');
-    buffer.writeln('$bullet${l10n.mentorContextCorrectAttempts(_intStat(stats, 'correctAttempts') ?? 0)}');
-    if (accuracy != null) {
-      buffer.writeln('$bullet${l10n.mentorContextAccuracy(formatDecimal(accuracy.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
-    }
-    buffer.writeln('$bullet${l10n.mentorContextTopicsStudied(_intStat(stats, 'topicsStudied') ?? 0)}');
-    buffer.writeln('$bullet${l10n.mentorContextWeeklyActivity(_intStat(stats, 'weeklyActivity') ?? 0)}');
-    if (totalStudyTimeHours != null) {
-      buffer.writeln('$bullet${l10n.mentorContextTotalStudyTime(formatDecimal(totalStudyTimeHours.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+    // Render stats lines only when the read succeeded: a failed read means
+    // "unknown", and zero defaults would reach the mentor LLM as facts
+    // ("0 attempts", "0% accuracy"). Within a successful read each line is
+    // still omitted when its key is missing or unparseable (#370).
+    if (statsResult.isSuccess) {
+      final stats = statsResult.data ?? const <String, dynamic>{};
+      final totalAttempts = _intStat(stats, 'totalAttempts');
+      if (totalAttempts != null) {
+        buffer.writeln('$bullet${l10n.mentorContextTotalAttempts(totalAttempts)}');
+      }
+      final correctAttempts = _intStat(stats, 'correctAttempts');
+      if (correctAttempts != null) {
+        buffer.writeln('$bullet${l10n.mentorContextCorrectAttempts(correctAttempts)}');
+      }
+      final accuracy = _numStat(stats, 'accuracy');
+      if (accuracy != null) {
+        buffer.writeln('$bullet${l10n.mentorContextAccuracy(formatDecimal(accuracy.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+      }
+      final topicsStudied = _intStat(stats, 'topicsStudied');
+      if (topicsStudied != null) {
+        buffer.writeln('$bullet${l10n.mentorContextTopicsStudied(topicsStudied)}');
+      }
+      final weeklyActivity = _intStat(stats, 'weeklyActivity');
+      if (weeklyActivity != null) {
+        buffer.writeln('$bullet${l10n.mentorContextWeeklyActivity(weeklyActivity)}');
+      }
+      final totalStudyTimeHours = _numStat(stats, 'totalStudyTimeHours');
+      if (totalStudyTimeHours != null) {
+        buffer.writeln('$bullet${l10n.mentorContextTotalStudyTime(formatDecimal(totalStudyTimeHours.toDouble(), _localeName, minFractionDigits: 0, maxFractionDigits: 1))}');
+      }
     }
 
     if (sources != null) {
@@ -242,7 +260,7 @@ class MentorContextBuilder {
         // can cite textbook content ("What did my textbook say about X?")
         // instead of guessing from metadata. Best-effort: a search failure
         // leaves the prompt unchanged.
-        final sourceExcerpts = _loadSourceExcerpts(
+        final sourceExcerpts = await _loadSourceExcerpts(
           sources,
           syllabusGoals,
           upcomingLessons,
@@ -272,7 +290,13 @@ class MentorContextBuilder {
         buffer.writeln('$bullet${l10n.mentorContextPlanPhase(planDay, plan.dailyPlans.length)}');
       }
       if (adherenceDeviation != null) {
-        buffer.writeln('$bullet${l10n.mentorContextPlanAdherence(formatPercent(adherenceDeviation.averageAdherence * 100, _localeName, minFractionDigits: 1, maxFractionDigits: 1))}');
+        // Unknown adherence is omitted, not printed as a measured percentage:
+        // the absence branch returns before any adherence record is read
+        // (#3774), and a failed read is unknown too (#521).
+        final averageAdherence = adherenceDeviation.averageAdherence;
+        if (averageAdherence != null) {
+          buffer.writeln('$bullet${l10n.mentorContextPlanAdherence(formatPercent(averageAdherence * 100, _localeName, minFractionDigits: 1, maxFractionDigits: 1))}');
+        }
         if (adherenceDeviation.consecutiveLowDays > 0) {
           buffer.writeln('$bullet${l10n.mentorContextLowAdherence(adherenceDeviation.consecutiveLowDays)}');
         }
@@ -286,10 +310,12 @@ class MentorContextBuilder {
       buffer.writeln('$bullet$_currentSyllabusContext');
       // Vision Next-Term §3.1: surface an explicit focus set mid-conversation
       // so the LLM knows the student deliberately chose this syllabus.
-      if (_focusService?.hasFocus == true) {
-        final focus = _focusService!;
-        final focusLabel = focus.subjectTitle ?? focus.subjectId;
-        final daysNote = focus.days != null ? ' for ${focus.days} days' : '';
+      final focusService = _focusService;
+      if (focusService != null && focusService.hasFocus) {
+        final focusLabel =
+            focusService.subjectTitle ?? focusService.subjectId ?? 'unknown';
+        final focusDays = focusService.days;
+        final daysNote = focusDays != null ? ' for $focusDays days' : '';
         buffer.writeln('$bullet Syllabus focus explicitly set to "$focusLabel"$daysNote');
       }
       // The line above already names the single resolved syllabus, or lists
@@ -387,7 +413,13 @@ class MentorContextBuilder {
     // LLM-facing: invariant English per AGENTS.md i18n convention.
     _appendRecentRecaps(buffer, await _loadRecentRecaps(), bullet);
 
-    if (weakTopics.isNotEmpty) {
+    if (weakTopicsResult.isFailure) {
+      // Never render a failed mastery read as "no weak topics": the mentor
+      // would tell the student they have no weak areas when the box read
+      // failed (architect rework: failure-as-empty).
+      buffer.writeln('$bullet${l10n.mentorContextWeakTopics} unavailable (mastery read failed)');
+    } else if ((weakTopicsResult.data ?? const <MasteryState>[]).isNotEmpty) {
+      final weakTopics = weakTopicsResult.data ?? const <MasteryState>[];
       buffer.writeln('$bullet${l10n.mentorContextWeakTopics}');
       for (final topic in weakTopics.take(5)) {
         buffer.writeln('  $bullet${l10n.mentorContextWeakTopicItem(topic.topicId, formatPercent(topic.accuracy * 100, _localeName, minFractionDigits: 0))}');
@@ -442,7 +474,9 @@ class MentorContextBuilder {
     // Chemistry today?"). LLM-facing: invariant English per AGENTS.md i18n
     // convention, with locale-aware number formatting for minutes.
     final perSubjectMinutes = await _getTodayStudyMinutesBySubject();
-    if (perSubjectMinutes.isNotEmpty) {
+    if (perSubjectMinutes == null) {
+      buffer.writeln('$bullet Per-subject study time today: unavailable (session read failed)');
+    } else if (perSubjectMinutes.isNotEmpty) {
       // Map subjectId → subjectTitle using the active syllabus goals so the LLM
       // sees human-readable labels, falling back to the raw subjectId.
       final titleById = <String, String>{};
@@ -513,9 +547,14 @@ class MentorContextBuilder {
     }
 
     final recentResult = await _sessionRepository.getByDate(_plannerService.studentId, DateTime.now());
-    if (recentResult.isSuccess) {
-      final todaySessions = recentResult.data!;
-      if (todaySessions.isNotEmpty) {
+    final todaySessions = recentResult.data;
+    if (recentResult.isFailure || todaySessions == null) {
+      // A failed session read must not read as "no sessions today": that is a
+      // fabricated fact the mentor would state with confidence (architect
+      // rework: failure-as-empty).
+      _logger.w("Failed to load today's sessions for mentor context", recentResult.error);
+      buffer.writeln('$bullet Today\'s sessions: unavailable (session history read failed)');
+    } else if (todaySessions.isNotEmpty) {
         buffer.writeln('$bullet${l10n.mentorContextSessionsToday(todaySessions.length)}');
         // Count only sessions that actually happened (canonical predicate):
         // a lesson merely booked for tonight or cancelled must not be
@@ -528,7 +567,6 @@ class MentorContextBuilder {
         if (lateNight.isNotEmpty) {
           buffer.writeln('$bullet${l10n.mentorContextLateNightWarning(lateNight.length)}');
         }
-      }
     }
 
     if (_learningAnalyticsService != null) {
@@ -537,8 +575,17 @@ class MentorContextBuilder {
         await _learningAnalyticsService.init();
         final insightsResult = await _learningAnalyticsService
             .getLearningInsights(_plannerService.studentId);
-        if (insightsResult.isSuccess && insightsResult.data != null) {
-          final insights = insightsResult.data!;
+        final insights = insightsResult.data;
+        if (insightsResult.isFailure || insights == null) {
+          // Never let a failed analytics read look like "no insights": the
+          // mentor would confidently claim a default learning method
+          // (architect rework: failure-as-empty).
+          _logger.w(
+            'Failed to load learning insights for mentor context',
+            insightsResult.error,
+          );
+          buffer.writeln('$bullet Learning Method Insights: unavailable (analytics read failed)');
+        } else {
           final hasData = insights['hasData'] as bool? ?? false;
           if (hasData) {
             buffer.writeln('$bullet Learning Method Insights:');
@@ -571,10 +618,22 @@ class MentorContextBuilder {
   }
 
   Future<Result<List<MasteryState>>> _loadWeakTopics() async {
-    return Result.capture(() async {
-      final result = await _masteryService.getWeakTopics(_plannerService.studentId);
-      return result.isSuccess ? result.data! : [];
-    }, context: '_loadWeakTopics');
+    final captured = await Result.capture(
+      () => _masteryService.getWeakTopics(_plannerService.studentId),
+      context: '_loadWeakTopics',
+    );
+    final result = captured.data;
+    if (captured.isFailure || result == null) {
+      return Result.failure(captured.error ?? 'Failed to load weak topics');
+    }
+    if (result.isFailure) {
+      _logger.w('Failed to load weak topics for mentor context', result.error);
+      return Result.failure(
+        result.error ?? 'Failed to load weak topics',
+        errorKind: result.errorKind,
+      );
+    }
+    return Result.success(result.data ?? const <MasteryState>[]);
   }
 
   /// Loads per-topic readiness scores from [ReadinessScorer] (the same scorer
@@ -584,11 +643,20 @@ class MentorContextBuilder {
   Future<List<TopicReadiness>> _loadTopicReadiness() async {
     final scorer = _readinessScorer;
     if (scorer == null) return const [];
-    final result = await Result.capture(
+    final captured = await Result.capture(
       scorer.topicReadiness,
       context: '_loadTopicReadiness',
     );
-    return result.data ?? const [];
+    final readiness = captured.data;
+    if (readiness == null) return const [];
+    if (readiness.isFailure) {
+      _logger.w(
+        'Failed to load topic readiness for mentor context',
+        readiness.error,
+      );
+      return const [];
+    }
+    return readiness.data ?? const [];
   }
 
   /// Builds a bounded, per-question accuracy snapshot of the student's most
@@ -604,9 +672,19 @@ class MentorContextBuilder {
     final result = await _masteryService.getAtRiskQuestions(
       _plannerService.studentId,
     );
-    if (result.isFailure || result.data == null) return const <String>[];
+    final atRiskQuestions = result.data;
+    if (result.isFailure || atRiskQuestions == null) {
+      // A failed mastery read must not look like "no recent mistakes"
+      // (architect rework: failure-as-empty).
+      _logger.w(
+        'Failed to load at-risk questions for mentor context',
+        result.error,
+      );
+      return ['$bullet Recent mistakes unavailable (mastery read failed)'];
+    }
 
-    final recent = result.data!
+    final atRisk = atRiskQuestions;
+    final recent = atRisk
         .where((s) => s.incorrectCount > 0 && s.totalAttempts > 0)
         .toList()
       ..sort((a, b) {
@@ -622,11 +700,13 @@ class MentorContextBuilder {
       if (_questionRepository != null) {
         final qResult = await _questionRepository.get(s.questionId);
         if (qResult.isSuccess && qResult.data != null) {
-          final q = qResult.data!;
-          conceptLabel = q.topic?.isNotEmpty == true
-              ? q.topic
-              : (q.topicId.isNotEmpty ? q.topicId : null);
-          variantCount = q.variantIds.length;
+          final q = qResult.data;
+          if (q != null) {
+            conceptLabel = q.topic?.isNotEmpty == true
+                ? q.topic
+                : (q.topicId.isNotEmpty ? q.topicId : null);
+            variantCount = q.variantIds.length;
+          }
         }
       }
       final total = s.correctCount + s.incorrectCount;
@@ -691,10 +771,10 @@ class MentorContextBuilder {
 
     // Vision Next-Term §3.1: honor an explicit syllabus focus set by the
     // switch_syllabus_focus tool over implicit (upcoming-lesson) resolution.
-    if (_focusService?.hasFocus == true) {
-      final focus = _focusService!;
+    final focusService = _focusService;
+    if (focusService != null && focusService.hasFocus) {
       final focusedGoal =
-          goals.where((g) => g.subjectId == focus.subjectId).firstOrNull;
+          goals.where((g) => g.subjectId == focusService.subjectId).firstOrNull;
       if (focusedGoal != null) {
         _currentSyllabusContext =
             '${l10n.mentorContextActiveSyllabus}: ${focusedGoal.subjectTitle}';
@@ -705,10 +785,10 @@ class MentorContextBuilder {
       // active syllabus: clear it and fall back to implicit resolution
       // instead of silently substituting the first goal (#1260).
       _logger.w(
-        'Clearing syllabus focus "${focus.subjectId}": subject is not in '
+        'Clearing syllabus focus "${focusService.subjectId}": subject is not in '
         'the current plan',
       );
-      focus.clearFocus();
+      focusService.clearFocus();
     }
 
     final upcomingSubjectIds = upcomingLessons
@@ -863,10 +943,21 @@ class MentorContextBuilder {
   /// Returns per-subject study time (in minutes) for today, keyed by `subjectId`.
   /// Sessions without a `subjectId` are omitted. This feeds the per-subject
   /// breakdown injected into the mentor context (Vision Next-Term §3.1).
-  Future<Map<String, int>> _getTodayStudyMinutesBySubject() async {
+  /// Per-subject study minutes for today, or null when the session-box read
+  /// failed. Callers must render an explicit "unavailable" marker for null,
+  /// never an empty breakdown that would claim the student studied nothing
+  /// (architect rework: failure-as-empty).
+  Future<Map<String, int>?> _getTodayStudyMinutesBySubject() async {
     final result = await _sessionRepository.getTodayDurationBySubject(_plannerService.studentId);
-    if (result.isFailure || result.data == null) return const <String, int>{};
-    return Map<String, int>.from(result.data!);
+    final bySubject = result.data;
+    if (result.isFailure || bySubject == null) {
+      _logger.w(
+        "Failed to load today's study time by subject for mentor context",
+        result.error,
+      );
+      return null;
+    }
+    return Map<String, int>.from(bySubject);
   }
 
   /// Builds a single concise, LLM-facing line summarising device/system state
@@ -874,7 +965,10 @@ class MentorContextBuilder {
   /// constraints. Only fields with a known value are included; unknown readings
   /// degrade to a healthy signal by design (see [SystemMonitorService]).
   String _buildDeviceStatusLine() {
-    final monitor = _systemMonitor!;
+    final monitor = _systemMonitor;
+    if (monitor == null) {
+      return 'Device status: unknown — heavy prep deferred';
+    }
     final parts = <String>[];
     if (monitor.isCharging) {
       parts.add('plugged in');
@@ -889,8 +983,9 @@ class MentorContextBuilder {
     if (monitor.isBatterySaver) {
       parts.add('battery-saver on');
     }
-    if (monitor.networkType != null) {
-      parts.add(monitor.networkType!);
+    final networkType = monitor.networkType;
+    if (networkType != null && networkType.isNotEmpty) {
+      parts.add(networkType);
     }
     final prepNote = monitor.canRunHeavyPrepNow
         ? 'heavy prep available'
@@ -918,10 +1013,14 @@ class MentorContextBuilder {
   /// provider status and failover instead of guessing. LLM-facing: invariant
   /// English per AGENTS.md i18n convention.
   String _buildProviderStatusLine() {
-    final config = _llmConfig!;
+    final config = _llmConfig;
+    if (config == null) {
+      return 'LLM provider: unknown. Backup: not configured.';
+    }
     final active = _providerLabel(config.provider);
-    if (config.hasBackup && config.backupProvider != null) {
-      final backup = _providerLabel(config.backupProvider!);
+    final backupProvider = config.backupProvider;
+    if (config.hasBackup && backupProvider != null) {
+      final backup = _providerLabel(backupProvider);
       return 'LLM provider: $active. Backup: $backup configured.';
     }
     return 'LLM provider: $active. Backup: not configured.';
@@ -1054,78 +1153,7 @@ class MentorContextBuilder {
     buffer.writeln('$bullet Source-topic classification confidence: $parsed sources classified, avg $avgPct');
   }
 
-  /// Upper bound on the number of significant terms extracted from the
-  /// student's current message for proactive chunk search (bounds the number
-  /// of repository calls per mentor turn).
-  static const int _maxMessageTerms = 5;
-
-  /// Common English question/function words dropped when turning the student's
-  /// message into chunk-search terms. Proactive RAG context lines are
-  /// en-invariant per AGENTS.md i18n convention (prompt text may stay in 'en'),
-  /// so this set is only applied for English locales (see [_isSearchStopword]).
-  static const Set<String> _searchStopwords = {
-    // question words
-    'what', 'which', 'when', 'where', 'why', 'how', 'who', 'whose',
-    'did', 'does', 'do', 'would', 'could', 'should', 'will', 'can', 'may', 'might',
-    // auxiliaries / copulas
-    'is', 'are', 'was', 'were', 'am', 'be', 'been', 'being', 'have', 'has', 'had',
-    // articles / demonstratives / pronouns
-    'the', 'a', 'an', 'this', 'that', 'these', 'those', 'my', 'your', 'our',
-    'their', 'his', 'her', 'its', 'me', 'you', 'we', 'they', 'us', 'it', 'i',
-    // prepositions / conjunctions
-    'about', 'with', 'from', 'into', 'onto', 'over', 'under', 'for', 'of', 'to',
-    'at', 'on', 'by', 'in', 'and', 'or', 'but', 'so', 'if', 'then', 'than', 'not', 'no',
-    // generic ask/study verbs and filler — not topic-specific, add no signal
-    'please', 'say', 'said', 'tell', 'explain', 'teach', 'learn', 'study', 'review',
-    'revision', 'want', 'need', 'give', 'show', 'find', 'know', 'think', 'mean',
-    'understand', 'talk', 'cover', 'like', 'really', 'just', 'also', 'very', 'well',
-    // document-generic words — describe the medium, not the topic
-    'textbook', 'book', 'books', 'chapter', 'chapters', 'page', 'pages',
-    'notes', 'materials', 'material', 'content', 'source', 'sources',
-    'section', 'sections', 'syllabus', 'upload', 'uploaded', 'uploading',
-  };
-
-  /// Unicode-aware tokenizer: anything that is not a letter or digit
-  /// separates terms, so accented words stay whole ("fotosíntesis" is one
-  /// term instead of "fotos" + "ntesis", "álgebra" instead of "lgebra")
-  /// (#2561).
-  static final RegExp _searchTokenSeparator =
-      RegExp(r'[^\p{L}\p{N}]+', unicode: true);
-
-  /// Whether [term] is a stopword for the current locale.
-  ///
-  /// The only stopword list in the app is English, so it is applied only for
-  /// English locales. Other locales skip stopword filtering rather than grow
-  /// per-locale keyword tables (architect direction on #2561): a Spanish list
-  /// would fix Spanish and break the next locale, while the tokenizer above is
-  /// language-independent.
-  bool _isSearchStopword(String term) {
-    if (!_localeName.toLowerCase().startsWith('en')) return false;
-    return _searchStopwords.contains(term);
-  }
-
-  /// Builds chunk-search queries from the student's current message:
-  /// the full phrase first (best when the chunk mirrors the student's wording),
-  /// then the message's significant terms so natural-language questions still
-  /// hit chunks that share vocabulary without the exact phrase.
-  /// Returns an empty list when the message is absent or blank, so the caller
-  /// falls back to syllabus-topic queries (existing behaviour).
-  List<String> _messageSearchQueries(String? userMessage) {
-    if (userMessage == null) return const [];
-    final trimmed = userMessage.trim();
-    if (trimmed.isEmpty) return const [];
-    final terms = trimmed
-        .normalized
-        .split(_searchTokenSeparator)
-        .where((t) => t.length >= 4 && !_isSearchStopword(t))
-        .toList();
-    final unique = <String>[];
-    for (final term in terms) {
-      if (!unique.contains(term)) unique.add(term);
-      if (unique.length >= _maxMessageTerms) break;
-    }
-    return [trimmed, ...unique];
-  }
+  final Future<List<String>> Function(String)? expandSearch;
 
   /// Proactively fetches bounded chunk excerpts from the student's ingested
   /// sources that are relevant to the **current user message**, falling back
@@ -1143,16 +1171,26 @@ class MentorContextBuilder {
   /// Best-effort: returns an empty list when there are no queries or the
   /// search yields no matches, so the prompt is never broken. [sources] are
   /// the already-loaded inventory of the student's materials.
-  List<SourceChunkSearchMatch> _loadSourceExcerpts(
+  Future<List<SourceChunkSearchMatch>> _loadSourceExcerpts(
     List<Source> sources,
     List<SyllabusGoal> syllabusGoals,
     List<Session> upcomingLessons, {
     String? userMessage,
-  }) {
-    // RAG on the student's CURRENT message first — the full phrase, then its
-    // significant terms so natural-language questions still hit chunks that
-    // share vocabulary without the exact phrasing.
-    final queries = <String>[..._messageSearchQueries(userMessage)];
+  }) async {
+    // Literal search remains available if model query expansion fails.
+    final queries = <String>[];
+    final message = userMessage?.trim() ?? '';
+    if (message.isNotEmpty) {
+      queries.add(message);
+      if (expandSearch != null && sources.any((source) => source.chunks.isNotEmpty)) {
+        try {
+          final terms = await expandSearch!(message);
+          queries.addAll(terms.map((t) => t.trim()).where((t) => t.isNotEmpty && t.length <= 160).toSet().take(5));
+        } catch (error) {
+          _logger.w('Mentor query expansion unavailable', error);
+        }
+      }
+    }
 
     // Then build search queries from the student's active syllabus topics.
     // Upcoming lesson topic titles are the most specific "active" topics;
@@ -1210,16 +1248,18 @@ class MentorContextBuilder {
   /// the source title, optional heading, and page reference.
   String _formatExcerptHeader(SourceChunkSearchMatch match) {
     final parts = <String>[match.sourceTitle];
-    if (match.heading != null && match.heading!.isNotEmpty) {
-      parts.add(match.heading!);
+    final heading = match.heading;
+    if (heading != null && heading.isNotEmpty) {
+      parts.add(heading);
     }
-    if (match.topicConfidence != null && match.topicConfidence!.isNotEmpty) {
+    final confidenceRaw = match.topicConfidence;
+    if (confidenceRaw != null && confidenceRaw.isNotEmpty) {
       // topicConfidence is an unvalidated persisted string (Hive/backup
       // import), so a non-numeric value ('high', '0,85', legacy data) must
       // only drop this header segment — never throw and wipe the whole
       // mentor context via the outer buildContextPrompt catch.
-      final conf = double.tryParse(match.topicConfidence!);
-      if (conf != null) {
+      final conf = double.tryParse(confidenceRaw);
+      if (conf != null && !conf.isNaN) {
         final confPct = formatPercent(
           conf.clamp(0.0, 1.0) * 100,
           _localeName,
@@ -1229,8 +1269,8 @@ class MentorContextBuilder {
         parts.add('topic-confidence $confPct');
       }
     }
-    if (match.pageStart != null) {
-      final start = match.pageStart!;
+    final start = match.pageStart;
+    if (start != null) {
       final end = match.pageEnd;
       final page = (end != null && end != start) ? '$start-$end' : '$start';
       parts.add('p.$page');

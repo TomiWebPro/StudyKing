@@ -173,6 +173,68 @@ void main() {
         expect(tm.tasks.any((t) => t.feature == 'mastery_refresh'), isTrue);
         expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isTrue);
       });
+
+      test('completes with zero tokens (light tool, no LLM call)', () async {
+        final tm = LlmTaskManager();
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: studentIdService,
+          taskManager: tm,
+        );
+        await tool.execute({});
+        final task = tm.tasks.singleWhere(
+          (t) => t.feature == 'mastery_refresh',
+        );
+        expect(task.status, LlmTaskStatus.done);
+        expect(task.tokensUsed, 0);
+      });
+
+      test(
+        'fails the task instead of reporting success when a mastery read fails',
+        () async {
+          final tm = LlmTaskManager();
+          final failing = FakeMasteryGraphService(
+            weakTopicsFailure: 'mastery box unavailable',
+          );
+          final tool = RefreshMasteryTool(
+            masteryService: failing,
+            studentIdService: studentIdService,
+            taskManager: tm,
+          );
+
+          final result = await tool.execute({});
+
+          expect(result['success'], isFalse);
+          expect(result['error'], contains('mastery box unavailable'));
+          final task = tm.tasks.singleWhere(
+            (t) => t.feature == 'mastery_refresh',
+          );
+          expect(task.status, LlmTaskStatus.failed);
+          expect(task.tokensUsed, 0);
+          expect(task.error, contains('mastery box unavailable'));
+        },
+      );
+
+      test('fails the task when the at-risk read fails', () async {
+        final tm = LlmTaskManager();
+        final failing = FakeMasteryGraphService(
+          atRiskFailure: 'at-risk read failed',
+        );
+        final tool = RefreshMasteryTool(
+          masteryService: failing,
+          studentIdService: studentIdService,
+          taskManager: tm,
+        );
+
+        final result = await tool.execute({});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('at-risk read failed'));
+        final task = tm.tasks.singleWhere(
+          (t) => t.feature == 'mastery_refresh',
+        );
+        expect(task.status, LlmTaskStatus.failed);
+      });
     });
 
     group('usage metering', () {

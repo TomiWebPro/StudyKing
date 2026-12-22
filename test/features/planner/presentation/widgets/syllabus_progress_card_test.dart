@@ -8,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/features/planner/presentation/widgets/syllabus_progress_card.dart';
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 import '../../../../helpers/navigator_observer_helper.dart';
@@ -310,6 +311,31 @@ void main() {
     final masteryRepo = _FakeMasteryGraphRepository(_seedMasteryStates());
 
     testWidgets(
+        'shows an error with retry instead of 0% when the topic read fails',
+        (tester) async {
+      var calls = 0;
+      await tester.pumpWidget(buildApp(
+        SyllabusProgressCard(
+          studentId: 'student-1',
+          goal: goal,
+          topicRepository: _FailingTopicRepository(() => calls++),
+          masteryGraphRepository: masteryRepo,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.textContaining('0%'), findsNothing);
+
+      final before = calls;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(calls, greaterThan(before));
+    });
+
+    testWidgets(
         'counts only this subject\'s mastered topics so progress never exceeds 100%',
         (tester) async {
       await tester.pumpWidget(buildApp(
@@ -379,6 +405,137 @@ void main() {
       expect(find.text('100%'), findsNothing);
     });
   });
+
+  group('SyllabusProgressCard progress color (#243)', () {
+    List<MasteryState> masteryStates({required int mastered, int total = 10}) {
+      final now = DateTime.now();
+      return [
+        for (var i = 0; i < total; i++)
+          MasteryState(
+            studentId: 'student-1',
+            topicId: 'topic-$i',
+            masteryLevel:
+                i < mastered ? MasteryLevel.proficient : MasteryLevel.novice,
+            lastAttempt: now,
+            lastUpdated: now,
+          ),
+      ];
+    }
+
+    Future<void> pumpAtWidth(
+      WidgetTester tester,
+      Widget widget, {
+      required ThemeData theme,
+      required double width,
+      Locale locale = const Locale('en'),
+    }) async {
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: locale,
+          home: Scaffold(body: widget),
+        ),
+      );
+    }
+
+    /// Asserts the bar and the percent label both carry the shared progress
+    /// ramp color for [progress] - and that it is never the error color.
+    void expectProgressColor(
+      WidgetTester tester,
+      String percentLabel, {
+      required double progress,
+    }) {
+      final context = tester.element(find.byType(SyllabusProgressCard));
+      final expected = AppTheme.progressColor(progress, context);
+      expect(expected, isNot(Theme.of(context).colorScheme.error));
+
+      final indicator = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(indicator.valueColor!.value, expected);
+
+      final label = tester.widget<Text>(find.text(percentLabel));
+      expect(label.style?.color, expected);
+    }
+
+    testWidgets('1/3 mastery: bar and label share a non-error color at 375px',
+        (tester) async {
+      await pumpAtWidth(
+        tester,
+        SyllabusProgressCard(
+          studentId: 'student-1',
+          goal: goal,
+          masteryStatesOverride: masteryStates(mastered: 1, total: 3),
+          totalTopicsOverride: 3,
+        ),
+        theme: AppTheme.lightTheme(),
+        width: 375,
+      );
+
+      expectProgressColor(tester, '33%', progress: 1 / 3);
+    });
+
+    testWidgets('1/3 mastery: same shared ramp in dark theme at 1200px',
+        (tester) async {
+      await pumpAtWidth(
+        tester,
+        SyllabusProgressCard(
+          studentId: 'student-1',
+          goal: goal,
+          masteryStatesOverride: masteryStates(mastered: 1, total: 3),
+          totalTopicsOverride: 3,
+        ),
+        theme: AppTheme.darkTheme(),
+        width: 1200,
+      );
+
+      expectProgressColor(tester, '33%', progress: 1 / 3);
+    });
+
+    testWidgets('es locale: percent label carries the same color as the bar',
+        (tester) async {
+      await pumpAtWidth(
+        tester,
+        SyllabusProgressCard(
+          studentId: 'student-1',
+          goal: goal,
+          masteryStatesOverride: masteryStates(mastered: 1, total: 3),
+          totalTopicsOverride: 3,
+        ),
+        theme: AppTheme.lightTheme(),
+        width: 375,
+        locale: const Locale('es'),
+      );
+
+      // es percent pattern separates the number and the sign with a
+      // non-breaking space.
+      expectProgressColor(tester, '33\u00a0%', progress: 1 / 3);
+    });
+
+    for (final (mastered, label) in [(0, '0%'), (6, '60%'), (10, '100%')]) {
+      testWidgets('boundary $label matches the shared ramp', (tester) async {
+        await pumpAtWidth(
+          tester,
+          SyllabusProgressCard(
+            studentId: 'student-1',
+            goal: goal,
+            masteryStatesOverride: masteryStates(mastered: mastered),
+            totalTopicsOverride: 10,
+          ),
+          theme: AppTheme.lightTheme(),
+          width: 375,
+        );
+
+        expectProgressColor(tester, label, progress: mastered / 10);
+      });
+    }
+  });
 }
 
 class _FakeTopicRepository extends TopicRepository {
@@ -392,6 +549,21 @@ class _FakeTopicRepository extends TopicRepository {
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
       Result.success(_topics.where((t) => t.subjectId == subjectId).toList());
+}
+
+class _FailingTopicRepository extends TopicRepository {
+  _FailingTopicRepository(this.onRead);
+
+  final void Function() onRead;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    onRead();
+    return Result.failure('topics box unavailable');
+  }
 }
 
 class _FakeMasteryGraphRepository extends MasteryGraphRepository {

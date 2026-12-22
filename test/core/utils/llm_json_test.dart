@@ -105,6 +105,29 @@ void main() {
       ]));
     });
 
+    test('skips a bracketed prose aside before the JSON object', () {
+      final result = LlmJson.decode(
+        'Here [note] is the JSON: {"a": 1}',
+        context: 'test',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals({'a': 1}));
+    });
+
+    test('prefers a JSON fence over an earlier dart fence', () {
+      const raw = '```dart\nvoid main() {}\n```\n```json\n{"a": 1}\n```';
+
+      final decoded = LlmJson.decode(raw, context: 'test');
+      expect(decoded.isSuccess, isTrue);
+      expect(decoded.data, equals({'a': 1}));
+
+      // The dart fence's `{}` must not win just because it decodes first.
+      final object = LlmJson.decodeObject(raw, context: 'test');
+      expect(object.isSuccess, isTrue);
+      expect(object.data, equals({'a': 1}));
+    });
+
     test('returns failure for prose without JSON', () {
       final result = LlmJson.decode('I could not do that.', context: 'test');
 
@@ -141,6 +164,17 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('expected a JSON object'));
+    });
+
+    test('keeps scanning past an earlier decodable non-object', () {
+      const raw = 'Options [1, 2] and the answer {"a": 1}';
+
+      final decoded = LlmJson.decode(raw, context: 'test');
+      expect(decoded.data, equals([1, 2]));
+
+      final object = LlmJson.decodeObject(raw, context: 'test');
+      expect(object.isSuccess, isTrue);
+      expect(object.data, equals({'a': 1}));
     });
   });
 
