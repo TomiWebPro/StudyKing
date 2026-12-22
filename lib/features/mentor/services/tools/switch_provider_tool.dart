@@ -88,7 +88,7 @@ class SwitchProviderTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final providerName = args['provider'] as String? ?? '';
+    final providerName = AgentTool.stringArg(args, 'provider') ?? '';
     final provider = parseProvider(providerName);
 
     if (provider == null) {
@@ -105,7 +105,7 @@ class SwitchProviderTool extends AgentTool {
     // Any apiKey/baseUrl in [args] is ignored on purpose (#3470): the agent
     // surface cannot change the endpoint or the stored credential. Only the
     // provider and model are forwarded.
-    final model = args['model'] as String?;
+    final model = AgentTool.stringArg(args, 'model');
 
     // Determine the effective model: use the provided one, or fall back to
     // the provider's default model.
